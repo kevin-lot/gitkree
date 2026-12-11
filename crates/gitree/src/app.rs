@@ -9,12 +9,15 @@ use git2::Oid;
 use serde::{Deserialize, Serialize};
 
 use crate::graph_view::{self, wt_color};
+use crate::icons;
 use crate::worker::{Request, Response, Worker};
-use gitree_core::git::{self, ItemKind, RepoSnapshot};
+use gitree_core::git::{self, Item, ItemKind, RepoSnapshot};
 
 const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
+/// The height of a row of the item list.
+const ITEM_ROW_H: f32 = 28.0;
 
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
 /// left of an indented list.
@@ -36,22 +39,14 @@ fn open_folder(path: &Path) {
     }
 }
 
-/// The icon of an item (Phosphor font): a branch for a local branch, a cloud for a remote branch,
-/// a folder for a worktree.
+/// The icon of an item: a branch for a local branch, a cloud for a remote branch, a folder for a
+/// worktree.
 fn item_icon(kind: ItemKind) -> &'static str {
-    use egui_phosphor::regular::{CLOUD, FOLDER, GIT_BRANCH};
     match kind {
-        ItemKind::LocalBranch => GIT_BRANCH,
-        ItemKind::RemoteBranch => CLOUD,
-        ItemKind::Worktree => FOLDER,
+        ItemKind::LocalBranch => icons::LOCAL_BRANCH,
+        ItemKind::RemoteBranch => icons::REMOTE_BRANCH,
+        ItemKind::Worktree => icons::WORKTREE,
     }
-}
-
-/// Adds the Phosphor icon font after the text fonts: the icons go in a normal text.
-fn set_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    ctx.set_fonts(fonts);
 }
 
 /// The hint of an icon.
@@ -63,28 +58,13 @@ fn item_hint(kind: ItemKind) -> &'static str {
     }
 }
 
-/// Shows the branches and the worktrees of a repository, sorted by name, each with a check box.
-/// `sel` is the list of the keys of the checked items.
+/// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
+/// it or not. `sel` is the list of the keys of the selected items.
 fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
+    // The rows almost touch: their backgrounds make the space between them
+    ui.spacing_mut().item_spacing.y = 2.0;
     for (k, item) in s.items.iter().enumerate() {
-        let mut on = sel.contains(&item.key);
-        // The icon has the color of the item in the graph when the item is checked
-        let icon_color = match on {
-            true => wt_color(k),
-            false => ui.visuals().weak_text_color(),
-        };
-        let mut text = egui::text::LayoutJob::default();
-        let font = egui::FontId::proportional(14.0);
-        text.append(
-            item_icon(item.kind),
-            0.0,
-            egui::TextFormat::simple(egui::FontId::proportional(16.0), icon_color),
-        );
-        text.append(
-            &item.name,
-            8.0,
-            egui::TextFormat::simple(font, ui.visuals().text_color()),
-        );
+        let on = sel.contains(&item.key);
         let hint = match item.worktree {
             Some(wi) => format!(
                 "{}: {}",
@@ -93,14 +73,13 @@ fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
             ),
             None => item_hint(item.kind).to_owned(),
         };
-        let r = ui
-            .checkbox(&mut on, text)
+        let r = item_row(ui, item, wt_color(k), on)
             .on_hover_text(hint)
             .on_hover_cursor(CursorIcon::PointingHand);
-        if r.changed() {
+        if r.clicked() {
             match on {
-                true => sel.push(item.key.clone()),
-                false => sel.retain(|key| *key != item.key),
+                true => sel.retain(|key| *key != item.key),
+                false => sel.push(item.key.clone()),
             }
         }
         if let Some(wi) = item.worktree {
@@ -113,6 +92,45 @@ fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
             });
         }
     }
+}
+
+/// Draws one row of the item list, and gives its response. A selected row has a tint of the color
+/// of its column, a bar of that color on the left, and an icon of that color.
+fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, on: bool) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals();
+    let bg = match (on, r.hovered()) {
+        (true, _) => color.gamma_multiply(0.16),
+        (false, true) => visuals.widgets.hovered.weak_bg_fill,
+        (false, false) => Color32::TRANSPARENT,
+    };
+    painter.rect_filled(rect, egui::CornerRadius::same(6), bg);
+    if on {
+        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
+        painter.rect_filled(bar, egui::CornerRadius::same(2), color);
+    }
+    let (icon_color, text_color) = match on {
+        true => (color, visuals.strong_text_color()),
+        false => (visuals.weak_text_color(), visuals.text_color()),
+    };
+    let cy = rect.center().y;
+    painter.text(
+        egui::pos2(rect.left() + 12.0, cy),
+        egui::Align2::LEFT_CENTER,
+        item_icon(item.kind),
+        egui::FontId::proportional(16.0),
+        icon_color,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 36.0, cy),
+        egui::Align2::LEFT_CENTER,
+        &item.name,
+        egui::FontId::proportional(14.0),
+        text_color,
+    );
+    r
 }
 
 /// The masks of the checked items for each commit, and the keys that they come from.
@@ -154,7 +172,7 @@ impl GitreeApp {
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
         cc.egui_ctx.all_styles_mut(set_style);
-        set_fonts(&cc.egui_ctx);
+        icons::set_fonts(&cc.egui_ctx);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS);
         let mut app = Self {
             p,

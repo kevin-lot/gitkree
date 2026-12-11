@@ -6,9 +6,13 @@ use eframe::egui::{
     epaint::CubicBezierShape,
     text::{LayoutJob, TextWrapping},
 };
+use std::collections::HashSet;
+
 use git2::Oid;
 
 use gitree_core::git::{RefKind, RefLabel, RepoSnapshot};
+
+use crate::icons;
 
 pub const ROW_H: f32 = 30.0;
 const LANE_W: f32 = 18.0;
@@ -160,17 +164,37 @@ fn label_w(kind: &RefKind) -> f32 {
     }
 }
 
+/// The text of a label: the icon of its kind, then the name. A local branch that a worktree has
+/// gets the worktree icon. `worktree_branches` gives the names of these branches.
+fn ref_text(r: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
+    let icon = match r.kind {
+        RefKind::Tag => icons::TAG,
+        RefKind::RemoteBranch => icons::REMOTE_BRANCH,
+        RefKind::LocalBranch if worktree_branches.contains(r.name.as_str()) => icons::WORKTREE,
+        RefKind::LocalBranch => icons::LOCAL_BRANCH,
+    };
+    format!("{icon} {}", r.name)
+}
+
 /// The width of a group: the first label, and the counter label if there are more.
 fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
     label_w(&refs[0].kind) + count_text(refs).map_or(0.0, |t| CHIP_GAP + text_w(painter, &t))
 }
 
 /// Draws the first label at `x`, then the counter label "+N" on its right.
-fn draw_group(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], alpha: f32) {
+fn draw_group(
+    painter: &egui::Painter,
+    x: f32,
+    cy: f32,
+    refs: &[&RefLabel],
+    alpha: f32,
+    worktree_branches: &HashSet<&str>,
+) {
     let (bg, fg) = ref_colors(painter, &refs[0].kind);
     let (bg, fg) = (bg.gamma_multiply(alpha), fg.gamma_multiply(alpha));
     let lw = label_w(&refs[0].kind);
-    chip(painter, x, cy, lw, &refs[0].name, bg, fg);
+    let text = ref_text(refs[0], worktree_branches);
+    chip(painter, x, cy, lw, &text, bg, fg);
     if let Some(text) = count_text(refs) {
         let w = text_w(painter, &text);
         chip(painter, x + lw + CHIP_GAP, cy, w, &text, bg, fg);
@@ -186,6 +210,7 @@ fn draw_column(
     refs: &[&RefLabel],
     fill: Color32,
     stroke: Stroke,
+    worktree_branches: &HashSet<&str>,
 ) {
     let lw = label_w(&refs[0].kind);
     let h = refs.len() as f32 * (CHIP_H + CHIP_GAP) - CHIP_GAP;
@@ -203,7 +228,7 @@ fn draw_column(
     for (k, r) in refs.iter().enumerate() {
         let (bg, fg) = ref_colors(painter, &r.kind);
         let y = cy + k as f32 * (CHIP_H + CHIP_GAP);
-        chip(painter, x, y, lw, &r.name, bg, fg);
+        chip(painter, x, y, lw, &ref_text(r, worktree_branches), bg, fg);
     }
 }
 
@@ -225,6 +250,13 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     }
 
     let wt_strip_w = st.columns.len() as f32 * WT_COL_W + COL_GAP;
+    // The local branches that a worktree has: their labels get the worktree icon
+    let wt_branches: HashSet<&str> = snap
+        .worktrees
+        .iter()
+        .filter(|w| w.head.is_some())
+        .filter_map(|w| w.branch.as_deref())
+        .collect();
     let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + COL_GAP;
     // The branch column is as wide as the widest group, so that the graph does not move when the
     // user scrolls.
@@ -320,9 +352,17 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             if !branches.is_empty() {
                 let x = branches_x0;
                 if branches.len() > 1 && resp.hovered() {
-                    draw_column(&popup, x, cy, &branches, popup_fill, popup_stroke);
+                    draw_column(
+                        &popup,
+                        x,
+                        cy,
+                        &branches,
+                        popup_fill,
+                        popup_stroke,
+                        &wt_branches,
+                    );
                 } else {
-                    draw_group(&painter, x, cy, &branches, alpha);
+                    draw_group(&painter, x, cy, &branches, alpha, &wt_branches);
                 }
             }
 
@@ -388,9 +428,17 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let msg_painter =
                 painter.with_clip_rect(Rect::from_x_y_ranges(text_x0..=msg_right, top..=bottom));
             if tags.len() > 1 && resp.hovered() {
-                draw_column(&popup, tx, cy, &tags, popup_fill, popup_stroke);
+                draw_column(
+                    &popup,
+                    tx,
+                    cy,
+                    &tags,
+                    popup_fill,
+                    popup_stroke,
+                    &wt_branches,
+                );
             } else if !tags.is_empty() {
-                draw_group(&msg_painter, tx, cy, &tags, alpha);
+                draw_group(&msg_painter, tx, cy, &tags, alpha, &wt_branches);
             }
             if !tags.is_empty() {
                 tx += group_w(&msg_painter, &tags) + COL_GAP;
@@ -457,6 +505,25 @@ mod tests {
         assert_eq!(names, ["main", "origin/main"]);
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].name, "v1.0");
+    }
+
+    #[test]
+    fn ref_text_puts_the_icon_of_the_kind_before_the_name() {
+        let wt: HashSet<&str> = ["feature"].into_iter().collect();
+        let text = |name, kind| ref_text(&r(name, kind), &wt);
+        assert_eq!(
+            text("main", RefKind::LocalBranch),
+            format!("{} main", icons::LOCAL_BRANCH)
+        );
+        assert_eq!(
+            text("feature", RefKind::LocalBranch),
+            format!("{} feature", icons::WORKTREE)
+        );
+        assert_eq!(
+            text("origin/main", RefKind::RemoteBranch),
+            format!("{} origin/main", icons::REMOTE_BRANCH)
+        );
+        assert_eq!(text("v1.0", RefKind::Tag), format!("{} v1.0", icons::TAG));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 mod app;
 mod graph_view;
+mod icons;
 mod worker;
 
 use eframe::egui;

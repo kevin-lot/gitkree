@@ -24,20 +24,26 @@ The tags are not items. A missing worktree is not an item.
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
-A row shows a check box, the icon and the name. It shows no path and no state.
+A row shows the icon and the name. It shows no path, no state and no check box. A click on
+the row selects the item, or clears it.
 
-- When the item is checked, the icon has the color of its column in the graph.
+- A selected row has a background tint and a bar on the left in the color of its column, and
+  its icon has that color.
 - The tooltip gives the kind of the item, and the folder of a worktree.
 - A right-click on a worktree gives "Open folder".
 
 ### Selection
-- The app keeps the keys of the checked items for each project.
-- When a project loads for the first time, the item of the main worktree is checked.
-- Each checked item has a column in the graph, in the order of the list. 64 columns at most.
-- The commits that no checked item contains are gray.
+- The app keeps the keys of the selected items for each project.
+- When a project loads for the first time, the item of the main worktree is selected.
+- Each selected item has a column in the graph, in the order of the list. 64 columns at most.
+- The commits that no selected item contains are gray.
+
+### Labels of the graph
+The branch and tag labels of the graph start with the same icons. A tag label has the Phosphor
+`tag` icon.
 
 ## Examples
-Good: `origin/main` is checked. Its column shows the commits of `origin/main`, and the local
+Good: `origin/main` is selected. Its column shows the commits of `origin/main`, and the local
 commits that are not pushed are gray.
 
 Bad: the list puts the remote branches in a different group from the local branches. The

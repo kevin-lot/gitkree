@@ -25,15 +25,17 @@ icon tells what each item is:
 | cloud (Phosphor `cloud`) | A remote branch, such as `origin/main`. |
 | folder (Phosphor `folder`) | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
 
-Check an item to see its commits in the graph. When an item is checked, its icon has the color
-of its column. Hover a worktree to see its folder. Right-click a project or a worktree, then
+Click an item to select it and see its commits in the graph, and click it again to clear it. A
+selected item has a background and a bar in the color of its column, and its icon has that
+color. Hover a worktree to see its folder. Right-click a project or a worktree, then
 "Open folder", to open its folder in the file manager.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 
 On the left of the lanes, a label shows the branches of each commit: blue for a local branch,
-gray for a remote branch (`origin/…`). The branch labels are aligned on the left and have the same
+gray for a remote branch (`origin/…`). Each label starts with the icon of its kind, as in the
+sidebar, and a tag label with a tag icon. The branch labels are aligned on the left and have the same
 width (180 px): a long name ends with "…". When a commit has more than one branch, the row shows the first branch (a local one if
 possible), and on its right a label `+N` with the number of the other branches. Put the mouse on
 the row to see all the branches in a column.
@@ -41,11 +43,11 @@ the row to see all the branches in a column.
 On the right of the lanes, discreet gray-beige labels show the tags, before the message, in the same way:
 the first tag and a label `+N`. The tag labels are narrower (100 px). Put the mouse on the row to see all the tags in a column.
 
-A ring around a commit marks the commit of a checked item.
+A ring around a commit marks the commit of a selected item.
 
-Each checked item has a colored column on the left of the graph. The bar covers all the commits
-that the item can reach. A dot marks the commit of the item. The commits that no checked item
-contains are gray. When no item is checked, all the commits are gray. 64 items at most have a
+Each selected item has a colored column on the left of the graph. The bar covers all the commits
+that the item can reach. A dot marks the commit of the item. The commits that no selected item
+contains are gray. When no item is selected, all the commits are gray. 64 items at most have a
 column.
 
 ### Details
