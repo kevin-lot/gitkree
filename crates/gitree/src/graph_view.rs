@@ -277,8 +277,9 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 *st.selected_commit = Some(c.oid);
             }
 
-            // The commits that no checked worktree contains are always gray
-            let dimmed = sel_mask != 0 && c.wt_mask & sel_mask == 0;
+            // The commits that no checked worktree contains are gray: all of them when no worktree is
+            // checked
+            let dimmed = c.wt_mask & sel_mask == 0;
             let alpha = if dimmed { 0.3 } else { 1.0 };
             let (top, bottom, cy) = (rect.top(), rect.bottom(), rect.center().y);
 

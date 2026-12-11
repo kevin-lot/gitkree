@@ -43,7 +43,7 @@ A ring around a commit marks the HEAD of a selected worktree.
 
 Each selected worktree has a colored column on the left of the graph. The bar covers all the
 commits that its HEAD can reach. A dot marks its HEAD. The commits that no selected worktree
-contains are gray.
+contains are gray. When no worktree is selected, all the commits are gray.
 
 ### Details
 Select a commit to see its full message, its author and its parents. Click a parent to go to
