@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32, Frame, Margin, RichText};
+use eframe::egui::{self, Color32, CursorIcon, Frame, Margin, RichText};
 use git2::Oid;
 use serde::{Deserialize, Serialize};
 
@@ -20,11 +20,20 @@ const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 /// left of an indented list.
 fn set_style(style: &mut egui::Style) {
     style.visuals.indent_has_left_vline = false;
+    // A hand on the buttons and on the other widgets that do an action
+    style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(10.0, 8.0);
     s.button_padding = egui::vec2(12.0, 5.0);
     s.interact_size.y = 26.0;
     s.indent = 22.0;
+}
+
+/// Opens the folder in the file manager of the system, without waiting for it.
+fn open_folder(path: &Path) {
+    if let Err(e) = open::that_detached(path) {
+        eprintln!("cannot open {}: {e}", path.display());
+    }
 }
 
 /// The data that stays after a restart (eframe saves it)
@@ -199,6 +208,10 @@ impl GitreeApp {
                             to_activate = Some(proj.clone());
                         }
                         r.on_hover_text(proj.display().to_string()).context_menu(|ui| {
+                            if ui.button("Open folder").clicked() {
+                                open_folder(proj);
+                                ui.close();
+                            }
                             if ui.button("Remove from the list").clicked() {
                                 to_remove = Some(proj.clone());
                                 ui.close();
@@ -231,17 +244,25 @@ impl GitreeApp {
                                     } else {
                                         RichText::new(label)
                                     };
-                                    if ui
+                                    let r = ui
                                         .checkbox(&mut on, label)
                                         .on_hover_text(wt.path.display().to_string())
-                                        .changed()
-                                    {
+                                        .on_hover_cursor(CursorIcon::PointingHand);
+                                    if r.changed() {
                                         if on {
                                             sel.push(wt.path.clone());
                                         } else {
                                             sel.retain(|p| *p != wt.path);
                                         }
                                     }
+                                    r.context_menu(|ui| {
+                                        // A missing worktree has no folder to open
+                                        let open = ui.add_enabled(!wt.prunable, egui::Button::new("Open folder"));
+                                        if open.clicked() {
+                                            open_folder(&wt.path);
+                                            ui.close();
+                                        }
+                                    });
                                     if wt.dirty {
                                         ui.label(RichText::new("●").color(Color32::from_rgb(0xe5, 0x8e, 0x3a)))
                                             .on_hover_text("Uncommitted changes");

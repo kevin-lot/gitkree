@@ -17,7 +17,8 @@ The app saves the projects and the selection when it stops.
 
 ### Sidebar
 The sidebar shows each project and its worktrees (the main one and the linked ones). Hover a
-worktree to see its folder. For each worktree:
+worktree to see its folder. Right-click a project or a worktree, then "Open folder", to open
+its folder in the file manager. For each worktree:
 
 | Mark | Meaning |
 |---|---|

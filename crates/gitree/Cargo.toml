@@ -16,6 +16,9 @@ git2.workspace = true
 # Watches the .git folders to refresh automatically
 notify = "9"
 
+# Opens a folder in the file manager of the system
+open = "5"
+
 # Native folder picker (Cocoa on macOS, XDG portal on Linux)
 rfd = "0.18"
 

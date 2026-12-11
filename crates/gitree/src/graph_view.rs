@@ -262,6 +262,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let c = &snap.commits[i];
             let g = &snap.graph.rows[i];
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(full_w, ROW_H), Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             if !ui.is_rect_visible(rect) {
                 continue;
             }
