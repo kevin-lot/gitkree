@@ -125,7 +125,7 @@ fn split_refs(refs: &[RefLabel]) -> (Vec<&RefLabel>, Vec<&RefLabel>) {
     (branches, tags)
 }
 
-/// The text of the top label of a stack: the first branch, and the number of the others.
+/// The text of the top label of a stack: the first label, and the number of the others.
 fn stack_label(branches: &[&RefLabel]) -> String {
     match branches {
         [] => String::new(),
@@ -134,35 +134,36 @@ fn stack_label(branches: &[&RefLabel]) -> String {
     }
 }
 
-/// The width of the stack of branch labels, with its cards.
-fn stack_w(painter: &egui::Painter, branches: &[&RefLabel]) -> f32 {
-    let cards = (branches.len() - 1).min(STACK_CARDS);
-    chip_w(painter, &stack_label(branches)) + cards as f32 * STACK_OFFSET
+/// The width of a stack of labels, with its cards.
+fn stack_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
+    let cards = (refs.len() - 1).min(STACK_CARDS);
+    chip_w(painter, &stack_label(refs)) + cards as f32 * STACK_OFFSET
 }
 
-/// Draws the branch labels as one stack that ends at `right`.
-fn draw_stack(painter: &egui::Painter, right: f32, cy: f32, branches: &[&RefLabel], alpha: f32) {
-    let label = stack_label(branches);
+/// Draws the labels as one stack that starts at `x`: the cards behind, then the top label.
+fn draw_stack(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], alpha: f32) {
+    let label = stack_label(refs);
     let w = chip_w(painter, &label);
-    let (bg, fg) = ref_colors(&branches[0].kind);
-    let cards = (branches.len() - 1).min(STACK_CARDS);
+    let cards = (refs.len() - 1).min(STACK_CARDS);
+    let top_x = x + cards as f32 * STACK_OFFSET;
     // The cards behind the label, from the back to the front
     for k in (1..=cards).rev() {
         let off = k as f32 * STACK_OFFSET;
         let r = Rect::from_min_size(
-            Pos2::new(right - w - off, cy - CHIP_H / 2.0 - off),
+            Pos2::new(top_x - off, cy - CHIP_H / 2.0 - off),
             Vec2::new(w, CHIP_H),
         );
-        let (card_bg, _) = ref_colors(&branches[k].kind);
+        let (card_bg, _) = ref_colors(&refs[k].kind);
         painter.rect_filled(
             r,
             CornerRadius::same(4),
             card_bg.gamma_multiply(0.6 * alpha),
         );
     }
+    let (bg, fg) = ref_colors(&refs[0].kind);
     chip(
         painter,
-        right - w,
+        top_x,
         cy,
         &label,
         bg.gamma_multiply(alpha),
@@ -170,26 +171,26 @@ fn draw_stack(painter: &egui::Painter, right: f32, cy: f32, branches: &[&RefLabe
     );
 }
 
-/// Draws all the branch labels side by side, so that the last one ends at `right`.
-fn draw_spread(
-    painter: &egui::Painter,
-    right: f32,
-    cy: f32,
-    branches: &[&RefLabel],
-    backdrop: Color32,
-) {
-    let total: f32 = branches
-        .iter()
+/// The width of the labels side by side, with the gaps between them.
+fn spread_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
+    refs.iter()
         .map(|r| chip_w(painter, &r.name) + CHIP_GAP)
         .sum::<f32>()
-        - CHIP_GAP;
-    let x0 = right - total;
-    let back = Rect::from_x_y_ranges(x0 - CHIP_GAP..=right, cy - CHIP_H / 2.0..=cy + CHIP_H / 2.0);
+        - CHIP_GAP
+}
+
+/// Draws all the labels side by side from `x`, on a backdrop that hides what is below.
+fn draw_spread(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], backdrop: Color32) {
+    let w = spread_w(painter, refs);
+    let back = Rect::from_x_y_ranges(
+        x - CHIP_GAP..=x + w + CHIP_GAP,
+        cy - CHIP_H / 2.0..=cy + CHIP_H / 2.0,
+    );
     painter.rect_filled(back, CornerRadius::same(4), backdrop);
-    let mut x = x0;
-    for r in branches {
+    let mut cx = x;
+    for r in refs {
         let (bg, fg) = ref_colors(&r.kind);
-        x += chip(painter, x, cy, &r.name, bg, fg) + CHIP_GAP;
+        cx += chip(painter, cx, cy, &r.name, bg, fg) + CHIP_GAP;
     }
 }
 
@@ -294,16 +295,18 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let gx = branches_x0 + branches_col_w;
             let branches_right = gx - COL_GAP;
             let (branches, tags) = split_refs(&c.refs);
+            let backdrop = if selected { sel_bg } else { hover_bg };
             if branches.len() > 1 && resp.hovered() {
                 // Over the worktree strip if necessary: the row clips it
-                let backdrop = if selected { sel_bg } else { hover_bg };
-                draw_spread(&painter, branches_right, cy, &branches, backdrop);
+                let x = branches_right - spread_w(&painter, &branches);
+                draw_spread(&painter, x, cy, &branches, backdrop);
             } else if !branches.is_empty() {
                 let stack_painter = painter.with_clip_rect(Rect::from_x_y_ranges(
                     branches_x0..=branches_right,
                     top..=bottom,
                 ));
-                draw_stack(&stack_painter, branches_right, cy, &branches, alpha);
+                let x = branches_right - stack_w(&stack_painter, &branches);
+                draw_stack(&stack_painter, x, cy, &branches, alpha);
             }
 
             // --- Graph
@@ -364,20 +367,17 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let tc = text_color.gamma_multiply(alpha);
             let wc = weak_color.gamma_multiply(alpha);
 
-            // Tags, on the right of the graph, before the message
+            // Tags, on the right of the graph, before the message: one stack, or all of them side
+            // by side when the mouse is on the row (the message moves to the right)
             let mut tx = text_x0;
             let msg_painter =
                 painter.with_clip_rect(Rect::from_x_y_ranges(text_x0..=msg_right, top..=bottom));
-            for r in &tags {
-                let (bg, fg) = ref_colors(&r.kind);
-                tx += chip(
-                    &msg_painter,
-                    tx,
-                    cy,
-                    &r.name,
-                    bg.gamma_multiply(alpha),
-                    fg.gamma_multiply(alpha),
-                ) + CHIP_GAP;
+            if tags.len() > 1 && resp.hovered() {
+                draw_spread(&msg_painter, tx, cy, &tags, backdrop);
+                tx += spread_w(&msg_painter, &tags) + COL_GAP;
+            } else if !tags.is_empty() {
+                draw_stack(&msg_painter, tx, cy, &tags, alpha);
+                tx += stack_w(&msg_painter, &tags) + COL_GAP;
             }
             msg_painter.text(
                 Pos2::new(tx, cy),

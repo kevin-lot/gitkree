@@ -35,7 +35,8 @@ gray for a remote branch (`origin/…`). When a commit has more than one branch,
 stack: the top label shows the first branch (a local one if possible) and the number of the
 others, for example `main +2`. Put the mouse on the row to see all the branches.
 
-On the right of the lanes, brown labels show the tags, before the message.
+On the right of the lanes, brown labels show the tags, before the message. More than one tag
+makes a stack in the same way. Put the mouse on the row to see all the tags.
 
 A ring around a commit marks the HEAD of a selected worktree.
 
