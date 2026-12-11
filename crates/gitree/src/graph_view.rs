@@ -4,6 +4,7 @@
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
     epaint::CubicBezierShape,
+    text::{LayoutJob, TextWrapping},
 };
 use git2::Oid;
 
@@ -15,16 +16,8 @@ const WT_COL_W: f32 = 14.0;
 const NODE_R: f32 = 5.0;
 /// The space between the columns of a row.
 const COL_GAP: f32 = 16.0;
-/// The maximum width of the branch column. A wider label is clipped on the left.
-const BRANCHES_MAX_W: f32 = 260.0;
-/// The offset of each card behind a stack of branch labels.
-const STACK_OFFSET: f32 = 3.0;
-/// The number of cards that a stack shows behind its top label.
-const STACK_CARDS: usize = 2;
-const BADGE_FONT: f32 = 10.0;
-const BADGE_H: f32 = 14.0;
-const BADGE_PAD: f32 = 4.0;
-const BADGE_BG: Color32 = Color32::from_rgb(0xd0, 0x4a, 0x4a);
+/// The width of each branch or tag label. A longer name ends with "…".
+const LABEL_W: f32 = 130.0;
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
 const CHIP_FONT: f32 = 12.0;
@@ -93,20 +86,22 @@ fn ref_colors(kind: &RefKind) -> (Color32, Color32) {
     }
 }
 
-/// The width of a label: its text and the padding.
-fn chip_w(painter: &egui::Painter, label: &str) -> f32 {
+/// The width of a label that shows all of `text`: the counter label.
+fn text_w(painter: &egui::Painter, text: &str) -> f32 {
     let galley = painter.layout_no_wrap(
-        label.to_owned(),
+        text.to_owned(),
         FontId::proportional(CHIP_FONT),
         Color32::WHITE,
     );
     galley.size().x + 2.0 * CHIP_PAD
 }
 
-/// Draws a label at `x`, and gives its width.
-fn chip(painter: &egui::Painter, x: f32, cy: f32, label: &str, bg: Color32, fg: Color32) -> f32 {
-    let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(CHIP_FONT), fg);
-    let w = galley.size().x + 2.0 * CHIP_PAD;
+/// Draws a label of width `w` at `x`. A text that is too long ends with "…".
+fn chip(painter: &egui::Painter, x: f32, cy: f32, w: f32, text: &str, bg: Color32, fg: Color32) {
+    let mut job =
+        LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(CHIP_FONT), fg);
+    job.wrap = TextWrapping::truncate_at_width(w - 2.0 * CHIP_PAD);
+    let galley = painter.layout_job(job);
     let r = Rect::from_min_size(Pos2::new(x, cy - CHIP_H / 2.0), Vec2::new(w, CHIP_H));
     painter.rect_filled(r, CornerRadius::same(4), bg);
     painter.galley(
@@ -114,7 +109,6 @@ fn chip(painter: &egui::Painter, x: f32, cy: f32, label: &str, bg: Color32, fg: 
         galley,
         fg,
     );
-    w
 }
 
 /// The branches of a commit (local first, then remote), and its tags.
@@ -131,100 +125,44 @@ fn split_refs(refs: &[RefLabel]) -> (Vec<&RefLabel>, Vec<&RefLabel>) {
     (branches, tags)
 }
 
-/// The text of the badge of a stack: the number of labels behind the top label.
-fn badge_text(refs: &[&RefLabel]) -> Option<String> {
+/// The text of the counter label: the number of labels after the first one.
+fn count_text(refs: &[&RefLabel]) -> Option<String> {
     match refs.len() {
         0 | 1 => None,
         n => Some(format!("+{}", n - 1)),
     }
 }
 
-/// The width of a badge.
-fn badge_w(painter: &egui::Painter, text: &str) -> f32 {
-    let galley = painter.layout_no_wrap(
-        text.to_owned(),
-        FontId::proportional(BADGE_FONT),
-        Color32::WHITE,
-    );
-    (galley.size().x + 2.0 * BADGE_PAD).max(BADGE_H)
+/// The width of a group: the first label, and the counter label if there are more.
+fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
+    LABEL_W + count_text(refs).map_or(0.0, |t| CHIP_GAP + text_w(painter, &t))
 }
 
-/// The width of a stack of labels: the cards, the top label and the half of the badge that goes
-/// out on the right.
-fn stack_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
-    let cards = (refs.len() - 1).min(STACK_CARDS);
-    let badge = badge_text(refs).map_or(0.0, |t| badge_w(painter, &t) / 2.0);
-    chip_w(painter, &refs[0].name) + cards as f32 * STACK_OFFSET + badge
-}
-
-/// Draws the labels as one stack that starts at `x`: the cards behind, the top label, and a
-/// badge "+N" on its top right corner.
-fn draw_stack(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], alpha: f32) {
-    let w = chip_w(painter, &refs[0].name);
-    let cards = (refs.len() - 1).min(STACK_CARDS);
-    let top_x = x + cards as f32 * STACK_OFFSET;
-    // The cards behind the label, from the back to the front
-    for k in (1..=cards).rev() {
-        let off = k as f32 * STACK_OFFSET;
-        let r = Rect::from_min_size(
-            Pos2::new(top_x - off, cy - CHIP_H / 2.0 - off),
-            Vec2::new(w, CHIP_H),
-        );
-        let (card_bg, _) = ref_colors(&refs[k].kind);
-        painter.rect_filled(
-            r,
-            CornerRadius::same(4),
-            card_bg.gamma_multiply(0.6 * alpha),
-        );
-    }
+/// Draws the first label at `x`, then the counter label "+N" on its right.
+fn draw_group(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], alpha: f32) {
     let (bg, fg) = ref_colors(&refs[0].kind);
-    chip(
-        painter,
-        top_x,
-        cy,
-        &refs[0].name,
-        bg.gamma_multiply(alpha),
-        fg.gamma_multiply(alpha),
-    );
-    if let Some(text) = badge_text(refs) {
-        let center = Pos2::new(top_x + w, cy - CHIP_H / 2.0 + 2.0);
-        let r = Rect::from_center_size(center, Vec2::new(badge_w(painter, &text), BADGE_H));
-        painter.rect_filled(r, CornerRadius::same(7), BADGE_BG.gamma_multiply(alpha));
-        painter.text(
-            center,
-            Align2::CENTER_CENTER,
-            text,
-            FontId::proportional(BADGE_FONT),
-            Color32::WHITE.gamma_multiply(alpha),
-        );
+    let (bg, fg) = (bg.gamma_multiply(alpha), fg.gamma_multiply(alpha));
+    chip(painter, x, cy, LABEL_W, &refs[0].name, bg, fg);
+    if let Some(text) = count_text(refs) {
+        let w = text_w(painter, &text);
+        chip(painter, x + LABEL_W + CHIP_GAP, cy, w, &text, bg, fg);
     }
 }
 
-/// Where a column of labels goes: its left edge, or its right edge.
-enum Anchor {
-    Left(f32),
-    Right(f32),
-}
-
-/// Draws all the labels in a column, on a popup over the next rows. The first label is at `cy`.
+/// Draws all the labels in a column from `x`, on a popup over the next rows. The first label is
+/// at `cy`.
 fn draw_column(
     painter: &egui::Painter,
-    anchor: Anchor,
+    x: f32,
     cy: f32,
     refs: &[&RefLabel],
     fill: Color32,
     stroke: Stroke,
 ) {
-    let widths: Vec<f32> = refs.iter().map(|r| chip_w(painter, &r.name)).collect();
-    let w = widths.iter().copied().fold(0.0, f32::max);
     let h = refs.len() as f32 * (CHIP_H + CHIP_GAP) - CHIP_GAP;
-    let left = match anchor {
-        Anchor::Left(x) => x,
-        Anchor::Right(x) => x - w,
-    };
     let back = Rect::from_min_size(
-        Pos2::new(left - POPUP_PAD, cy - CHIP_H / 2.0 - POPUP_PAD),
-        Vec2::new(w + 2.0 * POPUP_PAD, h + 2.0 * POPUP_PAD),
+        Pos2::new(x - POPUP_PAD, cy - CHIP_H / 2.0 - POPUP_PAD),
+        Vec2::new(LABEL_W + 2.0 * POPUP_PAD, h + 2.0 * POPUP_PAD),
     );
     painter.rect(
         back,
@@ -233,20 +171,10 @@ fn draw_column(
         stroke,
         StrokeKind::Outside,
     );
-    for (k, (r, rw)) in refs.iter().zip(&widths).enumerate() {
-        let x = match anchor {
-            Anchor::Left(x) => x,
-            Anchor::Right(x) => x - rw,
-        };
+    for (k, r) in refs.iter().enumerate() {
         let (bg, fg) = ref_colors(&r.kind);
-        chip(
-            painter,
-            x,
-            cy + k as f32 * (CHIP_H + CHIP_GAP),
-            &r.name,
-            bg,
-            fg,
-        );
+        let y = cy + k as f32 * (CHIP_H + CHIP_GAP);
+        chip(painter, x, y, LABEL_W, &r.name, bg, fg);
     }
 }
 
@@ -270,7 +198,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     let sel_mask: u64 = st.selected_wts.iter().fold(0, |m, &i| m | (1 << i));
     let wt_strip_w = st.selected_wts.len() as f32 * WT_COL_W + COL_GAP;
     let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + COL_GAP;
-    // The branch column is as wide as the widest stack, so that the graph does not move when the
+    // The branch column is as wide as the widest group, so that the graph does not move when the
     // user scrolls.
     let branches_col_w = {
         let painter = ui.painter();
@@ -280,9 +208,9 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             .filter(|c| !c.refs.is_empty())
             .map(|c| split_refs(&c.refs).0)
             .filter(|b| !b.is_empty())
-            .map(|b| stack_w(painter, &b))
+            .map(|b| group_w(painter, &b))
             .fold(0.0, f32::max);
-        widest.min(BRANCHES_MAX_W) + COL_GAP
+        widest + COL_GAP
     };
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
@@ -352,22 +280,19 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 x += WT_COL_W;
             }
 
-            // --- Branch labels (local and remote), on the left of the graph: one stack, or all
-            // of them side by side when the mouse is on the row
+            // --- Branch labels (local and remote), on the left of the graph: the first one and a
+            // counter, or all of them in a column when the mouse is on the row
             let branches_x0 = rect.left() + wt_strip_w;
             let gx = branches_x0 + branches_col_w;
             let branches_right = gx - COL_GAP;
             let (branches, tags) = split_refs(&c.refs);
-            if branches.len() > 1 && resp.hovered() {
-                let anchor = Anchor::Right(branches_right);
-                draw_column(&popup, anchor, cy, &branches, popup_fill, popup_stroke);
-            } else if !branches.is_empty() {
-                let stack_painter = painter.with_clip_rect(Rect::from_x_y_ranges(
-                    branches_x0..=branches_right,
-                    top..=bottom,
-                ));
-                let x = branches_right - stack_w(&stack_painter, &branches);
-                draw_stack(&stack_painter, x, cy, &branches, alpha);
+            if !branches.is_empty() {
+                let x = branches_right - group_w(&painter, &branches);
+                if branches.len() > 1 && resp.hovered() {
+                    draw_column(&popup, x, cy, &branches, popup_fill, popup_stroke);
+                } else {
+                    draw_group(&painter, x, cy, &branches, alpha);
+                }
             }
 
             // --- Graph
@@ -428,25 +353,18 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let tc = text_color.gamma_multiply(alpha);
             let wc = weak_color.gamma_multiply(alpha);
 
-            // Tags, on the right of the graph, before the message: one stack, or all of them in a
-            // column when the mouse is on the row
+            // Tags, on the right of the graph, before the message: the first one and a counter,
+            // or all of them in a column when the mouse is on the row
             let mut tx = text_x0;
             let msg_painter =
                 painter.with_clip_rect(Rect::from_x_y_ranges(text_x0..=msg_right, top..=bottom));
             if tags.len() > 1 && resp.hovered() {
-                draw_column(
-                    &popup,
-                    Anchor::Left(tx),
-                    cy,
-                    &tags,
-                    popup_fill,
-                    popup_stroke,
-                );
+                draw_column(&popup, tx, cy, &tags, popup_fill, popup_stroke);
             } else if !tags.is_empty() {
-                draw_stack(&msg_painter, tx, cy, &tags, alpha);
+                draw_group(&msg_painter, tx, cy, &tags, alpha);
             }
             if !tags.is_empty() {
-                tx += stack_w(&msg_painter, &tags) + COL_GAP;
+                tx += group_w(&msg_painter, &tags) + COL_GAP;
             }
             msg_painter.text(
                 Pos2::new(tx, cy),
@@ -513,12 +431,12 @@ mod tests {
     }
 
     #[test]
-    fn badge_text_counts_the_labels_behind_the_top_one() {
+    fn count_text_counts_the_labels_after_the_first_one() {
         let main = r("main", RefKind::LocalBranch);
         let remote = r("origin/main", RefKind::RemoteBranch);
         let other = r("origin/dev", RefKind::RemoteBranch);
-        assert_eq!(badge_text(&[]), None);
-        assert_eq!(badge_text(&[&main]), None);
-        assert_eq!(badge_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
+        assert_eq!(count_text(&[]), None);
+        assert_eq!(count_text(&[&main]), None);
+        assert_eq!(count_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
     }
 }
