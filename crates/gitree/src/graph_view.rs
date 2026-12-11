@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use git2::Oid;
 
-use crate::git::{RefKind, RepoSnapshot};
+use gitree_core::git::{RefKind, RepoSnapshot};
 
 pub const ROW_H: f32 = 22.0;
 const LANE_W: f32 = 14.0;

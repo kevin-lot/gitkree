@@ -1,12 +1,11 @@
 //! Gitree: git history viewer for many projects, with a focus on worktrees.
 
 mod app;
-mod git;
-mod graph;
 mod graph_view;
 mod worker;
 
 use eframe::egui;
+use gitree_core::git;
 
 fn main() -> eframe::Result {
     // `gitree --dump <path>`: prints the loaded model, with no GUI

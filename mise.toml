@@ -1,0 +1,6 @@
+# Tool versions for this project. Tasks: `mise tasks` (scripts in mise-tasks/).
+[tools]
+rust = { version = "1.100.1", components = "clippy,rustfmt", profile = "minimal" }
+# Lint and format of the shell scripts (mise run check).
+shellcheck = "0.11.0"
+shfmt = "3.15.0"

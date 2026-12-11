@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Format, lint (clippy, shell) and test everything"
+set -o errexit -o nounset -o pipefail
+
+shellcheck mise-tasks/*
+shfmt --diff mise-tasks/*
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- --deny warnings
+cargo test --locked --workspace

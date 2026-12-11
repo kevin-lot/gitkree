@@ -1,0 +1,30 @@
+[package]
+name = "gitree"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Git history viewer for many projects, with a focus on worktrees"
+rust-version.workspace = true
+
+[dependencies]
+gitree-core = { path = "../gitree-core" }
+
+# GUI: eframe = egui + window (winit) + GPU rendering (wgpu)
+eframe = { version = "0.38", features = ["persistence"] }
+git2.workspace = true
+
+# Watches the .git folders to refresh automatically
+notify = "9"
+
+# Native folder picker (Cocoa on macOS, XDG portal on Linux)
+rfd = "0.18"
+
+serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# --- Packaging (cargo install cargo-packager --locked; cargo packager --release)
+[package.metadata.packager]
+product-name = "Gitree"
+identifier = "dev.kevin.gitree"
+category = "DeveloperTool"
+before-packaging-command = "cargo build --release"

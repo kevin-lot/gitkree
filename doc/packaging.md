@@ -15,11 +15,12 @@ gitree builds as one binary that needs no system libraries:
 
 ```bash
 cargo install cargo-packager --locked
+cd crates/gitree
 cargo packager --release
 ```
 
 It makes a `.app` and a `.dmg` on macOS, and a `.deb` and an AppImage on Linux. The
-configuration is in `[package.metadata.packager]` of `Cargo.toml`.
+configuration is in `[package.metadata.packager]` of `crates/gitree/Cargo.toml`.
 
 - Make the package of each OS on that OS, or in a CI matrix with macOS and Linux.
 - Add the icons (`icons = [...]`) before a release.

@@ -1306,9 +1306,17 @@ dependencies = [
  "chrono",
  "eframe",
  "git2",
+ "gitree-core",
  "notify",
  "rfd",
  "serde",
+]
+
+[[package]]
+name = "gitree-core"
+version = "0.1.0"
+dependencies = [
+ "git2",
 ]
 
 [[package]]

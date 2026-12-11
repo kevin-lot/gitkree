@@ -1,6 +1,6 @@
 # Limits
 
-- The app loads 20 000 commits at most (`MAX_COMMITS` in `app.rs`). More commits need a
+- The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitree/src/app.rs`). More commits need a
   progressive load.
 - The color of a lane comes from its index, not from its branch. The simple layout does not
   keep the main branch on the left.

@@ -8,9 +8,9 @@ use eframe::egui::{self, Color32, RichText};
 use git2::Oid;
 use serde::{Deserialize, Serialize};
 
-use crate::git::RepoSnapshot;
 use crate::graph_view::{self, wt_color};
 use crate::worker::{Request, Response, Worker};
+use gitree_core::git::RepoSnapshot;
 
 const MAX_COMMITS: usize = 20_000;
 

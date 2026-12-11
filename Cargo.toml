@@ -1,26 +1,17 @@
-[package]
-name = "gitree"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Git history viewer for many projects, with a focus on worktrees"
 license = "MIT"
+rust-version = "1.100"
 
-[dependencies]
-# GUI: eframe = egui + window (winit) + GPU rendering (wgpu)
-eframe = { version = "0.38", features = ["persistence"] }
-
+[workspace.dependencies]
 # Git: bindings to libgit2, compiled and linked statically (vendored).
 # No network features (https/ssh) -> no OpenSSL, a standalone binary.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
-
-# Watches the .git folders to refresh automatically
-notify = "9"
-
-# Native folder picker (Cocoa on macOS, XDG portal on Linux)
-rfd = "0.18"
-
-serde = { version = "1", features = ["derive"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [profile.release]
 lto = "thin"
@@ -30,10 +21,3 @@ strip = true
 # Optimizes the dependencies also in debug: the UI stays fluid during development
 [profile.dev.package."*"]
 opt-level = 2
-
-# --- Packaging (cargo install cargo-packager --locked; cargo packager --release)
-[package.metadata.packager]
-product-name = "Gitree"
-identifier = "dev.kevin.gitree"
-category = "DeveloperTool"
-before-packaging-command = "cargo build --release"

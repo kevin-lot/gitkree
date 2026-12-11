@@ -10,7 +10,7 @@ use std::time::Duration;
 use eframe::egui;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::git::{self, RepoSnapshot};
+use gitree_core::git::{self, RepoSnapshot};
 
 /// Time to group file events (one `git commit` makes tens of
 /// them).

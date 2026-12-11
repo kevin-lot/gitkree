@@ -18,11 +18,11 @@ local repositories: it does not fetch or push. The UI is in French.
 
 ## Install
 
-You need Rust (edition 2024) and a C compiler (`gcc` on Linux, `xcode-select --install` on
+You need Rust 1.100 or later ([mise](https://mise.jdx.dev) installs it: `mise install`) and a C compiler (`gcc` on Linux, `xcode-select --install` on
 macOS).
 
 ```bash
-cargo install --locked --path .
+cargo install --locked --path crates/gitree
 ```
 
 ## Run
@@ -38,9 +38,10 @@ You can also drag a folder into the window.
 ## Develop
 
 ```bash
-cargo test
-cargo clippy
+mise run check
 ```
+
+It formats the code, runs clippy and the tests, and checks the shell scripts.
 
 ## Documentation
 
