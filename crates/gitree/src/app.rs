@@ -35,7 +35,6 @@ struct Persisted {
     active: Option<PathBuf>,
     /// project -> paths of the checked worktrees
     selected: HashMap<PathBuf, Vec<PathBuf>>,
-    dim_outside_selection: bool,
 }
 
 enum RepoState {
@@ -160,9 +159,6 @@ impl GitreeApp {
                     self.worker.send(Request::Load(p));
                 }
             }
-            ui.separator();
-            ui.checkbox(&mut self.p.dim_outside_selection, "Dim other commits")
-                .on_hover_text("Gray out the commits that no checked worktree contains");
             ui.separator();
             if let Some(RepoState::Ready(s)) =
                 self.p.active.as_ref().and_then(|a| self.repos.get(a))
@@ -410,7 +406,6 @@ impl eframe::App for GitreeApp {
                             snap,
                             graph_view::ViewState {
                                 selected_wts: &selected_wts,
-                                dim_outside_selection: self.p.dim_outside_selection,
                                 selected_commit: &mut self.selected_commit,
                                 scroll_to: &mut self.scroll_to,
                             },

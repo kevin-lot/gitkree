@@ -59,7 +59,6 @@ pub fn wt_color(i: usize) -> Color32 {
 pub struct ViewState<'a> {
     /// Indices of the checked worktrees, in display order
     pub selected_wts: &'a [usize],
-    pub dim_outside_selection: bool,
     pub selected_commit: &'a mut Option<Oid>,
     pub scroll_to: &'a mut Option<usize>,
 }
@@ -278,7 +277,8 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 *st.selected_commit = Some(c.oid);
             }
 
-            let dimmed = st.dim_outside_selection && sel_mask != 0 && c.wt_mask & sel_mask == 0;
+            // The commits that no checked worktree contains are always gray
+            let dimmed = sel_mask != 0 && c.wt_mask & sel_mask == 0;
             let alpha = if dimmed { 0.3 } else { 1.0 };
             let (top, bottom, cy) = (rect.top(), rect.bottom(), rect.center().y);
 

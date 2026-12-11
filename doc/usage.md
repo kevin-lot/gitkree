@@ -42,8 +42,8 @@ the first tag and a label `+N`. The tag labels are narrower (100 px). Put the mo
 A ring around a commit marks the HEAD of a selected worktree.
 
 Each selected worktree has a colored column on the left of the graph. The bar covers all the
-commits that its HEAD can reach. A dot marks its HEAD. "Dim other commits" makes gray
-the commits that no selected worktree contains.
+commits that its HEAD can reach. A dot marks its HEAD. The commits that no selected worktree
+contains are gray.
 
 ### Details
 Select a commit to see its full message, its author and its parents. Click a parent to go to
