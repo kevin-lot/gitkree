@@ -18,8 +18,8 @@ The app saves the projects and the selection when it stops.
 ## The window
 
 ### Sidebar
-The sidebar shows each project and its worktrees (the main one and the linked ones). For each
-worktree:
+The sidebar shows each project and its worktrees (the main one and the linked ones). Hover a
+worktree to see its folder. For each worktree:
 
 | Mark | Meaning |
 |---|---|
@@ -42,7 +42,8 @@ the commits that no selected worktree contains.
 
 ### Details
 Select a commit to see its full message, its author and its parents. Click a parent to go to
-it. "Worktrees" lists the worktrees whose HEAD contains the commit.
+it. "Worktrees" lists the worktrees whose HEAD contains the commit. Hover a worktree to see its
+folder.
 
 ### Refresh
 The app refreshes when the refs, HEAD, the index or the worktrees change. A change to a file

@@ -221,7 +221,11 @@ impl GitreeApp {
                                     } else {
                                         RichText::new(label)
                                     };
-                                    if ui.checkbox(&mut on, label).changed() {
+                                    if ui
+                                        .checkbox(&mut on, label)
+                                        .on_hover_text(wt.path.display().to_string())
+                                        .changed()
+                                    {
                                         if on {
                                             sel.push(wt.path.clone());
                                         } else {
@@ -319,7 +323,8 @@ impl GitreeApp {
                 ui.horizontal_wrapped(|ui| {
                     for (wi, wt) in snap.worktrees.iter().enumerate() {
                         if c.wt_mask & (1 << wi) != 0 {
-                            ui.label(RichText::new(&wt.name).color(wt_color(wi)));
+                            ui.label(RichText::new(&wt.name).color(wt_color(wi)))
+                                .on_hover_text(wt.path.display().to_string());
                         }
                     }
                 });
