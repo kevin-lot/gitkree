@@ -36,7 +36,7 @@ width (180 px): a long name ends with "…". When a commit has more than one bra
 possible), and on its right a label `+N` with the number of the other branches. Put the mouse on
 the row to see all the branches in a column.
 
-On the right of the lanes, light beige labels show the tags, before the message, in the same way:
+On the right of the lanes, discreet gray-beige labels show the tags, before the message, in the same way:
 the first tag and a label `+N`. The tag labels are narrower (100 px). Put the mouse on the row to see all the tags in a column.
 
 A ring around a commit marks the HEAD of a selected worktree.

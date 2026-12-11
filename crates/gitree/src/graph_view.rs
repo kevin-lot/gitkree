@@ -79,15 +79,20 @@ fn s_curve(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
     ));
 }
 
-/// The background and text colors of a ref label.
-fn ref_colors(kind: &RefKind) -> (Color32, Color32) {
+/// The background and text colors of a ref label. The tags are discreet: a background near the
+/// panel color, and a muted text.
+fn ref_colors(painter: &egui::Painter, kind: &RefKind) -> (Color32, Color32) {
+    let dark = painter.ctx().global_style().visuals.dark_mode;
     match kind {
         RefKind::LocalBranch => (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
         RefKind::RemoteBranch => (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY),
-        // Pastel, so that the tags do not catch the eye more than the branches
+        RefKind::Tag if dark => (
+            Color32::from_rgb(0x36, 0x33, 0x2c),
+            Color32::from_rgb(0xc9, 0xbc, 0x9c),
+        ),
         RefKind::Tag => (
-            Color32::from_rgb(0xe9, 0xdc, 0xb8),
-            Color32::from_rgb(0x5a, 0x45, 0x18),
+            Color32::from_rgb(0xf2, 0xee, 0xe4),
+            Color32::from_rgb(0x6e, 0x60, 0x44),
         ),
     }
 }
@@ -154,7 +159,7 @@ fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
 
 /// Draws the first label at `x`, then the counter label "+N" on its right.
 fn draw_group(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], alpha: f32) {
-    let (bg, fg) = ref_colors(&refs[0].kind);
+    let (bg, fg) = ref_colors(painter, &refs[0].kind);
     let (bg, fg) = (bg.gamma_multiply(alpha), fg.gamma_multiply(alpha));
     let lw = label_w(&refs[0].kind);
     chip(painter, x, cy, lw, &refs[0].name, bg, fg);
@@ -188,7 +193,7 @@ fn draw_column(
         StrokeKind::Outside,
     );
     for (k, r) in refs.iter().enumerate() {
-        let (bg, fg) = ref_colors(&r.kind);
+        let (bg, fg) = ref_colors(painter, &r.kind);
         let y = cy + k as f32 * (CHIP_H + CHIP_GAP);
         chip(painter, x, y, lw, &r.name, bg, fg);
     }
