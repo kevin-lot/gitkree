@@ -13,6 +13,11 @@ pub const ROW_H: f32 = 22.0;
 const LANE_W: f32 = 14.0;
 const WT_COL_W: f32 = 10.0;
 const NODE_R: f32 = 4.0;
+/// The maximum width of the ref column. Wider labels are clipped on the left.
+const REFS_MAX_W: f32 = 260.0;
+const CHIP_FONT: f32 = 11.5;
+const CHIP_PAD: f32 = 4.0;
+const CHIP_GAP: f32 = 4.0;
 
 const LANE_COLORS: [Color32; 8] = [
     Color32::from_rgb(0x4e, 0x9a, 0xf1),
@@ -66,6 +71,46 @@ fn s_curve(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
     ));
 }
 
+/// The background and text colors of a ref label.
+fn ref_colors(kind: &RefKind) -> (Color32, Color32) {
+    match kind {
+        RefKind::LocalBranch => (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
+        RefKind::RemoteBranch => (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY),
+        RefKind::Tag => (Color32::from_rgb(0x7a, 0x5c, 0x1e), Color32::WHITE),
+    }
+}
+
+/// The width of a label: its text and the padding.
+fn chip_w(painter: &egui::Painter, label: &str) -> f32 {
+    let galley = painter.layout_no_wrap(
+        label.to_owned(),
+        FontId::proportional(CHIP_FONT),
+        Color32::WHITE,
+    );
+    galley.size().x + 2.0 * CHIP_PAD
+}
+
+/// Draws a label at `x`, and gives its width.
+fn chip(painter: &egui::Painter, x: f32, cy: f32, label: &str, bg: Color32, fg: Color32) -> f32 {
+    let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(CHIP_FONT), fg);
+    let w = galley.size().x + 2.0 * CHIP_PAD;
+    let r = Rect::from_min_size(Pos2::new(x, cy - 8.0), Vec2::new(w, 16.0));
+    painter.rect_filled(r, CornerRadius::same(4), bg);
+    painter.galley(
+        Pos2::new(x + CHIP_PAD, cy - galley.size().y / 2.0),
+        galley,
+        fg,
+    );
+    w
+}
+
+/// The total width of the ref labels of a commit, with the gaps.
+fn refs_w(painter: &egui::Painter, refs: &[gitree_core::git::RefLabel]) -> f32 {
+    refs.iter()
+        .map(|r| chip_w(painter, &r.name) + CHIP_GAP)
+        .sum()
+}
+
 fn date(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
         .map(|d| {
@@ -86,6 +131,18 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     let sel_mask: u64 = st.selected_wts.iter().fold(0, |m, &i| m | (1 << i));
     let wt_strip_w = st.selected_wts.len() as f32 * WT_COL_W + 6.0;
     let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + 8.0;
+    // The ref column is as wide as the widest labels of a commit, so that the graph does not move
+    // when the user scrolls.
+    let refs_col_w = {
+        let painter = ui.painter();
+        let widest = snap
+            .commits
+            .iter()
+            .filter(|c| !c.refs.is_empty())
+            .map(|c| refs_w(painter, &c.refs))
+            .fold(0.0, f32::max);
+        widest.min(REFS_MAX_W)
+    };
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
     if let Some(i) = st.scroll_to.take() {
@@ -147,8 +204,27 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 x += WT_COL_W;
             }
 
+            // --- Ref labels: branches (local and remote) and tags, right-aligned on the graph
+            let refs_x0 = rect.left() + wt_strip_w;
+            let gx = refs_x0 + refs_col_w;
+            if !c.refs.is_empty() {
+                let refs_painter =
+                    painter.with_clip_rect(Rect::from_x_y_ranges(refs_x0..=gx, top..=bottom));
+                let mut rx = gx - refs_w(&refs_painter, &c.refs);
+                for r in &c.refs {
+                    let (bg, fg) = ref_colors(&r.kind);
+                    rx += chip(
+                        &refs_painter,
+                        rx,
+                        cy,
+                        &r.name,
+                        bg.gamma_multiply(alpha),
+                        fg.gamma_multiply(alpha),
+                    ) + CHIP_GAP;
+                }
+            }
+
             // --- Graph
-            let gx = rect.left() + wt_strip_w;
             let lx = |l: usize| gx + l as f32 * LANE_W + LANE_W / 2.0;
             for &l in &g.passing {
                 s_curve(
@@ -206,39 +282,20 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let tc = text_color.gamma_multiply(alpha);
             let wc = weak_color.gamma_multiply(alpha);
 
-            // Labels: worktrees (HEAD), branches, tags
+            // Worktree labels (HEAD), before the message
             let mut tx = text_x0;
             let msg_painter =
                 painter.with_clip_rect(Rect::from_x_y_ranges(text_x0..=msg_right, top..=bottom));
-            let mut chip = |label: String, bg: Color32, fg: Color32| {
-                let galley = msg_painter.layout_no_wrap(label, FontId::proportional(11.5), fg);
-                let w = galley.size().x + 8.0;
-                let r = Rect::from_min_size(Pos2::new(tx, cy - 8.0), Vec2::new(w, 16.0));
-                msg_painter.rect_filled(r, CornerRadius::same(4), bg);
-                msg_painter.galley(Pos2::new(tx + 4.0, cy - galley.size().y / 2.0), galley, fg);
-                tx += w + 4.0;
-            };
             for &wi in &c.heads_of {
                 let wt = &snap.worktrees[wi];
-                chip(
-                    wt.name.clone(),
+                tx += chip(
+                    &msg_painter,
+                    tx,
+                    cy,
+                    &wt.name,
                     wt_color(wi).gamma_multiply(alpha),
                     Color32::BLACK,
-                );
-            }
-            for r in &c.refs {
-                let (bg, fg) = match r.kind {
-                    RefKind::LocalBranch => (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
-                    RefKind::RemoteBranch => {
-                        (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY)
-                    }
-                    RefKind::Tag => (Color32::from_rgb(0x7a, 0x5c, 0x1e), Color32::WHITE),
-                };
-                chip(
-                    r.name.clone(),
-                    bg.gamma_multiply(alpha),
-                    fg.gamma_multiply(alpha),
-                );
+                ) + CHIP_GAP;
             }
             msg_painter.text(
                 Pos2::new(tx, cy),

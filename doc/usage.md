@@ -30,8 +30,11 @@ worktree:
 | "missing" | The folder of the worktree does not exist. |
 
 ### Graph
-The graph shows the history in topological order. A merge is a hollow circle. Labels show the
-worktrees, the branches and the tags.
+The graph shows the history in topological order. A merge is a hollow circle.
+
+On the left of the lanes, labels show the branches and the tags of each commit: blue for a local
+branch, gray for a remote branch (`origin/…`), brown for a tag. After the lanes, a label in the
+color of a worktree marks its HEAD, before the message.
 
 Each selected worktree has a colored column on the left of the graph. The bar covers all the
 commits that its HEAD can reach. A dot marks its HEAD. "Dim other commits" makes gray
