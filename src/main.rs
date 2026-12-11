@@ -1,4 +1,4 @@
-//! Gitree — visualiseur d'historique git multi-projets centré sur les worktrees.
+//! Gitree: git history viewer for many projects, with a focus on worktrees.
 
 mod app;
 mod git;
@@ -9,7 +9,7 @@ mod worker;
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    // `gitree --dump <chemin>` : affiche le modèle chargé, sans interface
+    // `gitree --dump <path>`: prints the loaded model, with no GUI
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--dump") {
         let path = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Gitree",
         options,
-        // `gitree chemin1 chemin2…` ajoute ces dépôts au démarrage
+        // `gitree path1 path2…` adds these repositories at startup
         Box::new(move |cc| {
             Ok(Box::new(app::GitreeApp::new(
                 cc,

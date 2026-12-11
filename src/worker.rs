@@ -1,5 +1,5 @@
-//! Thread de fond : charge les dépôts et surveille leurs dossiers .git.
-//! L'UI envoie des `Request`, reçoit des `Response`, et ne bloque jamais.
+//! Background thread: loads the repositories and watches their .git folders.
+//! The UI sends `Request` values, receives `Response` values, and never blocks.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -12,19 +12,19 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::git::{self, RepoSnapshot};
 
-/// Délai de regroupement des événements fichiers (un `git commit` en
-/// génère des dizaines).
+/// Time to group file events (one `git commit` makes tens of
+/// them).
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub enum Request {
-    /// Charger (ou recharger) le dépôt situé à ce chemin
+    /// Load (or load again) the repository at this path
     Load(PathBuf),
-    /// Ne plus surveiller ce dépôt
+    /// Stop watching this repository
     Forget(PathBuf),
 }
 
 pub enum Response {
-    /// (chemin demandé, résultat)
+    /// (requested path, result)
     Loaded(PathBuf, Box<RepoSnapshot>),
     Failed(PathBuf, String),
 }
@@ -48,7 +48,7 @@ impl Worker {
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 for p in ev.paths {
-                    // Les .lock accompagnent toujours une vraie modification
+                    // A real change always comes with the .lock files
                     if p.extension().is_some_and(|e| e == "lock") {
                         continue;
                     }
@@ -78,7 +78,7 @@ fn run(
     ctx: egui::Context,
     max_commits: usize,
 ) {
-    // dossier .git surveillé -> chemin du projet tel que connu par l'UI
+    // watched .git folder -> project path as the UI knows it
     let mut watched: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut pending: HashSet<PathBuf> = HashSet::new();
 
@@ -93,7 +93,7 @@ fn run(
         let msg = if pending.is_empty() {
             match rx.recv() {
                 Ok(m) => Some(m),
-                Err(_) => return, // l'UI est fermée
+                Err(_) => return, // the UI is closed
             }
         } else {
             match rx.recv_timeout(DEBOUNCE) {
@@ -127,7 +127,7 @@ fn run(
                 }
             }
             None => {
-                // Fenêtre de debounce écoulée : on traite tout ce qui attend
+                // The debounce window is over: process all pending events
                 for proj in pending.drain() {
                     let resp = match git::load(&proj, max_commits) {
                         Ok(snap) => {

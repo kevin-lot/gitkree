@@ -1,22 +1,22 @@
-//! Calcul des « lanes » (colonnes) du graphe de commits.
+//! Calculates the "lanes" (columns) of the commit graph.
 //!
-//! Entrée : les commits dans l'ordre topologique (enfants avant parents).
-//! Sortie : pour chaque ligne, la lane du commit et les segments à dessiner.
-//! Calculé une seule fois par chargement ; l'UI ne fait que lire.
+//! Input: the commits in topological order (children before parents).
+//! Output: for each row, the lane of the commit and the segments to draw.
+//! Calculated one time for each load. The UI only reads it.
 
 use git2::Oid;
 
 #[derive(Clone, Debug, Default)]
 pub struct RowGraph {
-    /// Lane où se trouve le nœud du commit
+    /// Lane of the commit node
     pub lane: usize,
-    /// Une ligne arrive du haut dans la lane du nœud (un enfant l'attendait)
+    /// A line comes from the top into the lane of the node (a child waits for it)
     pub has_top: bool,
-    /// Autres lanes qui convergent du haut vers le nœud (fin de branche fusionnée)
+    /// Other lanes that go from the top to the node (end of a merged branch)
     pub incoming: Vec<usize>,
-    /// Lanes vers lesquelles partent les arêtes vers les parents (vers le bas)
+    /// Lanes of the edges that go down to the parents
     pub outgoing: Vec<usize>,
-    /// Lanes qui traversent la ligne sans toucher le nœud
+    /// Lanes that cross the row and do not touch the node
     pub passing: Vec<usize>,
 }
 
@@ -37,7 +37,7 @@ fn free_slot(lanes: &mut Vec<Option<Oid>>) -> usize {
 }
 
 pub fn layout<'a>(commits: impl Iterator<Item = (Oid, &'a [Oid])>) -> GraphLayout {
-    // lanes[i] = commit attendu en bas de la lane i
+    // lanes[i] = commit that the bottom of lane i waits for
     let mut lanes: Vec<Option<Oid>> = Vec::new();
     let mut rows = Vec::new();
     let mut max_lanes = 0;
@@ -70,10 +70,10 @@ pub fn layout<'a>(commits: impl Iterator<Item = (Oid, &'a [Oid])>) -> GraphLayou
         let mut outgoing = Vec::with_capacity(parents.len());
         for (pi, p) in parents.iter().enumerate() {
             if let Some(existing) = lanes.iter().position(|l| *l == Some(*p)) {
-                // Le parent est déjà attendu ailleurs : on rejoint cette lane
+                // Another lane waits for the parent: join that lane
                 outgoing.push(existing);
             } else if pi == 0 && lanes[lane].is_none() {
-                // Premier parent : la branche continue tout droit
+                // First parent: the branch continues straight down
                 lanes[lane] = Some(*p);
                 outgoing.push(lane);
             } else {
@@ -126,14 +126,14 @@ mod tests {
 
     #[test]
     fn merge_opens_and_closes_a_lane() {
-        // M merge de A (1er parent) et B ; A et B ont pour parent R
+        // M merges A (first parent) and B. R is the parent of A and B
         let (m, a, b, r) = (oid(1), oid(2), oid(3), oid(4));
         let data = [(m, vec![a, b]), (a, vec![r]), (b, vec![r]), (r, vec![])];
         let g = layout(data.iter().map(|(o, p)| (*o, p.as_slice())));
         assert_eq!(g.max_lanes, 2);
         assert_eq!(g.rows[0].outgoing, vec![0, 1]);
         assert_eq!(g.rows[2].lane, 1);
-        // B rejoint la lane 0 où R est déjà attendu
+        // B joins lane 0, which waits for R
         assert_eq!(g.rows[2].outgoing, vec![0]);
         assert_eq!(g.rows[3].lane, 0);
     }

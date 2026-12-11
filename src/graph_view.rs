@@ -1,5 +1,5 @@
-//! Vue principale : historique virtualisé avec le graphe dessiné à la main
-//! et la bande « fusion » des worktrees sélectionnés.
+//! Main view: virtualized history with a hand-drawn graph
+//! and the worktree strip: one column for each selected worktree.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2,
@@ -25,7 +25,7 @@ const LANE_COLORS: [Color32; 8] = [
     Color32::from_rgb(0xc9, 0x6a, 0x5a),
 ];
 
-/// Couleurs des worktrees (bande de gauche, pastilles HEAD)
+/// Worktree colors (left strip, HEAD badges)
 pub const WT_COLORS: [Color32; 6] = [
     Color32::from_rgb(0xff, 0xd1, 0x66),
     Color32::from_rgb(0x06, 0xd6, 0xa0),
@@ -44,7 +44,7 @@ pub fn wt_color(i: usize) -> Color32 {
 }
 
 pub struct ViewState<'a> {
-    /// Indices des worktrees cochés, dans l'ordre d'affichage
+    /// Indices of the checked worktrees, in display order
     pub selected_wts: &'a [usize],
     pub dim_outside_selection: bool,
     pub selected_commit: &'a mut Option<Oid>,
@@ -100,8 +100,8 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     let font = FontId::proportional(13.0);
     let mono = FontId::monospace(12.0);
 
-    // Pas d'espace entre les lignes : les traits du graphe doivent se raccorder
-    // (et show_rows compte cet espacement dans le calcul des lignes visibles)
+    // No space between rows: the graph lines must connect
+    // (and show_rows uses this spacing to calculate the visible rows)
     ui.spacing_mut().item_spacing.y = 0.0;
     area.show_rows(ui, ROW_H, n, |ui, range| {
         let full_w = ui.available_width().max(700.0);
@@ -128,7 +128,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let alpha = if dimmed { 0.3 } else { 1.0 };
             let (top, bottom, cy) = (rect.top(), rect.bottom(), rect.center().y);
 
-            // --- Bande « fusion » : une colonne par worktree sélectionné
+            // --- Worktree strip: one column for each selected worktree
             let mut x = rect.left() + 4.0;
             for &wi in st.selected_wts {
                 let color = wt_color(wi);
@@ -147,7 +147,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 x += WT_COL_W;
             }
 
-            // --- Graphe
+            // --- Graph
             let gx = rect.left() + wt_strip_w;
             let lx = |l: usize| gx + l as f32 * LANE_W + LANE_W / 2.0;
             for &l in &g.passing {
@@ -196,7 +196,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 }
             }
 
-            // --- Colonnes texte
+            // --- Text columns
             let date_w = 130.0;
             let author_w = 150.0;
             let sha_w = 80.0;
@@ -206,7 +206,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let tc = text_color.gamma_multiply(alpha);
             let wc = weak_color.gamma_multiply(alpha);
 
-            // Étiquettes : worktrees (HEAD), branches, tags
+            // Labels: worktrees (HEAD), branches, tags
             let mut tx = text_x0;
             let msg_painter =
                 painter.with_clip_rect(Rect::from_x_y_ranges(text_x0..=msg_right, top..=bottom));

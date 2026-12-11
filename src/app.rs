@@ -1,5 +1,5 @@
-//! État de l'application et panneaux : barre d'outils, projets/worktrees,
-//! détails du commit.
+//! Application state and panels: toolbar, projects/worktrees,
+//! commit details.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -14,13 +14,13 @@ use crate::worker::{Request, Response, Worker};
 
 const MAX_COMMITS: usize = 20_000;
 
-/// Ce qui survit à un redémarrage (sauvegardé par eframe)
+/// The data that stays after a restart (eframe saves it)
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Persisted {
     projects: Vec<PathBuf>,
     active: Option<PathBuf>,
-    /// projet -> chemins des worktrees cochés
+    /// project -> paths of the checked worktrees
     selected: HashMap<PathBuf, Vec<PathBuf>>,
     dim_outside_selection: bool,
 }
@@ -91,8 +91,8 @@ impl GitreeApp {
         while let Ok(resp) = self.worker.rx.try_recv() {
             match resp {
                 Response::Loaded(requested, snap) => {
-                    // Si l'utilisateur a ajouté un worktree lié, on le remplace
-                    // par la racine du dépôt principal.
+                    // If the user added a linked worktree, replace it
+                    // with the root of the main repository.
                     let root = snap.path.clone();
                     if root != requested {
                         self.repos.remove(&requested);
@@ -106,7 +106,7 @@ impl GitreeApp {
                         }
                         self.worker.send(Request::Load(root.clone()));
                     }
-                    // Par défaut : le worktree principal est coché
+                    // Default: the main worktree is checked
                     self.p
                         .selected
                         .entry(root.clone())
@@ -350,8 +350,8 @@ impl eframe::App for GitreeApp {
             .resizable(true)
             .show(ui, |ui| self.sidebar(ui));
 
-        // On sort temporairement le snapshot actif pour pouvoir emprunter
-        // `self` en mutable dans les panneaux.
+        // Take the active snapshot out for a short time, so that the panels
+        // can borrow `self` as mutable.
         let active = self.p.active.clone();
         let taken = active.as_ref().and_then(|a| match self.repos.remove(a) {
             Some(RepoState::Ready(s)) => Some(s),

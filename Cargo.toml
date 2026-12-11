@@ -2,21 +2,21 @@
 name = "gitree"
 version = "0.1.0"
 edition = "2024"
-description = "Visualiseur d'historique git multi-projets, centré sur les worktrees"
+description = "Git history viewer for many projects, with a focus on worktrees"
 license = "MIT"
 
 [dependencies]
-# GUI : eframe = egui + fenêtre (winit) + rendu GPU (wgpu)
+# GUI: eframe = egui + window (winit) + GPU rendering (wgpu)
 eframe = { version = "0.38", features = ["persistence"] }
 
-# Git : bindings vers libgit2, compilée et liée statiquement (vendored).
-# Pas de features réseau (https/ssh) -> pas d'OpenSSL, binaire autonome.
+# Git: bindings to libgit2, compiled and linked statically (vendored).
+# No network features (https/ssh) -> no OpenSSL, a standalone binary.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 
-# Surveillance des dossiers .git pour rafraîchir automatiquement
+# Watches the .git folders to refresh automatically
 notify = "9"
 
-# Sélecteur de dossier natif (Cocoa sur macOS, portail XDG sur Linux)
+# Native folder picker (Cocoa on macOS, XDG portal on Linux)
 rfd = "0.18"
 
 serde = { version = "1", features = ["derive"] }
@@ -27,11 +27,11 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-# Optimise les dépendances même en debug : l'UI reste fluide pendant le dev
+# Optimizes the dependencies also in debug: the UI stays fluid during development
 [profile.dev.package."*"]
 opt-level = 2
 
-# --- Packaging (cargo install cargo-packager --locked ; cargo packager --release)
+# --- Packaging (cargo install cargo-packager --locked; cargo packager --release)
 [package.metadata.packager]
 product-name = "Gitree"
 identifier = "dev.kevin.gitree"

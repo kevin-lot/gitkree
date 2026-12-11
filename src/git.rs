@@ -1,6 +1,6 @@
-//! Lecture d'un dépôt git : worktrees, refs, historique, appartenance des
-//! commits à chaque worktree. Tout ici tourne dans le thread worker, jamais
-//! dans la boucle de rendu.
+//! Reads a git repository: worktrees, refs, history, and which commits
+//! each worktree contains. All of this runs in the worker thread, never
+//! in the render loop.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,12 +9,12 @@ use git2::{Oid, Repository, Sort, StatusOptions};
 
 use crate::graph::{self, GraphLayout};
 
-/// Le masque d'appartenance est un u64 : 64 worktrees max par dépôt.
+/// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct WorktreeInfo {
-    /// "principal" pour le worktree principal, sinon le nom git du worktree
+    /// "principal" for the main worktree, or the git name of the worktree
     pub name: String,
     pub path: PathBuf,
     pub branch: Option<String>,
@@ -23,7 +23,7 @@ pub struct WorktreeInfo {
     pub dirty: bool,
     pub locked: bool,
     pub prunable: bool,
-    /// (en avance, en retard) par rapport au worktree principal
+    /// (ahead, behind) relative to the main worktree
     pub ahead_behind: Option<(usize, usize)>,
 }
 
@@ -51,28 +51,28 @@ pub struct CommitRow {
     pub time: i64,
     pub parents: Vec<Oid>,
     pub refs: Vec<RefLabel>,
-    /// Indices des worktrees dont HEAD pointe sur ce commit
+    /// Indices of the worktrees whose HEAD points to this commit
     pub heads_of: Vec<usize>,
-    /// bit i = commit atteignable depuis le HEAD du worktree i
+    /// bit i = commit is reachable from the HEAD of worktree i
     pub wt_mask: u64,
 }
 
 pub struct RepoSnapshot {
-    /// Racine du worktree principal
+    /// Root of the main worktree
     pub path: PathBuf,
     pub name: String,
-    /// Dossier .git commun (à surveiller)
+    /// Common .git folder (to watch)
     pub git_dir: PathBuf,
-    /// Index 0 = worktree principal
+    /// Index 0 = main worktree
     pub worktrees: Vec<WorktreeInfo>,
     pub commits: Vec<CommitRow>,
     pub index: HashMap<Oid, usize>,
     pub graph: GraphLayout,
-    /// true si l'historique a été coupé à `max_commits`
+    /// true if the history stops at `max_commits`
     pub truncated: bool,
 }
 
-/// Ouvre le dépôt principal, même si `path` désigne un worktree lié.
+/// Opens the main repository, also if `path` is a linked worktree.
 fn open_main(path: &Path) -> Result<Repository, git2::Error> {
     let repo = Repository::discover(path)?;
     if repo.is_worktree() {
@@ -106,7 +106,7 @@ fn head_info(repo: &Repository) -> (Option<Oid>, Option<String>) {
             };
             (oid, branch)
         }
-        // Dépôt vide ou branche sans commit
+        // Empty repository or branch with no commit
         Err(_) => (None, None),
     }
 }
@@ -116,7 +116,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         .workdir()
         .unwrap_or_else(|| main.path())
         .components()
-        .collect::<PathBuf>(); // retire le '/' final renvoyé par libgit2
+        .collect::<PathBuf>(); // removes the trailing '/' that libgit2 returns
     let (head, branch) = head_info(main);
     let mut out = vec![WorktreeInfo {
         name: "principal".into(),
@@ -160,7 +160,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         out.push(info);
     }
 
-    // Avance / retard par rapport au principal
+    // Ahead / behind relative to the main worktree
     if let Some(main_head) = out[0].head {
         for wt in out.iter_mut().skip(1) {
             if let Some(h) = wt.head {
@@ -180,7 +180,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.display().to_string());
 
-    // --- Refs : étiquettes + points de départ du parcours
+    // --- Refs: labels + start points of the walk
     let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
     let mut tips: Vec<Oid> = Vec::new();
     for r in repo.references()?.flatten() {
@@ -211,7 +211,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
     }
     tips.extend(worktrees.iter().filter_map(|w| w.head));
 
-    // --- Parcours de l'historique, ordre topologique (enfants avant parents)
+    // --- History walk, topological order (children before parents)
     let mut walk = repo.revwalk()?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
     for t in &tips {
@@ -250,8 +250,8 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         .map(|(i, c)| (c.oid, i))
         .collect();
 
-    // --- Appartenance aux worktrees : on marque les HEAD, puis on propage
-    // vers les parents. L'ordre topologique garantit qu'un seul passage suffit.
+    // --- Worktree membership: mark the HEADs, then propagate
+    // to the parents. The topological order makes sure that one pass is sufficient.
     for (wi, wt) in worktrees.iter().enumerate() {
         if let Some(&i) = wt.head.as_ref().and_then(|h| index.get(h)) {
             commits[i].wt_mask |= 1 << wi;
