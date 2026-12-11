@@ -1,0 +1,420 @@
+//! État de l'application et panneaux : barre d'outils, projets/worktrees,
+//! détails du commit.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Color32, RichText};
+use git2::Oid;
+use serde::{Deserialize, Serialize};
+
+use crate::git::RepoSnapshot;
+use crate::graph_view::{self, wt_color};
+use crate::worker::{Request, Response, Worker};
+
+const MAX_COMMITS: usize = 20_000;
+
+/// Ce qui survit à un redémarrage (sauvegardé par eframe)
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Persisted {
+    projects: Vec<PathBuf>,
+    active: Option<PathBuf>,
+    /// projet -> chemins des worktrees cochés
+    selected: HashMap<PathBuf, Vec<PathBuf>>,
+    dim_outside_selection: bool,
+}
+
+enum RepoState {
+    Loading,
+    Ready(Box<RepoSnapshot>),
+    Error(String),
+}
+
+pub struct GitreeApp {
+    p: Persisted,
+    repos: BTreeMap<PathBuf, RepoState>,
+    worker: Worker,
+    selected_commit: Option<Oid>,
+    scroll_to: Option<usize>,
+}
+
+impl GitreeApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: impl Iterator<Item = PathBuf>) -> Self {
+        let p: Persisted = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
+            .unwrap_or_default();
+        let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS);
+        let mut app = Self {
+            p,
+            repos: BTreeMap::new(),
+            worker,
+            selected_commit: None,
+            scroll_to: None,
+        };
+        for proj in app.p.projects.clone() {
+            app.request_load(proj);
+        }
+        for path in open {
+            app.add_project(path);
+        }
+        app
+    }
+
+    fn request_load(&mut self, path: PathBuf) {
+        self.repos.entry(path.clone()).or_insert(RepoState::Loading);
+        self.worker.send(Request::Load(path));
+    }
+
+    fn add_project(&mut self, path: PathBuf) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        if !self.p.projects.contains(&path) {
+            self.p.projects.push(path.clone());
+        }
+        self.p.active = Some(path.clone());
+        self.selected_commit = None;
+        self.request_load(path);
+    }
+
+    fn remove_project(&mut self, path: &Path) {
+        self.p.projects.retain(|p| p != path);
+        self.p.selected.remove(path);
+        self.repos.remove(path);
+        self.worker.send(Request::Forget(path.to_path_buf()));
+        if self.p.active.as_deref() == Some(path) {
+            self.p.active = self.p.projects.first().cloned();
+        }
+    }
+
+    fn drain_worker(&mut self) {
+        while let Ok(resp) = self.worker.rx.try_recv() {
+            match resp {
+                Response::Loaded(requested, snap) => {
+                    // Si l'utilisateur a ajouté un worktree lié, on le remplace
+                    // par la racine du dépôt principal.
+                    let root = snap.path.clone();
+                    if root != requested {
+                        self.repos.remove(&requested);
+                        self.worker.send(Request::Forget(requested.clone()));
+                        self.p.projects.retain(|p| *p != requested);
+                        if !self.p.projects.contains(&root) {
+                            self.p.projects.push(root.clone());
+                        }
+                        if self.p.active.as_ref() == Some(&requested) {
+                            self.p.active = Some(root.clone());
+                        }
+                        self.worker.send(Request::Load(root.clone()));
+                    }
+                    // Par défaut : le worktree principal est coché
+                    self.p
+                        .selected
+                        .entry(root.clone())
+                        .or_insert_with(|| vec![snap.worktrees[0].path.clone()]);
+                    self.repos.insert(root, RepoState::Ready(snap));
+                }
+                Response::Failed(path, err) => {
+                    self.repos.insert(path, RepoState::Error(err));
+                }
+            }
+        }
+    }
+
+    fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| p.is_dir())
+                .collect()
+        });
+        for p in dropped {
+            self.add_project(p);
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("➕ Ajouter un dépôt…").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                self.add_project(dir);
+            }
+            if ui.button("⟳ Rafraîchir").clicked() {
+                for p in self.p.projects.clone() {
+                    self.worker.send(Request::Load(p));
+                }
+            }
+            ui.separator();
+            ui.checkbox(&mut self.p.dim_outside_selection, "Atténuer hors sélection");
+            ui.separator();
+            if let Some(RepoState::Ready(s)) =
+                self.p.active.as_ref().and_then(|a| self.repos.get(a))
+            {
+                let mut txt = format!("{} — {} commits", s.name, s.commits.len());
+                if s.truncated {
+                    txt.push_str(&format!(" (limité à {MAX_COMMITS})"));
+                }
+                ui.label(RichText::new(txt).weak());
+            }
+        });
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Projets");
+        ui.add_space(4.0);
+        if self.p.projects.is_empty() {
+            ui.label(RichText::new("Ajoute un dépôt ou glisse un dossier dans la fenêtre.").weak());
+        }
+
+        let mut to_remove = None;
+        let mut to_activate = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for proj in &self.p.projects {
+                let active = self.p.active.as_ref() == Some(proj);
+                let state = self.repos.get(proj);
+                let title = match state {
+                    Some(RepoState::Ready(s)) => s.name.clone(),
+                    _ => proj
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                };
+
+                let id = ui.make_persistent_id(proj);
+                egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
+                    .show_header(ui, |ui| {
+                        let r = ui.selectable_label(active, RichText::new(&title).strong());
+                        if r.clicked() {
+                            to_activate = Some(proj.clone());
+                        }
+                        r.on_hover_text(proj.display().to_string()).context_menu(|ui| {
+                            if ui.button("Retirer de la liste").clicked() {
+                                to_remove = Some(proj.clone());
+                                ui.close();
+                            }
+                        });
+                    })
+                    .body(|ui| match state {
+                        None | Some(RepoState::Loading) => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Chargement…");
+                            });
+                        }
+                        Some(RepoState::Error(e)) => {
+                            ui.colored_label(Color32::LIGHT_RED, e);
+                        }
+                        Some(RepoState::Ready(s)) => {
+                            let sel = self.p.selected.entry(proj.clone()).or_default();
+                            for (wi, wt) in s.worktrees.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let mut on = sel.contains(&wt.path);
+                                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(r.center(), 5.0, wt_color(wi));
+                                    let label = match &wt.branch {
+                                        Some(b) => format!("{} · {}", wt.name, b),
+                                        None => wt.name.clone(),
+                                    };
+                                    let label = if wt.is_main {
+                                        RichText::new(label).strong()
+                                    } else {
+                                        RichText::new(label)
+                                    };
+                                    if ui.checkbox(&mut on, label).changed() {
+                                        if on {
+                                            sel.push(wt.path.clone());
+                                        } else {
+                                            sel.retain(|p| *p != wt.path);
+                                        }
+                                    }
+                                    if wt.dirty {
+                                        ui.label(RichText::new("●").color(Color32::from_rgb(0xe5, 0x8e, 0x3a)))
+                                            .on_hover_text("Modifications non commitées");
+                                    }
+                                    if let Some((ahead, behind)) = wt.ahead_behind {
+                                        ui.label(RichText::new(format!("+{ahead}/-{behind}")).weak().small())
+                                            .on_hover_text(format!(
+                                                "{ahead} commit(s) en avance, {behind} en retard sur le principal"
+                                            ));
+                                    }
+                                    if wt.locked {
+                                        ui.label(RichText::new("verrouillé").weak().small());
+                                    }
+                                    if wt.prunable {
+                                        ui.label(RichText::new("introuvable").color(Color32::LIGHT_RED).small())
+                                            .on_hover_text("Dossier absent : `git worktree prune` pour nettoyer");
+                                    }
+                                });
+                            }
+                        }
+                    });
+            }
+        });
+
+        if let Some(p) = to_activate {
+            if self.p.active.as_ref() != Some(&p) {
+                self.selected_commit = None;
+            }
+            self.p.active = Some(p);
+        }
+        if let Some(p) = to_remove {
+            self.remove_project(&p);
+        }
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
+        let Some(oid) = self.selected_commit else {
+            ui.label(RichText::new("Sélectionne un commit").weak());
+            return;
+        };
+        let Some(&i) = snap.index.get(&oid) else {
+            return;
+        };
+        let c = &snap.commits[i];
+
+        ui.heading(&c.summary);
+        ui.add_space(6.0);
+        egui::Grid::new("commit_meta")
+            .num_columns(2)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Commit").weak());
+                ui.monospace(c.oid.to_string());
+                ui.end_row();
+                ui.label(RichText::new("Auteur").weak());
+                ui.label(format!("{} <{}>", c.author, c.email));
+                ui.end_row();
+                ui.label(RichText::new("Date").weak());
+                ui.label(
+                    chrono::DateTime::from_timestamp(c.time, 0)
+                        .map(|d| {
+                            d.with_timezone(&chrono::Local)
+                                .format("%d/%m/%Y %H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_default(),
+                );
+                ui.end_row();
+                ui.label(RichText::new("Parents").weak());
+                ui.vertical(|ui| {
+                    for p in &c.parents {
+                        let short = p.to_string()[..8].to_owned();
+                        match snap.index.get(p) {
+                            Some(&pi) => {
+                                if ui.link(RichText::new(short).monospace()).clicked() {
+                                    self.selected_commit = Some(*p);
+                                    self.scroll_to = Some(pi);
+                                }
+                            }
+                            None => {
+                                ui.monospace(short);
+                            }
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label(RichText::new("Présent dans").weak());
+                ui.horizontal_wrapped(|ui| {
+                    for (wi, wt) in snap.worktrees.iter().enumerate() {
+                        if c.wt_mask & (1 << wi) != 0 {
+                            ui.label(RichText::new(&wt.name).color(wt_color(wi)));
+                        }
+                    }
+                });
+                ui.end_row();
+            });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.label(c.message.trim_end());
+        });
+    }
+}
+
+impl eframe::App for GitreeApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_worker();
+        self.handle_dropped_folders(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.add_space(3.0);
+            self.toolbar(ui);
+            ui.add_space(3.0);
+        });
+
+        egui::Panel::left("projects")
+            .default_size(280.0)
+            .resizable(true)
+            .show(ui, |ui| self.sidebar(ui));
+
+        // On sort temporairement le snapshot actif pour pouvoir emprunter
+        // `self` en mutable dans les panneaux.
+        let active = self.p.active.clone();
+        let taken = active.as_ref().and_then(|a| match self.repos.remove(a) {
+            Some(RepoState::Ready(s)) => Some(s),
+            Some(other) => {
+                self.repos.insert(a.clone(), other);
+                None
+            }
+            None => None,
+        });
+
+        if let Some(snap) = &taken {
+            egui::Panel::right("details")
+                .default_size(340.0)
+                .min_size(260.0)
+                .resizable(true)
+                .show(ui, |ui| self.details(ui, snap));
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            match (&taken, active.as_ref().and_then(|a| self.repos.get(a))) {
+                (Some(snap), _) => {
+                    let sel_paths = self.p.selected.get(&snap.path).cloned().unwrap_or_default();
+                    let selected_wts: Vec<usize> = snap
+                        .worktrees
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, w)| sel_paths.contains(&w.path))
+                        .map(|(i, _)| i)
+                        .collect();
+                    graph_view::show(
+                        ui,
+                        snap,
+                        graph_view::ViewState {
+                            selected_wts: &selected_wts,
+                            dim_outside_selection: self.p.dim_outside_selection,
+                            selected_commit: &mut self.selected_commit,
+                            scroll_to: &mut self.scroll_to,
+                        },
+                    );
+                }
+                (None, Some(RepoState::Error(e))) => {
+                    ui.centered_and_justified(|ui| ui.colored_label(Color32::LIGHT_RED, e));
+                }
+                (None, Some(RepoState::Loading)) => {
+                    ui.centered_and_justified(|ui| ui.spinner());
+                }
+                _ => {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            RichText::new("Glisse un dossier git ici, ou « Ajouter un dépôt… »")
+                                .weak(),
+                        )
+                    });
+                }
+            }
+        });
+
+        if let (Some(a), Some(s)) = (active, taken) {
+            self.repos.insert(a, RepoState::Ready(s));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, eframe::APP_KEY, &self.p);
+    }
+}
