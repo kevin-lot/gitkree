@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, Frame, Margin, RichText};
 use git2::Oid;
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,17 @@ use crate::worker::{Request, Response, Worker};
 use gitree_core::git::RepoSnapshot;
 
 const MAX_COMMITS: usize = 20_000;
+/// The inner margin of the side panels and of the toolbar.
+const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
+
+/// Gives more space to the widgets than the egui defaults.
+fn set_spacing(style: &mut egui::Style) {
+    let s = &mut style.spacing;
+    s.item_spacing = egui::vec2(10.0, 8.0);
+    s.button_padding = egui::vec2(12.0, 5.0);
+    s.interact_size.y = 26.0;
+    s.indent = 22.0;
+}
 
 /// The data that stays after a restart (eframe saves it)
 #[derive(Serialize, Deserialize, Default)]
@@ -45,6 +56,7 @@ impl GitreeApp {
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
+        cc.egui_ctx.all_styles_mut(set_spacing);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS);
         let mut app = Self {
             p,
@@ -253,6 +265,7 @@ impl GitreeApp {
                             }
                         }
                     });
+                ui.add_space(12.0);
             }
         });
 
@@ -278,10 +291,10 @@ impl GitreeApp {
         let c = &snap.commits[i];
 
         ui.heading(&c.summary);
-        ui.add_space(6.0);
+        ui.add_space(12.0);
         egui::Grid::new("commit_meta")
             .num_columns(2)
-            .spacing([8.0, 4.0])
+            .spacing([16.0, 10.0])
             .show(ui, |ui| {
                 ui.label(RichText::new("Commit").weak());
                 ui.monospace(c.oid.to_string());
@@ -344,14 +357,14 @@ impl eframe::App for GitreeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(3.0);
-            self.toolbar(ui);
-            ui.add_space(3.0);
-        });
+        let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
+        egui::Panel::top("toolbar")
+            .frame(panel_frame)
+            .show(ui, |ui| self.toolbar(ui));
 
         egui::Panel::left("projects")
-            .default_size(280.0)
+            .frame(panel_frame)
+            .default_size(300.0)
             .resizable(true)
             .show(ui, |ui| self.sidebar(ui));
 
@@ -369,50 +382,56 @@ impl eframe::App for GitreeApp {
 
         if let Some(snap) = &taken {
             egui::Panel::right("details")
-                .default_size(340.0)
-                .min_size(260.0)
+                .frame(panel_frame)
+                .default_size(380.0)
+                .min_size(280.0)
                 .resizable(true)
                 .show(ui, |ui| self.details(ui, snap));
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            match (&taken, active.as_ref().and_then(|a| self.repos.get(a))) {
-                (Some(snap), _) => {
-                    let sel_paths = self.p.selected.get(&snap.path).cloned().unwrap_or_default();
-                    let selected_wts: Vec<usize> = snap
-                        .worktrees
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, w)| sel_paths.contains(&w.path))
-                        .map(|(i, _)| i)
-                        .collect();
-                    graph_view::show(
-                        ui,
-                        snap,
-                        graph_view::ViewState {
-                            selected_wts: &selected_wts,
-                            dim_outside_selection: self.p.dim_outside_selection,
-                            selected_commit: &mut self.selected_commit,
-                            scroll_to: &mut self.scroll_to,
-                        },
-                    );
-                }
-                (None, Some(RepoState::Error(e))) => {
-                    ui.centered_and_justified(|ui| ui.colored_label(Color32::LIGHT_RED, e));
-                }
-                (None, Some(RepoState::Loading)) => {
-                    ui.centered_and_justified(|ui| ui.spinner());
-                }
-                _ => {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(
-                            RichText::new("Drop a git folder here, or click \"Add repository…\"")
+        egui::CentralPanel::default()
+            .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
+            .show(ui, |ui| {
+                match (&taken, active.as_ref().and_then(|a| self.repos.get(a))) {
+                    (Some(snap), _) => {
+                        let sel_paths =
+                            self.p.selected.get(&snap.path).cloned().unwrap_or_default();
+                        let selected_wts: Vec<usize> = snap
+                            .worktrees
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, w)| sel_paths.contains(&w.path))
+                            .map(|(i, _)| i)
+                            .collect();
+                        graph_view::show(
+                            ui,
+                            snap,
+                            graph_view::ViewState {
+                                selected_wts: &selected_wts,
+                                dim_outside_selection: self.p.dim_outside_selection,
+                                selected_commit: &mut self.selected_commit,
+                                scroll_to: &mut self.scroll_to,
+                            },
+                        );
+                    }
+                    (None, Some(RepoState::Error(e))) => {
+                        ui.centered_and_justified(|ui| ui.colored_label(Color32::LIGHT_RED, e));
+                    }
+                    (None, Some(RepoState::Loading)) => {
+                        ui.centered_and_justified(|ui| ui.spinner());
+                    }
+                    _ => {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(
+                                RichText::new(
+                                    "Drop a git folder here, or click \"Add repository…\"",
+                                )
                                 .weak(),
-                        )
-                    });
+                            )
+                        });
+                    }
                 }
-            }
-        });
+            });
 
         if let (Some(a), Some(s)) = (active, taken) {
             self.repos.insert(a, RepoState::Ready(s));

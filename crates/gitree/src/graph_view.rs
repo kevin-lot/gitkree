@@ -9,15 +9,18 @@ use git2::Oid;
 
 use gitree_core::git::{RefKind, RepoSnapshot};
 
-pub const ROW_H: f32 = 22.0;
-const LANE_W: f32 = 14.0;
-const WT_COL_W: f32 = 10.0;
-const NODE_R: f32 = 4.0;
+pub const ROW_H: f32 = 30.0;
+const LANE_W: f32 = 18.0;
+const WT_COL_W: f32 = 14.0;
+const NODE_R: f32 = 5.0;
+/// The space between the columns of a row.
+const COL_GAP: f32 = 16.0;
 /// The maximum width of the ref column. Wider labels are clipped on the left.
 const REFS_MAX_W: f32 = 260.0;
-const CHIP_FONT: f32 = 11.5;
-const CHIP_PAD: f32 = 4.0;
-const CHIP_GAP: f32 = 4.0;
+const CHIP_FONT: f32 = 12.0;
+const CHIP_H: f32 = 20.0;
+const CHIP_PAD: f32 = 6.0;
+const CHIP_GAP: f32 = 6.0;
 
 const LANE_COLORS: [Color32; 8] = [
     Color32::from_rgb(0x4e, 0x9a, 0xf1),
@@ -94,7 +97,7 @@ fn chip_w(painter: &egui::Painter, label: &str) -> f32 {
 fn chip(painter: &egui::Painter, x: f32, cy: f32, label: &str, bg: Color32, fg: Color32) -> f32 {
     let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(CHIP_FONT), fg);
     let w = galley.size().x + 2.0 * CHIP_PAD;
-    let r = Rect::from_min_size(Pos2::new(x, cy - 8.0), Vec2::new(w, 16.0));
+    let r = Rect::from_min_size(Pos2::new(x, cy - CHIP_H / 2.0), Vec2::new(w, CHIP_H));
     painter.rect_filled(r, CornerRadius::same(4), bg);
     painter.galley(
         Pos2::new(x + CHIP_PAD, cy - galley.size().y / 2.0),
@@ -129,8 +132,8 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     }
 
     let sel_mask: u64 = st.selected_wts.iter().fold(0, |m, &i| m | (1 << i));
-    let wt_strip_w = st.selected_wts.len() as f32 * WT_COL_W + 6.0;
-    let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + 8.0;
+    let wt_strip_w = st.selected_wts.len() as f32 * WT_COL_W + COL_GAP;
+    let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + COL_GAP;
     // The ref column is as wide as the widest labels of a commit, so that the graph does not move
     // when the user scrolls.
     let refs_col_w = {
@@ -141,7 +144,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             .filter(|c| !c.refs.is_empty())
             .map(|c| refs_w(painter, &c.refs))
             .fold(0.0, f32::max);
-        widest.min(REFS_MAX_W)
+        widest.min(REFS_MAX_W) + COL_GAP
     };
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
@@ -154,14 +157,14 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     let weak_color = ui.visuals().weak_text_color();
     let hover_bg = ui.visuals().widgets.hovered.weak_bg_fill;
     let sel_bg = ui.visuals().selection.bg_fill.gamma_multiply(0.5);
-    let font = FontId::proportional(13.0);
-    let mono = FontId::monospace(12.0);
+    let font = FontId::proportional(14.0);
+    let mono = FontId::monospace(13.0);
 
     // No space between rows: the graph lines must connect
     // (and show_rows uses this spacing to calculate the visible rows)
     ui.spacing_mut().item_spacing.y = 0.0;
     area.show_rows(ui, ROW_H, n, |ui, range| {
-        let full_w = ui.available_width().max(700.0);
+        let full_w = ui.available_width().max(800.0);
         for i in range {
             let c = &snap.commits[i];
             let g = &snap.graph.rows[i];
@@ -186,7 +189,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let (top, bottom, cy) = (rect.top(), rect.bottom(), rect.center().y);
 
             // --- Worktree strip: one column for each selected worktree
-            let mut x = rect.left() + 4.0;
+            let mut x = rect.left();
             for &wi in st.selected_wts {
                 let color = wt_color(wi);
                 let cx = x + WT_COL_W / 2.0;
@@ -207,10 +210,11 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             // --- Ref labels: branches (local and remote) and tags, right-aligned on the graph
             let refs_x0 = rect.left() + wt_strip_w;
             let gx = refs_x0 + refs_col_w;
+            let refs_right = gx - COL_GAP;
             if !c.refs.is_empty() {
-                let refs_painter =
-                    painter.with_clip_rect(Rect::from_x_y_ranges(refs_x0..=gx, top..=bottom));
-                let mut rx = gx - refs_w(&refs_painter, &c.refs);
+                let refs_painter = painter
+                    .with_clip_rect(Rect::from_x_y_ranges(refs_x0..=refs_right, top..=bottom));
+                let mut rx = refs_right - refs_w(&refs_painter, &c.refs) + CHIP_GAP;
                 for r in &c.refs {
                     let (bg, fg) = ref_colors(&r.kind);
                     rx += chip(
@@ -273,12 +277,12 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             }
 
             // --- Text columns
-            let date_w = 130.0;
-            let author_w = 150.0;
-            let sha_w = 80.0;
+            let date_w = 150.0;
+            let author_w = 170.0;
+            let sha_w = 90.0;
             let right = rect.right();
             let text_x0 = gx + graph_w;
-            let msg_right = right - date_w - author_w - sha_w - 12.0;
+            let msg_right = right - date_w - author_w - sha_w - COL_GAP;
             let tc = text_color.gamma_multiply(alpha);
             let wc = weak_color.gamma_multiply(alpha);
 
@@ -308,7 +312,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let ax = right - date_w - author_w - sha_w;
             painter
                 .with_clip_rect(Rect::from_x_y_ranges(
-                    ax..=ax + author_w - 8.0,
+                    ax..=ax + author_w - COL_GAP,
                     top..=bottom,
                 ))
                 .text(
