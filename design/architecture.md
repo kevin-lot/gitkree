@@ -14,6 +14,7 @@
 | `gitree/src/main.rs` | Reads the arguments (`--dump`, paths) and starts eframe. |
 | `gitree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, revwalk, and the mask `wt_mask`. |
 | `gitree-core/src/graph.rs` | Calculates the lanes, one time for each load. It has the tests. |
+| `gitree-core/src/tree.rs` | Calculates the branch tree from the ahead and behind counts. It has the tests. |
 | `gitree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
 | `gitree/src/graph_view.rs` | Draws the rows: worktree band, branch labels, graph, tag labels, text. |
 | `gitree/src/app.rs` | State, panels, persistence. |

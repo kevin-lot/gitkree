@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository, Sort, StatusOptions};
 
 use crate::graph::{self, GraphLayout};
+use crate::tree::{self, Link};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
@@ -23,8 +24,16 @@ pub struct WorktreeInfo {
     pub dirty: bool,
     pub locked: bool,
     pub prunable: bool,
-    /// (ahead, behind) relative to the main worktree
-    pub ahead_behind: Option<(usize, usize)>,
+}
+
+/// A node of the branch tree: a local branch, or a worktree without a branch.
+#[derive(Clone, Debug)]
+pub struct BranchNode {
+    /// The branch name, "detached HEAD", or the name of a missing worktree
+    pub name: String,
+    /// The worktree that has this branch, if one has it
+    pub worktree: Option<usize>,
+    pub link: Link,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +74,8 @@ pub struct RepoSnapshot {
     pub git_dir: PathBuf,
     /// Index 0 = main worktree
     pub worktrees: Vec<WorktreeInfo>,
+    /// The tree of the local branches and of the worktrees
+    pub branches: Vec<BranchNode>,
     pub commits: Vec<CommitRow>,
     pub index: HashMap<Oid, usize>,
     pub graph: GraphLayout,
@@ -127,7 +138,6 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         dirty: is_dirty(main),
         locked: false,
         prunable: false,
-        ahead_behind: None,
     }];
 
     let names = main.worktrees()?;
@@ -149,7 +159,6 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
             dirty: false,
             locked,
             prunable,
-            ahead_behind: None,
         };
         if !prunable && let Ok(wt_repo) = Repository::open_from_worktree(&wt) {
             let (head, branch) = head_info(&wt_repo);
@@ -159,21 +168,98 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         }
         out.push(info);
     }
+    Ok(out)
+}
 
-    // Ahead / behind relative to the main worktree
-    if let Some(main_head) = out[0].head {
-        for wt in out.iter_mut().skip(1) {
-            if let Some(h) = wt.head {
-                wt.ahead_behind = main.graph_ahead_behind(h, main_head).ok();
+/// The local branches as (name, tip), sorted by name.
+fn local_branches(repo: &Repository) -> Result<Vec<(String, Oid)>, git2::Error> {
+    let mut out = Vec::new();
+    for b in repo.branches(Some(git2::BranchType::Local))?.flatten() {
+        let (branch, _) = b;
+        let name = branch.name().ok().flatten().map(str::to_owned);
+        let tip = branch.get().peel_to_commit().ok().map(|c| c.id());
+        if let (Some(name), Some(tip)) = (name, tip) {
+            out.push((name, tip));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Builds the tree of the local branches, with the worktrees that have them. A worktree without
+/// a branch (detached or missing) is a node too, but it cannot have children.
+fn branch_tree(
+    repo: &Repository,
+    worktrees: &[WorktreeInfo],
+) -> Result<Vec<BranchNode>, git2::Error> {
+    let mut names = Vec::new();
+    let mut tips: Vec<Option<Oid>> = Vec::new();
+    let mut wts = Vec::new();
+    let mut can_parent = Vec::new();
+    for (name, tip) in local_branches(repo)? {
+        let wt = worktrees
+            .iter()
+            .position(|w| w.head.is_some() && w.branch.as_deref() == Some(name.as_str()));
+        names.push(name);
+        tips.push(Some(tip));
+        wts.push(wt);
+        can_parent.push(true);
+    }
+    for (wi, w) in worktrees.iter().enumerate() {
+        if wts.contains(&Some(wi)) {
+            continue;
+        }
+        let name = match (w.prunable, &w.branch) {
+            (true, _) => w.name.clone(),
+            (false, Some(b)) => b.clone(),
+            (false, None) => "no commit".to_owned(),
+        };
+        names.push(name);
+        tips.push(w.head);
+        wts.push(Some(wi));
+        can_parent.push(false);
+    }
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let main_branch = worktrees[0].branch.as_deref();
+    let root = ["main", "master"]
+        .iter()
+        .find_map(|n| names.iter().position(|x| x == n))
+        .or_else(|| main_branch.and_then(|m| names.iter().position(|x| x == m)))
+        .unwrap_or(0);
+
+    // The counts of each pair, one time: the tree reads them more than one time
+    let n = names.len();
+    let mut counts = vec![vec![None; n]; n];
+    for b in 0..n {
+        for p in 0..n {
+            if let (true, Some(tb), Some(tp)) = (b != p, tips[b], tips[p])
+                && repo.merge_base(tb, tp).is_ok()
+            {
+                counts[b][p] = repo.graph_ahead_behind(tb, tp).ok();
             }
         }
     }
-    Ok(out)
+    let links = tree::build(n, root, &can_parent, |b, p| counts[b][p]);
+
+    Ok(names
+        .into_iter()
+        .zip(wts)
+        .zip(links)
+        .map(|((name, worktree), link)| BranchNode {
+            name,
+            worktree,
+            link,
+        })
+        .collect())
 }
 
 pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error> {
     let repo = open_main(path)?;
     let worktrees = collect_worktrees(&repo)?;
+    let branches = branch_tree(&repo, &worktrees)?;
     let root = worktrees[0].path.clone();
     let name = root
         .file_name()
@@ -277,6 +363,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         name,
         git_dir: repo.commondir().to_path_buf(),
         worktrees,
+        branches,
         commits,
         index,
         graph,

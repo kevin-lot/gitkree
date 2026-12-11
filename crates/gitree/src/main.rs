@@ -5,7 +5,7 @@ mod graph_view;
 mod worker;
 
 use eframe::egui;
-use gitree_core::git;
+use gitree_core::{git, tree};
 
 fn main() -> eframe::Result {
     // `gitree --dump <path>`: prints the loaded model, with no GUI
@@ -50,12 +50,23 @@ fn dump(path: &std::path::Path) {
             );
             for (i, w) in s.worktrees.iter().enumerate() {
                 println!(
-                    "  wt{i} {:<12} {:<20} dirty={} +/-={:?} {}",
+                    "  wt{i} {:<12} {:<20} dirty={} {}",
                     w.name,
                     w.branch.as_deref().unwrap_or("-"),
                     w.dirty,
-                    w.ahead_behind,
                     w.path.display()
+                );
+            }
+            let links: Vec<_> = s.branches.iter().map(|b| b.link).collect();
+            for line in tree::lines(&links, |a, b| s.branches[*a].name.cmp(&s.branches[*b].name)) {
+                let b = &s.branches[line.node];
+                let parent = b.link.parent.map_or("", |p| s.branches[p].name.as_str());
+                let wt = b.worktree.map(|w| format!(" wt{w}")).unwrap_or_default();
+                println!(
+                    "  {}{} {}{wt}",
+                    line.prefix,
+                    b.name,
+                    b.link.relation.label(parent)
                 );
             }
             for (c, g) in s.commits.iter().zip(&s.graph.rows) {

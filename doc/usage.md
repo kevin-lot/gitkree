@@ -16,15 +16,27 @@ The app saves the projects and the selection when it stops.
 ## The window
 
 ### Sidebar
-The sidebar shows each project and its worktrees (the main one and the linked ones). Hover a
-worktree to see its folder. Right-click a project or a worktree, then "Open folder", to open
-its folder in the file manager. For each worktree:
+The sidebar shows each project and the tree of its local branches. Each branch is below the
+branch that it moves away from the least, and the default branch (`main` or `master`) is at the
+top. A worktree without a branch ("detached HEAD") is in the tree too.
+
+```
+main
+├─ bonjour                  = main     ~/dev/podkast
+├─ feat/meteok-logo         merged     ~/dev/podkast-meteok-logo
+└─ test/gh-aw-prompt-file   +1/-1      /tmp/wt-podkast-prompt
+```
+
+A branch that a worktree has shows the color of the worktree, a check box for the graph and the
+folder of the worktree. Hover the folder to see its full path. Right-click a project or a
+worktree, then "Open folder", to open its folder in the file manager.
 
 | Mark | Meaning |
 |---|---|
-| Branch name | The branch of the worktree, or "detached HEAD". |
+| `= main` | The branch is on the same commit as its parent. |
+| `merged` | All the commits of the branch are in its parent. |
+| `+2/-3` | 2 commits that the parent does not have, and 3 commits of the parent that the branch does not have. |
 | ● | The worktree has changes that are not committed. |
-| `+2/-3` | The worktree is 2 commits ahead of the main worktree and 3 commits behind. |
 | "locked" | The worktree is locked. |
 | "missing" | The folder of the worktree does not exist. |
 

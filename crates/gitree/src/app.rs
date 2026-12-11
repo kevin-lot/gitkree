@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph_view::{self, wt_color};
 use crate::worker::{Request, Response, Worker};
-use gitree_core::git::RepoSnapshot;
+use gitree_core::git::{RepoSnapshot, WorktreeInfo};
+use gitree_core::tree::{self, Link, Relation};
 
 const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
@@ -33,6 +34,131 @@ fn set_style(style: &mut egui::Style) {
 fn open_folder(path: &Path) {
     if let Err(e) = open::that_detached(path) {
         eprintln!("cannot open {}: {e}", path.display());
+    }
+}
+
+/// The width of one level of the branch tree.
+const TREE_INDENT: f32 = 16.0;
+const DIRTY_COLOR: Color32 = Color32::from_rgb(0xe5, 0x8e, 0x3a);
+
+/// The path with "~" for the home folder.
+fn short_path(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// Draws the lines of the tree on the left of a row. `prefix` comes from `tree::lines`: each
+/// level is 3 characters, and its first character tells the line to draw.
+fn draw_tree_prefix(ui: &mut egui::Ui, prefix: &str) {
+    let levels: Vec<char> = prefix.chars().step_by(3).collect();
+    let size = egui::vec2(
+        levels.len() as f32 * TREE_INDENT,
+        ui.spacing().interact_size.y,
+    );
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter();
+    let stroke = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+    // The lines go into the space between the rows, so that they join
+    let gap = ui.spacing().item_spacing.y / 2.0;
+    let (top, bottom, cy) = (rect.top() - gap, rect.bottom() + gap, rect.center().y);
+    for (k, c) in levels.into_iter().enumerate() {
+        let x = rect.left() + k as f32 * TREE_INDENT + TREE_INDENT / 2.0;
+        let end = match c {
+            '│' | '├' => bottom,
+            '└' => cy,
+            _ => continue,
+        };
+        painter.line_segment([egui::pos2(x, top), egui::pos2(x, end)], stroke);
+        if c != '│' {
+            painter.line_segment(
+                [egui::pos2(x, cy), egui::pos2(x + TREE_INDENT / 2.0, cy)],
+                stroke,
+            );
+        }
+    }
+}
+
+/// Shows the branch tree of a repository: one row for each branch, and the worktree that has it.
+/// `sel` is the list of the checked worktrees.
+fn branch_tree(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<PathBuf>) {
+    let links: Vec<Link> = s.branches.iter().map(|b| b.link).collect();
+    // The branches with a worktree first, then by name
+    let key = |i: &usize| (s.branches[*i].worktree.is_none(), &s.branches[*i].name);
+    for line in tree::lines(&links, |a, b| key(a).cmp(&key(b))) {
+        let node = &s.branches[line.node];
+        let parent = node.link.parent.map_or("", |p| s.branches[p].name.as_str());
+        let name = match node.link.relation {
+            Relation::Root => RichText::new(&node.name).strong(),
+            _ => RichText::new(&node.name),
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            draw_tree_prefix(ui, &line.prefix);
+            match node.worktree {
+                Some(wi) => worktree_row(ui, wi, &s.worktrees[wi], name, sel),
+                None => {
+                    // The space of the dot and of the check box, so that the names align
+                    let sp = ui.spacing();
+                    ui.add_space(10.0 + sp.item_spacing.x + sp.icon_width + sp.icon_spacing);
+                    ui.label(name);
+                }
+            }
+            let label = node.link.relation.label(parent);
+            if !label.is_empty() {
+                ui.label(RichText::new(label).weak().small())
+                    .on_hover_text(node.link.relation.hint(parent));
+            }
+            if let Some(wi) = node.worktree {
+                let path = &s.worktrees[wi].path;
+                ui.label(RichText::new(short_path(path)).weak().small())
+                    .on_hover_text(path.display().to_string());
+            }
+        });
+    }
+}
+
+/// The part of a tree row for a worktree: its color, its check box, its menu and its state.
+fn worktree_row(
+    ui: &mut egui::Ui,
+    wi: usize,
+    wt: &WorktreeInfo,
+    name: RichText,
+    sel: &mut Vec<PathBuf>,
+) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), 5.0, wt_color(wi));
+    let mut on = sel.contains(&wt.path);
+    let r = ui
+        .checkbox(&mut on, name)
+        .on_hover_text(wt.path.display().to_string())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if r.changed() {
+        match on {
+            true => sel.push(wt.path.clone()),
+            false => sel.retain(|p| *p != wt.path),
+        }
+    }
+    r.context_menu(|ui| {
+        // A missing worktree has no folder to open
+        let open = ui.add_enabled(!wt.prunable, egui::Button::new("Open folder"));
+        if open.clicked() {
+            open_folder(&wt.path);
+            ui.close();
+        }
+    });
+    if wt.dirty {
+        ui.label(RichText::new("●").color(DIRTY_COLOR))
+            .on_hover_text("Uncommitted changes");
+    }
+    if wt.locked {
+        ui.label(RichText::new("locked").weak().small());
+    }
+    if wt.prunable {
+        ui.label(RichText::new("missing").color(Color32::LIGHT_RED).small())
+            .on_hover_text("The folder does not exist. Run `git worktree prune` to remove it.");
     }
 }
 
@@ -201,13 +327,18 @@ impl GitreeApp {
                 };
 
                 let id = ui.make_persistent_id(proj);
-                egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-                    .show_header(ui, |ui| {
-                        let r = ui.selectable_label(active, RichText::new(&title).strong());
-                        if r.clicked() {
-                            to_activate = Some(proj.clone());
-                        }
-                        r.on_hover_text(proj.display().to_string()).context_menu(|ui| {
+                egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    id,
+                    true,
+                )
+                .show_header(ui, |ui| {
+                    let r = ui.selectable_label(active, RichText::new(&title).strong());
+                    if r.clicked() {
+                        to_activate = Some(proj.clone());
+                    }
+                    r.on_hover_text(proj.display().to_string())
+                        .context_menu(|ui| {
                             if ui.button("Open folder").clicked() {
                                 open_folder(proj);
                                 ui.close();
@@ -217,73 +348,22 @@ impl GitreeApp {
                                 ui.close();
                             }
                         });
-                    })
-                    .body(|ui| match state {
-                        None | Some(RepoState::Loading) => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label("Loading…");
-                            });
-                        }
-                        Some(RepoState::Error(e)) => {
-                            ui.colored_label(Color32::LIGHT_RED, e);
-                        }
-                        Some(RepoState::Ready(s)) => {
-                            let sel = self.p.selected.entry(proj.clone()).or_default();
-                            for (wi, wt) in s.worktrees.iter().enumerate() {
-                                ui.horizontal(|ui| {
-                                    let mut on = sel.contains(&wt.path);
-                                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(r.center(), 5.0, wt_color(wi));
-                                    let label = match &wt.branch {
-                                        Some(b) => format!("{} · {}", wt.name, b),
-                                        None => wt.name.clone(),
-                                    };
-                                    let label = if wt.is_main {
-                                        RichText::new(label).strong()
-                                    } else {
-                                        RichText::new(label)
-                                    };
-                                    let r = ui
-                                        .checkbox(&mut on, label)
-                                        .on_hover_text(wt.path.display().to_string())
-                                        .on_hover_cursor(CursorIcon::PointingHand);
-                                    if r.changed() {
-                                        if on {
-                                            sel.push(wt.path.clone());
-                                        } else {
-                                            sel.retain(|p| *p != wt.path);
-                                        }
-                                    }
-                                    r.context_menu(|ui| {
-                                        // A missing worktree has no folder to open
-                                        let open = ui.add_enabled(!wt.prunable, egui::Button::new("Open folder"));
-                                        if open.clicked() {
-                                            open_folder(&wt.path);
-                                            ui.close();
-                                        }
-                                    });
-                                    if wt.dirty {
-                                        ui.label(RichText::new("●").color(Color32::from_rgb(0xe5, 0x8e, 0x3a)))
-                                            .on_hover_text("Uncommitted changes");
-                                    }
-                                    if let Some((ahead, behind)) = wt.ahead_behind {
-                                        ui.label(RichText::new(format!("+{ahead}/-{behind}")).weak().small())
-                                            .on_hover_text(format!(
-                                                "{ahead} commit(s) ahead of the main worktree, {behind} behind"
-                                            ));
-                                    }
-                                    if wt.locked {
-                                        ui.label(RichText::new("locked").weak().small());
-                                    }
-                                    if wt.prunable {
-                                        ui.label(RichText::new("missing").color(Color32::LIGHT_RED).small())
-                                            .on_hover_text("The folder does not exist. Run `git worktree prune` to remove it.");
-                                    }
-                                });
-                            }
-                        }
-                    });
+                })
+                .body(|ui| match state {
+                    None | Some(RepoState::Loading) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Loading…");
+                        });
+                    }
+                    Some(RepoState::Error(e)) => {
+                        ui.colored_label(Color32::LIGHT_RED, e);
+                    }
+                    Some(RepoState::Ready(s)) => {
+                        let sel = self.p.selected.entry(proj.clone()).or_default();
+                        branch_tree(ui, s, sel);
+                    }
+                });
                 ui.add_space(12.0);
             }
         });
