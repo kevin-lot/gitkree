@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph_view::{self, wt_color};
 use crate::worker::{Request, Response, Worker};
-use gitree_core::git::{RepoSnapshot, WorktreeInfo};
-use gitree_core::tree::{self, Link, Relation};
+use gitree_core::git::{self, ItemKind, RepoSnapshot};
 
 const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
@@ -37,129 +36,81 @@ fn open_folder(path: &Path) {
     }
 }
 
-/// The width of one level of the branch tree.
-const TREE_INDENT: f32 = 16.0;
-const DIRTY_COLOR: Color32 = Color32::from_rgb(0xe5, 0x8e, 0x3a);
-
-/// The path with "~" for the home folder.
-fn short_path(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
+/// The icon of an item: a computer for a local branch, a cloud for a remote branch, a folder for
+/// a worktree.
+fn item_icon(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::LocalBranch => "💻",
+        ItemKind::RemoteBranch => "☁",
+        ItemKind::Worktree => "📁",
     }
 }
 
-/// Draws the lines of the tree on the left of a row. `prefix` comes from `tree::lines`: each
-/// level is 3 characters, and its first character tells the line to draw.
-fn draw_tree_prefix(ui: &mut egui::Ui, prefix: &str) {
-    let levels: Vec<char> = prefix.chars().step_by(3).collect();
-    let size = egui::vec2(
-        levels.len() as f32 * TREE_INDENT,
-        ui.spacing().interact_size.y,
-    );
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let painter = ui.painter();
-    let stroke = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
-    // The lines go into the space between the rows, so that they join
-    let gap = ui.spacing().item_spacing.y / 2.0;
-    let (top, bottom, cy) = (rect.top() - gap, rect.bottom() + gap, rect.center().y);
-    for (k, c) in levels.into_iter().enumerate() {
-        let x = rect.left() + k as f32 * TREE_INDENT + TREE_INDENT / 2.0;
-        let end = match c {
-            '│' | '├' => bottom,
-            '└' => cy,
-            _ => continue,
+/// The hint of an icon.
+fn item_hint(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::LocalBranch => "Local branch",
+        ItemKind::RemoteBranch => "Remote branch",
+        ItemKind::Worktree => "Worktree",
+    }
+}
+
+/// Shows the branches and the worktrees of a repository, sorted by name, each with a check box.
+/// `sel` is the list of the keys of the checked items.
+fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
+    for (k, item) in s.items.iter().enumerate() {
+        let mut on = sel.contains(&item.key);
+        // The icon has the color of the item in the graph when the item is checked
+        let icon_color = match on {
+            true => wt_color(k),
+            false => ui.visuals().weak_text_color(),
         };
-        painter.line_segment([egui::pos2(x, top), egui::pos2(x, end)], stroke);
-        if c != '│' {
-            painter.line_segment(
-                [egui::pos2(x, cy), egui::pos2(x + TREE_INDENT / 2.0, cy)],
-                stroke,
-            );
+        let mut text = egui::text::LayoutJob::default();
+        let font = egui::FontId::proportional(14.0);
+        text.append(
+            item_icon(item.kind),
+            0.0,
+            egui::TextFormat::simple(font.clone(), icon_color),
+        );
+        text.append(
+            &item.name,
+            8.0,
+            egui::TextFormat::simple(font, ui.visuals().text_color()),
+        );
+        let hint = match item.worktree {
+            Some(wi) => format!(
+                "{}: {}",
+                item_hint(item.kind),
+                s.worktrees[wi].path.display()
+            ),
+            None => item_hint(item.kind).to_owned(),
+        };
+        let r = ui
+            .checkbox(&mut on, text)
+            .on_hover_text(hint)
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if r.changed() {
+            match on {
+                true => sel.push(item.key.clone()),
+                false => sel.retain(|key| *key != item.key),
+            }
         }
-    }
-}
-
-/// Shows the branch tree of a repository: one row for each branch, and the worktree that has it.
-/// `sel` is the list of the checked worktrees.
-fn branch_tree(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<PathBuf>) {
-    let links: Vec<Link> = s.branches.iter().map(|b| b.link).collect();
-    // The branches with a worktree first, then by name
-    let key = |i: &usize| (s.branches[*i].worktree.is_none(), &s.branches[*i].name);
-    for line in tree::lines(&links, |a, b| key(a).cmp(&key(b))) {
-        let node = &s.branches[line.node];
-        let parent = node.link.parent.map_or("", |p| s.branches[p].name.as_str());
-        let name = match node.link.relation {
-            Relation::Root => RichText::new(&node.name).strong(),
-            _ => RichText::new(&node.name),
-        };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            draw_tree_prefix(ui, &line.prefix);
-            match node.worktree {
-                Some(wi) => worktree_row(ui, wi, &s.worktrees[wi], name, sel),
-                None => {
-                    // The space of the dot and of the check box, so that the names align
-                    let sp = ui.spacing();
-                    ui.add_space(10.0 + sp.item_spacing.x + sp.icon_width + sp.icon_spacing);
-                    ui.label(name);
+        if let Some(wi) = item.worktree {
+            let path = &s.worktrees[wi].path;
+            r.context_menu(|ui| {
+                if ui.button("Open folder").clicked() {
+                    open_folder(path);
+                    ui.close();
                 }
-            }
-            let label = node.link.relation.label(parent);
-            if !label.is_empty() {
-                ui.label(RichText::new(label).weak().small())
-                    .on_hover_text(node.link.relation.hint(parent));
-            }
-            if let Some(wi) = node.worktree {
-                let path = &s.worktrees[wi].path;
-                ui.label(RichText::new(short_path(path)).weak().small())
-                    .on_hover_text(path.display().to_string());
-            }
-        });
+            });
+        }
     }
 }
 
-/// The part of a tree row for a worktree: its color, its check box, its menu and its state.
-fn worktree_row(
-    ui: &mut egui::Ui,
-    wi: usize,
-    wt: &WorktreeInfo,
-    name: RichText,
-    sel: &mut Vec<PathBuf>,
-) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-    ui.painter().circle_filled(r.center(), 5.0, wt_color(wi));
-    let mut on = sel.contains(&wt.path);
-    let r = ui
-        .checkbox(&mut on, name)
-        .on_hover_text(wt.path.display().to_string())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    if r.changed() {
-        match on {
-            true => sel.push(wt.path.clone()),
-            false => sel.retain(|p| *p != wt.path),
-        }
-    }
-    r.context_menu(|ui| {
-        // A missing worktree has no folder to open
-        let open = ui.add_enabled(!wt.prunable, egui::Button::new("Open folder"));
-        if open.clicked() {
-            open_folder(&wt.path);
-            ui.close();
-        }
-    });
-    if wt.dirty {
-        ui.label(RichText::new("●").color(DIRTY_COLOR))
-            .on_hover_text("Uncommitted changes");
-    }
-    if wt.locked {
-        ui.label(RichText::new("locked").weak().small());
-    }
-    if wt.prunable {
-        ui.label(RichText::new("missing").color(Color32::LIGHT_RED).small())
-            .on_hover_text("The folder does not exist. Run `git worktree prune` to remove it.");
-    }
+/// The masks of the checked items for each commit, and the keys that they come from.
+struct Reach {
+    keys: Vec<String>,
+    masks: Vec<u64>,
 }
 
 /// The data that stays after a restart (eframe saves it)
@@ -168,8 +119,8 @@ fn worktree_row(
 struct Persisted {
     projects: Vec<PathBuf>,
     active: Option<PathBuf>,
-    /// project -> paths of the checked worktrees
-    selected: HashMap<PathBuf, Vec<PathBuf>>,
+    /// project -> keys of the checked branches and worktrees
+    selected: HashMap<PathBuf, Vec<String>>,
 }
 
 enum RepoState {
@@ -184,6 +135,8 @@ pub struct GitreeApp {
     worker: Worker,
     selected_commit: Option<Oid>,
     scroll_to: Option<usize>,
+    /// project -> masks of the checked items, calculated again when the selection changes
+    reach: HashMap<PathBuf, Reach>,
 }
 
 impl GitreeApp {
@@ -200,6 +153,7 @@ impl GitreeApp {
             worker,
             selected_commit: None,
             scroll_to: None,
+            reach: HashMap::new(),
         };
         for proj in app.p.projects.clone() {
             app.request_load(proj);
@@ -254,11 +208,17 @@ impl GitreeApp {
                         }
                         self.worker.send(Request::Load(root.clone()));
                     }
-                    // Default: the main worktree is checked
+                    // Default: the item of the main worktree is checked
+                    let main_key = snap
+                        .items
+                        .iter()
+                        .find(|it| it.worktree == Some(0))
+                        .map(|it| it.key.clone());
                     self.p
                         .selected
                         .entry(root.clone())
-                        .or_insert_with(|| vec![snap.worktrees[0].path.clone()]);
+                        .or_insert_with(|| main_key.into_iter().collect());
+                    self.reach.remove(&root);
                     self.repos.insert(root, RepoState::Ready(snap));
                 }
                 Response::Failed(path, err) => {
@@ -361,7 +321,7 @@ impl GitreeApp {
                     }
                     Some(RepoState::Ready(s)) => {
                         let sel = self.p.selected.entry(proj.clone()).or_default();
-                        branch_tree(ui, s, sel);
+                        item_list(ui, s, sel);
                     }
                 });
                 ui.add_space(12.0);
@@ -493,20 +453,46 @@ impl eframe::App for GitreeApp {
             .show(ui, |ui| {
                 match (&taken, active.as_ref().and_then(|a| self.repos.get(a))) {
                     (Some(snap), _) => {
-                        let sel_paths =
-                            self.p.selected.get(&snap.path).cloned().unwrap_or_default();
-                        let selected_wts: Vec<usize> = snap
-                            .worktrees
+                        let keys = self.p.selected.get(&snap.path).cloned().unwrap_or_default();
+                        // The checked items in the order of the list: 64 at most (one mask bit each)
+                        let checked: Vec<usize> = snap
+                            .items
                             .iter()
                             .enumerate()
-                            .filter(|(_, w)| sel_paths.contains(&w.path))
-                            .map(|(i, _)| i)
+                            .filter(|(_, it)| keys.contains(&it.key))
+                            .map(|(k, _)| k)
+                            .take(64)
+                            .collect();
+                        let checked_keys: Vec<String> =
+                            checked.iter().map(|&k| snap.items[k].key.clone()).collect();
+                        let stale = self
+                            .reach
+                            .get(&snap.path)
+                            .is_none_or(|r| r.keys != checked_keys);
+                        if stale {
+                            let tips: Vec<Option<Oid>> =
+                                checked.iter().map(|&k| Some(snap.items[k].tip)).collect();
+                            let masks = git::reach_masks(&snap.commits, &snap.index, &tips);
+                            let reach = Reach {
+                                keys: checked_keys,
+                                masks,
+                            };
+                            self.reach.insert(snap.path.clone(), reach);
+                        }
+                        let masks = self.reach.get(&snap.path).map_or(&[][..], |r| &r.masks);
+                        let columns: Vec<graph_view::Column> = checked
+                            .iter()
+                            .map(|&k| graph_view::Column {
+                                color: wt_color(k),
+                                head: snap.index.get(&snap.items[k].tip).copied(),
+                            })
                             .collect();
                         graph_view::show(
                             ui,
                             snap,
                             graph_view::ViewState {
-                                selected_wts: &selected_wts,
+                                columns: &columns,
+                                masks,
                                 selected_commit: &mut self.selected_commit,
                                 scroll_to: &mut self.scroll_to,
                             },

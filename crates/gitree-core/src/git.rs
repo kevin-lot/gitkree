@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository, Sort, StatusOptions};
 
 use crate::graph::{self, GraphLayout};
-use crate::tree::{self, Link};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
@@ -26,14 +25,26 @@ pub struct WorktreeInfo {
     pub prunable: bool,
 }
 
-/// A node of the branch tree: a local branch, or a worktree without a branch.
+/// What a selectable item of the sidebar is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    LocalBranch,
+    RemoteBranch,
+    /// A worktree: a local branch that a worktree has, or a worktree without a branch
+    Worktree,
+}
+
+/// An item that the user can select to see its history: a branch or a worktree.
 #[derive(Clone, Debug)]
-pub struct BranchNode {
-    /// The branch name, "detached HEAD", or the name of a missing worktree
+pub struct Item {
+    /// The key that stays the same between two loads: the full ref name, or
+    /// "worktree:<path>" for a worktree without a branch
+    pub key: String,
     pub name: String,
-    /// The worktree that has this branch, if one has it
+    pub kind: ItemKind,
+    pub tip: Oid,
+    /// The worktree that has this item, if one has it
     pub worktree: Option<usize>,
-    pub link: Link,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,8 +85,8 @@ pub struct RepoSnapshot {
     pub git_dir: PathBuf,
     /// Index 0 = main worktree
     pub worktrees: Vec<WorktreeInfo>,
-    /// The tree of the local branches and of the worktrees
-    pub branches: Vec<BranchNode>,
+    /// The branches and the worktrees, sorted by name
+    pub items: Vec<Item>,
     pub commits: Vec<CommitRow>,
     pub index: HashMap<Oid, usize>,
     pub graph: GraphLayout,
@@ -171,95 +182,83 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
     Ok(out)
 }
 
-/// The local branches as (name, tip), sorted by name.
-fn local_branches(repo: &Repository) -> Result<Vec<(String, Oid)>, git2::Error> {
-    let mut out = Vec::new();
-    for b in repo.branches(Some(git2::BranchType::Local))?.flatten() {
-        let (branch, _) = b;
-        let name = branch.name().ok().flatten().map(str::to_owned);
-        let tip = branch.get().peel_to_commit().ok().map(|c| c.id());
-        if let (Some(name), Some(tip)) = (name, tip) {
-            out.push((name, tip));
+/// Gives, for each commit, a mask: bit k is set when the commit is reachable from `tips[k]`. The
+/// commits must be in topological order (children first): one pass is then sufficient. Only the
+/// first 64 tips count.
+pub fn reach_masks(
+    commits: &[CommitRow],
+    index: &HashMap<Oid, usize>,
+    tips: &[Option<Oid>],
+) -> Vec<u64> {
+    let mut masks = vec![0u64; commits.len()];
+    for (k, tip) in tips.iter().enumerate().take(64) {
+        if let Some(&i) = tip.as_ref().and_then(|t| index.get(t)) {
+            masks[i] |= 1 << k;
         }
     }
-    out.sort();
-    Ok(out)
-}
-
-/// Builds the tree of the local branches, with the worktrees that have them. A worktree without
-/// a branch (detached or missing) is a node too, but it cannot have children.
-fn branch_tree(
-    repo: &Repository,
-    worktrees: &[WorktreeInfo],
-) -> Result<Vec<BranchNode>, git2::Error> {
-    let mut names = Vec::new();
-    let mut tips: Vec<Option<Oid>> = Vec::new();
-    let mut wts = Vec::new();
-    let mut can_parent = Vec::new();
-    for (name, tip) in local_branches(repo)? {
-        let wt = worktrees
-            .iter()
-            .position(|w| w.head.is_some() && w.branch.as_deref() == Some(name.as_str()));
-        names.push(name);
-        tips.push(Some(tip));
-        wts.push(wt);
-        can_parent.push(true);
-    }
-    for (wi, w) in worktrees.iter().enumerate() {
-        if wts.contains(&Some(wi)) {
+    for i in 0..commits.len() {
+        let mask = masks[i];
+        if mask == 0 {
             continue;
         }
-        let name = match (w.prunable, &w.branch) {
-            (true, _) => w.name.clone(),
-            (false, Some(b)) => b.clone(),
-            (false, None) => "no commit".to_owned(),
-        };
-        names.push(name);
-        tips.push(w.head);
-        wts.push(Some(wi));
-        can_parent.push(false);
-    }
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let main_branch = worktrees[0].branch.as_deref();
-    let root = ["main", "master"]
-        .iter()
-        .find_map(|n| names.iter().position(|x| x == n))
-        .or_else(|| main_branch.and_then(|m| names.iter().position(|x| x == m)))
-        .unwrap_or(0);
-
-    // The counts of each pair, one time: the tree reads them more than one time
-    let n = names.len();
-    let mut counts = vec![vec![None; n]; n];
-    for b in 0..n {
-        for p in 0..n {
-            if let (true, Some(tb), Some(tp)) = (b != p, tips[b], tips[p])
-                && repo.merge_base(tb, tp).is_ok()
-            {
-                counts[b][p] = repo.graph_ahead_behind(tb, tp).ok();
+        for p in &commits[i].parents {
+            if let Some(&pi) = index.get(p) {
+                masks[pi] |= mask;
             }
         }
     }
-    let links = tree::build(n, root, &can_parent, |b, p| counts[b][p]);
+    masks
+}
 
-    Ok(names
+/// The selectable items: the local and the remote branches, and the worktrees without a branch.
+/// A local branch that a worktree has is a worktree item.
+fn collect_items(
+    branches: Vec<(String, String, RefKind, Oid)>,
+    worktrees: &[WorktreeInfo],
+) -> Vec<Item> {
+    let mut items: Vec<Item> = branches
         .into_iter()
-        .zip(wts)
-        .zip(links)
-        .map(|((name, worktree), link)| BranchNode {
-            name,
-            worktree,
-            link,
+        .map(|(key, name, kind, tip)| {
+            let worktree = match kind {
+                RefKind::LocalBranch => worktrees
+                    .iter()
+                    .position(|w| w.head.is_some() && w.branch.as_deref() == Some(name.as_str())),
+                RefKind::RemoteBranch | RefKind::Tag => None,
+            };
+            let kind = match (kind, worktree) {
+                (_, Some(_)) => ItemKind::Worktree,
+                (RefKind::RemoteBranch, None) => ItemKind::RemoteBranch,
+                (_, None) => ItemKind::LocalBranch,
+            };
+            Item {
+                key,
+                name,
+                kind,
+                tip,
+                worktree,
+            }
         })
-        .collect())
+        .collect();
+    // The worktrees without a branch (detached HEAD)
+    for (wi, w) in worktrees.iter().enumerate() {
+        let has_item = items.iter().any(|it| it.worktree == Some(wi));
+        if let (false, Some(tip)) = (has_item, w.head) {
+            items.push(Item {
+                key: format!("worktree:{}", w.path.display()),
+                name: format!("{} (detached)", w.name),
+                kind: ItemKind::Worktree,
+                tip,
+                worktree: Some(wi),
+            });
+        }
+    }
+    items.sort_by_key(|it| it.name.to_lowercase());
+    items
 }
 
 pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error> {
     let repo = open_main(path)?;
     let worktrees = collect_worktrees(&repo)?;
-    let branches = branch_tree(&repo, &worktrees)?;
     let root = worktrees[0].path.clone();
     let name = root
         .file_name()
@@ -269,6 +268,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
     // --- Refs: labels + start points of the walk
     let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
     let mut tips: Vec<Oid> = Vec::new();
+    let mut branches = Vec::new();
     for r in repo.references()?.flatten() {
         let Ok(full) = r.name() else { continue };
         let (kind, short) = if let Some(s) = full.strip_prefix("refs/heads/") {
@@ -289,6 +289,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         let oid = commit.id();
         if kind != RefKind::Tag {
             tips.push(oid);
+            branches.push((full.to_owned(), short.to_owned(), kind.clone(), oid));
         }
         labels.entry(oid).or_default().push(RefLabel {
             name: short.to_owned(),
@@ -296,6 +297,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         });
     }
     tips.extend(worktrees.iter().filter_map(|w| w.head));
+    let items = collect_items(branches, &worktrees);
 
     // --- History walk, topological order (children before parents)
     let mut walk = repo.revwalk()?;
@@ -336,23 +338,15 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         .map(|(i, c)| (c.oid, i))
         .collect();
 
-    // --- Worktree membership: mark the HEADs, then propagate
-    // to the parents. The topological order makes sure that one pass is sufficient.
+    // --- Worktree membership
+    let wt_tips: Vec<Option<Oid>> = worktrees.iter().map(|w| w.head).collect();
+    let masks = reach_masks(&commits, &index, &wt_tips);
+    for (c, m) in commits.iter_mut().zip(masks) {
+        c.wt_mask = m;
+    }
     for (wi, wt) in worktrees.iter().enumerate() {
         if let Some(&i) = wt.head.as_ref().and_then(|h| index.get(h)) {
-            commits[i].wt_mask |= 1 << wi;
             commits[i].heads_of.push(wi);
-        }
-    }
-    for i in 0..commits.len() {
-        let mask = commits[i].wt_mask;
-        if mask == 0 {
-            continue;
-        }
-        for p in commits[i].parents.clone() {
-            if let Some(&pi) = index.get(&p) {
-                commits[pi].wt_mask |= mask;
-            }
         }
     }
 
@@ -363,10 +357,109 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         name,
         git_dir: repo.commondir().to_path_buf(),
         worktrees,
-        branches,
+        items,
         commits,
         index,
         graph,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn oid(n: u8) -> Oid {
+        Oid::from_bytes(&[n; 20]).expect("20 bytes make an oid")
+    }
+
+    fn commit(n: u8, parents: &[u8]) -> CommitRow {
+        CommitRow {
+            oid: oid(n),
+            short: String::new(),
+            summary: String::new(),
+            message: String::new(),
+            author: String::new(),
+            email: String::new(),
+            time: 0,
+            parents: parents.iter().map(|&p| oid(p)).collect(),
+            refs: Vec::new(),
+            heads_of: Vec::new(),
+            wt_mask: 0,
+        }
+    }
+
+    fn worktree(name: &str, branch: Option<&str>, head: Option<u8>) -> WorktreeInfo {
+        WorktreeInfo {
+            name: name.to_owned(),
+            path: PathBuf::from(format!("/wt/{name}")),
+            branch: branch.map(str::to_owned),
+            head: head.map(oid),
+            is_main: name == "main",
+            dirty: false,
+            locked: false,
+            prunable: false,
+        }
+    }
+
+    #[test]
+    fn reach_masks_follow_the_parents_of_each_tip() {
+        // 3 and 4 are two branches on 2, and 2 is on 1 (children first)
+        let commits = [
+            commit(4, &[2]),
+            commit(3, &[2]),
+            commit(2, &[1]),
+            commit(1, &[]),
+        ];
+        let index = commits
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.oid, i))
+            .collect();
+        let masks = reach_masks(&commits, &index, &[Some(oid(3)), Some(oid(4)), None]);
+        assert_eq!(masks, [0b10, 0b01, 0b11, 0b11]);
+    }
+
+    #[test]
+    fn items_are_sorted_and_a_checked_out_branch_is_a_worktree() {
+        let branches = vec![
+            (
+                "refs/remotes/origin/main".to_owned(),
+                "origin/main".to_owned(),
+                RefKind::RemoteBranch,
+                oid(1),
+            ),
+            (
+                "refs/heads/main".to_owned(),
+                "main".to_owned(),
+                RefKind::LocalBranch,
+                oid(1),
+            ),
+            (
+                "refs/heads/Fix".to_owned(),
+                "Fix".to_owned(),
+                RefKind::LocalBranch,
+                oid(2),
+            ),
+        ];
+        let worktrees = [
+            worktree("main", Some("main"), Some(1)),
+            worktree("spike", Some("detached HEAD"), Some(3)),
+        ];
+        let items = collect_items(branches, &worktrees);
+        let got: Vec<(&str, ItemKind, Option<usize>)> = items
+            .iter()
+            .map(|it| (it.name.as_str(), it.kind, it.worktree))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Fix", ItemKind::LocalBranch, None),
+                ("main", ItemKind::Worktree, Some(0)),
+                ("origin/main", ItemKind::RemoteBranch, None),
+                ("spike (detached)", ItemKind::Worktree, Some(1)),
+            ]
+        );
+        assert_eq!(items[3].key, "worktree:/wt/spike");
+    }
 }

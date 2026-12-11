@@ -2,11 +2,11 @@
 
 gitree shows the git history of more than one project in one window, with their worktrees.
 
-- **Sidebar**: each project and its worktrees, with the branch, the changes that are not
-  committed, and how far each worktree is ahead of or behind the main one.
-- **Graph**: the history with its lanes, merges, branches, tags and worktrees.
-- **Worktree columns**: one colored column for each selected worktree shows the commits that it
-  contains.
+- **Sidebar**: each project and its local branches, remote branches and worktrees, sorted by
+  name, each with an icon.
+- **Graph**: the history with its lanes, merges, branches and tags.
+- **Columns**: one colored column for each checked branch or worktree shows the commits that it
+  contains. The other commits are gray.
 - **Details**: the full message, the author, the parents, and the worktrees that contain the
   commit.
 - **Automatic refresh** when the refs, HEAD, the index or the worktrees change.

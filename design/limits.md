@@ -8,5 +8,4 @@
   the `.git` folder.
 - A repository can have 64 worktrees at most, because `wt_mask` is a `u64`.
 - The dialog "Add repository…" blocks the UI (synchronous `rfd`).
-- The branch tree compares each pair of local branches (n² ahead and behind counts). With many
-  branches, a load takes more time.
+- 64 checked items at most have a column, because a reach mask is a `u64`.

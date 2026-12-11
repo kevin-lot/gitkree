@@ -1,5 +1,5 @@
 //! Main view: virtualized history with a hand-drawn graph
-//! and the worktree strip: one column for each selected worktree.
+//! and the strip of the checked items: one column for each checked branch or worktree.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -56,9 +56,18 @@ pub fn wt_color(i: usize) -> Color32 {
     WT_COLORS[i % WT_COLORS.len()]
 }
 
+/// A column of the strip: a checked branch or worktree.
+pub struct Column {
+    pub color: Color32,
+    /// The row of the commit that the item points to
+    pub head: Option<usize>,
+}
+
 pub struct ViewState<'a> {
-    /// Indices of the checked worktrees, in display order
-    pub selected_wts: &'a [usize],
+    /// One column for each checked item, in the order of the list
+    pub columns: &'a [Column],
+    /// For each commit, bit k is set when column k contains the commit
+    pub masks: &'a [u64],
     pub selected_commit: &'a mut Option<Oid>,
     pub scroll_to: &'a mut Option<usize>,
 }
@@ -215,8 +224,7 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
         return;
     }
 
-    let sel_mask: u64 = st.selected_wts.iter().fold(0, |m, &i| m | (1 << i));
-    let wt_strip_w = st.selected_wts.len() as f32 * WT_COL_W + COL_GAP;
+    let wt_strip_w = st.columns.len() as f32 * WT_COL_W + COL_GAP;
     let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + COL_GAP;
     // The branch column is as wide as the widest group, so that the graph does not move when the
     // user scrolls.
@@ -280,17 +288,18 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
 
             // The commits that no checked worktree contains are gray: all of them when no worktree is
             // checked
-            let dimmed = c.wt_mask & sel_mask == 0;
+            let mask = st.masks.get(i).copied().unwrap_or(0);
+            let dimmed = mask == 0;
             let alpha = if dimmed { 0.3 } else { 1.0 };
             let (top, bottom, cy) = (rect.top(), rect.bottom(), rect.center().y);
 
-            // --- Worktree strip: one column for each selected worktree
+            // --- Strip: one column for each checked item
             let mut x = rect.left();
-            for &wi in st.selected_wts {
-                let color = wt_color(wi);
+            for (k, col) in st.columns.iter().enumerate() {
+                let color = col.color;
                 let cx = x + WT_COL_W / 2.0;
-                if c.wt_mask & (1 << wi) != 0 {
-                    let is_head = c.heads_of.contains(&wi);
+                if mask & (1 << k) != 0 {
+                    let is_head = col.head == Some(i);
                     let y0 = if is_head { cy } else { top };
                     painter.line_segment(
                         [Pos2::new(cx, y0), Pos2::new(cx, bottom)],
@@ -359,10 +368,8 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             } else {
                 painter.circle_filled(node, NODE_R, ncol);
             }
-            for &wi in &c.heads_of {
-                if sel_mask & (1 << wi) != 0 {
-                    painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, wt_color(wi)));
-                }
+            for col in st.columns.iter().filter(|col| col.head == Some(i)) {
+                painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, col.color));
             }
 
             // --- Text columns

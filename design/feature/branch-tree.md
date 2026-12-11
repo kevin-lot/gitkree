@@ -1,6 +1,6 @@
 # Branch tree
 - Date: 2026-12-12
-- Status: accepted
+- Status: replaced by [sidebar-items](sidebar-items.md)
 
 ## Context
 In git, all the worktrees share the branches of the repository. Each worktree has one branch at a

@@ -1,0 +1,42 @@
+# Sidebar items
+- Date: 2026-12-12
+- Status: accepted
+
+## Context
+The user wants to see the history of any branch in the graph, also of a remote branch such as
+`origin/main`, and not only of a worktree. A tree of the branches gave too much information for
+now.
+
+## Feature
+The sidebar shows, for each project, one flat list of items, sorted by name (case does not
+count).
+
+### Items
+| Item | Icon | Key |
+|---|---|---|
+| Local branch | 💻 | `refs/heads/<name>` |
+| Remote branch | ☁ | `refs/remotes/<name>` |
+| Local branch that a worktree has | 📁 | `refs/heads/<name>` |
+| Worktree without a branch | 📁 | `worktree:<path>`, name "<worktree> (detached)" |
+
+The tags are not items. A missing worktree is not an item.
+
+### Row
+A row shows a check box, the icon and the name. It shows no path and no state.
+
+- When the item is checked, the icon has the color of its column in the graph.
+- The tooltip gives the kind of the item, and the folder of a worktree.
+- A right-click on a worktree gives "Open folder".
+
+### Selection
+- The app keeps the keys of the checked items for each project.
+- When a project loads for the first time, the item of the main worktree is checked.
+- Each checked item has a column in the graph, in the order of the list. 64 columns at most.
+- The commits that no checked item contains are gray.
+
+## Examples
+Good: `origin/main` is checked. Its column shows the commits of `origin/main`, and the local
+commits that are not pushed are gray.
+
+Bad: the list puts the remote branches in a different group from the local branches. The
+order is by name only: `main`, then `origin/main`.

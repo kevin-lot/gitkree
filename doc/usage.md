@@ -16,29 +16,18 @@ The app saves the projects and the selection when it stops.
 ## The window
 
 ### Sidebar
-The sidebar shows each project and the tree of its local branches. Each branch is below the
-branch that it moves away from the least, and the default branch (`main` or `master`) is at the
-top. A worktree without a branch ("detached HEAD") is in the tree too.
+The sidebar shows each project and a list of its branches and worktrees, sorted by name. An
+icon tells what each item is:
 
-```
-main
-├─ bonjour                  = main     ~/dev/podkast
-├─ feat/meteok-logo         merged     ~/dev/podkast-meteok-logo
-└─ test/gh-aw-prompt-file   +1/-1      /tmp/wt-podkast-prompt
-```
-
-A branch that a worktree has shows the color of the worktree, a check box for the graph and the
-folder of the worktree. Hover the folder to see its full path. Right-click a project or a
-worktree, then "Open folder", to open its folder in the file manager.
-
-| Mark | Meaning |
+| Icon | Item |
 |---|---|
-| `= main` | The branch is on the same commit as its parent. |
-| `merged` | All the commits of the branch are in its parent. |
-| `+2/-3` | 2 commits that the parent does not have, and 3 commits of the parent that the branch does not have. |
-| ● | The worktree has changes that are not committed. |
-| "locked" | The worktree is locked. |
-| "missing" | The folder of the worktree does not exist. |
+| 💻 | A local branch. |
+| ☁ | A remote branch, such as `origin/main`. |
+| 📁 | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
+
+Check an item to see its commits in the graph. When an item is checked, its icon has the color
+of its column. Hover a worktree to see its folder. Right-click a project or a worktree, then
+"Open folder", to open its folder in the file manager.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
@@ -52,11 +41,12 @@ the row to see all the branches in a column.
 On the right of the lanes, discreet gray-beige labels show the tags, before the message, in the same way:
 the first tag and a label `+N`. The tag labels are narrower (100 px). Put the mouse on the row to see all the tags in a column.
 
-A ring around a commit marks the HEAD of a selected worktree.
+A ring around a commit marks the commit of a checked item.
 
-Each selected worktree has a colored column on the left of the graph. The bar covers all the
-commits that its HEAD can reach. A dot marks its HEAD. The commits that no selected worktree
-contains are gray. When no worktree is selected, all the commits are gray.
+Each checked item has a colored column on the left of the graph. The bar covers all the commits
+that the item can reach. A dot marks the commit of the item. The commits that no checked item
+contains are gray. When no item is checked, all the commits are gray. 64 items at most have a
+column.
 
 ### Details
 Select a commit to see its full message, its author and its parents. Click a parent to go to
