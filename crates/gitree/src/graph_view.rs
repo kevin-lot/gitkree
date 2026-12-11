@@ -16,8 +16,10 @@ const WT_COL_W: f32 = 14.0;
 const NODE_R: f32 = 5.0;
 /// The space between the columns of a row.
 const COL_GAP: f32 = 16.0;
-/// The width of each branch or tag label. A longer name ends with "…".
-const LABEL_W: f32 = 130.0;
+/// The width of each branch label. A longer name ends with "…".
+const BRANCH_LABEL_W: f32 = 180.0;
+/// The width of each tag label. A longer name ends with "…".
+const TAG_LABEL_W: f32 = 100.0;
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
 const CHIP_FONT: f32 = 12.0;
@@ -82,7 +84,11 @@ fn ref_colors(kind: &RefKind) -> (Color32, Color32) {
     match kind {
         RefKind::LocalBranch => (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
         RefKind::RemoteBranch => (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY),
-        RefKind::Tag => (Color32::from_rgb(0x7a, 0x5c, 0x1e), Color32::WHITE),
+        // Pastel, so that the tags do not catch the eye more than the branches
+        RefKind::Tag => (
+            Color32::from_rgb(0xe9, 0xdc, 0xb8),
+            Color32::from_rgb(0x5a, 0x45, 0x18),
+        ),
     }
 }
 
@@ -133,19 +139,28 @@ fn count_text(refs: &[&RefLabel]) -> Option<String> {
     }
 }
 
+/// The width of a label of this kind.
+fn label_w(kind: &RefKind) -> f32 {
+    match kind {
+        RefKind::Tag => TAG_LABEL_W,
+        RefKind::LocalBranch | RefKind::RemoteBranch => BRANCH_LABEL_W,
+    }
+}
+
 /// The width of a group: the first label, and the counter label if there are more.
 fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
-    LABEL_W + count_text(refs).map_or(0.0, |t| CHIP_GAP + text_w(painter, &t))
+    label_w(&refs[0].kind) + count_text(refs).map_or(0.0, |t| CHIP_GAP + text_w(painter, &t))
 }
 
 /// Draws the first label at `x`, then the counter label "+N" on its right.
 fn draw_group(painter: &egui::Painter, x: f32, cy: f32, refs: &[&RefLabel], alpha: f32) {
     let (bg, fg) = ref_colors(&refs[0].kind);
     let (bg, fg) = (bg.gamma_multiply(alpha), fg.gamma_multiply(alpha));
-    chip(painter, x, cy, LABEL_W, &refs[0].name, bg, fg);
+    let lw = label_w(&refs[0].kind);
+    chip(painter, x, cy, lw, &refs[0].name, bg, fg);
     if let Some(text) = count_text(refs) {
         let w = text_w(painter, &text);
-        chip(painter, x + LABEL_W + CHIP_GAP, cy, w, &text, bg, fg);
+        chip(painter, x + lw + CHIP_GAP, cy, w, &text, bg, fg);
     }
 }
 
@@ -159,10 +174,11 @@ fn draw_column(
     fill: Color32,
     stroke: Stroke,
 ) {
+    let lw = label_w(&refs[0].kind);
     let h = refs.len() as f32 * (CHIP_H + CHIP_GAP) - CHIP_GAP;
     let back = Rect::from_min_size(
         Pos2::new(x - POPUP_PAD, cy - CHIP_H / 2.0 - POPUP_PAD),
-        Vec2::new(LABEL_W + 2.0 * POPUP_PAD, h + 2.0 * POPUP_PAD),
+        Vec2::new(lw + 2.0 * POPUP_PAD, h + 2.0 * POPUP_PAD),
     );
     painter.rect(
         back,
@@ -174,7 +190,7 @@ fn draw_column(
     for (k, r) in refs.iter().enumerate() {
         let (bg, fg) = ref_colors(&r.kind);
         let y = cy + k as f32 * (CHIP_H + CHIP_GAP);
-        chip(painter, x, y, LABEL_W, &r.name, bg, fg);
+        chip(painter, x, y, lw, &r.name, bg, fg);
     }
 }
 
@@ -280,14 +296,13 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 x += WT_COL_W;
             }
 
-            // --- Branch labels (local and remote), on the left of the graph: the first one and a
-            // counter, or all of them in a column when the mouse is on the row
+            // --- Branch labels (local and remote), aligned on the left of their column: the first one
+            // and a counter, or all of them in a column when the mouse is on the row
             let branches_x0 = rect.left() + wt_strip_w;
             let gx = branches_x0 + branches_col_w;
-            let branches_right = gx - COL_GAP;
             let (branches, tags) = split_refs(&c.refs);
             if !branches.is_empty() {
-                let x = branches_right - group_w(&painter, &branches);
+                let x = branches_x0;
                 if branches.len() > 1 && resp.hovered() {
                     draw_column(&popup, x, cy, &branches, popup_fill, popup_stroke);
                 } else {
