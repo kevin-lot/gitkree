@@ -1,0 +1,7 @@
+# Design
+
+- [architecture.md](architecture.md): the modules, the threads and the data model.
+- [limits.md](limits.md): what the app does not do, and why.
+- [roadmap.md](roadmap.md): the next steps.
+- [decision/0001-rust-egui-libgit2.md](decision/0001-rust-egui-libgit2.md): a native Rust app
+  with egui and a static libgit2.

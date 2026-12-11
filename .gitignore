@@ -1,2 +1,7 @@
 /target
 /dist
+
+# Local files of each developer: settings, secrets, Claude memory
+*.local
+*.local.*
+.memory/
