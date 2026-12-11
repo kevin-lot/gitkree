@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use git2::Oid;
 
-use gitree_core::git::{RefKind, RepoSnapshot};
+use gitree_core::git::{RefKind, RefLabel, RepoSnapshot};
 
 pub const ROW_H: f32 = 30.0;
 const LANE_W: f32 = 18.0;
@@ -15,8 +15,12 @@ const WT_COL_W: f32 = 14.0;
 const NODE_R: f32 = 5.0;
 /// The space between the columns of a row.
 const COL_GAP: f32 = 16.0;
-/// The maximum width of the ref column. Wider labels are clipped on the left.
-const REFS_MAX_W: f32 = 260.0;
+/// The maximum width of the branch column. A wider label is clipped on the left.
+const BRANCHES_MAX_W: f32 = 260.0;
+/// The offset of each card behind a stack of branch labels.
+const STACK_OFFSET: f32 = 3.0;
+/// The number of cards that a stack shows behind its top label.
+const STACK_CARDS: usize = 2;
 const CHIP_FONT: f32 = 12.0;
 const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 6.0;
@@ -33,7 +37,7 @@ const LANE_COLORS: [Color32; 8] = [
     Color32::from_rgb(0xc9, 0x6a, 0x5a),
 ];
 
-/// Worktree colors (left strip, HEAD badges)
+/// Worktree colors (left strip, HEAD rings)
 pub const WT_COLORS: [Color32; 6] = [
     Color32::from_rgb(0xff, 0xd1, 0x66),
     Color32::from_rgb(0x06, 0xd6, 0xa0),
@@ -107,11 +111,86 @@ fn chip(painter: &egui::Painter, x: f32, cy: f32, label: &str, bg: Color32, fg: 
     w
 }
 
-/// The total width of the ref labels of a commit, with the gaps.
-fn refs_w(painter: &egui::Painter, refs: &[gitree_core::git::RefLabel]) -> f32 {
-    refs.iter()
+/// The branches of a commit (local first, then remote), and its tags.
+fn split_refs(refs: &[RefLabel]) -> (Vec<&RefLabel>, Vec<&RefLabel>) {
+    let mut branches: Vec<&RefLabel> = refs
+        .iter()
+        .filter(|r| !matches!(r.kind, RefKind::Tag))
+        .collect();
+    branches.sort_by_key(|r| !matches!(r.kind, RefKind::LocalBranch));
+    let tags = refs
+        .iter()
+        .filter(|r| matches!(r.kind, RefKind::Tag))
+        .collect();
+    (branches, tags)
+}
+
+/// The text of the top label of a stack: the first branch, and the number of the others.
+fn stack_label(branches: &[&RefLabel]) -> String {
+    match branches {
+        [] => String::new(),
+        [one] => one.name.clone(),
+        [first, rest @ ..] => format!("{} +{}", first.name, rest.len()),
+    }
+}
+
+/// The width of the stack of branch labels, with its cards.
+fn stack_w(painter: &egui::Painter, branches: &[&RefLabel]) -> f32 {
+    let cards = (branches.len() - 1).min(STACK_CARDS);
+    chip_w(painter, &stack_label(branches)) + cards as f32 * STACK_OFFSET
+}
+
+/// Draws the branch labels as one stack that ends at `right`.
+fn draw_stack(painter: &egui::Painter, right: f32, cy: f32, branches: &[&RefLabel], alpha: f32) {
+    let label = stack_label(branches);
+    let w = chip_w(painter, &label);
+    let (bg, fg) = ref_colors(&branches[0].kind);
+    let cards = (branches.len() - 1).min(STACK_CARDS);
+    // The cards behind the label, from the back to the front
+    for k in (1..=cards).rev() {
+        let off = k as f32 * STACK_OFFSET;
+        let r = Rect::from_min_size(
+            Pos2::new(right - w - off, cy - CHIP_H / 2.0 - off),
+            Vec2::new(w, CHIP_H),
+        );
+        let (card_bg, _) = ref_colors(&branches[k].kind);
+        painter.rect_filled(
+            r,
+            CornerRadius::same(4),
+            card_bg.gamma_multiply(0.6 * alpha),
+        );
+    }
+    chip(
+        painter,
+        right - w,
+        cy,
+        &label,
+        bg.gamma_multiply(alpha),
+        fg.gamma_multiply(alpha),
+    );
+}
+
+/// Draws all the branch labels side by side, so that the last one ends at `right`.
+fn draw_spread(
+    painter: &egui::Painter,
+    right: f32,
+    cy: f32,
+    branches: &[&RefLabel],
+    backdrop: Color32,
+) {
+    let total: f32 = branches
+        .iter()
         .map(|r| chip_w(painter, &r.name) + CHIP_GAP)
-        .sum()
+        .sum::<f32>()
+        - CHIP_GAP;
+    let x0 = right - total;
+    let back = Rect::from_x_y_ranges(x0 - CHIP_GAP..=right, cy - CHIP_H / 2.0..=cy + CHIP_H / 2.0);
+    painter.rect_filled(back, CornerRadius::same(4), backdrop);
+    let mut x = x0;
+    for r in branches {
+        let (bg, fg) = ref_colors(&r.kind);
+        x += chip(painter, x, cy, &r.name, bg, fg) + CHIP_GAP;
+    }
 }
 
 fn date(ts: i64) -> String {
@@ -134,17 +213,19 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     let sel_mask: u64 = st.selected_wts.iter().fold(0, |m, &i| m | (1 << i));
     let wt_strip_w = st.selected_wts.len() as f32 * WT_COL_W + COL_GAP;
     let graph_w = (snap.graph.max_lanes.min(40) as f32) * LANE_W + COL_GAP;
-    // The ref column is as wide as the widest labels of a commit, so that the graph does not move
-    // when the user scrolls.
-    let refs_col_w = {
+    // The branch column is as wide as the widest stack, so that the graph does not move when the
+    // user scrolls.
+    let branches_col_w = {
         let painter = ui.painter();
         let widest = snap
             .commits
             .iter()
             .filter(|c| !c.refs.is_empty())
-            .map(|c| refs_w(painter, &c.refs))
+            .map(|c| split_refs(&c.refs).0)
+            .filter(|b| !b.is_empty())
+            .map(|b| stack_w(painter, &b))
             .fold(0.0, f32::max);
-        widest.min(REFS_MAX_W) + COL_GAP
+        widest.min(BRANCHES_MAX_W) + COL_GAP
     };
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
@@ -207,25 +288,22 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
                 x += WT_COL_W;
             }
 
-            // --- Ref labels: branches (local and remote) and tags, right-aligned on the graph
-            let refs_x0 = rect.left() + wt_strip_w;
-            let gx = refs_x0 + refs_col_w;
-            let refs_right = gx - COL_GAP;
-            if !c.refs.is_empty() {
-                let refs_painter = painter
-                    .with_clip_rect(Rect::from_x_y_ranges(refs_x0..=refs_right, top..=bottom));
-                let mut rx = refs_right - refs_w(&refs_painter, &c.refs) + CHIP_GAP;
-                for r in &c.refs {
-                    let (bg, fg) = ref_colors(&r.kind);
-                    rx += chip(
-                        &refs_painter,
-                        rx,
-                        cy,
-                        &r.name,
-                        bg.gamma_multiply(alpha),
-                        fg.gamma_multiply(alpha),
-                    ) + CHIP_GAP;
-                }
+            // --- Branch labels (local and remote), on the left of the graph: one stack, or all
+            // of them side by side when the mouse is on the row
+            let branches_x0 = rect.left() + wt_strip_w;
+            let gx = branches_x0 + branches_col_w;
+            let branches_right = gx - COL_GAP;
+            let (branches, tags) = split_refs(&c.refs);
+            if branches.len() > 1 && resp.hovered() {
+                // Over the worktree strip if necessary: the row clips it
+                let backdrop = if selected { sel_bg } else { hover_bg };
+                draw_spread(&painter, branches_right, cy, &branches, backdrop);
+            } else if !branches.is_empty() {
+                let stack_painter = painter.with_clip_rect(Rect::from_x_y_ranges(
+                    branches_x0..=branches_right,
+                    top..=bottom,
+                ));
+                draw_stack(&stack_painter, branches_right, cy, &branches, alpha);
             }
 
             // --- Graph
@@ -286,19 +364,19 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             let tc = text_color.gamma_multiply(alpha);
             let wc = weak_color.gamma_multiply(alpha);
 
-            // Worktree labels (HEAD), before the message
+            // Tags, on the right of the graph, before the message
             let mut tx = text_x0;
             let msg_painter =
                 painter.with_clip_rect(Rect::from_x_y_ranges(text_x0..=msg_right, top..=bottom));
-            for &wi in &c.heads_of {
-                let wt = &snap.worktrees[wi];
+            for r in &tags {
+                let (bg, fg) = ref_colors(&r.kind);
                 tx += chip(
                     &msg_painter,
                     tx,
                     cy,
-                    &wt.name,
-                    wt_color(wi).gamma_multiply(alpha),
-                    Color32::BLACK,
+                    &r.name,
+                    bg.gamma_multiply(alpha),
+                    fg.gamma_multiply(alpha),
                 ) + CHIP_GAP;
             }
             msg_painter.text(
@@ -338,4 +416,40 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(name: &str, kind: RefKind) -> RefLabel {
+        RefLabel {
+            name: name.to_owned(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn split_refs_puts_local_branches_first_and_tags_apart() {
+        let refs = vec![
+            r("origin/main", RefKind::RemoteBranch),
+            r("v1.0", RefKind::Tag),
+            r("main", RefKind::LocalBranch),
+        ];
+        let (branches, tags) = split_refs(&refs);
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["main", "origin/main"]);
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].name, "v1.0");
+    }
+
+    #[test]
+    fn stack_label_counts_the_hidden_branches() {
+        let main = r("main", RefKind::LocalBranch);
+        let remote = r("origin/main", RefKind::RemoteBranch);
+        let other = r("origin/dev", RefKind::RemoteBranch);
+        assert_eq!(stack_label(&[]), "");
+        assert_eq!(stack_label(&[&main]), "main");
+        assert_eq!(stack_label(&[&main, &remote, &other]), "main +2");
+    }
 }

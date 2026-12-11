@@ -2,8 +2,6 @@
 
 gitree shows the git history of more than one project in one window, with their worktrees.
 
-![The window of gitree](doc/capture.png)
-
 - **Sidebar**: each project and its worktrees, with the branch, the changes that are not
   committed, and how far each worktree is ahead of or behind the main one.
 - **Graph**: the history with its lanes, merges, branches, tags and worktrees.

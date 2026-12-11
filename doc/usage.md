@@ -1,7 +1,5 @@
 # Usage
 
-![The window of gitree](capture.png)
-
 ## Start the app
 
 ```bash
@@ -32,9 +30,14 @@ worktree to see its folder. For each worktree:
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 
-On the left of the lanes, labels show the branches and the tags of each commit: blue for a local
-branch, gray for a remote branch (`origin/…`), brown for a tag. After the lanes, a label in the
-color of a worktree marks its HEAD, before the message.
+On the left of the lanes, a label shows the branches of each commit: blue for a local branch,
+gray for a remote branch (`origin/…`). When a commit has more than one branch, the labels make a
+stack: the top label shows the first branch (a local one if possible) and the number of the
+others, for example `main +2`. Put the mouse on the row to see all the branches.
+
+On the right of the lanes, brown labels show the tags, before the message.
+
+A ring around a commit marks the HEAD of a selected worktree.
 
 Each selected worktree has a colored column on the left of the graph. The bar covers all the
 commits that its HEAD can reach. A dot marks its HEAD. "Dim other commits" makes gray

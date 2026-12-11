@@ -15,7 +15,7 @@
 | `gitree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, revwalk, and the mask `wt_mask`. |
 | `gitree-core/src/graph.rs` | Calculates the lanes, one time for each load. It has the tests. |
 | `gitree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
-| `gitree/src/graph_view.rs` | Draws the rows: worktree band, ref labels, graph, text. |
+| `gitree/src/graph_view.rs` | Draws the rows: worktree band, branch stack, graph, tags, text. |
 | `gitree/src/app.rs` | State, panels, persistence. |
 
 ## Threads

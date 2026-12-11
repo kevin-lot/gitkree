@@ -16,8 +16,10 @@ const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
-/// Gives more space to the widgets than the egui defaults.
-fn set_spacing(style: &mut egui::Style) {
+/// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
+/// left of an indented list.
+fn set_style(style: &mut egui::Style) {
+    style.visuals.indent_has_left_vline = false;
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(10.0, 8.0);
     s.button_padding = egui::vec2(12.0, 5.0);
@@ -56,7 +58,7 @@ impl GitreeApp {
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
-        cc.egui_ctx.all_styles_mut(set_spacing);
+        cc.egui_ctx.all_styles_mut(set_style);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS);
         let mut app = Self {
             p,
