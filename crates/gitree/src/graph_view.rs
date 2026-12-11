@@ -79,7 +79,7 @@ fn date(ts: i64) -> String {
 pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     let n = snap.commits.len();
     if n == 0 {
-        ui.centered_and_justified(|ui| ui.label("Aucun commit"));
+        ui.centered_and_justified(|ui| ui.label("No commits"));
         return;
     }
 

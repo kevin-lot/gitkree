@@ -14,7 +14,7 @@ gitree shows the git history of more than one project in one window, with their 
 - **Automatic refresh** when the refs, HEAD, the index or the worktrees change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It only reads the
-local repositories: it does not fetch or push. The UI is in French.
+local repositories: it does not fetch or push.
 
 ## Install
 

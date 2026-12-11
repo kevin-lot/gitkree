@@ -61,7 +61,7 @@ impl Worker {
         thread::Builder::new()
             .name("gitree-worker".into())
             .spawn(move || run(msg_rx, resp_tx, watcher, ctx, max_commits))
-            .expect("impossible de lancer le thread worker");
+            .expect("cannot start the worker thread");
 
         Self { tx, rx }
     }

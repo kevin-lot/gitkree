@@ -136,25 +136,26 @@ impl GitreeApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("➕ Ajouter un dépôt…").clicked()
+            if ui.button("➕ Add repository…").clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 self.add_project(dir);
             }
-            if ui.button("⟳ Rafraîchir").clicked() {
+            if ui.button("⟳ Refresh").clicked() {
                 for p in self.p.projects.clone() {
                     self.worker.send(Request::Load(p));
                 }
             }
             ui.separator();
-            ui.checkbox(&mut self.p.dim_outside_selection, "Atténuer hors sélection");
+            ui.checkbox(&mut self.p.dim_outside_selection, "Dim other commits")
+                .on_hover_text("Gray out the commits that no checked worktree contains");
             ui.separator();
             if let Some(RepoState::Ready(s)) =
                 self.p.active.as_ref().and_then(|a| self.repos.get(a))
             {
                 let mut txt = format!("{} — {} commits", s.name, s.commits.len());
                 if s.truncated {
-                    txt.push_str(&format!(" (limité à {MAX_COMMITS})"));
+                    txt.push_str(&format!(" (limited to {MAX_COMMITS})"));
                 }
                 ui.label(RichText::new(txt).weak());
             }
@@ -162,10 +163,8 @@ impl GitreeApp {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Projets");
-        ui.add_space(4.0);
         if self.p.projects.is_empty() {
-            ui.label(RichText::new("Ajoute un dépôt ou glisse un dossier dans la fenêtre.").weak());
+            ui.label(RichText::new("Add a repository, or drop a folder into the window.").weak());
         }
 
         let mut to_remove = None;
@@ -190,7 +189,7 @@ impl GitreeApp {
                             to_activate = Some(proj.clone());
                         }
                         r.on_hover_text(proj.display().to_string()).context_menu(|ui| {
-                            if ui.button("Retirer de la liste").clicked() {
+                            if ui.button("Remove from the list").clicked() {
                                 to_remove = Some(proj.clone());
                                 ui.close();
                             }
@@ -200,7 +199,7 @@ impl GitreeApp {
                         None | Some(RepoState::Loading) => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Chargement…");
+                                ui.label("Loading…");
                             });
                         }
                         Some(RepoState::Error(e)) => {
@@ -231,20 +230,20 @@ impl GitreeApp {
                                     }
                                     if wt.dirty {
                                         ui.label(RichText::new("●").color(Color32::from_rgb(0xe5, 0x8e, 0x3a)))
-                                            .on_hover_text("Modifications non commitées");
+                                            .on_hover_text("Uncommitted changes");
                                     }
                                     if let Some((ahead, behind)) = wt.ahead_behind {
                                         ui.label(RichText::new(format!("+{ahead}/-{behind}")).weak().small())
                                             .on_hover_text(format!(
-                                                "{ahead} commit(s) en avance, {behind} en retard sur le principal"
+                                                "{ahead} commit(s) ahead of the main worktree, {behind} behind"
                                             ));
                                     }
                                     if wt.locked {
-                                        ui.label(RichText::new("verrouillé").weak().small());
+                                        ui.label(RichText::new("locked").weak().small());
                                     }
                                     if wt.prunable {
-                                        ui.label(RichText::new("introuvable").color(Color32::LIGHT_RED).small())
-                                            .on_hover_text("Dossier absent : `git worktree prune` pour nettoyer");
+                                        ui.label(RichText::new("missing").color(Color32::LIGHT_RED).small())
+                                            .on_hover_text("The folder does not exist. Run `git worktree prune` to remove it.");
                                     }
                                 });
                             }
@@ -266,7 +265,7 @@ impl GitreeApp {
 
     fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
         let Some(oid) = self.selected_commit else {
-            ui.label(RichText::new("Sélectionne un commit").weak());
+            ui.label(RichText::new("Select a commit").weak());
             return;
         };
         let Some(&i) = snap.index.get(&oid) else {
@@ -283,7 +282,7 @@ impl GitreeApp {
                 ui.label(RichText::new("Commit").weak());
                 ui.monospace(c.oid.to_string());
                 ui.end_row();
-                ui.label(RichText::new("Auteur").weak());
+                ui.label(RichText::new("Author").weak());
                 ui.label(format!("{} <{}>", c.author, c.email));
                 ui.end_row();
                 ui.label(RichText::new("Date").weak());
@@ -291,7 +290,7 @@ impl GitreeApp {
                     chrono::DateTime::from_timestamp(c.time, 0)
                         .map(|d| {
                             d.with_timezone(&chrono::Local)
-                                .format("%d/%m/%Y %H:%M")
+                                .format("%Y-%m-%d %H:%M")
                                 .to_string()
                         })
                         .unwrap_or_default(),
@@ -315,7 +314,8 @@ impl GitreeApp {
                     }
                 });
                 ui.end_row();
-                ui.label(RichText::new("Présent dans").weak());
+                ui.label(RichText::new("Worktrees").weak())
+                    .on_hover_text("The worktrees whose HEAD contains this commit");
                 ui.horizontal_wrapped(|ui| {
                     for (wi, wt) in snap.worktrees.iter().enumerate() {
                         if c.wt_mask & (1 << wi) != 0 {
@@ -401,7 +401,7 @@ impl eframe::App for GitreeApp {
                 _ => {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            RichText::new("Glisse un dossier git ici, ou « Ajouter un dépôt… »")
+                            RichText::new("Drop a git folder here, or click \"Add repository…\"")
                                 .weak(),
                         )
                     });

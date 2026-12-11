@@ -8,6 +8,6 @@ Rust, egui/eframe and libgit2. The design is in [design/DESIGN.md](design/DESIGN
   `crates/gitree` is the app: the UI and the worker thread.
 - The UI never does git I/O: the worker loads the data, the UI shows the last snapshot.
 - A change to the lanes comes with a test in `crates/gitree-core/src/graph.rs`.
-- The UI text is in French. The code, the comments and the docs are in English.
+- The UI text, the code, the comments and the docs are in English.
 
 @.memory/MEMORY.md

@@ -14,7 +14,7 @@ pub const MAX_WORKTREES: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct WorktreeInfo {
-    /// "principal" for the main worktree, or the git name of the worktree
+    /// "main" for the main worktree, or the git name of the worktree
     pub name: String,
     pub path: PathBuf,
     pub branch: Option<String>,
@@ -102,7 +102,7 @@ fn head_info(repo: &Repository) -> (Option<Oid>, Option<String>) {
             let branch = if head.is_branch() {
                 head.shorthand().ok().map(str::to_owned)
             } else {
-                Some("HEAD détachée".to_owned())
+                Some("detached HEAD".to_owned())
             };
             (oid, branch)
         }
@@ -119,7 +119,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         .collect::<PathBuf>(); // removes the trailing '/' that libgit2 returns
     let (head, branch) = head_info(main);
     let mut out = vec![WorktreeInfo {
-        name: "principal".into(),
+        name: "main".into(),
         path: main_path,
         branch,
         head,

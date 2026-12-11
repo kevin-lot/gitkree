@@ -40,7 +40,7 @@ fn main() -> eframe::Result {
 
 fn dump(path: &std::path::Path) {
     match git::load(path, 50) {
-        Err(e) => eprintln!("erreur : {e}"),
+        Err(e) => eprintln!("error: {e}"),
         Ok(s) => {
             println!(
                 "{} ({}) — git dir {}",
