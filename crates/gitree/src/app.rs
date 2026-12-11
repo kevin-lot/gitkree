@@ -36,14 +36,22 @@ fn open_folder(path: &Path) {
     }
 }
 
-/// The icon of an item: a computer for a local branch, a cloud for a remote branch, a folder for
-/// a worktree.
+/// The icon of an item (Phosphor font): a branch for a local branch, a cloud for a remote branch,
+/// a folder for a worktree.
 fn item_icon(kind: ItemKind) -> &'static str {
+    use egui_phosphor::regular::{CLOUD, FOLDER, GIT_BRANCH};
     match kind {
-        ItemKind::LocalBranch => "💻",
-        ItemKind::RemoteBranch => "☁",
-        ItemKind::Worktree => "📁",
+        ItemKind::LocalBranch => GIT_BRANCH,
+        ItemKind::RemoteBranch => CLOUD,
+        ItemKind::Worktree => FOLDER,
     }
+}
+
+/// Adds the Phosphor icon font after the text fonts: the icons go in a normal text.
+fn set_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
 }
 
 /// The hint of an icon.
@@ -70,7 +78,7 @@ fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
         text.append(
             item_icon(item.kind),
             0.0,
-            egui::TextFormat::simple(font.clone(), icon_color),
+            egui::TextFormat::simple(egui::FontId::proportional(16.0), icon_color),
         );
         text.append(
             &item.name,
@@ -146,6 +154,7 @@ impl GitreeApp {
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
         cc.egui_ctx.all_styles_mut(set_style);
+        set_fonts(&cc.egui_ctx);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS);
         let mut app = Self {
             p,

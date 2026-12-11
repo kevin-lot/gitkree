@@ -14,12 +14,14 @@ count).
 ### Items
 | Item | Icon | Key |
 |---|---|---|
-| Local branch | 💻 | `refs/heads/<name>` |
-| Remote branch | ☁ | `refs/remotes/<name>` |
-| Local branch that a worktree has | 📁 | `refs/heads/<name>` |
-| Worktree without a branch | 📁 | `worktree:<path>`, name "<worktree> (detached)" |
+| Local branch | branch (Phosphor `git-branch`) | `refs/heads/<name>` |
+| Remote branch | cloud (Phosphor `cloud`) | `refs/remotes/<name>` |
+| Local branch that a worktree has | folder (Phosphor `folder`) | `refs/heads/<name>` |
+| Worktree without a branch | folder (Phosphor `folder`) | `worktree:<path>`, name "<worktree> (detached)" |
 
 The tags are not items. A missing worktree is not an item.
+
+The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
 A row shows a check box, the icon and the name. It shows no path and no state.

@@ -16,6 +16,9 @@ git2.workspace = true
 # Watches the .git folders to refresh automatically
 notify = "9"
 
+# Icon font: the icons of the sidebar
+egui-phosphor = "0.15"
+
 # Opens a folder in the file manager of the system
 open = "5"
 

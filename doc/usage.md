@@ -21,9 +21,9 @@ icon tells what each item is:
 
 | Icon | Item |
 |---|---|
-| 💻 | A local branch. |
-| ☁ | A remote branch, such as `origin/main`. |
-| 📁 | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
+| branch (Phosphor `git-branch`) | A local branch. |
+| cloud (Phosphor `cloud`) | A remote branch, such as `origin/main`. |
+| folder (Phosphor `folder`) | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
 
 Check an item to see its commits in the graph. When an item is checked, its icon has the color
 of its column. Hover a worktree to see its folder. Right-click a project or a worktree, then
