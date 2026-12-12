@@ -1,9 +1,7 @@
 # Packaging
 
-gitree builds as one binary that needs no system libraries:
-
-- `git2` compiles libgit2 (`vendored-libgit2`) without https and ssh, so there is no OpenSSL.
-- wgpu draws the window: Metal on macOS, Vulkan or GL on Linux.
+Build a standalone package of gitree for macOS or Linux. gitree is one binary: it needs no OpenSSL
+and no system libgit2.
 
 ## Build dependencies
 
@@ -19,9 +17,9 @@ cd crates/gitree
 cargo packager --release
 ```
 
-It makes a `.app` and a `.dmg` on macOS, and a `.deb` and an AppImage on Linux. The
-configuration is in `[package.metadata.packager]` of `crates/gitree/Cargo.toml`.
+It makes a `.app` and a `.dmg` on macOS. On Linux, it makes a `.deb`, an AppImage and the files of
+a Pacman package.
 
-- Make the package of each OS on that OS, or in a CI matrix with macOS and Linux.
-- Add the icons (`icons = [...]`) before a release.
-- On macOS, sign and notarize the app, or Gatekeeper shows a warning.
+- Make the package of each OS on that OS.
+- The app is not signed: on another Mac, Gatekeeper shows a warning.
+- The window needs Metal on macOS, and Vulkan or GL on Linux.
