@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Look for the known advisories of the crates in Cargo.lock"
+set -euo pipefail
+
+# To accept an advisory that has no fix, add it to osv-scanner.toml with the reason.
+osv-scanner scan source --config=osv-scanner.toml --lockfile=Cargo.lock

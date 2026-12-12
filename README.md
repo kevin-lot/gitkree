@@ -39,7 +39,7 @@ You can also drag a folder into the window.
 mise run check
 ```
 
-It formats the code, runs clippy and the tests, and checks the shell scripts.
+It checks the format, the coding rules, clippy, the tests, the shell scripts and the workflows.
 
 ## Documentation
 

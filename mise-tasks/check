@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-#MISE description="Format, lint (clippy, shell) and test everything"
-set -o errexit -o nounset -o pipefail
+#MISE description="Check the code as the CI does: workflows, shell, format, coding rules, clippy, tests"
+set -euo pipefail
 
-shellcheck mise-tasks/*
-shfmt --diff mise-tasks/*
-cargo fmt --all --check
-cargo clippy --all-targets --locked -- --deny warnings
-cargo test --locked --workspace
+main() {
+  actionlint
+  zizmor --offline .github/workflows
+  shellcheck mise-tasks/*
+  shfmt --diff mise-tasks/*
+  cargo fmt --all --check
+  mise run hardening:check-code
+  cargo clippy --all-targets --locked -- --deny warnings
+  cargo test --locked --workspace
+}
+
+main "$@"

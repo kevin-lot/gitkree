@@ -1,8 +1,7 @@
 # Roadmap
 
-1. Add Hardening: the submodule, its tasks in `mise.toml`, and its check in `mise-tasks/check`.
-2. Load the history progressively, past 20 000 commits.
-3. Give each branch a stable lane color, and keep the main branch on the left.
-4. Watch the working folders of the worktrees, so that a file change refreshes the app.
-5. Open the dialog "Add repository…" without blocking the UI (`rfd` async).
-6. Add the icons, then a CI that packages for macOS and Linux.
+1. Load the history progressively, past 20 000 commits.
+2. Give each branch a stable lane color, and keep the main branch on the left.
+3. Watch the working folders of the worktrees, so that a file change refreshes the app.
+4. Open the dialog "Add repository…" without blocking the UI (`rfd` async).
+5. Add the icons, then CI jobs that package for macOS and Linux.
