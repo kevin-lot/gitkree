@@ -66,7 +66,7 @@ pub struct RefLabel {
 
 pub struct RepoSnapshot {
     pub commits: Vec<CommitRow>,
-    /// Common .git folder (to watch)
+    /// Common .git folder
     pub git_dir: PathBuf,
     pub graph: GraphLayout,
     pub index: HashMap<Oid, usize>,
@@ -92,6 +92,11 @@ pub struct WorktreeInfo {
     pub name: String,
     pub path: PathBuf,
     pub prunable: bool,
+}
+
+/// The common .git folder of a project (to watch), also if `path` is a linked worktree.
+pub fn git_dir(path: &Path) -> Result<PathBuf, git2::Error> {
+    Ok(open_main(path)?.commondir().to_path_buf())
 }
 
 pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error> {
