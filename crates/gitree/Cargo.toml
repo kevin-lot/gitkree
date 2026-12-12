@@ -1,39 +1,33 @@
-[package]
-name = "gitree"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "Git history viewer for many projects, with a focus on worktrees"
-rust-version.workspace = true
+[dependencies]
+# GUI: eframe = egui + window (winit) + GPU rendering (wgpu)
+eframe = { features = ["persistence"], version = "0.38" }
+# Icon font: the icons of the sidebar
+egui-phosphor = "0.15"
+git2.workspace = true
+gitree-core = { path = "../gitree-core" }
+jiff = "1.1"
+# Watches the .git folders to refresh automatically
+notify = "9"
+# Opens a folder in the file manager of the system
+open = "5"
+# Native folder picker (Cocoa on macOS, XDG portal on Linux)
+rfd = "0.18"
+serde = { features = ["derive"], version = "1" }
 
 [lints]
 workspace = true
 
-[dependencies]
-gitree-core = { path = "../gitree-core" }
-
-# GUI: eframe = egui + window (winit) + GPU rendering (wgpu)
-eframe = { version = "0.38", features = ["persistence"] }
-git2.workspace = true
-
-# Watches the .git folders to refresh automatically
-notify = "9"
-
-# Icon font: the icons of the sidebar
-egui-phosphor = "0.15"
-
-# Opens a folder in the file manager of the system
-open = "5"
-
-# Native folder picker (Cocoa on macOS, XDG portal on Linux)
-rfd = "0.18"
-
-serde = { version = "1", features = ["derive"] }
-jiff = "1.1"
+[package]
+description = "Git history viewer for many projects, with a focus on worktrees"
+edition.workspace = true
+license.workspace = true
+name = "gitree"
+rust-version.workspace = true
+version.workspace = true
 
 # --- Packaging (cargo install cargo-packager --locked; cargo packager --release)
 [package.metadata.packager]
-product-name = "Gitree"
-identifier = "dev.kevin.gitree"
-category = "DeveloperTool"
 before-packaging-command = "cargo build --release"
+category = "DeveloperTool"
+identifier = "dev.kevin.gitree"
+product-name = "Gitree"

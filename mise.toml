@@ -4,7 +4,7 @@
 actionlint = "1.7.12"
 # The known advisories of the crates in Cargo.lock (mise run audit).
 osv-scanner = "2.7.1"
-rust = { version = "1.100.1", components = "clippy,rustfmt", profile = "minimal" }
+rust = { components = "clippy,rustfmt", profile = "minimal", version = "1.100.1" }
 # Lint and format of the shell scripts (mise run check).
 shellcheck = "0.11.0"
 shfmt = "3.15.0"
