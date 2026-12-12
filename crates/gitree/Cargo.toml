@@ -6,6 +6,9 @@ license.workspace = true
 description = "Git history viewer for many projects, with a focus on worktrees"
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 gitree-core = { path = "../gitree-core" }
 
@@ -26,7 +29,7 @@ open = "5"
 rfd = "0.18"
 
 serde = { version = "1", features = ["derive"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = "1.1"
 
 # --- Packaging (cargo install cargo-packager --locked; cargo packager --release)
 [package.metadata.packager]

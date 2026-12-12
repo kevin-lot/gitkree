@@ -6,5 +6,8 @@ license.workspace = true
 description = "Model of gitree: reads the repositories and their worktrees, calculates the graph"
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 git2.workspace = true

@@ -15,22 +15,23 @@ use gitree_core::git::{RefKind, RefLabel, RepoSnapshot};
 use crate::icons;
 
 pub const ROW_H: f32 = 30.0;
-const LANE_W: f32 = 18.0;
-const WT_COL_W: f32 = 14.0;
-const NODE_R: f32 = 5.0;
-/// The space between the columns of a row.
-const COL_GAP: f32 = 16.0;
+/// Worktree colors (left strip, HEAD rings)
+pub const WT_COLORS: [Color32; 6] = [
+    Color32::from_rgb(0xff, 0xd1, 0x66),
+    Color32::from_rgb(0x06, 0xd6, 0xa0),
+    Color32::from_rgb(0xef, 0x47, 0x6f),
+    Color32::from_rgb(0x11, 0x8a, 0xb2),
+    Color32::from_rgb(0xc7, 0x7d, 0xff),
+    Color32::from_rgb(0xff, 0x8c, 0x42),
+];
 /// The width of each branch label. A longer name ends with "…".
 const BRANCH_LABEL_W: f32 = 180.0;
-/// The width of each tag label. A longer name ends with "…".
-const TAG_LABEL_W: f32 = 100.0;
-/// The padding around the labels of a column.
-const POPUP_PAD: f32 = 6.0;
 const CHIP_FONT: f32 = 12.0;
+const CHIP_GAP: f32 = 6.0;
 const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 6.0;
-const CHIP_GAP: f32 = 6.0;
-
+/// The space between the columns of a row.
+const COL_GAP: f32 = 16.0;
 const LANE_COLORS: [Color32; 8] = [
     Color32::from_rgb(0x4e, 0x9a, 0xf1),
     Color32::from_rgb(0xe5, 0x8e, 0x3a),
@@ -41,24 +42,13 @@ const LANE_COLORS: [Color32; 8] = [
     Color32::from_rgb(0xd4, 0xb1, 0x3f),
     Color32::from_rgb(0xc9, 0x6a, 0x5a),
 ];
-
-/// Worktree colors (left strip, HEAD rings)
-pub const WT_COLORS: [Color32; 6] = [
-    Color32::from_rgb(0xff, 0xd1, 0x66),
-    Color32::from_rgb(0x06, 0xd6, 0xa0),
-    Color32::from_rgb(0xef, 0x47, 0x6f),
-    Color32::from_rgb(0x11, 0x8a, 0xb2),
-    Color32::from_rgb(0xc7, 0x7d, 0xff),
-    Color32::from_rgb(0xff, 0x8c, 0x42),
-];
-
-pub fn lane_color(l: usize) -> Color32 {
-    LANE_COLORS[l % LANE_COLORS.len()]
-}
-
-pub fn wt_color(i: usize) -> Color32 {
-    WT_COLORS[i % WT_COLORS.len()]
-}
+const LANE_W: f32 = 18.0;
+const NODE_R: f32 = 5.0;
+/// The padding around the labels of a column.
+const POPUP_PAD: f32 = 6.0;
+/// The width of each tag label. A longer name ends with "…".
+const TAG_LABEL_W: f32 = 100.0;
+const WT_COL_W: f32 = 14.0;
 
 /// A column of the strip: a checked branch or worktree.
 pub struct Column {
@@ -72,174 +62,23 @@ pub struct ViewState<'a> {
     pub columns: &'a [Column],
     /// For each commit, bit k is set when column k contains the commit
     pub masks: &'a [u64],
-    pub selected_commit: &'a mut Option<Oid>,
     pub scroll_to: &'a mut Option<usize>,
+    pub selected_commit: &'a mut Option<Oid>,
 }
 
-fn s_curve(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.6, color);
-    if (a.x - b.x).abs() < 0.5 {
-        painter.line_segment([a, b], stroke);
-        return;
-    }
-    let mid = (a.y + b.y) / 2.0;
-    painter.add(CubicBezierShape::from_points_stroke(
-        [a, Pos2::new(a.x, mid), Pos2::new(b.x, mid), b],
-        false,
-        Color32::TRANSPARENT,
-        stroke,
-    ));
-}
-
-/// The background and text colors of a ref label. The tags are discreet: a background near the
-/// panel color, and a muted text.
-fn ref_colors(painter: &egui::Painter, kind: &RefKind) -> (Color32, Color32) {
-    let dark = painter.ctx().global_style().visuals.dark_mode;
-    match kind {
-        RefKind::LocalBranch => (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
-        RefKind::RemoteBranch => (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY),
-        RefKind::Tag if dark => (
-            Color32::from_rgb(0x36, 0x33, 0x2c),
-            Color32::from_rgb(0xc9, 0xbc, 0x9c),
-        ),
-        RefKind::Tag => (
-            Color32::from_rgb(0xf2, 0xee, 0xe4),
-            Color32::from_rgb(0x6e, 0x60, 0x44),
-        ),
-    }
-}
-
-/// The width of a label that shows all of `text`: the counter label.
-fn text_w(painter: &egui::Painter, text: &str) -> f32 {
-    let galley = painter.layout_no_wrap(
-        text.to_owned(),
-        FontId::proportional(CHIP_FONT),
-        Color32::WHITE,
-    );
-    galley.size().x + 2.0 * CHIP_PAD
-}
-
-/// Draws a label of width `w` at `x`. A text that is too long ends with "…".
-fn chip(painter: &egui::Painter, x: f32, cy: f32, w: f32, text: &str, bg: Color32, fg: Color32) {
-    let mut job =
-        LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(CHIP_FONT), fg);
-    job.wrap = TextWrapping::truncate_at_width(w - 2.0 * CHIP_PAD);
-    let galley = painter.layout_job(job);
-    let r = Rect::from_min_size(Pos2::new(x, cy - CHIP_H / 2.0), Vec2::new(w, CHIP_H));
-    painter.rect_filled(r, CornerRadius::same(4), bg);
-    painter.galley(
-        Pos2::new(x + CHIP_PAD, cy - galley.size().y / 2.0),
-        galley,
-        fg,
-    );
-}
-
-/// The branches of a commit (local first, then remote), and its tags.
-fn split_refs(refs: &[RefLabel]) -> (Vec<&RefLabel>, Vec<&RefLabel>) {
-    let mut branches: Vec<&RefLabel> = refs
-        .iter()
-        .filter(|r| !matches!(r.kind, RefKind::Tag))
-        .collect();
-    branches.sort_by_key(|r| !matches!(r.kind, RefKind::LocalBranch));
-    let tags = refs
-        .iter()
-        .filter(|r| matches!(r.kind, RefKind::Tag))
-        .collect();
-    (branches, tags)
-}
-
-/// The text of the counter label: the number of labels after the first one.
-fn count_text(refs: &[&RefLabel]) -> Option<String> {
-    match refs.len() {
-        0 | 1 => None,
-        n => Some(format!("+{}", n - 1)),
-    }
-}
-
-/// The width of a label of this kind.
-fn label_w(kind: &RefKind) -> f32 {
-    match kind {
-        RefKind::Tag => TAG_LABEL_W,
-        RefKind::LocalBranch | RefKind::RemoteBranch => BRANCH_LABEL_W,
-    }
-}
-
-/// The text of a label: the icon of its kind, then the name. A local branch that a worktree has
-/// gets the worktree icon. `worktree_branches` gives the names of these branches.
-fn ref_text(r: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
-    let icon = match r.kind {
-        RefKind::Tag => icons::TAG,
-        RefKind::RemoteBranch => icons::REMOTE_BRANCH,
-        RefKind::LocalBranch if worktree_branches.contains(r.name.as_str()) => icons::WORKTREE,
-        RefKind::LocalBranch => icons::LOCAL_BRANCH,
-    };
-    format!("{icon} {}", r.name)
-}
-
-/// The width of a group: the first label, and the counter label if there are more.
-fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
-    label_w(&refs[0].kind) + count_text(refs).map_or(0.0, |t| CHIP_GAP + text_w(painter, &t))
-}
-
-/// Draws the first label at `x`, then the counter label "+N" on its right.
-fn draw_group(
-    painter: &egui::Painter,
-    x: f32,
-    cy: f32,
-    refs: &[&RefLabel],
-    alpha: f32,
-    worktree_branches: &HashSet<&str>,
-) {
-    let (bg, fg) = ref_colors(painter, &refs[0].kind);
-    let (bg, fg) = (bg.gamma_multiply(alpha), fg.gamma_multiply(alpha));
-    let lw = label_w(&refs[0].kind);
-    let text = ref_text(refs[0], worktree_branches);
-    chip(painter, x, cy, lw, &text, bg, fg);
-    if let Some(text) = count_text(refs) {
-        let w = text_w(painter, &text);
-        chip(painter, x + lw + CHIP_GAP, cy, w, &text, bg, fg);
-    }
-}
-
-/// Draws all the labels in a column from `x`, on a popup over the next rows. The first label is
-/// at `cy`.
-fn draw_column(
-    painter: &egui::Painter,
-    x: f32,
-    cy: f32,
-    refs: &[&RefLabel],
-    fill: Color32,
-    stroke: Stroke,
-    worktree_branches: &HashSet<&str>,
-) {
-    let lw = label_w(&refs[0].kind);
-    let h = refs.len() as f32 * (CHIP_H + CHIP_GAP) - CHIP_GAP;
-    let back = Rect::from_min_size(
-        Pos2::new(x - POPUP_PAD, cy - CHIP_H / 2.0 - POPUP_PAD),
-        Vec2::new(lw + 2.0 * POPUP_PAD, h + 2.0 * POPUP_PAD),
-    );
-    painter.rect(
-        back,
-        CornerRadius::same(6),
-        fill,
-        stroke,
-        StrokeKind::Outside,
-    );
-    for (k, r) in refs.iter().enumerate() {
-        let (bg, fg) = ref_colors(painter, &r.kind);
-        let y = cy + k as f32 * (CHIP_H + CHIP_GAP);
-        chip(painter, x, y, lw, &ref_text(r, worktree_branches), bg, fg);
-    }
-}
-
-fn date(ts: i64) -> String {
-    chrono::DateTime::from_timestamp(ts, 0)
-        .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
+/// The local date and time of a commit. Empty when the time is out of range.
+pub fn date(ts: i64) -> String {
+    jiff::Timestamp::from_second(ts)
+        .map(|t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+pub fn lane_color(l: usize) -> Color32 {
+    LANE_COLORS[l % LANE_COLORS.len()]
 }
 
 pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
@@ -482,29 +321,191 @@ pub fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, st: ViewState<'_>) {
     });
 }
 
+pub fn wt_color(i: usize) -> Color32 {
+    WT_COLORS[i % WT_COLORS.len()]
+}
+
+/// Draws a label of width `w` at `x`. A text that is too long ends with "…".
+fn chip(painter: &egui::Painter, x: f32, cy: f32, w: f32, text: &str, bg: Color32, fg: Color32) {
+    let mut job =
+        LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(CHIP_FONT), fg);
+    job.wrap = TextWrapping::truncate_at_width(w - 2.0 * CHIP_PAD);
+    let galley = painter.layout_job(job);
+    let r = Rect::from_min_size(Pos2::new(x, cy - CHIP_H / 2.0), Vec2::new(w, CHIP_H));
+    painter.rect_filled(r, CornerRadius::same(4), bg);
+    painter.galley(
+        Pos2::new(x + CHIP_PAD, cy - galley.size().y / 2.0),
+        galley,
+        fg,
+    );
+}
+
+/// The text of the counter label: the number of labels after the first one.
+fn count_text(refs: &[&RefLabel]) -> Option<String> {
+    match refs.len() {
+        0 | 1 => None,
+        n => Some(format!("+{}", n - 1)),
+    }
+}
+
+/// Draws all the labels in a column from `x`, on a popup over the next rows. The first label is
+/// at `cy`.
+fn draw_column(
+    painter: &egui::Painter,
+    x: f32,
+    cy: f32,
+    refs: &[&RefLabel],
+    fill: Color32,
+    stroke: Stroke,
+    worktree_branches: &HashSet<&str>,
+) {
+    let lw = label_w(&refs[0].kind);
+    let h = refs.len() as f32 * (CHIP_H + CHIP_GAP) - CHIP_GAP;
+    let back = Rect::from_min_size(
+        Pos2::new(x - POPUP_PAD, cy - CHIP_H / 2.0 - POPUP_PAD),
+        Vec2::new(lw + 2.0 * POPUP_PAD, h + 2.0 * POPUP_PAD),
+    );
+    painter.rect(
+        back,
+        CornerRadius::same(6),
+        fill,
+        stroke,
+        StrokeKind::Outside,
+    );
+    for (k, r) in refs.iter().enumerate() {
+        let (bg, fg) = ref_colors(painter, &r.kind);
+        let y = cy + k as f32 * (CHIP_H + CHIP_GAP);
+        chip(painter, x, y, lw, &ref_text(r, worktree_branches), bg, fg);
+    }
+}
+
+/// Draws the first label at `x`, then the counter label "+N" on its right.
+fn draw_group(
+    painter: &egui::Painter,
+    x: f32,
+    cy: f32,
+    refs: &[&RefLabel],
+    alpha: f32,
+    worktree_branches: &HashSet<&str>,
+) {
+    let (bg, fg) = ref_colors(painter, &refs[0].kind);
+    let (bg, fg) = (bg.gamma_multiply(alpha), fg.gamma_multiply(alpha));
+    let lw = label_w(&refs[0].kind);
+    let text = ref_text(refs[0], worktree_branches);
+    chip(painter, x, cy, lw, &text, bg, fg);
+    if let Some(text) = count_text(refs) {
+        let w = text_w(painter, &text);
+        chip(painter, x + lw + CHIP_GAP, cy, w, &text, bg, fg);
+    }
+}
+
+/// The width of a group: the first label, and the counter label if there are more.
+fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
+    label_w(&refs[0].kind) + count_text(refs).map_or(0.0, |t| CHIP_GAP + text_w(painter, &t))
+}
+
+/// The width of a label of this kind.
+fn label_w(kind: &RefKind) -> f32 {
+    match kind {
+        RefKind::LocalBranch | RefKind::RemoteBranch => BRANCH_LABEL_W,
+        RefKind::Tag => TAG_LABEL_W,
+    }
+}
+
+/// The background and text colors of a ref label. The tags are discreet: a background near the
+/// panel color, and a muted text.
+fn ref_colors(painter: &egui::Painter, kind: &RefKind) -> (Color32, Color32) {
+    let dark = painter.ctx().global_style().visuals.dark_mode;
+    match kind {
+        RefKind::LocalBranch => (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
+        RefKind::RemoteBranch => (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY),
+        RefKind::Tag if dark => (
+            Color32::from_rgb(0x36, 0x33, 0x2c),
+            Color32::from_rgb(0xc9, 0xbc, 0x9c),
+        ),
+        RefKind::Tag => (
+            Color32::from_rgb(0xf2, 0xee, 0xe4),
+            Color32::from_rgb(0x6e, 0x60, 0x44),
+        ),
+    }
+}
+
+/// The text of a label: the icon of its kind, then the name. A local branch that a worktree has
+/// gets the worktree icon. `worktree_branches` gives the names of these branches.
+fn ref_text(r: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
+    let icon = match r.kind {
+        RefKind::LocalBranch if worktree_branches.contains(r.name.as_str()) => icons::WORKTREE,
+        RefKind::LocalBranch => icons::LOCAL_BRANCH,
+        RefKind::RemoteBranch => icons::REMOTE_BRANCH,
+        RefKind::Tag => icons::TAG,
+    };
+    format!("{icon} {}", r.name)
+}
+
+fn s_curve(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.6, color);
+    if (a.x - b.x).abs() < 0.5 {
+        painter.line_segment([a, b], stroke);
+        return;
+    }
+    let mid = (a.y + b.y) / 2.0;
+    painter.add(CubicBezierShape::from_points_stroke(
+        [a, Pos2::new(a.x, mid), Pos2::new(b.x, mid), b],
+        false,
+        Color32::TRANSPARENT,
+        stroke,
+    ));
+}
+
+/// The branches of a commit (local first, then remote), and its tags.
+fn split_refs(refs: &[RefLabel]) -> (Vec<&RefLabel>, Vec<&RefLabel>) {
+    let mut branches: Vec<&RefLabel> = refs
+        .iter()
+        .filter(|r| !matches!(r.kind, RefKind::Tag))
+        .collect();
+    branches.sort_by_key(|r| !matches!(r.kind, RefKind::LocalBranch));
+    let tags = refs
+        .iter()
+        .filter(|r| matches!(r.kind, RefKind::Tag))
+        .collect();
+    (branches, tags)
+}
+
+/// The width of a label that shows all of `text`: the counter label.
+fn text_w(painter: &egui::Painter, text: &str) -> f32 {
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(CHIP_FONT),
+        Color32::WHITE,
+    );
+    galley.size().x + 2.0 * CHIP_PAD
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn count_text_counts_the_labels_after_the_first_one() {
+        let main = r("main", RefKind::LocalBranch);
+        let remote = r("origin/main", RefKind::RemoteBranch);
+        let other = r("origin/dev", RefKind::RemoteBranch);
+        assert_eq!(count_text(&[]), None);
+        assert_eq!(count_text(&[&main]), None);
+        assert_eq!(count_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
+    }
+
+    #[test]
+    fn date_has_minutes_and_is_empty_out_of_range() {
+        assert_eq!(date(0).len(), "1970-01-01 00:00".len());
+        assert_eq!(date(i64::MAX), "");
+    }
 
     fn r(name: &str, kind: RefKind) -> RefLabel {
         RefLabel {
             name: name.to_owned(),
             kind,
         }
-    }
-
-    #[test]
-    fn split_refs_puts_local_branches_first_and_tags_apart() {
-        let refs = vec![
-            r("origin/main", RefKind::RemoteBranch),
-            r("v1.0", RefKind::Tag),
-            r("main", RefKind::LocalBranch),
-        ];
-        let (branches, tags) = split_refs(&refs);
-        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(names, ["main", "origin/main"]);
-        assert_eq!(tags.len(), 1);
-        assert_eq!(tags[0].name, "v1.0");
     }
 
     #[test]
@@ -527,12 +528,16 @@ mod tests {
     }
 
     #[test]
-    fn count_text_counts_the_labels_after_the_first_one() {
-        let main = r("main", RefKind::LocalBranch);
-        let remote = r("origin/main", RefKind::RemoteBranch);
-        let other = r("origin/dev", RefKind::RemoteBranch);
-        assert_eq!(count_text(&[]), None);
-        assert_eq!(count_text(&[&main]), None);
-        assert_eq!(count_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
+    fn split_refs_puts_local_branches_first_and_tags_apart() {
+        let refs = vec![
+            r("origin/main", RefKind::RemoteBranch),
+            r("v1.0", RefKind::Tag),
+            r("main", RefKind::LocalBranch),
+        ];
+        let (branches, tags) = split_refs(&refs);
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["main", "origin/main"]);
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].name, "v1.0");
     }
 }

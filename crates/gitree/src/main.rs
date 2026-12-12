@@ -8,37 +8,6 @@ mod worker;
 use eframe::egui;
 use gitree_core::git;
 
-fn main() -> eframe::Result {
-    // `gitree --dump <path>`: prints the loaded model, with no GUI
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("--dump") {
-        let path = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
-        dump(&path);
-        return Ok(());
-    }
-
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Gitree")
-            .with_app_id("dev.kevin.gitree")
-            .with_inner_size([1400.0, 850.0])
-            .with_min_inner_size([900.0, 500.0])
-            .with_drag_and_drop(true),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Gitree",
-        options,
-        // `gitree path1 path2…` adds these repositories at startup
-        Box::new(move |cc| {
-            Ok(Box::new(app::GitreeApp::new(
-                cc,
-                args[1..].iter().map(Into::into),
-            )))
-        }),
-    )
-}
-
 fn dump(path: &std::path::Path) {
     match git::load(path, 50) {
         Err(e) => eprintln!("error: {e}"),
@@ -77,4 +46,35 @@ fn dump(path: &std::path::Path) {
             }
         }
     }
+}
+
+fn main() -> eframe::Result {
+    // `gitree --dump <path>`: prints the loaded model, with no GUI
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--dump") {
+        let path = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
+        dump(&path);
+        return Ok(());
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Gitree")
+            .with_app_id("dev.kevin.gitree")
+            .with_inner_size([1400.0, 850.0])
+            .with_min_inner_size([900.0, 500.0])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Gitree",
+        options,
+        // `gitree path1 path2…` adds these repositories at startup
+        Box::new(move |cc| {
+            Ok(Box::new(app::GitreeApp::new(
+                cc,
+                args[1..].iter().map(Into::into),
+            )?))
+        }),
+    )
 }

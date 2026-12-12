@@ -2,6 +2,7 @@
 //! The UI sends `Request` values, receives `Response` values, and never blocks.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -17,30 +18,29 @@ use gitree_core::git::{self, RepoSnapshot};
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub enum Request {
-    /// Load (or load again) the repository at this path
-    Load(PathBuf),
     /// Stop watching this repository
     Forget(PathBuf),
+    /// Load (or load again) the repository at this path
+    Load(PathBuf),
 }
 
 pub enum Response {
+    Failed(PathBuf, String),
     /// (requested path, result)
     Loaded(PathBuf, Box<RepoSnapshot>),
-    Failed(PathBuf, String),
-}
-
-enum Msg {
-    Ui(Request),
-    FsChanged(PathBuf),
 }
 
 pub struct Worker {
-    tx: Sender<Msg>,
     pub rx: Receiver<Response>,
+    tx: Sender<Msg>,
 }
 
 impl Worker {
-    pub fn spawn(ctx: egui::Context, max_commits: usize) -> Self {
+    pub fn send(&self, req: Request) {
+        let _ = self.tx.send(Msg::Ui(req));
+    }
+
+    pub fn spawn(ctx: egui::Context, max_commits: usize) -> io::Result<Self> {
         let (tx, msg_rx) = mpsc::channel::<Msg>();
         let (resp_tx, rx) = mpsc::channel::<Response>();
 
@@ -60,15 +60,15 @@ impl Worker {
 
         thread::Builder::new()
             .name("gitree-worker".into())
-            .spawn(move || run(msg_rx, resp_tx, watcher, ctx, max_commits))
-            .expect("cannot start the worker thread");
+            .spawn(move || run(msg_rx, resp_tx, watcher, ctx, max_commits))?;
 
-        Self { tx, rx }
+        Ok(Self { rx, tx })
     }
+}
 
-    pub fn send(&self, req: Request) {
-        let _ = self.tx.send(Msg::Ui(req));
-    }
+enum Msg {
+    FsChanged(PathBuf),
+    Ui(Request),
 }
 
 fn run(
@@ -92,8 +92,8 @@ fn run(
     loop {
         let msg = if pending.is_empty() {
             match rx.recv() {
-                Ok(m) => Some(m),
                 Err(_) => return, // the UI is closed
+                Ok(m) => Some(m),
             }
         } else {
             match rx.recv_timeout(DEBOUNCE) {
@@ -130,6 +130,7 @@ fn run(
                 // The debounce window is over: process all pending events
                 for proj in pending.drain() {
                     let resp = match git::load(&proj, max_commits) {
+                        Err(e) => Response::Failed(proj, e.message().to_owned()),
                         Ok(snap) => {
                             if !watched.contains_key(&snap.git_dir) {
                                 if let Some(w) = watcher.as_mut() {
@@ -139,7 +140,6 @@ fn run(
                             }
                             Response::Loaded(proj, Box::new(snap))
                         }
-                        Err(e) => Response::Failed(proj, e.message().to_owned()),
                     };
                     if tx.send(resp).is_err() {
                         return;

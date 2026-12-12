@@ -7,33 +7,23 @@
 use git2::Oid;
 
 #[derive(Clone, Debug, Default)]
+pub struct GraphLayout {
+    pub max_lanes: usize,
+    pub rows: Vec<RowGraph>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct RowGraph {
-    /// Lane of the commit node
-    pub lane: usize,
     /// A line comes from the top into the lane of the node (a child waits for it)
     pub has_top: bool,
     /// Other lanes that go from the top to the node (end of a merged branch)
     pub incoming: Vec<usize>,
+    /// Lane of the commit node
+    pub lane: usize,
     /// Lanes of the edges that go down to the parents
     pub outgoing: Vec<usize>,
     /// Lanes that cross the row and do not touch the node
     pub passing: Vec<usize>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct GraphLayout {
-    pub rows: Vec<RowGraph>,
-    pub max_lanes: usize,
-}
-
-fn free_slot(lanes: &mut Vec<Option<Oid>>) -> usize {
-    match lanes.iter().position(Option::is_none) {
-        Some(i) => i,
-        None => {
-            lanes.push(None);
-            lanes.len() - 1
-        }
-    }
 }
 
 pub fn layout<'a>(commits: impl Iterator<Item = (Oid, &'a [Oid])>) -> GraphLayout {
@@ -51,8 +41,8 @@ pub fn layout<'a>(commits: impl Iterator<Item = (Oid, &'a [Oid])>) -> GraphLayou
             .collect();
 
         let (lane, has_top) = match matching.first() {
-            Some(&l) => (l, true),
             None => (free_slot(&mut lanes), false),
+            Some(&l) => (l, true),
         };
         let incoming: Vec<usize> = matching.iter().skip(1).copied().collect();
         lanes[lane] = None;
@@ -92,9 +82,9 @@ pub fn layout<'a>(commits: impl Iterator<Item = (Oid, &'a [Oid])>) -> GraphLayou
         max_lanes = max_lanes.max(widest + 1);
 
         rows.push(RowGraph {
-            lane,
             has_top,
             incoming,
+            lane,
             outgoing,
             passing,
         });
@@ -104,16 +94,22 @@ pub fn layout<'a>(commits: impl Iterator<Item = (Oid, &'a [Oid])>) -> GraphLayou
         }
     }
 
-    GraphLayout { rows, max_lanes }
+    GraphLayout { max_lanes, rows }
+}
+
+fn free_slot(lanes: &mut Vec<Option<Oid>>) -> usize {
+    match lanes.iter().position(Option::is_none) {
+        None => {
+            lanes.push(None);
+            lanes.len() - 1
+        }
+        Some(i) => i,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn oid(n: u8) -> Oid {
-        Oid::from_bytes(&[n; 20]).unwrap()
-    }
 
     #[test]
     fn linear_history_stays_in_one_lane() {
@@ -136,5 +132,9 @@ mod tests {
         // B joins lane 0, which waits for R
         assert_eq!(g.rows[2].outgoing, vec![0]);
         assert_eq!(g.rows[3].lane, 0);
+    }
+
+    fn oid(n: u8) -> Oid {
+        Oid::from_bytes(&[n; 20]).unwrap()
     }
 }
