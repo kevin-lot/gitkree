@@ -11,6 +11,8 @@ engine:
   id: claude
   model: claude-sonnet-5-5
 env:
+  # A long check stays in the foreground: the agent waits for its result.
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
   # mise installs the tools from mise.lock: the URLs and the checksums are in it.
   MISE_LOCKED: "1"
   # mise reads the versions from the GitHub API: the firewall blocks the cache of mise
@@ -28,7 +30,7 @@ network:
     - github
     - rust
 on:
-  # Each Monday at 09:51 UTC: gh aw spreads the time between repositories.
+  # Each Monday: gh aw spreads the time between repositories.
   schedule: weekly on monday
   workflow_dispatch:
 permissions:
@@ -65,8 +67,10 @@ steps:
   - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
   # The coding rules, in a file that the agent reads.
   - name: Coding rules
-    run: mise run prompt apply-guidelines --output /tmp/gh-aw/agent/apply-guidelines.md
-timeout-minutes: 60
+    run: mise run hardening:prompt apply-guidelines --save-prompt /tmp/gh-aw/agent/apply-guidelines.md
+# About 10 times the length of the check in the CI (11 minutes): the agent runs one check for each
+# update, and a job that stops before the end loses all its updates.
+timeout-minutes: 120
 tools:
   # Claude Code's syntax; gh-aw adds the git commands that a pull request needs.
   bash:
@@ -79,6 +83,8 @@ tools:
     - "mise run check"
     - "mise run hardening:check-code"
   edit:
+  # The time limit of a command, in seconds. The default is 60: too short for the check.
+  timeout: 1800
 ---
 
 # Update the Rust dependencies
