@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use eframe::egui;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 
 use gitree_core::git::{self, RepoSnapshot};
 
@@ -45,7 +45,7 @@ impl Worker {
         let (resp_tx, rx) = mpsc::channel::<Response>();
 
         let fs_tx = tx.clone();
-        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let on_event = move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 for p in ev.paths {
                     // A real change always comes with the .lock files
@@ -55,8 +55,10 @@ impl Worker {
                     let _ = fs_tx.send(Msg::FsChanged(p));
                 }
             }
-        })
-        .ok();
+        };
+        // No access events: a load opens files in .git, and would cause the next load
+        let config = Config::default().with_event_kinds(EventKindMask::CORE);
+        let watcher = RecommendedWatcher::new(on_event, config).ok();
 
         thread::Builder::new()
             .name("gitree-worker".into())
@@ -148,5 +150,100 @@ fn run(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::Instant;
+
+    use git2::{Oid, Repository, Signature};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// Long enough for a reload: the debounce, then the load
+    const QUIET: Duration = Duration::from_secs(2);
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// A repository with one commit, loaded and watched by a worker
+    struct Project {
+        dir: TempDir,
+        repo: Repository,
+        worker: Worker,
+    }
+
+    impl Project {
+        fn loaded() -> Self {
+            let dir = TempDir::new().unwrap();
+            let repo = Repository::init(dir.path()).unwrap();
+            commit(&repo, &[]);
+            let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
+            worker.send(Request::Load(dir.path().to_path_buf()));
+            let project = Self { dir, repo, worker };
+            project.wait_for(|snap| snap.commits.len() == 1);
+            project
+        }
+
+        /// Waits for a snapshot that shows the change: one change can give more than one load
+        fn wait_for(&self, shows_change: impl Fn(&RepoSnapshot) -> bool) {
+            let end = Instant::now() + TIMEOUT;
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                match self.worker.rx.recv_timeout(left) {
+                    Err(e) => panic!("no snapshot shows the change: {e}"),
+                    Ok(Response::Failed(_, e)) => panic!("the load failed: {e}"),
+                    Ok(Response::Loaded(_, snap)) if shows_change(&snap) => return,
+                    Ok(Response::Loaded(..)) => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_checkout_loads_again() {
+        let project = Project::loaded();
+        let head = project.repo.head().unwrap().peel_to_commit().unwrap();
+        project.repo.branch("other", &head, false).unwrap();
+        project.repo.set_head("refs/heads/other").unwrap();
+        project.wait_for(|snap| snap.worktrees[0].branch.as_deref() == Some("other"));
+    }
+
+    #[test]
+    fn a_commit_loads_again() {
+        let project = Project::loaded();
+        let head = project.repo.head().unwrap().target().unwrap();
+        commit(&project.repo, &[head]);
+        project.wait_for(|snap| snap.commits.len() == 2);
+    }
+
+    #[test]
+    fn a_load_does_not_cause_a_new_load() {
+        let project = Project::loaded();
+        assert!(project.worker.rx.recv_timeout(QUIET).is_err());
+    }
+
+    #[test]
+    fn a_staged_file_loads_again() {
+        let project = Project::loaded();
+        fs::write(project.dir.path().join("new.txt"), "new").unwrap();
+        let mut index = project.repo.index().unwrap();
+        index.add_path(Path::new("new.txt")).unwrap();
+        index.write().unwrap();
+        project.wait_for(|snap| snap.worktrees[0].dirty);
+    }
+
+    fn commit(repo: &Repository, parents: &[Oid]) {
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let tree = repo.treebuilder(None).unwrap().write().unwrap();
+        let tree = repo.find_tree(tree).unwrap();
+        let parents: Vec<_> = parents
+            .iter()
+            .map(|p| repo.find_commit(*p).unwrap())
+            .collect();
+        let parents: Vec<_> = parents.iter().collect();
+        repo.commit(Some("HEAD"), &author, &author, "test", &tree, &parents)
+            .unwrap();
     }
 }

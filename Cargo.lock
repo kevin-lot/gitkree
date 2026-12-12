@@ -1310,6 +1310,7 @@ dependencies = [
  "open",
  "rfd",
  "serde",
+ "tempfile",
 ]
 
 [[package]]
