@@ -1,7 +1,8 @@
 # gitree
 
 A desktop app that shows the git history of more than one project, with their worktrees.
-Rust, egui/eframe and libgit2. The design is in [design/DESIGN.md](design/DESIGN.md).
+Rust, egui/eframe and libgit2. The design docs are listed in
+[design/INDEX.md](design/INDEX.md).
 
 - After a change, run `mise run hardening:fix-code`, then `mise run check`.
 - `crates/gitree-core` reads the repositories and calculates the graph. It has no UI.
