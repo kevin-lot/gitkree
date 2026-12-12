@@ -1,17 +1,21 @@
 # Usage
 
+Start the app, add a repository, and read the window.
+
 ## Start the app
 
 ```bash
-cargo run                         # opens the app with the saved projects
-cargo run -- ~/dev/my-repo        # adds a repository when the app starts
-cargo run -- --dump ~/dev/my-repo # no UI: writes the worktrees and the graph as text
+gitree                      # opens the app with the saved projects
+gitree ~/dev/my-repo        # adds a repository when the app starts
+gitree --dump ~/dev/my-repo # no UI: writes the worktrees, the branches and 50 commits of the graph
 ```
+
+To start it from the sources without an install, use `cargo run --` in place of `gitree`.
 
 To add a repository, click "Add repository…", or drag a folder into the window. If the
 folder is a linked worktree, gitree finds its main repository.
 
-The app saves the projects and the selection when it stops.
+The app saves the projects and the selection every 30 seconds, and when it stops.
 
 ## The window
 
@@ -56,5 +60,5 @@ it. "Worktrees" lists the worktrees whose HEAD contains the commit. Hover a work
 folder.
 
 ### Refresh
-The app refreshes when the refs, HEAD, the index or the worktrees change. A change to a file
-that is not in the index does not refresh the app: click "⟳ Refresh".
+The app refreshes when the refs, HEAD, the index or the list of the worktrees change. A change to
+a file does not refresh the app before `git add`: click "⟳ Refresh".
