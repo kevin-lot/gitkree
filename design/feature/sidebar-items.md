@@ -19,6 +19,8 @@ count).
 | Local branch that a worktree has | folder (Phosphor `folder`) | `refs/heads/<name>` |
 | Worktree without a branch | folder (Phosphor `folder`) | `worktree:<path>`, name "<worktree> (detached)" |
 
+The key of an item stays the same between two loads.
+
 The tags are not items. A missing worktree is not an item.
 
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
@@ -35,7 +37,8 @@ the row selects the item, or clears it.
 ### Selection
 - The app keeps the keys of the selected items for each project.
 - When a project loads for the first time, the item of the main worktree is selected.
-- Each selected item has a column in the graph, in the order of the list. 64 columns at most.
+- Each selected item has a column in the graph, in the order of the list. The number of columns
+  has a [limit](../limits.md).
 - The commits that no selected item contains are gray.
 
 ### Labels of the graph
