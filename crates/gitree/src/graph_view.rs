@@ -164,49 +164,42 @@ struct Scene<'view> {
 }
 
 impl<'view> Scene<'view> {
-    /// Draws the lanes of a row, then the node of its commit.
+    /// Draws the lanes of a row, then the node of its commit. The lanes after [`MAX_LANES`] are cut:
+    /// they must not cover the texts.
     fn draw_graph(&self, view: &RowView<'_>, graph: &Row) {
         let left = view.rect.left() + self.strip_w + self.branches_w;
+        let painter = view.painter.with_clip_rect(Rect::from_x_y_ranges(
+            left..=left + self.graph_w,
+            view.rect.y_range(),
+        ));
         let lane_x = |lane: usize| return left + px(lane) * LANE_W + LANE_W / 2.0;
         let top = |lane: usize| return Pos2::new(lane_x(lane), view.rect.top());
         let bottom = |lane: usize| return Pos2::new(lane_x(lane), view.rect.bottom());
         let node = Pos2::new(lane_x(graph.lane), view.rect.center().y);
 
         for &lane in &graph.passing {
-            s_curve(
-                &view.painter,
-                top(lane),
-                bottom(lane),
-                view.lane_color(lane),
-            );
+            s_curve(&painter, top(lane), bottom(lane), view.lane_color(lane));
         }
         if graph.has_top {
-            s_curve(
-                &view.painter,
-                top(graph.lane),
-                node,
-                view.lane_color(graph.lane),
-            );
+            s_curve(&painter, top(graph.lane), node, view.lane_color(graph.lane));
         }
         for &lane in &graph.incoming {
-            s_curve(&view.painter, top(lane), node, view.lane_color(lane));
+            s_curve(&painter, top(lane), node, view.lane_color(lane));
         }
         for &lane in &graph.outgoing {
-            s_curve(&view.painter, node, bottom(lane), view.lane_color(lane));
+            s_curve(&painter, node, bottom(lane), view.lane_color(lane));
         }
 
         let color = view.lane_color(graph.lane);
         if view.commit.parents.len() > 1 {
-            view.painter.circle_filled(node, NODE_R, self.panel_fill);
-            view.painter
-                .circle_stroke(node, NODE_R, Stroke::new(1.8, color));
+            painter.circle_filled(node, NODE_R, self.panel_fill);
+            painter.circle_stroke(node, NODE_R, Stroke::new(1.8, color));
         } else {
-            view.painter.circle_filled(node, NODE_R, color);
+            painter.circle_filled(node, NODE_R, color);
         }
         for column in self.columns {
             if column.head == Some(view.row) {
-                view.painter
-                    .circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, column.color));
+                painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, column.color));
             }
         }
     }

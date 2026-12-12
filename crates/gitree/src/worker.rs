@@ -205,7 +205,10 @@ fn run(messages: &Receiver<Msg>, mut state: State) {
 fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
     let on_event = move |result: notify::Result<notify::Event>| {
         let event = match result {
-            Err(_) => return,
+            Err(error) => {
+                console::error(&format!("a change can be lost: {error}"));
+                return;
+            }
             Ok(event) => event,
         };
         // The system lost some events: this event has no path

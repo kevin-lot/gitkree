@@ -72,3 +72,38 @@ fn lanes_text(commit: &CommitRow, row: &Row, max_lanes: usize) -> String {
         })
         .collect();
 }
+
+#[cfg(test)]
+mod tests {
+    use git2::Oid;
+
+    use super::*;
+
+    fn commit(parents: usize) -> CommitRow {
+        let zero = Oid::from_bytes(&[0; 20]).unwrap();
+        return CommitRow {
+            author: String::new(),
+            email: String::new(),
+            heads_of: Vec::new(),
+            message: String::new(),
+            oid: zero,
+            parents: vec![zero; parents],
+            refs: Vec::new(),
+            short: String::new(),
+            summary: String::new(),
+            time: 0,
+            wt_mask: 0,
+        };
+    }
+
+    #[test]
+    fn lanes_text_marks_the_commit_the_merge_and_the_passing_lanes() {
+        let row = Row {
+            lane: 1,
+            passing: vec![0, 3],
+            ..Row::default()
+        };
+        assert_eq!(lanes_text(&commit(1), &row, 4), "|* |");
+        assert_eq!(lanes_text(&commit(2), &row, 4), "|M |");
+    }
+}

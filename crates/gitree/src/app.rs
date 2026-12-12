@@ -80,19 +80,16 @@ impl GitreeApp {
     }
 
     fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
-        let oid = match self.selected_commit {
+        // A refresh can remove the selected commit from the history (an amend, a rebase)
+        let commit = match self
+            .selected_commit
+            .and_then(|oid| return snap.index.get(&oid))
+            .and_then(|&row| return snap.commits.get(row))
+        {
             None => {
                 ui.label(RichText::new("Select a commit").weak());
                 return;
             }
-            Some(oid) => oid,
-        };
-        let commit = match snap
-            .index
-            .get(&oid)
-            .and_then(|&row| return snap.commits.get(row))
-        {
-            None => return,
             Some(commit) => commit,
         };
 
@@ -121,47 +118,6 @@ impl GitreeApp {
             });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |area| return area.label(commit.message.trim_end()));
-    }
-
-    fn drain_worker(&mut self) {
-        while let Some(response) = self.worker.next_response() {
-            match response {
-                Response::Failed(path, message) => {
-                    self.repos.insert(path, RepoState::Error(message));
-                }
-                Response::Loaded(requested, snap) => {
-                    // If the user added a linked worktree, replace it
-                    // with the root of the main repository.
-                    let root = snap.path.clone();
-                    if root != requested {
-                        self.repos.remove(&requested);
-                        self.worker.send(Request::Forget(requested.clone()));
-                        self.saved
-                            .projects
-                            .retain(|project| return *project != requested);
-                        if !self.saved.projects.contains(&root) {
-                            self.saved.projects.push(root.clone());
-                        }
-                        if self.saved.active.as_ref() == Some(&requested) {
-                            self.saved.active = Some(root.clone());
-                        }
-                        self.worker.send(Request::Load(root.clone()));
-                    }
-                    // Default: the item of the main worktree is checked
-                    let main_key = snap
-                        .items
-                        .iter()
-                        .find(|item| return item.worktree == Some(0))
-                        .map(|item| return item.key.clone());
-                    self.saved
-                        .selected
-                        .entry(root.clone())
-                        .or_insert_with(|| return main_key.into_iter().collect());
-                    self.reach.remove(&root);
-                    self.repos.insert(root, RepoState::Ready(snap));
-                }
-            }
-        }
     }
 
     /// Shows the graph, with one column for each selected item.
@@ -255,6 +211,55 @@ impl GitreeApp {
                 }
             }
         }
+    }
+
+    /// Keeps the result of a load. The user can remove a project during its load: its result is then
+    /// ignored.
+    fn receive(&mut self, response: Response) {
+        match response {
+            Response::Failed(path, message) => {
+                if self.saved.projects.contains(&path) {
+                    self.repos.insert(path, RepoState::Error(message));
+                }
+            }
+            Response::Loaded(requested, snap) => {
+                if self.saved.projects.contains(&requested) {
+                    self.receive_snapshot(&requested, snap);
+                }
+            }
+        }
+    }
+
+    fn receive_snapshot(&mut self, requested: &Path, snap: Box<RepoSnapshot>) {
+        // If the user added a linked worktree, replace it
+        // with the root of the main repository.
+        let root = snap.path.clone();
+        if root != requested {
+            self.repos.remove(requested);
+            self.worker.send(Request::Forget(requested.to_path_buf()));
+            self.saved
+                .projects
+                .retain(|project| return project != requested);
+            if !self.saved.projects.contains(&root) {
+                self.saved.projects.push(root.clone());
+            }
+            if self.saved.active.as_deref() == Some(requested) {
+                self.saved.active = Some(root.clone());
+            }
+            self.worker.send(Request::Load(root.clone()));
+        }
+        // Default: the item of the main worktree is checked
+        let main_key = snap
+            .items
+            .iter()
+            .find(|item| return item.worktree == Some(0))
+            .map(|item| return item.key.clone());
+        self.saved
+            .selected
+            .entry(root.clone())
+            .or_insert_with(|| return main_key.into_iter().collect());
+        self.reach.remove(&root);
+        self.repos.insert(root, RepoState::Ready(snap));
     }
 
     fn remove_project(&mut self, path: &Path) {
@@ -353,7 +358,9 @@ impl GitreeApp {
 
 impl eframe::App for GitreeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.drain_worker();
+        while let Some(response) = self.worker.next_response() {
+            self.receive(response);
+        }
         self.handle_dropped_folders(ctx);
     }
 
@@ -605,6 +612,25 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_removed_during_its_load_does_not_come_back() {
+        let folder = PathBuf::from("/project");
+        let mut app = GitreeApp {
+            reach: HashMap::new(),
+            repos: BTreeMap::new(),
+            saved: Persisted::default(),
+            scroll_to: None,
+            selected_commit: None,
+            worker: Worker::spawn(egui::Context::default(), 1).unwrap(),
+        };
+        let failed = || return Response::Failed(folder.clone(), "no repository".to_owned());
+        app.receive(failed());
+        assert!(app.repos.is_empty(), "not in the list");
+        app.saved.projects.push(folder.clone());
+        app.receive(failed());
+        assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
+    }
 
     #[test]
     fn toggle_adds_a_key_then_removes_it() {

@@ -18,7 +18,6 @@ How gitree is built, and the rules for new code.
 | `gitree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
 | `gitree/src/dump.rs` | Writes the model as a text, for `--dump`. |
 | `gitree/src/console.rs` | The only place that writes on the terminal. |
-| `gitree/src/icons.rs` | The icon font, and the icon of each kind of item. |
 | `gitree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
 | `gitree/src/graph_view.rs` | Draws the rows: worktree band, branch labels, graph, tag labels, text. |
 | `gitree/src/app.rs` | State, panels, persistence. |
