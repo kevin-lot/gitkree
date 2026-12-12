@@ -290,8 +290,11 @@ impl GitreeApp {
                 let id = list.make_persistent_id(project);
                 CollapsingState::load_with_default_open(list.ctx(), id, true)
                     .show_header(list, |header| {
-                        if let Some(asked) = project_header(header, project, state, is_active) {
-                            action = Some(asked);
+                        match project_header(header, project, state, is_active) {
+                            None => {}
+                            Some(asked) => {
+                                action = Some(asked);
+                            }
                         }
                     })
                     .body(|body| match state {
@@ -327,10 +330,13 @@ impl GitreeApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|bar| {
-            if bar.button("➕ Add repository…").clicked()
-                && let Some(folder) = rfd::FileDialog::new().pick_folder()
-            {
-                self.add_project(folder);
+            if bar.button("➕ Add repository…").clicked() {
+                match rfd::FileDialog::new().pick_folder() {
+                    None => {}
+                    Some(folder) => {
+                        self.add_project(folder);
+                    }
+                }
             }
             if bar.button("⟳ Refresh").clicked() {
                 for project in self.saved.projects.clone() {
@@ -338,19 +344,22 @@ impl GitreeApp {
                 }
             }
             bar.separator();
-            if let Some(RepoState::Ready(snap)) = self
+            match self
                 .saved
                 .active
                 .as_ref()
                 .and_then(|active| return self.repos.get(active))
             {
-                let limit = if snap.truncated {
-                    format!(" (limited to {MAX_COMMITS})")
-                } else {
-                    String::new()
-                };
-                let summary = format!("{} — {} commits{limit}", snap.name, snap.commits.len());
-                bar.label(RichText::new(summary).weak());
+                None | Some(RepoState::Error(_) | RepoState::Loading) => {}
+                Some(RepoState::Ready(snap)) => {
+                    let limit = if snap.truncated {
+                        format!(" (limited to {MAX_COMMITS})")
+                    } else {
+                        String::new()
+                    };
+                    let summary = format!("{} — {} commits{limit}", snap.name, snap.commits.len());
+                    bar.label(RichText::new(summary).weak());
+                }
             }
         });
     }
@@ -394,21 +403,27 @@ impl eframe::App for GitreeApp {
                 }
             });
 
-        if let Some(snap) = &taken {
-            egui::Panel::right("details")
-                .frame(panel_frame)
-                .default_size(380.0)
-                .min_size(280.0)
-                .resizable(true)
-                .show(ui, |panel| self.details(panel, snap));
+        match &taken {
+            None => {}
+            Some(snap) => {
+                egui::Panel::right("details")
+                    .frame(panel_frame)
+                    .default_size(380.0)
+                    .min_size(280.0)
+                    .resizable(true)
+                    .show(ui, |panel| self.details(panel, snap));
+            }
         }
 
         egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
             .show(ui, |panel| {
-                if let Some(snap) = &taken {
-                    self.graph(panel, snap);
-                    return;
+                match &taken {
+                    None => {}
+                    Some(snap) => {
+                        self.graph(panel, snap);
+                        return;
+                    }
                 }
                 let state = active
                     .as_ref()
@@ -416,8 +431,11 @@ impl eframe::App for GitreeApp {
                 empty_view(panel, state);
             });
 
-        if let (Some(project), Some(snap)) = (active, taken) {
-            self.repos.insert(project, RepoState::Ready(snap));
+        match (active, taken) {
+            (None, _) | (_, None) => {}
+            (Some(project), Some(snap)) => {
+                self.repos.insert(project, RepoState::Ready(snap));
+            }
         }
     }
 }
@@ -487,13 +505,16 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>)
         if response.clicked() {
             toggle(selected, &item.key);
         }
-        if let Some(path) = folder {
-            response.context_menu(|menu| {
-                if menu.button("Open folder").clicked() {
-                    open_folder(path);
-                    menu.close();
-                }
-            });
+        match folder {
+            None => {}
+            Some(path) => {
+                response.context_menu(|menu| {
+                    if menu.button("Open folder").clicked() {
+                        open_folder(path);
+                        menu.close();
+                    }
+                });
+            }
         }
     }
 }
@@ -540,8 +561,11 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, is_selected: bool) -
 
 /// Opens the folder in the file manager of the system, without waiting for it.
 fn open_folder(path: &Path) {
-    if let Err(error) = open::that_detached(path) {
-        console::error(&format!("cannot open {}: {error}", path.display()));
+    match open::that_detached(path) {
+        Err(error) => {
+            console::error(&format!("cannot open {}: {error}", path.display()));
+        }
+        Ok(()) => {}
     }
 }
 
@@ -592,9 +616,12 @@ const fn set_style(style: &mut egui::Style) {
 
 /// Adds the key, or removes it when the list has it.
 fn toggle(keys: &mut Vec<String>, key: &str) {
-    if let Some(position) = keys.iter().position(|selected| return selected == key) {
-        keys.remove(position);
-        return;
+    match keys.iter().position(|selected| return selected == key) {
+        None => {}
+        Some(position) => {
+            keys.remove(position);
+            return;
+        }
     }
     keys.push(key.to_owned());
 }

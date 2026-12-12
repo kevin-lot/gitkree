@@ -107,11 +107,12 @@ where
 /// Gives the lane that goes down to a parent. `lane` is the lane of the commit.
 fn parent_lane(lanes: &mut Vec<Option<Oid>>, lane: usize, is_first: bool, parent: Oid) -> usize {
     // Another lane waits for the parent: join that lane
-    if let Some(existing) = lanes
+    match lanes
         .iter()
         .position(|waiting| return *waiting == Some(parent))
     {
-        return existing;
+        None => {}
+        Some(existing) => return existing,
     }
     // First parent: the branch continues straight down
     if is_first && lanes.get(lane).is_some_and(Option::is_none) {
@@ -124,8 +125,11 @@ fn parent_lane(lanes: &mut Vec<Option<Oid>>, lane: usize, is_first: bool, parent
 }
 
 fn set_lane(lanes: &mut [Option<Oid>], lane: usize, waiting: Option<Oid>) {
-    if let Some(slot) = lanes.get_mut(lane) {
-        *slot = waiting;
+    match lanes.get_mut(lane) {
+        None => {}
+        Some(slot) => {
+            *slot = waiting;
+        }
     }
 }
 

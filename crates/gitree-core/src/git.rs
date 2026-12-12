@@ -172,11 +172,14 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         commit.wt_mask = mask;
     }
     for (position, head) in heads.iter().enumerate() {
-        if let Some(commit) = head
+        match head
             .and_then(|oid| return index.get(&oid))
             .and_then(|&row| return commits.get_mut(row))
         {
-            commit.heads_of.push(position);
+            None => {}
+            Some(commit) => {
+                commit.heads_of.push(position);
+            }
         }
     }
 
@@ -223,21 +226,27 @@ where
 {
     let mut masks = vec![0_u64; commits.len()];
     for (position, tip) in tips.iter().enumerate() {
-        if let Some(mask) = tip
+        match tip
             .and_then(|oid| return index.get(&oid))
             .and_then(|&row| return masks.get_mut(row))
         {
-            *mask |= mask_bit(position);
+            None => {}
+            Some(mask) => {
+                *mask |= mask_bit(position);
+            }
         }
     }
     for (row, commit) in commits.iter().enumerate() {
         let reached = masks.get(row).copied().unwrap_or(0);
         for parent in &commit.parents {
-            if let Some(mask) = index
+            match index
                 .get(parent)
                 .and_then(|&parent_row| return masks.get_mut(parent_row))
             {
-                *mask |= reached;
+                None => {}
+                Some(mask) => {
+                    *mask |= reached;
+                }
             }
         }
     }
@@ -252,11 +261,13 @@ pub fn short_id(oid: Oid) -> String {
 
 /// The kind and the short name of a ref. The stash, the notes and the remote HEAD have none.
 fn classify_ref(full: &str) -> Option<(RefKind, &str)> {
-    if let Some(name) = full.strip_prefix("refs/heads/") {
-        return Some((RefKind::LocalBranch, name));
+    match full.strip_prefix("refs/heads/") {
+        None => {}
+        Some(name) => return Some((RefKind::LocalBranch, name)),
     }
-    if let Some(name) = full.strip_prefix("refs/remotes/") {
-        return (!name.ends_with("/HEAD")).then_some((RefKind::RemoteBranch, name));
+    match full.strip_prefix("refs/remotes/") {
+        None => {}
+        Some(name) => return (!name.ends_with("/HEAD")).then_some((RefKind::RemoteBranch, name)),
     }
     return full
         .strip_prefix("refs/tags/")
@@ -295,14 +306,17 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
         let has_item = items
             .iter()
             .any(|item| return item.worktree == Some(position));
-        if let (false, Some(tip)) = (has_item, worktree.head) {
-            items.push(Item {
-                key: format!("worktree:{}", worktree.path.display()),
-                name: format!("{} (detached)", worktree.name),
-                kind: ItemKind::Worktree,
-                tip,
-                worktree: Some(position),
-            });
+        match (has_item, worktree.head) {
+            (false, Some(tip)) => {
+                items.push(Item {
+                    key: format!("worktree:{}", worktree.path.display()),
+                    name: format!("{} (detached)", worktree.name),
+                    kind: ItemKind::Worktree,
+                    tip,
+                    worktree: Some(position),
+                });
+            }
+            (true, _) | (_, None) => {}
         }
     }
     items.sort_by_key(|item| return item.name.to_lowercase());
@@ -371,8 +385,11 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         if out.len() >= MAX_WORKTREES {
             break;
         }
-        if let Ok(worktree) = main.find_worktree(name) {
-            out.push(worktree_info(name, &worktree));
+        match main.find_worktree(name) {
+            Err(_) => {}
+            Ok(worktree) => {
+                out.push(worktree_info(name, &worktree));
+            }
         }
     }
     return Ok(out);
@@ -432,12 +449,14 @@ fn walk(
         Err(error) => return Err(error),
         Ok(revwalk) => revwalk,
     };
-    if let Err(error) = revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME) {
-        return Err(error);
+    match revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME) {
+        Err(error) => return Err(error),
+        Ok(()) => {}
     }
     for tip in tips {
-        if let Err(error) = revwalk.push(*tip) {
-            return Err(error);
+        match revwalk.push(*tip) {
+            Err(error) => return Err(error),
+            Ok(()) => {}
         }
     }
 
@@ -483,11 +502,16 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
         locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
         prunable,
     };
-    if !prunable && let Ok(repo) = Repository::open_from_worktree(worktree) {
-        let (head, branch) = head_info(&repo);
-        info.head = head;
-        info.branch = branch;
-        info.dirty = is_dirty(&repo);
+    if !prunable {
+        match Repository::open_from_worktree(worktree) {
+            Err(_) => {}
+            Ok(repo) => {
+                let (head, branch) = head_info(&repo);
+                info.head = head;
+                info.branch = branch;
+                info.dirty = is_dirty(&repo);
+            }
+        }
     }
     return info;
 }

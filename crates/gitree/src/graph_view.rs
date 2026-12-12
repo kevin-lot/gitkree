@@ -225,10 +225,13 @@ impl<'view> Scene<'view> {
             width: label_w(first.kind),
         };
         chip.draw(painter, &ref_text(first, &self.worktree_branches));
-        if let Some(count) = count_text(refs) {
-            chip.left += chip.width + CHIP_GAP;
-            chip.width = text_w(painter, &count);
-            chip.draw(painter, &count);
+        match count_text(refs) {
+            None => {}
+            Some(count) => {
+                chip.left += chip.width + CHIP_GAP;
+                chip.width = text_w(painter, &count);
+                chip.draw(painter, &count);
+            }
         }
     }
 
@@ -391,9 +394,12 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     let scene = Scene::new(ui, snap, columns);
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
-    if let Some(row) = scroll_to.take() {
-        let target = (px(row) * ROW_H - ui.available_height() / 3.0).max(0.0);
-        area = area.vertical_scroll_offset(target);
+    match scroll_to.take() {
+        None => {}
+        Some(row) => {
+            let target = (px(row) * ROW_H - ui.available_height() / 3.0).max(0.0);
+            area = area.vertical_scroll_offset(target);
+        }
     }
 
     // No space between rows: the graph lines must connect

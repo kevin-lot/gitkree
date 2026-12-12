@@ -110,13 +110,17 @@ impl State {
             .collect();
         for folder in folders {
             self.watched.remove(&folder);
-            if let Some(watcher) = self.watcher.as_mut()
-                && let Err(error) = watcher.unwatch(&folder)
-            {
-                console::error(&format!(
-                    "cannot stop watching {}: {error}",
-                    folder.display()
-                ));
+            match self.watcher.as_mut() {
+                None => {}
+                Some(watcher) => match watcher.unwatch(&folder) {
+                    Err(error) => {
+                        console::error(&format!(
+                            "cannot stop watching {}: {error}",
+                            folder.display()
+                        ));
+                    }
+                    Ok(()) => {}
+                },
             }
         }
     }
@@ -155,13 +159,19 @@ impl State {
     /// Watches at each load: notify then repairs the watch of a folder that was deleted and
     /// created again.
     fn watch(&mut self, project: &Path) {
-        if let (Some(watcher), Ok(folder)) = (self.watcher.as_mut(), git::common_folder(project)) {
-            if let Err(error) = watcher.watch(&folder, RecursiveMode::Recursive) {
-                console::error(&format!("cannot watch {}: {error}", folder.display()));
+        match (self.watcher.as_mut(), git::common_folder(project)) {
+            (None, _) | (_, Err(_)) => {}
+            (Some(watcher), Ok(folder)) => {
+                match watcher.watch(&folder, RecursiveMode::Recursive) {
+                    Err(error) => {
+                        console::error(&format!("cannot watch {}: {error}", folder.display()));
+                    }
+                    Ok(()) => {}
+                }
+                self.watched
+                    .entry(folder)
+                    .or_insert_with(|| return project.to_path_buf());
             }
-            self.watched
-                .entry(folder)
-                .or_insert_with(|| return project.to_path_buf());
         }
     }
 }
@@ -329,8 +339,11 @@ mod tests {
         commit(&sub, &[head]);
         let mut loaded = HashSet::new();
         while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
-            if let Response::Loaded(changed, _) = response {
-                loaded.insert(changed);
+            match response {
+                Response::Failed(..) => {}
+                Response::Loaded(changed, _) => {
+                    loaded.insert(changed);
+                }
             }
         }
         assert_eq!(loaded, HashSet::from([project.path(), path]));

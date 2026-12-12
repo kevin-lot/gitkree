@@ -16,7 +16,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
         snap.git_dir.display()
     );
     for (position, worktree) in snap.worktrees.iter().enumerate() {
-        if let Err(error) = writeln!(
+        match writeln!(
             out,
             "  wt{position} {:<12} {:<20} dirty={} {}",
             worktree.name,
@@ -24,7 +24,8 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             worktree.dirty,
             worktree.path.display()
         ) {
-            return Err(error);
+            Err(error) => return Err(error),
+            Ok(()) => {}
         }
     }
     for item in &snap.items {
@@ -32,8 +33,9 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             .worktree
             .map_or_default(|position| format!(" wt{position}"));
         let kind = icons::item_hint(item.kind);
-        if let Err(error) = writeln!(out, "  {kind}: {}{worktree}", item.name) {
-            return Err(error);
+        match writeln!(out, "  {kind}: {}{worktree}", item.name) {
+            Err(error) => return Err(error),
+            Ok(()) => {}
         }
     }
     for (commit, row) in snap.commits.iter().zip(&snap.graph.rows) {
@@ -43,7 +45,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             .iter()
             .map(|label| return label.name.as_str())
             .collect();
-        if let Err(error) = writeln!(
+        match writeln!(
             out,
             "  {lanes}  {} mask={:03b} [{}] {}",
             commit.short,
@@ -51,7 +53,8 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             refs.join(", "),
             commit.summary
         ) {
-            return Err(error);
+            Err(error) => return Err(error),
+            Ok(()) => {}
         }
     }
     return Ok(out);
