@@ -35,7 +35,8 @@ the row selects the item, or clears it.
 ### Selection
 - The app keeps the keys of the selected items for each project.
 - When a project loads for the first time, the item of the main worktree is selected.
-- Each selected item has a column in the graph, in the order of the list. 64 columns at most.
+- Each selected item has a column in the graph, in the order of the list. The number of
+  columns has a [limit](../limits.md).
 - The commits that no selected item contains are gray.
 
 ### Labels of the graph

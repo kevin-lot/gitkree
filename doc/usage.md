@@ -11,7 +11,7 @@ cargo run -- --dump ~/dev/my-repo # no UI: writes the worktrees and the graph as
 To add a repository, click "Add repository…", or drag a folder into the window. If the
 folder is a linked worktree, gitree finds its main repository.
 
-The app saves the projects and the selection when it stops.
+The app saves the projects and the selection at intervals, and when it stops.
 
 ## The window
 
@@ -21,9 +21,9 @@ icon tells what each item is:
 
 | Icon | Item |
 |---|---|
-| branch (Phosphor `git-branch`) | A local branch. |
-| cloud (Phosphor `cloud`) | A remote branch, such as `origin/main`. |
-| folder (Phosphor `folder`) | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
+| branch | A local branch. |
+| cloud | A remote branch, such as `origin/main`. |
+| folder | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
 
 Click an item to select it and see its commits in the graph, and click it again to clear it. A
 selected item has a background and a bar in the color of its column, and its icon has that
@@ -47,8 +47,8 @@ A ring around a commit marks the commit of a selected item.
 
 Each selected item has a colored column on the left of the graph. The bar covers all the commits
 that the item can reach. A dot marks the commit of the item. The commits that no selected item
-contains are gray. When no item is selected, all the commits are gray. 64 items at most have a
-column.
+contains are gray. When no item is selected, all the commits are gray. The number of
+columns has a [limit](../design/limits.md).
 
 ### Details
 Select a commit to see its full message, its author and its parents. Click a parent to go to
@@ -57,4 +57,5 @@ folder.
 
 ### Refresh
 The app refreshes when the refs, HEAD, the index or the worktrees change. A change to a file
-that is not in the index does not refresh the app: click "⟳ Refresh".
+in a working folder does not refresh the app before git writes it to the index. To load the
+projects again, click "⟳ Refresh".
