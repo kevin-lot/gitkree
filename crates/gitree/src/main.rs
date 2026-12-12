@@ -1,48 +1,36 @@
 //! Gitree: git history viewer for many projects, with a focus on worktrees.
 
 mod app;
+mod console;
+mod dump;
 mod graph_view;
 mod icons;
 mod worker;
 
+use std::env;
+use std::path::{Path, PathBuf};
+
 use eframe::egui;
 use gitree_core::git;
 
-fn dump(path: &std::path::Path) {
-    match git::load(path, 50) {
-        Err(e) => eprintln!("error: {e}"),
-        Ok(s) => {
-            println!(
-                "{} ({}) — git dir {}",
-                s.name,
-                s.path.display(),
-                s.git_dir.display()
-            );
-            for (i, w) in s.worktrees.iter().enumerate() {
-                println!(
-                    "  wt{i} {:<12} {:<20} dirty={} {}",
-                    w.name,
-                    w.branch.as_deref().unwrap_or("-"),
-                    w.dirty,
-                    w.path.display()
-                );
-            }
-            for it in &s.items {
-                let wt = it.worktree.map(|w| format!(" wt{w}")).unwrap_or_default();
-                println!("  {:?} {}{wt}", it.kind, it.name);
-            }
-            for (c, g) in s.commits.iter().zip(&s.graph.rows) {
-                let mut lanes = vec![' '; s.graph.max_lanes];
-                for &l in &g.passing {
-                    lanes[l] = '|';
-                }
-                lanes[g.lane] = if c.parents.len() > 1 { 'M' } else { '*' };
-                let lanes: String = lanes.into_iter().collect();
-                let refs: Vec<&str> = c.refs.iter().map(|r| r.name.as_str()).collect();
-                println!(
-                    "  {lanes}  {} mask={:03b} {:?} {}",
-                    c.short, c.wt_mask, refs, c.summary
-                );
+use crate::app::GitreeApp;
+
+/// The number of commits of a dump.
+const DUMP_COMMITS: usize = 50;
+
+fn dump(path: &Path) {
+    let snap = match git::load(path, DUMP_COMMITS) {
+        Err(error) => {
+            console::error(&format!("error: {error}"));
+            return;
+        }
+        Ok(snap) => snap,
+    };
+    match dump::text(&snap) {
+        Err(error) => console::error(&format!("error: {error}")),
+        Ok(text) => {
+            if let Err(error) = console::print(&text) {
+                console::error(&format!("error: {error}"));
             }
         }
     }
@@ -50,10 +38,9 @@ fn dump(path: &std::path::Path) {
 
 fn main() -> eframe::Result {
     // `gitree --dump <path>`: prints the loaded model, with no GUI
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("--dump") {
-        let path = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
-        dump(&path);
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--dump") {
+        dump(Path::new(args.get(1).map_or(".", String::as_str)));
         return Ok(());
     }
 
@@ -66,15 +53,15 @@ fn main() -> eframe::Result {
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    eframe::run_native(
+    return eframe::run_native(
         "Gitree",
         options,
         // `gitree path1 path2…` adds these repositories at startup
-        Box::new(move |cc| {
-            Ok(Box::new(app::GitreeApp::new(
-                cc,
-                args[1..].iter().map(Into::into),
-            )?))
-        }),
-    )
+        Box::new(
+            move |cc| match GitreeApp::new(cc, args.iter().map(PathBuf::from)) {
+                Err(error) => return Err(error.into()),
+                Ok(app) => return Ok(Box::new(app)),
+            },
+        ),
+    );
 }

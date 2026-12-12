@@ -2,69 +2,79 @@
 //! commit details.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32, CursorIcon, Frame, Margin, RichText};
+use eframe::egui::{
+    self, Color32, CursorIcon, Frame, Margin, RichText, collapsing_header::CollapsingState,
+};
 use git2::Oid;
 use serde::{Deserialize, Serialize};
 
+use crate::console;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, Worker};
-use gitree_core::git::{self, Item, ItemKind, RepoSnapshot};
+use gitree_core::git::{self, CommitRow, Item, RepoSnapshot};
 
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
 const MAX_COMMITS: usize = 20_000;
+/// The most items that can have a column: a mask has one bit for each.
+const MAX_SELECTED: usize = 64;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
-pub struct GitreeApp {
-    p: Persisted,
-    /// project -> masks of the checked items, calculated again when the selection changes
+pub(crate) struct GitreeApp {
+    /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
     repos: BTreeMap<PathBuf, RepoState>,
+    /// The data that stays after a restart.
+    saved: Persisted,
     scroll_to: Option<usize>,
     selected_commit: Option<Oid>,
     worker: Worker,
 }
 
 impl GitreeApp {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        open: impl Iterator<Item = PathBuf>,
-    ) -> io::Result<Self> {
-        let p: Persisted = cc
+    pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> io::Result<Self>
+    where
+        I: Iterator<Item = PathBuf>,
+    {
+        let saved: Persisted = cc
             .storage
-            .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
+            .and_then(|storage| return eframe::get_value(storage, eframe::APP_KEY))
             .unwrap_or_default();
         cc.egui_ctx.all_styles_mut(set_style);
         icons::set_fonts(&cc.egui_ctx);
-        let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS)?;
+        let worker = match Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS) {
+            Err(error) => return Err(error),
+            Ok(worker) => worker,
+        };
         let mut app = Self {
-            p,
+            saved,
             repos: BTreeMap::new(),
             worker,
             selected_commit: None,
             scroll_to: None,
             reach: HashMap::new(),
         };
-        for proj in app.p.projects.clone() {
-            app.request_load(proj);
+        for project in app.saved.projects.clone() {
+            app.request_load(project);
         }
         for path in open {
             app.add_project(path);
         }
-        Ok(app)
+        return Ok(app);
     }
 
     fn add_project(&mut self, path: PathBuf) {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
-        if !self.p.projects.contains(&path) {
-            self.p.projects.push(path.clone());
+        let path = fs::canonicalize(&path).unwrap_or(path);
+        if !self.saved.projects.contains(&path) {
+            self.saved.projects.push(path.clone());
         }
-        self.p.active = Some(path.clone());
+        self.saved.active = Some(path.clone());
         self.selected_commit = None;
         self.request_load(path);
     }
@@ -77,68 +87,47 @@ impl GitreeApp {
             }
             Some(oid) => oid,
         };
-        let i = match snap.index.get(&oid) {
+        let commit = match snap
+            .index
+            .get(&oid)
+            .and_then(|&row| return snap.commits.get(row))
+        {
             None => return,
-            Some(&i) => i,
+            Some(commit) => commit,
         };
-        let c = &snap.commits[i];
 
-        ui.heading(&c.summary);
+        ui.heading(&commit.summary);
         ui.add_space(12.0);
         egui::Grid::new("commit_meta")
             .num_columns(2)
             .spacing([16.0, 10.0])
-            .show(ui, |ui| {
-                ui.label(RichText::new("Commit").weak());
-                ui.monospace(c.oid.to_string());
-                ui.end_row();
-                ui.label(RichText::new("Author").weak());
-                ui.label(format!("{} <{}>", c.author, c.email));
-                ui.end_row();
-                ui.label(RichText::new("Date").weak());
-                ui.label(graph_view::date(c.time));
-                ui.end_row();
-                ui.label(RichText::new("Parents").weak());
-                ui.vertical(|ui| {
-                    for p in &c.parents {
-                        let short = p.to_string()[..8].to_owned();
-                        match snap.index.get(p) {
-                            None => {
-                                ui.monospace(short);
-                            }
-                            Some(&pi) => {
-                                if ui.link(RichText::new(short).monospace()).clicked() {
-                                    self.selected_commit = Some(*p);
-                                    self.scroll_to = Some(pi);
-                                }
-                            }
-                        }
-                    }
-                });
-                ui.end_row();
-                ui.label(RichText::new("Worktrees").weak())
+            .show(ui, |grid| {
+                grid.label(RichText::new("Commit").weak());
+                grid.monospace(commit.oid.to_string());
+                grid.end_row();
+                grid.label(RichText::new("Author").weak());
+                grid.label(format!("{} <{}>", commit.author, commit.email));
+                grid.end_row();
+                grid.label(RichText::new("Date").weak());
+                grid.label(graph_view::date(commit.time));
+                grid.end_row();
+                grid.label(RichText::new("Parents").weak());
+                grid.vertical(|cell| self.parent_links(cell, snap, commit));
+                grid.end_row();
+                grid.label(RichText::new("Worktrees").weak())
                     .on_hover_text("The worktrees whose HEAD contains this commit");
-                ui.horizontal_wrapped(|ui| {
-                    for (wi, wt) in snap.worktrees.iter().enumerate() {
-                        if c.wt_mask & (1 << wi) != 0 {
-                            ui.label(RichText::new(&wt.name).color(wt_color(wi)))
-                                .on_hover_text(wt.path.display().to_string());
-                        }
-                    }
-                });
-                ui.end_row();
+                grid.horizontal_wrapped(|cell| worktree_names(cell, snap, commit));
+                grid.end_row();
             });
         ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.label(c.message.trim_end());
-        });
+        egui::ScrollArea::vertical().show(ui, |area| return area.label(commit.message.trim_end()));
     }
 
     fn drain_worker(&mut self) {
-        while let Ok(resp) = self.worker.rx.try_recv() {
-            match resp {
-                Response::Failed(path, err) => {
-                    self.repos.insert(path, RepoState::Error(err));
+        while let Some(response) = self.worker.next_response() {
+            match response {
+                Response::Failed(path, message) => {
+                    self.repos.insert(path, RepoState::Error(message));
                 }
                 Response::Loaded(requested, snap) => {
                     // If the user added a linked worktree, replace it
@@ -147,12 +136,14 @@ impl GitreeApp {
                     if root != requested {
                         self.repos.remove(&requested);
                         self.worker.send(Request::Forget(requested.clone()));
-                        self.p.projects.retain(|p| *p != requested);
-                        if !self.p.projects.contains(&root) {
-                            self.p.projects.push(root.clone());
+                        self.saved
+                            .projects
+                            .retain(|project| return *project != requested);
+                        if !self.saved.projects.contains(&root) {
+                            self.saved.projects.push(root.clone());
                         }
-                        if self.p.active.as_ref() == Some(&requested) {
-                            self.p.active = Some(root.clone());
+                        if self.saved.active.as_ref() == Some(&requested) {
+                            self.saved.active = Some(root.clone());
                         }
                         self.worker.send(Request::Load(root.clone()));
                     }
@@ -160,12 +151,12 @@ impl GitreeApp {
                     let main_key = snap
                         .items
                         .iter()
-                        .find(|it| it.worktree == Some(0))
-                        .map(|it| it.key.clone());
-                    self.p
+                        .find(|item| return item.worktree == Some(0))
+                        .map(|item| return item.key.clone());
+                    self.saved
                         .selected
                         .entry(root.clone())
-                        .or_insert_with(|| main_key.into_iter().collect());
+                        .or_insert_with(|| return main_key.into_iter().collect());
                     self.reach.remove(&root);
                     self.repos.insert(root, RepoState::Ready(snap));
                 }
@@ -173,27 +164,106 @@ impl GitreeApp {
         }
     }
 
+    /// Shows the graph, with one column for each selected item.
+    fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
+        let keys = self
+            .saved
+            .selected
+            .get(&snap.path)
+            .cloned()
+            .unwrap_or_default();
+        // The selected items, in the order of the list
+        let selected: Vec<(usize, &Item)> = snap
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| return keys.contains(&item.key))
+            .take(MAX_SELECTED)
+            .collect();
+        let selected_keys: Vec<String> = selected
+            .iter()
+            .map(|(_, item)| return item.key.clone())
+            .collect();
+        let is_stale = self
+            .reach
+            .get(&snap.path)
+            .is_none_or(|reach| return reach.keys != selected_keys);
+        if is_stale {
+            let tips: Vec<Option<Oid>> = selected
+                .iter()
+                .map(|(_, item)| return Some(item.tip))
+                .collect();
+            let reach = Reach {
+                keys: selected_keys,
+                masks: git::reach_masks(&snap.commits, &snap.index, &tips),
+            };
+            self.reach.insert(snap.path.clone(), reach);
+        }
+        let masks = self
+            .reach
+            .get(&snap.path)
+            .map_or_default(|reach| return reach.masks.as_slice());
+        let columns: Vec<graph_view::Column> = selected
+            .iter()
+            .map(|(position, item)| {
+                return graph_view::Column {
+                    color: wt_color(*position),
+                    head: snap.index.get(&item.tip).copied(),
+                };
+            })
+            .collect();
+        graph_view::show(
+            ui,
+            snap,
+            graph_view::ViewState {
+                columns: &columns,
+                masks,
+                selected_commit: &mut self.selected_commit,
+                scroll_to: &mut self.scroll_to,
+            },
+        );
+    }
+
     fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
+        let dropped: Vec<PathBuf> = ctx.input(|input| {
+            return input
+                .raw
                 .dropped_files
                 .iter()
-                .map(|f| f.path().to_path_buf())
-                .filter(|p| p.is_dir())
-                .collect()
+                .map(|file| return file.path().to_path_buf())
+                .filter(|path| return path.is_dir())
+                .collect();
         });
-        for p in dropped {
-            self.add_project(p);
+        for path in dropped {
+            self.add_project(path);
+        }
+    }
+
+    /// The parents of a commit. A click on a parent selects it, when the history has it.
+    fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
+        for parent in &commit.parents {
+            let short = git::short_id(*parent);
+            match snap.index.get(parent) {
+                None => {
+                    ui.monospace(short);
+                }
+                Some(&row) => {
+                    if ui.link(RichText::new(short).monospace()).clicked() {
+                        self.selected_commit = Some(*parent);
+                        self.scroll_to = Some(row);
+                    }
+                }
+            }
         }
     }
 
     fn remove_project(&mut self, path: &Path) {
-        self.p.projects.retain(|p| p != path);
-        self.p.selected.remove(path);
+        self.saved.projects.retain(|project| return project != path);
+        self.saved.selected.remove(path);
         self.repos.remove(path);
         self.worker.send(Request::Forget(path.to_path_buf()));
-        if self.p.active.as_deref() == Some(path) {
-            self.p.active = self.p.projects.first().cloned();
+        if self.saved.active.as_deref() == Some(path) {
+            self.saved.active = self.saved.projects.first().cloned();
         }
     }
 
@@ -203,98 +273,79 @@ impl GitreeApp {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        if self.p.projects.is_empty() {
+        if self.saved.projects.is_empty() {
             ui.label(RichText::new("Add a repository, or drop a folder into the window.").weak());
         }
 
-        let mut to_remove = None;
-        let mut to_activate = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for proj in &self.p.projects {
-                let active = self.p.active.as_ref() == Some(proj);
-                let state = self.repos.get(proj);
-                let title = match state {
-                    Some(RepoState::Ready(s)) => s.name.clone(),
-                    _ => proj
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                };
-
-                let id = ui.make_persistent_id(proj);
-                egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    id,
-                    true,
-                )
-                .show_header(ui, |ui| {
-                    let r = ui.selectable_label(active, RichText::new(&title).strong());
-                    if r.clicked() {
-                        to_activate = Some(proj.clone());
-                    }
-                    r.on_hover_text(proj.display().to_string())
-                        .context_menu(|ui| {
-                            if ui.button("Open folder").clicked() {
-                                open_folder(proj);
-                                ui.close();
-                            }
-                            if ui.button("Remove from the list").clicked() {
-                                to_remove = Some(proj.clone());
-                                ui.close();
-                            }
-                        });
-                })
-                .body(|ui| match state {
-                    None | Some(RepoState::Loading) => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Loading…");
-                        });
-                    }
-                    Some(RepoState::Error(e)) => {
-                        ui.colored_label(Color32::LIGHT_RED, e);
-                    }
-                    Some(RepoState::Ready(s)) => {
-                        let sel = self.p.selected.entry(proj.clone()).or_default();
-                        item_list(ui, s, sel);
-                    }
-                });
-                ui.add_space(12.0);
+        let mut action = None;
+        egui::ScrollArea::vertical().show(ui, |list| {
+            for project in &self.saved.projects {
+                let is_active = self.saved.active.as_ref() == Some(project);
+                let state = self.repos.get(project);
+                let id = list.make_persistent_id(project);
+                CollapsingState::load_with_default_open(list.ctx(), id, true)
+                    .show_header(list, |header| {
+                        if let Some(asked) = project_header(header, project, state, is_active) {
+                            action = Some(asked);
+                        }
+                    })
+                    .body(|body| match state {
+                        None | Some(RepoState::Loading) => {
+                            body.horizontal(|line| {
+                                line.spinner();
+                                line.label("Loading…");
+                            });
+                        }
+                        Some(RepoState::Error(message)) => {
+                            body.colored_label(Color32::LIGHT_RED, message);
+                        }
+                        Some(RepoState::Ready(snap)) => {
+                            let selected = self.saved.selected.entry(project.clone()).or_default();
+                            item_list(body, snap, selected);
+                        }
+                    });
+                list.add_space(12.0);
             }
         });
 
-        if let Some(p) = to_activate {
-            if self.p.active.as_ref() != Some(&p) {
-                self.selected_commit = None;
+        match action {
+            None => {}
+            Some(ProjectAction::Activate(project)) => {
+                if self.saved.active.as_ref() != Some(&project) {
+                    self.selected_commit = None;
+                }
+                self.saved.active = Some(project);
             }
-            self.p.active = Some(p);
-        }
-        if let Some(p) = to_remove {
-            self.remove_project(&p);
+            Some(ProjectAction::Remove(project)) => self.remove_project(&project),
         }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("➕ Add repository…").clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        ui.horizontal(|bar| {
+            if bar.button("➕ Add repository…").clicked()
+                && let Some(folder) = rfd::FileDialog::new().pick_folder()
             {
-                self.add_project(dir);
+                self.add_project(folder);
             }
-            if ui.button("⟳ Refresh").clicked() {
-                for p in self.p.projects.clone() {
-                    self.worker.send(Request::Load(p));
+            if bar.button("⟳ Refresh").clicked() {
+                for project in self.saved.projects.clone() {
+                    self.worker.send(Request::Load(project));
                 }
             }
-            ui.separator();
-            if let Some(RepoState::Ready(s)) =
-                self.p.active.as_ref().and_then(|a| self.repos.get(a))
+            bar.separator();
+            if let Some(RepoState::Ready(snap)) = self
+                .saved
+                .active
+                .as_ref()
+                .and_then(|active| return self.repos.get(active))
             {
-                let mut txt = format!("{} — {} commits", s.name, s.commits.len());
-                if s.truncated {
-                    txt.push_str(&format!(" (limited to {MAX_COMMITS})"));
-                }
-                ui.label(RichText::new(txt).weak());
+                let limit = if snap.truncated {
+                    format!(" (limited to {MAX_COMMITS})")
+                } else {
+                    String::new()
+                };
+                let summary = format!("{} — {} commits{limit}", snap.name, snap.commits.len());
+                bar.label(RichText::new(summary).weak());
             }
         });
     }
@@ -307,32 +358,34 @@ impl eframe::App for GitreeApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, eframe::APP_KEY, &self.p);
+        eframe::set_value(storage, eframe::APP_KEY, &self.saved);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
         egui::Panel::top("toolbar")
             .frame(panel_frame)
-            .show(ui, |ui| self.toolbar(ui));
+            .show(ui, |panel| self.toolbar(panel));
 
         egui::Panel::left("projects")
             .frame(panel_frame)
             .default_size(300.0)
             .resizable(true)
-            .show(ui, |ui| self.sidebar(ui));
+            .show(ui, |panel| self.sidebar(panel));
 
         // Take the active snapshot out for a short time, so that the panels
         // can borrow `self` as mutable.
-        let active = self.p.active.clone();
-        let taken = active.as_ref().and_then(|a| match self.repos.remove(a) {
-            Some(RepoState::Ready(s)) => Some(s),
-            Some(other) => {
-                self.repos.insert(a.clone(), other);
-                None
-            }
-            None => None,
-        });
+        let active = self.saved.active.clone();
+        let taken = active
+            .as_ref()
+            .and_then(|project| match self.repos.remove(project) {
+                None => return None,
+                Some(RepoState::Ready(snap)) => return Some(snap),
+                Some(other @ (RepoState::Error(_) | RepoState::Loading)) => {
+                    self.repos.insert(project.clone(), other);
+                    return None;
+                }
+            });
 
         if let Some(snap) = &taken {
             egui::Panel::right("details")
@@ -340,92 +393,42 @@ impl eframe::App for GitreeApp {
                 .default_size(380.0)
                 .min_size(280.0)
                 .resizable(true)
-                .show(ui, |ui| self.details(ui, snap));
+                .show(ui, |panel| self.details(panel, snap));
         }
 
         egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
-            .show(ui, |ui| {
-                match (&taken, active.as_ref().and_then(|a| self.repos.get(a))) {
-                    (Some(snap), _) => {
-                        let keys = self.p.selected.get(&snap.path).cloned().unwrap_or_default();
-                        // The checked items in the order of the list: 64 at most (one mask bit each)
-                        let checked: Vec<usize> = snap
-                            .items
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, it)| keys.contains(&it.key))
-                            .map(|(k, _)| k)
-                            .take(64)
-                            .collect();
-                        let checked_keys: Vec<String> =
-                            checked.iter().map(|&k| snap.items[k].key.clone()).collect();
-                        let stale = self
-                            .reach
-                            .get(&snap.path)
-                            .is_none_or(|r| r.keys != checked_keys);
-                        if stale {
-                            let tips: Vec<Option<Oid>> =
-                                checked.iter().map(|&k| Some(snap.items[k].tip)).collect();
-                            let masks = git::reach_masks(&snap.commits, &snap.index, &tips);
-                            let reach = Reach {
-                                keys: checked_keys,
-                                masks,
-                            };
-                            self.reach.insert(snap.path.clone(), reach);
-                        }
-                        let masks = self.reach.get(&snap.path).map_or(&[][..], |r| &r.masks);
-                        let columns: Vec<graph_view::Column> = checked
-                            .iter()
-                            .map(|&k| graph_view::Column {
-                                color: wt_color(k),
-                                head: snap.index.get(&snap.items[k].tip).copied(),
-                            })
-                            .collect();
-                        graph_view::show(
-                            ui,
-                            snap,
-                            graph_view::ViewState {
-                                columns: &columns,
-                                masks,
-                                selected_commit: &mut self.selected_commit,
-                                scroll_to: &mut self.scroll_to,
-                            },
-                        );
-                    }
-                    (None, Some(RepoState::Error(e))) => {
-                        ui.centered_and_justified(|ui| ui.colored_label(Color32::LIGHT_RED, e));
-                    }
-                    (None, Some(RepoState::Loading)) => {
-                        ui.centered_and_justified(|ui| ui.spinner());
-                    }
-                    _ => {
-                        ui.centered_and_justified(|ui| {
-                            ui.label(
-                                RichText::new(
-                                    "Drop a git folder here, or click \"Add repository…\"",
-                                )
-                                .weak(),
-                            )
-                        });
-                    }
+            .show(ui, |panel| {
+                if let Some(snap) = &taken {
+                    self.graph(panel, snap);
+                    return;
                 }
+                let state = active
+                    .as_ref()
+                    .and_then(|project| return self.repos.get(project));
+                empty_view(panel, state);
             });
 
-        if let (Some(a), Some(s)) = (active, taken) {
-            self.repos.insert(a, RepoState::Ready(s));
+        if let (Some(project), Some(snap)) = (active, taken) {
+            self.repos.insert(project, RepoState::Ready(snap));
         }
     }
 }
 
-/// The data that stays after a restart (eframe saves it)
+/// The data that stays after a restart (eframe saves it).
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Persisted {
     active: Option<PathBuf>,
     projects: Vec<PathBuf>,
-    /// project -> keys of the checked branches and worktrees
+    /// project -> keys of the checked branches and worktrees.
     selected: HashMap<PathBuf, Vec<String>>,
+}
+
+/// What the user asks for with the title of a project.
+enum ProjectAction {
+    Activate(PathBuf),
+    Remove(PathBuf),
 }
 
 /// The masks of the checked items for each commit, and the keys that they come from.
@@ -440,55 +443,48 @@ enum RepoState {
     Ready(Box<RepoSnapshot>),
 }
 
-/// The hint of an icon.
-fn item_hint(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::LocalBranch => "Local branch",
-        ItemKind::RemoteBranch => "Remote branch",
-        ItemKind::Worktree => "Worktree",
-    }
-}
-
-/// The icon of an item: a branch for a local branch, a cloud for a remote branch, a folder for a
-/// worktree.
-fn item_icon(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::LocalBranch => icons::LOCAL_BRANCH,
-        ItemKind::RemoteBranch => icons::REMOTE_BRANCH,
-        ItemKind::Worktree => icons::WORKTREE,
-    }
+/// What the center shows when no repository is ready.
+fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
+    ui.centered_and_justified(|center| match state {
+        None | Some(RepoState::Ready(_)) => {
+            return center.label(
+                RichText::new("Drop a git folder here, or click \"Add repository…\"").weak(),
+            );
+        }
+        Some(RepoState::Error(message)) => {
+            return center.colored_label(Color32::LIGHT_RED, message);
+        }
+        Some(RepoState::Loading) => return center.spinner(),
+    });
 }
 
 /// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
-/// it or not. `sel` is the list of the keys of the selected items.
-fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
+/// it or not. `selected` is the list of the keys of the selected items.
+fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) {
     // The rows almost touch: their backgrounds make the space between them
     ui.spacing_mut().item_spacing.y = 2.0;
-    for (k, item) in s.items.iter().enumerate() {
-        let on = sel.contains(&item.key);
-        let hint = match item.worktree {
-            None => item_hint(item.kind).to_owned(),
-            Some(wi) => format!(
-                "{}: {}",
-                item_hint(item.kind),
-                s.worktrees[wi].path.display()
-            ),
-        };
-        let r = item_row(ui, item, wt_color(k), on)
+    for (position, item) in snap.items.iter().enumerate() {
+        let is_selected = selected.contains(&item.key);
+        let folder = item
+            .worktree
+            .and_then(|worktree| return snap.worktrees.get(worktree))
+            .map(|worktree| return worktree.path.as_path());
+        let kind = icons::item_hint(item.kind);
+        let hint = folder.map_or_else(
+            || return kind.to_owned(),
+            |path| format!("{kind}: {}", path.display()),
+        );
+        let response = item_row(ui, item, wt_color(position), is_selected)
             .on_hover_text(hint)
             .on_hover_cursor(CursorIcon::PointingHand);
-        if r.clicked() {
-            match on {
-                false => sel.push(item.key.clone()),
-                true => sel.retain(|key| *key != item.key),
-            }
+        if response.clicked() {
+            toggle(selected, &item.key);
         }
-        if let Some(wi) = item.worktree {
-            let path = &s.worktrees[wi].path;
-            r.context_menu(|ui| {
-                if ui.button("Open folder").clicked() {
+        if let Some(path) = folder {
+            response.context_menu(|menu| {
+                if menu.button("Open folder").clicked() {
                     open_folder(path);
-                    ui.close();
+                    menu.close();
                 }
             });
         }
@@ -497,59 +493,125 @@ fn item_list(ui: &mut egui::Ui, s: &RepoSnapshot, sel: &mut Vec<String>) {
 
 /// Draws one row of the item list, and gives its response. A selected row has a tint of the color
 /// of its column, a bar of that color on the left, and an icon of that color.
-fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, on: bool) -> egui::Response {
+fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, is_selected: bool) -> egui::Response {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    let bg = match (on, r.hovered()) {
+    let background = match (is_selected, response.hovered()) {
         (true, _) => color.gamma_multiply(0.16),
         (false, true) => visuals.widgets.hovered.weak_bg_fill,
         (false, false) => Color32::TRANSPARENT,
     };
-    painter.rect_filled(rect, egui::CornerRadius::same(6), bg);
-    if on {
+    painter.rect_filled(rect, egui::CornerRadius::same(6), background);
+    if is_selected {
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
         painter.rect_filled(bar, egui::CornerRadius::same(2), color);
     }
-    let (icon_color, text_color) = match on {
-        false => (visuals.weak_text_color(), visuals.text_color()),
-        true => (color, visuals.strong_text_color()),
+    let (icon_color, text_color) = if is_selected {
+        (color, visuals.strong_text_color())
+    } else {
+        (visuals.weak_text_color(), visuals.text_color())
     };
-    let cy = rect.center().y;
+    let middle = rect.center().y;
     painter.text(
-        egui::pos2(rect.left() + 12.0, cy),
+        egui::pos2(rect.left() + 12.0, middle),
         egui::Align2::LEFT_CENTER,
-        item_icon(item.kind),
+        icons::item_icon(item.kind),
         egui::FontId::proportional(16.0),
         icon_color,
     );
     painter.text(
-        egui::pos2(rect.left() + 36.0, cy),
+        egui::pos2(rect.left() + 36.0, middle),
         egui::Align2::LEFT_CENTER,
         &item.name,
         egui::FontId::proportional(14.0),
         text_color,
     );
-    r
+    return response;
 }
 
 /// Opens the folder in the file manager of the system, without waiting for it.
 fn open_folder(path: &Path) {
-    if let Err(e) = open::that_detached(path) {
-        eprintln!("cannot open {}: {e}", path.display());
+    if let Err(error) = open::that_detached(path) {
+        console::error(&format!("cannot open {}: {error}", path.display()));
     }
+}
+
+/// Shows the title of a project, and gives what the user asks for.
+fn project_header(
+    ui: &mut egui::Ui,
+    project: &Path,
+    state: Option<&RepoState>,
+    is_active: bool,
+) -> Option<ProjectAction> {
+    let title = match state {
+        None | Some(RepoState::Error(_) | RepoState::Loading) => project
+            .file_name()
+            .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
+        Some(RepoState::Ready(snap)) => snap.name.clone(),
+    };
+    let response = ui.selectable_label(is_active, RichText::new(title).strong());
+    let mut action = response
+        .clicked()
+        .then(|| return ProjectAction::Activate(project.to_path_buf()));
+    response
+        .on_hover_text(project.display().to_string())
+        .context_menu(|menu| {
+            if menu.button("Open folder").clicked() {
+                open_folder(project);
+                menu.close();
+            }
+            if menu.button("Remove from the list").clicked() {
+                action = Some(ProjectAction::Remove(project.to_path_buf()));
+                menu.close();
+            }
+        });
+    return action;
 }
 
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
 /// left of an indented list.
-fn set_style(style: &mut egui::Style) {
+const fn set_style(style: &mut egui::Style) {
     style.visuals.indent_has_left_vline = false;
     // A hand on the buttons and on the other widgets that do an action
     style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
-    let s = &mut style.spacing;
-    s.item_spacing = egui::vec2(10.0, 8.0);
-    s.button_padding = egui::vec2(12.0, 5.0);
-    s.interact_size.y = 26.0;
-    s.indent = 22.0;
+    let spacing = &mut style.spacing;
+    spacing.item_spacing = egui::vec2(10.0, 8.0);
+    spacing.button_padding = egui::vec2(12.0, 5.0);
+    spacing.interact_size.y = 26.0;
+    spacing.indent = 22.0;
+}
+
+/// Adds the key, or removes it when the list has it.
+fn toggle(keys: &mut Vec<String>, key: &str) {
+    if let Some(position) = keys.iter().position(|selected| return selected == key) {
+        keys.remove(position);
+        return;
+    }
+    keys.push(key.to_owned());
+}
+
+/// The names of the worktrees whose HEAD contains the commit.
+fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
+    for (position, worktree) in snap.worktrees.iter().enumerate() {
+        if commit.wt_mask & git::mask_bit(position) != 0 {
+            ui.label(RichText::new(&worktree.name).color(wt_color(position)))
+                .on_hover_text(worktree.path.display().to_string());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_adds_a_key_then_removes_it() {
+        let mut keys = vec!["main".to_owned()];
+        toggle(&mut keys, "dev");
+        assert_eq!(keys, ["main", "dev"]);
+        toggle(&mut keys, "main");
+        assert_eq!(keys, ["dev"]);
+    }
 }
