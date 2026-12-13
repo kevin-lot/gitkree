@@ -127,6 +127,8 @@ fn has_too_many_pairs(diff: &Diff<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use git2::{Repository, Signature};
     use tempfile::TempDir;
 
@@ -214,6 +216,18 @@ mod tests {
         let (dir, _repo) = repository();
         let error = changed_files(dir.path(), Oid::from_bytes(&[1; 20]).unwrap()).unwrap_err();
         assert!(matches!(error, FilesError::ReadCommit(_)), "{error}");
+    }
+
+    #[test]
+    fn a_missing_parent_is_an_error() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("base", "1")], &[]);
+        let next = commit(&repo, &[("base", "2")], &[root]);
+        let root_id = root.to_string();
+        let (folder, file) = root_id.split_at(2);
+        fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
+        let error = changed_files(dir.path(), next).unwrap_err();
+        assert!(matches!(error, FilesError::ReadParent(_)), "{error}");
     }
 
     fn commit(repo: &Repository, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
