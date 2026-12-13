@@ -4,7 +4,7 @@ eframe = { features = ["persistence"], version = "0.38" }
 # Icon font: the icons of the sidebar
 egui-phosphor = "0.15"
 git2.workspace = true
-gitree-core = { path = "../gitree-core" }
+gitkree-core = { path = "../gitkree-core" }
 jiff = "1.1"
 # Watches the .git folders to refresh automatically
 notify = "9"
@@ -24,25 +24,25 @@ workspace = true
 description = "Git history viewer for many projects, with a focus on worktrees"
 edition.workspace = true
 license.workspace = true
-name = "gitree"
+name = "gitkree"
 rust-version.workspace = true
 version.workspace = true
 
 # The deb package (mise run local:package deb)
 [package.metadata.deb]
 assets = [
-    ["target/release/gitree", "usr/bin/", "755"],
-    ["icons/gitree.desktop", "usr/share/applications/", "644"],
-    ["icons/gitree.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["target/release/gitkree", "usr/bin/", "755"],
+    ["icons/gitkree.desktop", "usr/share/applications/", "644"],
+    ["icons/gitkree.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
 ]
 copyright = "2026 Kevin Lot"
 depends = "$auto"
 extended-description = """\
-Gitree shows the git history of more than one project in one window, with their worktrees. \
+Gitkree shows the git history of more than one project in one window, with their worktrees. \
 A colored column for each selected branch or worktree shows the commits that it contains. \
 It only reads the local repositories: it does not fetch or push."""
 license-file = ["../../LICENSE", "0"]
-maintainer = "Gitree <mail+gitree@kevinlot.me>"
+maintainer = "Gitkree <mail+gitkree@kevinlot.me>"
 priority = "optional"
 # The app loads the libraries when it starts: the binary does not name them. xdg-utils opens the
 # folder of a project or of a worktree.
@@ -56,5 +56,5 @@ section = "vcs"
 before-packaging-command = "cargo build --release"
 category = "DeveloperTool"
 icons = ["icons/*.png"]
-identifier = "dev.kevin.gitree"
-product-name = "Gitree"
+identifier = "dev.kevin.gitkree"
+product-name = "Gitkree"

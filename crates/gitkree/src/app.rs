@@ -17,7 +17,7 @@ use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, Worker};
-use gitree_core::git::{self, CommitRow, Item, RepoSnapshot};
+use gitkree_core::git::{self, CommitRow, Item, RepoSnapshot};
 
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
@@ -27,7 +27,7 @@ const MAX_SELECTED: usize = 64;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
-pub(crate) struct GitreeApp {
+pub(crate) struct GitkreeApp {
     picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
@@ -39,7 +39,7 @@ pub(crate) struct GitreeApp {
     worker: Worker,
 }
 
-impl GitreeApp {
+impl GitkreeApp {
     pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> io::Result<Self>
     where
         I: Iterator<Item = PathBuf>,
@@ -369,7 +369,7 @@ impl GitreeApp {
     }
 }
 
-impl eframe::App for GitreeApp {
+impl eframe::App for GitkreeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Some(response) = self.worker.next_response() {
             self.receive(response);
@@ -682,8 +682,8 @@ mod tests {
         assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
     }
 
-    fn empty_app() -> GitreeApp {
-        return GitreeApp {
+    fn empty_app() -> GitkreeApp {
+        return GitkreeApp {
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             repos: BTreeMap::new(),

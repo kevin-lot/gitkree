@@ -1,6 +1,6 @@
-# gitree
+# gitkree
 
-gitree shows the git history of more than one project in one window, with their worktrees.
+gitkree shows the git history of more than one project in one window, with their worktrees.
 
 - **Sidebar**: each project and its local branches, remote branches and worktrees, sorted by
   name, each with an icon.
@@ -19,16 +19,16 @@ local repositories: it does not fetch or push.
 Fedora:
 
 ```bash
-sudo dnf config-manager addrepo --from-repofile=https://kevin-lot.github.io/gitree/gitree.repo
-sudo dnf install gitree
+sudo dnf config-manager addrepo --from-repofile=https://kevin-lot.github.io/gitkree/gitkree.repo
+sudo dnf install gitkree
 ```
 
 Debian, Ubuntu:
 
 ```bash
-sudo curl --fail --location --output /etc/apt/sources.list.d/gitree.sources --show-error --silent https://kevin-lot.github.io/gitree/gitree.sources
+sudo curl --fail --location --output /etc/apt/sources.list.d/gitkree.sources --show-error --silent https://kevin-lot.github.io/gitkree/gitkree.sources
 sudo apt update
-sudo apt install gitree
+sudo apt install gitkree
 ```
 
 On macOS, build it from the sources.
@@ -36,9 +36,9 @@ On macOS, build it from the sources.
 ## Run
 
 ```bash
-gitree                         # opens the saved projects
-gitree ~/dev/my-repo           # adds a repository
-gitree --dump ~/dev/my-repo    # no UI: writes the worktrees and the graph as text
+gitkree                         # opens the saved projects
+gitkree ~/dev/my-repo           # adds a repository
+gitkree --dump ~/dev/my-repo    # no UI: writes the worktrees and the graph as text
 ```
 
 You can also drag a folder into the window.

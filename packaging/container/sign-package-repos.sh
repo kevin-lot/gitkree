@@ -12,7 +12,7 @@ site=/packaging/repo
 GNUPGHOME=$(mktemp --directory)
 export GNUPGHOME
 if [[ -n "${TEST_KEY:-}" ]]; then
-  gpg --batch --passphrase "" --quick-gen-key "Gitree test key" rsa3072 sign never \
+  gpg --batch --passphrase "" --quick-gen-key "Gitkree test key" rsa3072 sign never \
     2>/dev/null
 fi
 if [[ -z "${TEST_KEY:-}" ]]; then
@@ -54,28 +54,28 @@ cp "$out"/*.deb "$site/deb/"
 cd "$site/deb"
 apt-ftparchive packages . >Packages
 gzip --best --keep --no-name Packages
-apt-ftparchive --option APT::FTPArchive::Release::Label="Gitree" \
-  --option APT::FTPArchive::Release::Origin="Gitree" release . >Release
+apt-ftparchive --option APT::FTPArchive::Release::Label="Gitkree" \
+  --option APT::FTPArchive::Release::Origin="Gitkree" release . >Release
 sign --clearsign --output InRelease Release
 sign --armor --detach-sign --output Release.gpg Release
 
 # 4. The files that the users add, and the home page.
 cd "$site"
-gpg --armor --export "$key" >gitree.asc
+gpg --armor --export "$key" >gitkree.asc
 # dnf replaces $releasever: it is not a shell variable.
-cat >gitree.repo <<REPO
-[gitree]
-name=Gitree
+cat >gitkree.repo <<REPO
+[gitkree]
+name=Gitkree
 baseurl=$URL/rpm/\$releasever
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=$URL/gitree.asc
+gpgkey=$URL/gitkree.asc
 REPO
 # apt (deb822 format): the key is in the file, so there is only one file to add. In a
 # multi-line field, each line starts with a space, and an empty line is a ".".
 {
   printf 'Types: deb\nURIs: %s/deb/\nSuites: ./\nSigned-By:\n' "$URL"
-  sed 's/^$/./; s/^/ /' gitree.asc
-} >gitree.sources
+  sed 's/^$/./; s/^/ /' gitkree.asc
+} >gitkree.sources
 sed "s#@FINGERPRINT@#$key#g; s#@REF@#$REF#g" /packaging/github-pages/index.html >index.html

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Categories=Development;
 Comment=Git history viewer for many projects, with a focus on worktrees
-Exec=gitree
-Icon=gitree
-Name=Gitree
-StartupWMClass=dev.kevin.gitree
+Exec=gitkree
+Icon=gitkree
+Name=Gitkree
+StartupWMClass=dev.kevin.gitkree
 Terminal=false
 Type=Application

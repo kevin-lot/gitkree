@@ -40,7 +40,7 @@ build_in() {
   local cache=$1 image=$2 script=$3 volume
   volume=$(cargo_cache "$cache")
   "$engine" run --env CARGO_HOME=/cache/cargo --env CARGO_TARGET_DIR=/cache/target \
-    --env GITREE_BUILD="$build" --rm --volume "$volume:/cache:Z" \
+    --env GITKREE_BUILD="$build" --rm --volume "$volume:/cache:Z" \
     --volume "$PWD/$out_path:/dist:Z" --volume "$PWD/packaging:/packaging:Z" "$image" \
     bash "/packaging/container/$script"
 }
@@ -81,7 +81,7 @@ build_rpm() {
 cargo_cache() {
   local cache_path name=$1
   if [[ -z $package_cache_path ]]; then
-    echo "gitree-build-$name"
+    echo "gitkree-build-$name"
     return
   fi
   cache_path="$package_cache_path/$name"
@@ -115,8 +115,8 @@ pack_sources() {
   mkdir --parents "$out_path" "$sources_path"
   tar --create --exclude=./.package-cache --exclude=./dist --exclude=./packaging/repo \
     --exclude="./$sources_path" --exclude=./target --exclude=.git \
-    --file "$sources_path/gitree-$version.tar.gz" --gzip \
-    --transform "s,^\.,gitree-$version," .
+    --file "$sources_path/gitkree-$version.tar.gz" --gzip \
+    --transform "s,^\.,gitkree-$version," .
 }
 
 # Prints the Fedora releases to build: FEDORA when it is set, else FEDORA_RELEASES.

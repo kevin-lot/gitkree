@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
-use gitree_core::git::{self, RepoSnapshot};
+use gitkree_core::git::{self, RepoSnapshot};
 
 use crate::console;
 
@@ -63,7 +63,7 @@ impl Worker {
             watcher,
         };
         match thread::Builder::new()
-            .name("gitree-worker".into())
+            .name("gitkree-worker".into())
             .spawn(move || run(&messages, state))
         {
             Err(error) => return Err(error),

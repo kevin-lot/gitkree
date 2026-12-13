@@ -1,6 +1,6 @@
 # Packages and release
 
-How to build the packages of gitree, and how each commit of `main` becomes a release. The decision
+How to build the packages of gitkree, and how each commit of `main` becomes a release. The decision
 [0002](decision/0002-release-for-each-commit.md) gives the reasons.
 
 ## Packages
@@ -21,7 +21,7 @@ crates. These variables change the build:
 | `PACKAGE_CACHE=dir` | Keeps the Cargo cache in `dir/deb` or `dir/rpm-<release>`, not in a volume. |
 
 The package has the program, its menu entry, its icon and the license. The RPM is in
-`packaging/rpm/gitree.spec`, the deb in `[package.metadata.deb]` of `crates/gitree/Cargo.toml`.
+`packaging/rpm/gitkree.spec`, the deb in `[package.metadata.deb]` of `crates/gitkree/Cargo.toml`.
 
 winit and wgpu load Wayland, X11, xkbcommon and EGL when the app starts. The binary does not name these
 libraries, so the two packages recommend them.
@@ -41,7 +41,7 @@ it. `mise run local:version` shows it, and only this task calculates it.
 - Three commits after the tag, a build has the version `0.1.0-1.3.gabc1234`.
 - A local build with uncommitted changes also gets the time of the build:
   `0.1.0-1.3.gabc1234.dirty.202612131430`.
-- The package build gives it to the compiler in `GITREE_BUILD`, for `gitree --version`.
+- The package build gives it to the compiler in `GITKREE_BUILD`, for `gitkree --version`.
   `local:test-install` makes sure that the program has the version of its package.
 
 ## CI and release

@@ -2,7 +2,7 @@
 
 What the app does not do, and why.
 
-- The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitree/src/app.rs`).
+- The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitkree/src/app.rs`).
 - The color of a lane comes from its index, not from its branch. The simple layout does not
   keep the main branch on the left.
 - A change to a file of a worktree does not refresh the app before `git add`. The watcher sees

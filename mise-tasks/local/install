@@ -20,5 +20,5 @@ if ((${#packages[@]} == 0)); then
   exit 1
 fi
 "${install[@]}" "${packages[@]}"
-# Not the gitree of PATH: a build of Cargo can come first.
-/usr/bin/gitree --version
+# Not the gitkree of PATH: a build of Cargo can come first.
+/usr/bin/gitkree --version
