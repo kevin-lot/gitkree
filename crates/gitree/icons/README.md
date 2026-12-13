@@ -4,7 +4,7 @@
   source of the PNG files.
 - `gitree-<size>.png`: the window icon (256), and the icons of the [packages](../../../doc/packaging.md).
 - `gitree.desktop`: the entry of the app menu on Linux. `StartupWMClass` is the app id of the
-  window (`with_app_id` in `src/main.rs`): change them together, or GNOME shows no icon.
+  window (`APP_ID` in `src/main.rs`): a test compares them, because GNOME needs it for the icon.
 
 The glyph is made of small K of different sizes. The SVG has one K (`id="k"`); each `<use>` line
 puts it at a place, with its angle and its size. Keep the K apart: they must not touch.

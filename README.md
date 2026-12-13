@@ -23,8 +23,8 @@ macOS).
 mise run install
 ```
 
-On Linux, it also adds gitree and its icon to the app menu. Without mise, install only the
-command: `cargo install --locked --path crates/gitree`.
+On Linux, it also adds gitree and its icon to the app menu. Without mise, run the script of the
+task from the root of the repository: `./mise-tasks/install`.
 
 ## Run
 
