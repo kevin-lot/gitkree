@@ -280,7 +280,7 @@ impl GitreeApp {
         self.worker.send(Request::Load(path));
     }
 
-    /// Nothing watches a project that has an error: only the user can load it again.
+    /// Nothing watches a folder that is not a repository: only the user can load it again.
     fn retry(&mut self, path: PathBuf) {
         self.repos.remove(&path);
         self.request_load(path);
@@ -648,6 +648,9 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     #[test]
@@ -658,6 +661,13 @@ mod tests {
             .insert(folder.clone(), RepoState::Error("no repository".to_owned()));
         app.retry(folder.clone());
         assert!(matches!(app.repos.get(&folder), Some(RepoState::Loading)));
+        let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
+        let mut response = None;
+        while response.is_none() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+            response = app.worker.next_response();
+        }
+        assert!(matches!(response, Some(Response::Failed(path, _)) if path == folder));
     }
 
     #[test]
