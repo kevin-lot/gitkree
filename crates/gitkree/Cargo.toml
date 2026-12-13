@@ -5,6 +5,7 @@ eframe = { features = ["persistence"], version = "0.38" }
 egui-phosphor = "0.15"
 git2.workspace = true
 gitkree-core = { path = "../gitkree-core" }
+gitkree-exit = { path = "../gitkree-exit" }
 jiff = "1.1"
 # Watches the .git folders to refresh automatically
 notify = "9"

@@ -20,6 +20,7 @@ use crate::worker::{Request, Response, Worker};
 use gitkree_core::changes::{ChangeKind, ChangedFile};
 use gitkree_core::git::{self, CommitRow, Item, RepoSnapshot};
 use gitkree_core::graph;
+use gitkree_exit::OrError as _;
 
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
@@ -56,10 +57,7 @@ impl GitkreeApp {
             .unwrap_or_default();
         cc.egui_ctx.all_styles_mut(set_style);
         icons::set_fonts(&cc.egui_ctx);
-        let worker = match Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS) {
-            Err(error) => return Err(error),
-            Ok(worker) => worker,
-        };
+        let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
         let mut app = Self {
             saved,
             repos: BTreeMap::new(),
