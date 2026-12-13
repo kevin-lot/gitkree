@@ -4,6 +4,7 @@
 - [decision/0001-rust-egui-libgit2.md](decision/0001-rust-egui-libgit2.md)
 - [decision/0002-release-for-each-commit.md](decision/0002-release-for-each-commit.md)
 - [feature/branch-tree.md](feature/branch-tree.md)
+- [feature/lane-colors.md](feature/lane-colors.md)
 - [feature/sidebar-items.md](feature/sidebar-items.md)
 - [limits.md](limits.md)
 - [release.md](release.md)

@@ -28,6 +28,43 @@ pub struct Row {
     pub passing: Vec<usize>,
 }
 
+/// Gives, for each row, the masks of the lanes at its top: the union of the masks of the commits
+/// that the lane comes from.
+///
+/// `masks` has one mask for each row. The lane of an edge to a parent has the mask of the child.
+#[must_use]
+pub fn lane_masks(rows: &[Row], masks: &[u64]) -> Vec<Vec<u64>> {
+    let mut lanes: Vec<u64> = Vec::new();
+    let mut tops = Vec::with_capacity(rows.len());
+    for (position, row) in rows.iter().enumerate() {
+        tops.push(lanes.clone());
+        for &ended in iter::once(&row.lane).chain(&row.incoming) {
+            match lanes.get_mut(ended) {
+                None => {}
+                Some(lane) => {
+                    *lane = 0;
+                }
+            }
+        }
+        let mask = masks.get(position).copied().unwrap_or(0);
+        for &started in &row.outgoing {
+            if lanes.len() <= started {
+                lanes.resize(started.saturating_add(1), 0);
+            }
+            match lanes.get_mut(started) {
+                None => {}
+                Some(lane) => {
+                    *lane |= mask;
+                }
+            }
+        }
+        while matches!(lanes.last(), Some(0)) {
+            lanes.pop();
+        }
+    }
+    return tops;
+}
+
 pub fn layout<'commit, I>(commits: I) -> Layout
 where
     I: Iterator<Item = (Oid, &'commit [Oid])>,
@@ -136,6 +173,44 @@ fn set_lane(lanes: &mut [Option<Oid>], lane: usize, waiting: Option<Oid>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_masks_follow_the_children_of_each_edge() {
+        // 1 and 2 are two branches on 3, and 3 is on 4
+        let (first, second, fork, root) = (oid(1), oid(2), oid(3), oid(4));
+        let data = [
+            (first, vec![fork]),
+            (second, vec![fork]),
+            (fork, vec![root]),
+            (root, vec![]),
+        ];
+        let graph = layout(
+            data.iter()
+                .map(|(id, parents)| return (*id, parents.as_slice())),
+        );
+        let tops = lane_masks(&graph.rows, &[0b01, 0b10, 0b11, 0b11]);
+        // The second branch joins lane 0 at its row: the lane has the two masks only below it
+        assert_eq!(tops, [vec![], vec![0b01], vec![0b11], vec![0b11]]);
+    }
+
+    #[test]
+    fn lane_masks_of_a_passing_lane_do_not_come_from_the_commit_of_the_row() {
+        let (first, second, first_root, second_root) = (oid(1), oid(2), oid(3), oid(4));
+        let data = [
+            (first, vec![first_root]),
+            (second, vec![second_root]),
+            (first_root, vec![]),
+            (second_root, vec![]),
+        ];
+        let graph = layout(
+            data.iter()
+                .map(|(id, parents)| return (*id, parents.as_slice())),
+        );
+        let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0]);
+        assert_eq!(graph.rows[1].passing, [0]);
+        // The lane of the second branch has no mask: it is not in the list
+        assert_eq!(tops, [vec![], vec![0b1], vec![0b1], vec![]]);
+    }
 
     #[test]
     fn linear_history_stays_in_one_lane() {

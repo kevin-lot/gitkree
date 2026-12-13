@@ -3,8 +3,8 @@
 What the app does not do, and why.
 
 - The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitkree/src/app.rs`).
-- The color of a lane comes from its index, not from its branch. The simple layout does not
-  keep the main branch on the left.
+- The simple layout does not keep the main branch on the left.
+- The sidebar has 12 colors: after 12 items, two items can have the same color.
 - A change to a file of a worktree does not refresh the app before `git add`. The watcher sees
   only the `.git` folder.
 - A worktree that is deleted without `git worktree remove` stays in the sidebar until the next
@@ -12,4 +12,4 @@ What the app does not do, and why.
 - When the system refuses to watch a `.git` folder (the limit of inotify, some network folders),
   the app writes it on the terminal only. Start the app again to see the changes.
 - The app loads 64 worktrees of a repository at most, with the main worktree, and 64 selected
-  items at most have a column. A [reach mask](architecture.md#data-model) has one bit for each.
+  items at most have a color. A [reach mask](architecture.md#data-model) has one bit for each.
