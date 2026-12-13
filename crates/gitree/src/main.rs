@@ -12,13 +12,19 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use eframe::egui;
+use eframe::{egui, icon_data};
 use gitree_core::git;
 
 use crate::app::GitreeApp;
 
+/// The id of the window. The desktop uses it to find the menu entry, and eframe to find its data.
+const APP_ID: &str = "dev.kevin.gitree";
+
 /// The number of commits of a dump.
 const DUMP_COMMITS: usize = 50;
+
+/// The icon of the window. Wayland ignores it: the desktop takes the icon of the menu entry.
+const ICON: &[u8] = include_bytes!("../icons/gitree-256.png");
 
 fn dump(path: &Path) -> Result<(), Box<dyn Error>> {
     let snap = match git::load(path, DUMP_COMMITS) {
@@ -50,10 +56,15 @@ fn main() -> ExitCode {
 
 /// Runs the app until the user closes the window.
 fn show_window(args: Vec<String>) -> eframe::Result {
+    let icon = match icon_data::from_png_bytes(ICON) {
+        Err(error) => return Err(eframe::Error::AppCreation(error.into())),
+        Ok(icon) => icon,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Gitree")
-            .with_app_id("dev.kevin.gitree")
+            .with_app_id(APP_ID)
+            .with_icon(icon)
             .with_inner_size([1400.0, 850.0])
             .with_min_inner_size([900.0, 500.0])
             .with_drag_and_drop(true),
@@ -70,4 +81,24 @@ fn show_window(args: Vec<String>) -> eframe::Result {
             },
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::icon_data;
+
+    use super::{APP_ID, ICON};
+
+    #[test]
+    fn icon_is_a_square_png() {
+        let icon = icon_data::from_png_bytes(ICON).unwrap();
+        assert_eq!((icon.width, icon.height), (256, 256));
+    }
+
+    #[test]
+    fn menu_entry_has_the_id_of_the_window() {
+        let entry = include_str!("../icons/gitree.desktop");
+        let expected = format!("StartupWMClass={APP_ID}");
+        assert!(entry.lines().any(|line| return line == expected));
+    }
 }

@@ -56,6 +56,8 @@ ignores the `.lock` files. When no new event comes for 300 ms, it loads the repo
 `cargo-packager` makes the packages. Its configuration is in `[package.metadata.packager]` of
 `crates/gitree/Cargo.toml`.
 
+- The icon and the menu entry are in [crates/gitree/icons](../crates/gitree/icons/README.md).
+  The packages and `mise run install` use the same files.
 - wgpu draws the window: Metal on macOS, Vulkan or GL on Linux.
 - Each OS makes its own package.
 - A release for macOS needs a signed and notarized app, or Gatekeeper shows a warning.

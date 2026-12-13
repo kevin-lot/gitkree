@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3F9A6B"/>
+      <stop offset="1" stop-color="#12473A"/>
+    </linearGradient>
+    <path id="k" d="M-33 -50 V50 M-33 8 L33 -50 M-8 -10 L33 50" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="25"/>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <!-- A git branch made of K: the trunk with its two commits, and a branch. -->
+  <use href="#k" transform="translate(372 158) rotate(1) scale(0.40)"/>
+  <use href="#k" transform="translate(313 163) rotate(3) scale(0.35)"/>
+  <use href="#k" transform="translate(423 191) rotate(-3) scale(0.35)"/>
+  <use href="#k" transform="translate(269 200) rotate(-8) scale(0.40)"/>
+  <use href="#k" transform="translate(443 245) rotate(-3) scale(0.46)"/>
+  <use href="#k" transform="translate(349 254) rotate(-4) scale(0.96)"/>
+  <use href="#k" transform="translate(251 261) rotate(-4) scale(0.35)"/>
+  <use href="#k" transform="translate(655 263) rotate(8) scale(0.35)"/>
+  <use href="#k" transform="translate(708 263) rotate(-8) scale(0.35)"/>
+  <use href="#k" transform="translate(602 296) rotate(-2) scale(0.40)"/>
+  <use href="#k" transform="translate(755 298) rotate(1) scale(0.46)"/>
+  <use href="#k" transform="translate(436 305) rotate(-9) scale(0.46)"/>
+  <use href="#k" transform="translate(276 321) rotate(12) scale(0.40)"/>
+  <use href="#k" transform="translate(386 346) rotate(-7) scale(0.35)"/>
+  <use href="#k" transform="translate(330 346) rotate(-11) scale(0.46)"/>
+  <use href="#k" transform="translate(680 353) rotate(-7) scale(0.96)"/>
+  <use href="#k" transform="translate(586 356) rotate(-13) scale(0.35)"/>
+  <use href="#k" transform="translate(775 361) rotate(-2) scale(0.35)"/>
+  <use href="#k" transform="translate(604 411) rotate(5) scale(0.46)"/>
+  <use href="#k" transform="translate(758 412) rotate(4) scale(0.40)"/>
+  <use href="#k" transform="translate(349 427) rotate(-2) scale(0.68)"/>
+  <use href="#k" transform="translate(646 441) rotate(14) scale(0.29)"/>
+  <use href="#k" transform="translate(705 446) rotate(-9) scale(0.46)"/>
+  <use href="#k" transform="translate(659 492) rotate(-7) scale(0.45)"/>
+  <use href="#k" transform="translate(349 513) rotate(-6) scale(0.51)"/>
+  <use href="#k" transform="translate(603 554) rotate(8) scale(0.60)"/>
+  <use href="#k" transform="translate(545 574) rotate(-6) scale(0.48)"/>
+  <use href="#k" transform="translate(482 584) rotate(5) scale(0.57)"/>
+  <use href="#k" transform="translate(418 589) rotate(11) scale(0.56)"/>
+  <use href="#k" transform="translate(349 605) rotate(11) scale(0.69)"/>
+  <use href="#k" transform="translate(321 674) rotate(1) scale(0.29)"/>
+  <use href="#k" transform="translate(383 679) rotate(8) scale(0.29)"/>
+  <use href="#k" transform="translate(274 703) rotate(-7) scale(0.35)"/>
+  <use href="#k" transform="translate(429 719) rotate(1) scale(0.40)"/>
+  <use href="#k" transform="translate(254 761) rotate(-8) scale(0.40)"/>
+  <use href="#k" transform="translate(349 766) rotate(2) scale(0.96)"/>
+  <use href="#k" transform="translate(445 772) rotate(-3) scale(0.46)"/>
+  <use href="#k" transform="translate(266 819) rotate(-6) scale(0.40)"/>
+  <use href="#k" transform="translate(426 831) rotate(7) scale(0.40)"/>
+  <use href="#k" transform="translate(319 857) rotate(-12) scale(0.40)"/>
+  <use href="#k" transform="translate(376 862) rotate(6) scale(0.46)"/>
+</svg>
