@@ -60,6 +60,9 @@ Select a commit to see its full message, its author and its parents. Click a par
 it. "Worktrees" lists the worktrees whose HEAD contains the commit. Hover a worktree to see its
 folder.
 
+"Files" lists the files that the commit changes, compared to its first parent: `A` is added, `D` is
+deleted, `M` is modified, and `R` is renamed (`old → new`).
+
 ### Refresh
 The app refreshes when the refs, HEAD, the index or the list of the worktrees change. When a
 project shows an error, correct the cause, then click "Retry" below the error.

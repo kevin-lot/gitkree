@@ -211,6 +211,18 @@ pub fn mask_bit(position: usize) -> u64 {
         .unwrap_or(0);
 }
 
+/// Opens the main repository, also if `path` is a linked worktree.
+pub(crate) fn open_main(path: &Path) -> Result<Repository, git2::Error> {
+    let repo = match Repository::discover(path) {
+        Err(error) => return Err(error),
+        Ok(repo) => repo,
+    };
+    if repo.is_worktree() {
+        return Repository::open(repo.commondir());
+    }
+    return Ok(repo);
+}
+
 /// Gives a mask for each commit: bit k is set when `tips[k]` can reach the commit.
 ///
 /// The commits must be in topological order (children first): one pass is then sufficient. Only the
@@ -423,18 +435,6 @@ fn is_dirty(repo: &Repository) -> bool {
     return repo
         .statuses(Some(&mut options))
         .is_ok_and(|statuses| return !statuses.is_empty());
-}
-
-/// Opens the main repository, also if `path` is a linked worktree.
-fn open_main(path: &Path) -> Result<Repository, git2::Error> {
-    let repo = match Repository::discover(path) {
-        Err(error) => return Err(error),
-        Ok(repo) => repo,
-    };
-    if repo.is_worktree() {
-        return Repository::open(repo.commondir());
-    }
-    return Ok(repo);
 }
 
 /// Reads the history from the tips, the children before the parents. The flag is true when the

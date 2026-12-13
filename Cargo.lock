@@ -1318,6 +1318,7 @@ name = "gitkree-core"
 version = "0.0.0"
 dependencies = [
  "git2",
+ "tempfile",
 ]
 
 [[package]]

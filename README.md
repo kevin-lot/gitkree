@@ -7,8 +7,8 @@ gitkree shows the git history of more than one project in one window, with their
 - **Graph**: the history with its lanes, merges, branches and tags.
 - **Colors**: the lanes have the color of the selected branch or worktree that contains the
   commits. The other commits are gray.
-- **Details**: the full message, the author, the parents, and the worktrees that contain the
-  commit.
+- **Details**: the full message, the author, the parents, the changed files, and the worktrees
+  that contain the commit.
 - **Automatic refresh** when the refs, HEAD, the index or the worktrees change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It only reads the

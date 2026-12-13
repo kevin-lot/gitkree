@@ -17,9 +17,12 @@ use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, Worker};
+use gitkree_core::changes::{ChangeKind, ChangedFile};
 use gitkree_core::git::{self, CommitRow, Item, RepoSnapshot};
 use gitkree_core::graph;
 
+/// The height of a row of the file list.
+const FILE_ROW_H: f32 = 22.0;
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
 const MAX_COMMITS: usize = 20_000;
@@ -29,6 +32,8 @@ const MAX_SELECTED: usize = 64;
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
 pub(crate) struct GitkreeApp {
+    /// The files of the last commit that the details showed.
+    files: Option<CommitFiles>,
     picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
@@ -62,6 +67,7 @@ impl GitkreeApp {
             worker,
             selected_commit: None,
             scroll_to: None,
+            files: None,
             reach: HashMap::new(),
         };
         for project in app.saved.projects.clone() {
@@ -121,7 +127,18 @@ impl GitkreeApp {
                 grid.end_row();
             });
         ui.separator();
-        egui::ScrollArea::vertical().show(ui, |area| return area.label(commit.message.trim_end()));
+        // A long message leaves half of the height to the files
+        egui::ScrollArea::vertical()
+            .id_salt(("message", commit.oid))
+            .max_height(ui.available_height() / 2.0)
+            .auto_shrink([false, true])
+            .show(ui, |area| return area.label(commit.message.trim_end()));
+        ui.separator();
+        self.request_files(&snap.path, commit.oid);
+        match &self.files {
+            None => {}
+            Some(files) => file_list(ui, files),
+        }
     }
 
     /// Shows the graph, with the colors of the selected items.
@@ -221,11 +238,30 @@ impl GitkreeApp {
                     self.repos.insert(path, RepoState::Error(message));
                 }
             }
+            Response::Files(project, oid, result) => self.receive_files(&project, oid, result),
             Response::Loaded(requested, snap) => {
                 if self.saved.projects.contains(&requested) {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+        }
+    }
+
+    /// Keeps the files of a commit, if the details still show it.
+    fn receive_files(
+        &mut self,
+        project: &Path,
+        oid: Oid,
+        result: Result<Vec<ChangedFile>, String>,
+    ) {
+        match &mut self.files {
+            Some(files) if files.oid == oid && files.project == project => {
+                files.state = match result {
+                    Err(message) => FilesState::Error(message),
+                    Ok(changed) => FilesState::Ready(changed),
+                };
+            }
+            None | Some(_) => {}
         }
     }
 
@@ -258,6 +294,10 @@ impl GitkreeApp {
             .entry(root.clone())
             .or_insert_with(|| return main_key.into_iter().collect());
         self.reach.remove(&root);
+        // The change can correct an error: the details then ask for the files again
+        self.files = self.files.take().filter(|files| {
+            return files.project != root || !matches!(files.state, FilesState::Error(_));
+        });
         self.repos.insert(root, RepoState::Ready(snap));
     }
 
@@ -269,6 +309,23 @@ impl GitkreeApp {
         if self.saved.active.as_deref() == Some(path) {
             self.saved.active = self.saved.projects.first().cloned();
         }
+    }
+
+    /// Asks the worker for the files of a commit, one time.
+    fn request_files(&mut self, project: &Path, oid: Oid) {
+        if self
+            .files
+            .as_ref()
+            .is_some_and(|files| return files.oid == oid && files.project == project)
+        {
+            return;
+        }
+        self.files = Some(CommitFiles {
+            oid,
+            project: project.to_path_buf(),
+            state: FilesState::Loading,
+        });
+        self.worker.send(Request::Files(project.to_path_buf(), oid));
     }
 
     fn request_load(&mut self, path: PathBuf) {
@@ -444,6 +501,19 @@ impl eframe::App for GitkreeApp {
     }
 }
 
+/// The files of a commit.
+struct CommitFiles {
+    oid: Oid,
+    project: PathBuf,
+    state: FilesState,
+}
+
+enum FilesState {
+    Error(String),
+    Loading,
+    Ready(Vec<ChangedFile>),
+}
+
 /// The data that stays after a restart (eframe saves it).
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -476,6 +546,16 @@ enum RepoState {
     Ready(Box<RepoSnapshot>),
 }
 
+/// The letter, the name and the color of a kind of change.
+const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32) {
+    match kind {
+        ChangeKind::Added => return ("A", "Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
+        ChangeKind::Deleted => return ("D", "Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
+        ChangeKind::Modified => return ("M", "Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
+        ChangeKind::Renamed => return ("R", "Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
+    }
+}
+
 /// What the center shows when no repository is ready.
 fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
     ui.centered_and_justified(|center| match state {
@@ -489,6 +569,55 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
         }
         Some(RepoState::Loading) => return center.spinner(),
     });
+}
+
+/// Shows the files that a commit changes. Only the visible rows are drawn: a commit can change
+/// thousands of files.
+fn file_list(ui: &mut egui::Ui, commit: &CommitFiles) {
+    let files = match &commit.state {
+        FilesState::Error(message) => {
+            ui.colored_label(Color32::LIGHT_RED, message);
+            return;
+        }
+        FilesState::Loading => {
+            ui.spinner();
+            return;
+        }
+        FilesState::Ready(files) => files,
+    };
+    ui.label(RichText::new(format!("Files ({})", files.len())).strong());
+    ui.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::both()
+        .id_salt(("files", commit.oid))
+        .auto_shrink([false, false])
+        .show_rows(ui, FILE_ROW_H, files.len(), |list, range| {
+            for file in files.get(range).unwrap_or_default() {
+                file_row(list, file);
+            }
+        });
+}
+
+/// Draws one row of the file list. Its height must be [`FILE_ROW_H`]: the list calculates the
+/// visible rows with it.
+fn file_row(ui: &mut egui::Ui, file: &ChangedFile) -> egui::Response {
+    let (letter, name, color) = change_label(file.kind);
+    ui.spacing_mut().interact_size.y = FILE_ROW_H;
+    return ui
+        .horizontal(|line| {
+            line.label(RichText::new(letter).monospace().color(color))
+                .on_hover_text(name);
+            line.add(egui::Label::new(file_text(file)).extend());
+        })
+        .response;
+}
+
+/// The path of a file, with the old one before it when the file has a new name.
+fn file_text(file: &ChangedFile) -> String {
+    let path = file.path.display();
+    return file.old_path.as_ref().map_or_else(
+        || return path.to_string(),
+        |old_path| return format!("{} → {path}", old_path.display()),
+    );
 }
 
 /// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
@@ -677,6 +806,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_files_error_is_asked_again_after_a_load() {
+        let (project, oid) = (
+            PathBuf::from("/project"),
+            Oid::from_bytes(&[1; 20]).unwrap(),
+        );
+        let mut app = empty_app();
+        app.request_files(&project, oid);
+        app.receive_files(&project, oid, Ok(Vec::new()));
+        app.receive_snapshot(&project, empty_snapshot(&project));
+        assert!(app.files.is_some(), "the files of a commit do not change");
+        app.files = None;
+        app.request_files(&project, oid);
+        app.receive_files(&project, oid, Err("no parent".to_owned()));
+        app.receive_snapshot(&project, empty_snapshot(&project));
+        assert!(app.files.is_none(), "the error is cleared");
+    }
+
+    #[test]
     fn a_project_is_loading_after_a_retry() {
         let folder = PathBuf::from("/project");
         let mut app = empty_app();
@@ -707,6 +854,7 @@ mod tests {
 
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
+            files: None,
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             repos: BTreeMap::new(),
@@ -715,6 +863,70 @@ mod tests {
             selected_commit: None,
             worker: Worker::spawn(egui::Context::default(), 1).unwrap(),
         };
+    }
+
+    fn empty_snapshot(path: &Path) -> Box<RepoSnapshot> {
+        return Box::new(RepoSnapshot {
+            commits: Vec::new(),
+            git_dir: path.join(".git"),
+            graph: graph::Layout::default(),
+            index: HashMap::new(),
+            items: Vec::new(),
+            name: String::new(),
+            path: path.to_path_buf(),
+            truncated: false,
+            worktrees: Vec::new(),
+        });
+    }
+
+    #[test]
+    fn file_row_has_the_height_that_the_list_expects() {
+        let file = ChangedFile {
+            kind: ChangeKind::Modified,
+            old_path: None,
+            path: PathBuf::from("doc/usage.md"),
+        };
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(set_style);
+        let mut height = 0.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            height = file_row(ui, &file).rect.height();
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        assert!((height - FILE_ROW_H).abs() < 0.1, "{height}");
+    }
+
+    #[test]
+    fn file_text_shows_the_old_path_of_a_renamed_file() {
+        let mut file = ChangedFile {
+            kind: ChangeKind::Added,
+            old_path: None,
+            path: PathBuf::from("doc/new.md"),
+        };
+        assert_eq!(file_text(&file), "doc/new.md");
+        file.kind = ChangeKind::Renamed;
+        file.old_path = Some(PathBuf::from("doc/old.md"));
+        assert_eq!(file_text(&file), "doc/old.md → doc/new.md");
+    }
+
+    #[test]
+    fn files_of_another_commit_or_project_are_ignored() {
+        let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let mut app = empty_app();
+        let project = Path::new("/project");
+        app.request_files(project, shown);
+        app.receive_files(project, other, Ok(Vec::new()));
+        app.receive_files(Path::new("/other"), shown, Ok(Vec::new()));
+        let is_ready = |shown_app: &GitkreeApp| {
+            return shown_app
+                .files
+                .as_ref()
+                .is_some_and(|files| return matches!(files.state, FilesState::Ready(_)));
+        };
+        assert!(!is_ready(&app), "the files of another commit or project");
+        app.receive_files(project, shown, Ok(Vec::new()));
+        assert!(is_ready(&app), "the files of the commit");
     }
 
     fn item(name: &str, worktree: Option<usize>) -> Item {
