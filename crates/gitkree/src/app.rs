@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
@@ -16,9 +15,9 @@ use crate::console;
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
-use crate::worker::{Request, Response, Worker};
-use gitkree_core::changes::{ChangeKind, ChangedFile};
-use gitkree_core::git::{self, CommitRow, Item, RepoSnapshot};
+use crate::worker::{Request, Response, SpawnError, Worker};
+use gitkree_core::changes::{ChangeKind, ChangedFile, FilesError};
+use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_exit::OrError as _;
 
@@ -47,7 +46,7 @@ pub(crate) struct GitkreeApp {
 }
 
 impl GitkreeApp {
-    pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> io::Result<Self>
+    pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> Result<Self, SpawnError>
     where
         I: Iterator<Item = PathBuf>,
     {
@@ -231,9 +230,9 @@ impl GitkreeApp {
     /// ignored.
     fn receive(&mut self, response: Response) {
         match response {
-            Response::Failed(path, message) => {
+            Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
-                    self.repos.insert(path, RepoState::Error(message));
+                    self.repos.insert(path, RepoState::Error(error));
                 }
             }
             Response::Files(project, oid, result) => self.receive_files(&project, oid, result),
@@ -250,12 +249,12 @@ impl GitkreeApp {
         &mut self,
         project: &Path,
         oid: Oid,
-        result: Result<Vec<ChangedFile>, String>,
+        result: Result<Vec<ChangedFile>, FilesError>,
     ) {
         match &mut self.files {
             Some(files) if files.oid == oid && files.project == project => {
                 files.state = match result {
-                    Err(message) => FilesState::Error(message),
+                    Err(error) => FilesState::Error(error),
                     Ok(changed) => FilesState::Ready(changed),
                 };
             }
@@ -364,8 +363,8 @@ impl GitkreeApp {
                                 line.label("Loading…");
                             });
                         }
-                        Some(RepoState::Error(message)) => {
-                            body.colored_label(Color32::LIGHT_RED, message);
+                        Some(RepoState::Error(error)) => {
+                            body.colored_label(Color32::LIGHT_RED, error.to_string());
                             if body.button("Retry").clicked() {
                                 action = Some(ProjectAction::Retry(project.clone()));
                             }
@@ -507,7 +506,7 @@ struct CommitFiles {
 }
 
 enum FilesState {
-    Error(String),
+    Error(FilesError),
     Loading,
     Ready(Vec<ChangedFile>),
 }
@@ -539,7 +538,7 @@ struct Reach {
 }
 
 enum RepoState {
-    Error(String),
+    Error(LoadError),
     Loading,
     Ready(Box<RepoSnapshot>),
 }
@@ -562,8 +561,8 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
                 RichText::new("Drop a git folder here, or click \"Add repository…\"").weak(),
             );
         }
-        Some(RepoState::Error(message)) => {
-            return center.colored_label(Color32::LIGHT_RED, message);
+        Some(RepoState::Error(error)) => {
+            return center.colored_label(Color32::LIGHT_RED, error.to_string());
         }
         Some(RepoState::Loading) => return center.spinner(),
     });
@@ -573,8 +572,8 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
 /// thousands of files.
 fn file_list(ui: &mut egui::Ui, commit: &CommitFiles) {
     let files = match &commit.state {
-        FilesState::Error(message) => {
-            ui.colored_label(Color32::LIGHT_RED, message);
+        FilesState::Error(error) => {
+            ui.colored_label(Color32::LIGHT_RED, error.to_string());
             return;
         }
         FilesState::Loading => {
@@ -816,7 +815,11 @@ mod tests {
         assert!(app.files.is_some(), "the files of a commit do not change");
         app.files = None;
         app.request_files(&project, oid);
-        app.receive_files(&project, oid, Err("no parent".to_owned()));
+        app.receive_files(
+            &project,
+            oid,
+            Err(FilesError::ReadParent(git2::Error::from_str("no parent"))),
+        );
         app.receive_snapshot(&project, empty_snapshot(&project));
         assert!(app.files.is_none(), "the error is cleared");
     }
@@ -826,7 +829,7 @@ mod tests {
         let folder = PathBuf::from("/project");
         let mut app = empty_app();
         app.repos
-            .insert(folder.clone(), RepoState::Error("no repository".to_owned()));
+            .insert(folder.clone(), RepoState::Error(LoadError::NoMainWorktree));
         app.retry(folder.clone());
         assert!(matches!(app.repos.get(&folder), Some(RepoState::Loading)));
         let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
@@ -842,7 +845,7 @@ mod tests {
     fn a_project_removed_during_its_load_does_not_come_back() {
         let folder = PathBuf::from("/project");
         let mut app = empty_app();
-        let failed = || return Response::Failed(folder.clone(), "no repository".to_owned());
+        let failed = || return Response::Failed(folder.clone(), LoadError::NoMainWorktree);
         app.receive(failed());
         assert!(app.repos.is_empty(), "not in the list");
         app.saved.projects.push(folder.clone());

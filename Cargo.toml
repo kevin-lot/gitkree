@@ -15,6 +15,7 @@ resolver = "3"
 # Git: bindings to libgit2, compiled and linked statically (vendored).
 # No network features (https/ssh) -> no OpenSSL, a standalone binary.
 git2 = { default-features = false, features = ["vendored-libgit2"], version = "0.21" }
+thiserror = "2.0.21"
 
 [workspace.lints.clippy]
 # All the groups are on. Each `allow` gives its reason: a lint that contradicts a different rule, or

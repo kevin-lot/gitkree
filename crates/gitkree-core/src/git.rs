@@ -53,6 +53,26 @@ pub enum ItemKind {
     Worktree,
 }
 
+/// Why a repository cannot load.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("the repository has no main worktree")]
+    NoMainWorktree,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error("cannot read the history: {}", .0.message())]
+    ReadHistory(#[source] git2::Error),
+    #[error("cannot read the branches and the tags: {}", .0.message())]
+    ReadRefs(#[source] git2::Error),
+    #[error("cannot read the worktrees: {}", .0.message())]
+    ReadWorktrees(#[source] git2::Error),
+}
+
+/// Why a repository cannot open.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot open the repository: {}", .0.message())]
+pub struct OpenError(#[source] git2::Error);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefKind {
     LocalBranch,
@@ -114,35 +134,40 @@ struct Refs {
 /// The common .git folder of a project (to watch), also if `path` is a linked worktree.
 ///
 /// # Errors
-/// Gives the error of libgit2 when `path` is not in a repository.
-pub fn common_folder(path: &Path) -> Result<PathBuf, git2::Error> {
+/// When `path` is not in a repository, or when the repository cannot open.
+pub fn common_folder(path: &Path) -> Result<PathBuf, OpenError> {
     return open_main(path).map(|repo| return repo.commondir().to_path_buf());
 }
 
 /// Reads the repository that contains `path`. The history stops at `max_commits`.
 ///
 /// # Errors
-/// Gives the error of libgit2 when `path` is not in a repository, or when the repository cannot be
-/// read.
-pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error> {
+/// When `path` is not in a repository, or when the repository cannot be read.
+pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> {
     let repo = open_main(path).or_error()?;
-    let worktrees = collect_worktrees(&repo).or_error()?;
+    let worktrees = collect_worktrees(&repo)
+        .map_err(LoadError::ReadWorktrees)
+        .or_error()?;
     let root = match worktrees.first() {
-        None => return Err(git2::Error::from_str("the repository has no main worktree")),
+        None => return Err(LoadError::NoMainWorktree),
         Some(main) => main.path.clone(),
     };
     let name = root.file_name().map_or_else(
         || return root.display().to_string(),
         |folder| return folder.to_string_lossy().into_owned(),
     );
-    let refs = collect_refs(&repo).or_error()?;
+    let refs = collect_refs(&repo)
+        .map_err(LoadError::ReadRefs)
+        .or_error()?;
     let tips: Vec<Oid> = refs
         .branches
         .iter()
         .map(|branch| return branch.tip)
         .chain(worktrees.iter().filter_map(|worktree| return worktree.head))
         .collect();
-    let (mut commits, truncated) = walk(&repo, &tips, refs.labels, max_commits).or_error()?;
+    let (mut commits, truncated) = walk(&repo, &tips, refs.labels, max_commits)
+        .map_err(LoadError::ReadHistory)
+        .or_error()?;
     let items = collect_items(refs.branches, &worktrees);
 
     let index: HashMap<Oid, usize> = commits
@@ -201,10 +226,10 @@ pub fn mask_bit(position: usize) -> u64 {
 }
 
 /// Opens the main repository, also if `path` is a linked worktree.
-pub(crate) fn open_main(path: &Path) -> Result<Repository, git2::Error> {
-    let repo = Repository::discover(path).or_error()?;
+pub(crate) fn open_main(path: &Path) -> Result<Repository, OpenError> {
+    let repo = Repository::discover(path).map_err(OpenError).or_error()?;
     if repo.is_worktree() {
-        return Repository::open(repo.commondir());
+        return Repository::open(repo.commondir()).map_err(OpenError);
     }
     return Ok(repo);
 }

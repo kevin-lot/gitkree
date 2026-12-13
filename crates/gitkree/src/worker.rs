@@ -13,8 +13,8 @@ use eframe::egui;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use git2::Oid;
-use gitkree_core::changes::{self, ChangedFile};
-use gitkree_core::git::{self, RepoSnapshot};
+use gitkree_core::changes::{self, ChangedFile, FilesError};
+use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_exit::OrError as _;
 
 use crate::console;
@@ -32,12 +32,17 @@ pub(crate) enum Request {
 }
 
 pub(crate) enum Response {
-    Failed(PathBuf, String),
+    Failed(PathBuf, LoadError),
     /// The files that a commit of this repository changes, or the error.
-    Files(PathBuf, Oid, Result<Vec<ChangedFile>, String>),
+    Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
 }
+
+/// The system refuses the thread of the worker.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot start the worker thread: {0}")]
+pub(crate) struct SpawnError(#[source] io::Error);
 
 pub(crate) struct Worker {
     rx: Receiver<Response>,
@@ -56,7 +61,7 @@ impl Worker {
         }
     }
 
-    pub(crate) fn spawn(ctx: egui::Context, max_commits: usize) -> io::Result<Self> {
+    pub(crate) fn spawn(ctx: egui::Context, max_commits: usize) -> Result<Self, SpawnError> {
         let (tx, messages) = mpsc::channel::<Msg>();
         let (response_tx, rx) = mpsc::channel::<Response>();
         let watcher = start_watcher(tx.clone());
@@ -72,6 +77,7 @@ impl Worker {
         thread::Builder::new()
             .name("gitkree-worker".into())
             .spawn(move || run(&messages, state))
+            .map_err(SpawnError)
             .or_error()?;
         return Ok(Self { rx, tx });
     }
@@ -143,8 +149,7 @@ impl State {
                 self.pending.extend(changed);
             }
             Msg::Ui(Request::Files(project, oid)) => {
-                let changed = changes::changed_files(&project, oid)
-                    .map_err(|error| return error.message().to_owned());
+                let changed = changes::changed_files(&project, oid);
                 // When the UI is closed, the next load stops the thread
                 if self.tx.send(Response::Files(project, oid, changed)).is_ok() {
                     self.ctx.request_repaint();
@@ -164,7 +169,7 @@ impl State {
         // Before the load, so that no change is lost
         self.watch(&project);
         match git::load(&project, self.max_commits) {
-            Err(error) => return Response::Failed(project, error.message().to_owned()),
+            Err(error) => return Response::Failed(project, error),
             Ok(snap) => return Response::Loaded(project, Box::new(snap)),
         }
     }
@@ -392,7 +397,10 @@ mod tests {
         // This load fails: only a watch that started before it can see the repair
         project.worker.send(Request::Load(project.path()));
         let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
-        assert!(matches!(response, Response::Failed(..)));
+        assert!(matches!(
+            response,
+            Response::Failed(_, LoadError::ReadHistory(_))
+        ));
         fs::rename(&hidden, &object).unwrap();
         project.wait_for(|snap| return snap.commits.len() == 2);
     }
@@ -466,7 +474,9 @@ mod tests {
             matches!(first, Response::Files(_, oid, Ok(files)) if oid == head && files.is_empty())
         );
         let second = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
-        assert!(matches!(second, Response::Files(_, oid, Err(_)) if oid == missing));
+        assert!(
+            matches!(second, Response::Files(_, oid, Err(FilesError::ReadCommit(_))) if oid == missing)
+        );
     }
 
     #[test]

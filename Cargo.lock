@@ -1312,6 +1312,7 @@ dependencies = [
  "rfd",
  "serde",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1321,6 +1322,7 @@ dependencies = [
  "git2",
  "gitkree-exit",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
