@@ -2,9 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use git2::{Delta, DiffFindOptions, DiffOptions, Oid};
+use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid};
 
 use crate::git;
+
+/// The most pairs of an added and a deleted file to compare, as the default of git
+/// (`diff.renameLimit` is 1000 files on each side).
+const MAX_COMPARED_PAIRS: usize = 1_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -56,7 +60,11 @@ pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, git2::Er
             Err(error) => return Err(error),
             Ok(diff) => diff,
         };
-    match diff.find_similar(Some(DiffFindOptions::new().renames(true))) {
+    let mut search = DiffFindOptions::new();
+    search
+        .renames(true)
+        .exact_match_only(has_too_many_pairs(&diff));
+    match diff.find_similar(Some(&mut search)) {
         Err(error) => return Err(error),
         Ok(()) => {}
     }
@@ -96,6 +104,18 @@ const fn change_kind(status: Delta) -> ChangeKind {
     }
 }
 
+/// Tells if the search of the renamed files must compare only their ids: to compare the texts of
+/// thousands of files stops the worker for some seconds.
+fn has_too_many_pairs(diff: &Diff<'_>) -> bool {
+    let count = |status: Delta| {
+        return diff
+            .deltas()
+            .filter(|delta| return delta.status() == status)
+            .count();
+    };
+    return count(Delta::Added).saturating_mul(count(Delta::Deleted)) > MAX_COMPARED_PAIRS;
+}
+
 #[cfg(test)]
 mod tests {
     use git2::{Repository, Signature};
@@ -133,6 +153,40 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_commit_gives_only_the_renamed_files_with_the_same_text() {
+        let (dir, repo) = repository();
+        let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
+        let changed_text = format!("{text}one more line\n");
+        let names = |side: &str| -> Vec<String> {
+            return (0_u16..1000)
+                .map(|number| return format!("{side}{number}"))
+                .collect();
+        };
+        let (old_names, new_names) = (names("old"), names("new"));
+        let with = |list: &[String], others: [(&str, &str); 2]| {
+            let files: Vec<(&str, &str)> = list
+                .iter()
+                .map(|name| return (name.as_str(), name.as_str()))
+                .chain(others)
+                .collect();
+            return files_tree(&repo, &files);
+        };
+        let before = with(&old_names, [("a_same", "same"), ("a_text", text)]);
+        let after = with(&new_names, [("b_same", "same"), ("b_text", &changed_text)]);
+        let root = commit_tree(&repo, before, &[]);
+        let next = commit_tree(&repo, after, &[root]);
+        let files = changed_files(dir.path(), next).unwrap();
+        let renamed: Vec<&ChangedFile> = files
+            .iter()
+            .filter(|changed| return changed.kind == ChangeKind::Renamed)
+            .collect();
+        assert_eq!(
+            renamed,
+            [&file(ChangeKind::Renamed, Some("a_same"), "b_same")]
+        );
+    }
+
+    #[test]
     fn a_merge_gives_the_changes_from_its_first_parent() {
         let (dir, repo) = repository();
         let root = commit(&repo, &[("base", "1")], &[]);
@@ -153,12 +207,11 @@ mod tests {
     }
 
     fn commit(repo: &Repository, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
-        let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
-            let blob = repo.blob(text.as_bytes()).unwrap();
-            builder.insert(name, blob, 0o100_644).unwrap();
-        }
-        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        return commit_tree(repo, files_tree(repo, files), parents);
+    }
+
+    fn commit_tree(repo: &Repository, tree_id: Oid, parents: &[Oid]) -> Oid {
+        let tree = repo.find_tree(tree_id).unwrap();
         let author = Signature::now("Test", "test@example.com").unwrap();
         let commits: Vec<_> = parents
             .iter()
@@ -176,6 +229,15 @@ mod tests {
             old_path: old_path.map(PathBuf::from),
             path: PathBuf::from(path),
         };
+    }
+
+    fn files_tree(repo: &Repository, files: &[(&str, &str)]) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for (name, text) in files {
+            let blob = repo.blob(text.as_bytes()).unwrap();
+            builder.insert(name, blob, 0o100_644).unwrap();
+        }
+        return builder.write().unwrap();
     }
 
     fn repository() -> (TempDir, Repository) {

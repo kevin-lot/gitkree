@@ -18,6 +18,8 @@ each changed file.
 
 - The list compares the commit to its first parent. For a merge, it gives what the merge brings to
   the branch. The first commit of a history adds all its files.
+- When the commit adds and deletes too many files, only the files with the same content are shown as
+  renamed: see [Limits](../limits.md).
 - The worker reads the list when the user selects the commit. A spinner shows until then.
 - When the repository cannot give the list (a parent that a shallow clone does not have), the panel
   shows the error.
