@@ -149,7 +149,7 @@ impl GitkreeApp {
             let masks = git::reach_masks(&snap.commits, &snap.index, &tips);
             let reach = Reach {
                 keys: selected_keys,
-                lane_masks: graph::lane_masks(&snap.graph.rows, &masks, graph_view::MAX_LANES),
+                lane_masks: graph::lane_masks(&snap.graph.rows, &masks),
                 masks,
             };
             self.reach.insert(snap.path.clone(), reach);

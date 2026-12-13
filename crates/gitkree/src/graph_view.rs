@@ -16,9 +16,6 @@ use gitkree_core::graph::Row;
 
 use crate::icons;
 
-/// The most lanes that the graph column shows.
-pub(crate) const MAX_LANES: usize = 40;
-
 /// The width of the author column.
 const AUTHOR_W: f32 = 170.0;
 /// The width of each branch label. A longer name ends with "…".
@@ -32,6 +29,8 @@ const COL_GAP: f32 = 16.0;
 /// The width of the date column.
 const DATE_W: f32 = 150.0;
 const LANE_W: f32 = 18.0;
+/// The most lanes that the graph column shows.
+const MAX_LANES: usize = 40;
 const NODE_R: f32 = 5.0;
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
