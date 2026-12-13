@@ -1,5 +1,5 @@
-//! Main view: virtualized history with a hand-drawn graph
-//! and the strip of the selected items: one column for each selected branch or worktree.
+//! Main view: virtualized history with a hand-drawn graph. The lanes have the colors of the
+//! selected branches and worktrees.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -28,16 +28,6 @@ const CHIP_PAD: f32 = 6.0;
 const COL_GAP: f32 = 16.0;
 /// The width of the date column.
 const DATE_W: f32 = 150.0;
-const LANE_COLORS: [Color32; 8] = [
-    Color32::from_rgb(0x4e, 0x9a, 0xf1),
-    Color32::from_rgb(0xe5, 0x8e, 0x3a),
-    Color32::from_rgb(0x5c, 0xb8, 0x5c),
-    Color32::from_rgb(0xd9, 0x5c, 0x8f),
-    Color32::from_rgb(0x9b, 0x7b, 0xe0),
-    Color32::from_rgb(0x3b, 0xb8, 0xb0),
-    Color32::from_rgb(0xd4, 0xb1, 0x3f),
-    Color32::from_rgb(0xc9, 0x6a, 0x5a),
-];
 const LANE_W: f32 = 18.0;
 /// The most lanes that the graph column shows.
 const MAX_LANES: usize = 40;
@@ -49,28 +39,35 @@ const ROW_H: f32 = 30.0;
 const SHA_W: f32 = 90.0;
 /// The width of each tag label. A longer name ends with "…".
 const TAG_LABEL_W: f32 = 100.0;
-/// The colors of the items and of the worktrees (left strip, HEAD rings).
-const WT_COLORS: [Color32; 6] = [
+/// The colors of the items and of the worktrees (sidebar, lanes, rings).
+const WT_COLORS: [Color32; 12] = [
     Color32::from_rgb(0xff, 0xd1, 0x66),
     Color32::from_rgb(0x06, 0xd6, 0xa0),
     Color32::from_rgb(0xef, 0x47, 0x6f),
     Color32::from_rgb(0x11, 0x8a, 0xb2),
     Color32::from_rgb(0xc7, 0x7d, 0xff),
     Color32::from_rgb(0xff, 0x8c, 0x42),
+    Color32::from_rgb(0x8a, 0xc9, 0x26),
+    Color32::from_rgb(0x5c, 0x7c, 0xfa),
+    Color32::from_rgb(0xff, 0x8f, 0xc7),
+    Color32::from_rgb(0x4d, 0xd0, 0xe1),
+    Color32::from_rgb(0xb0, 0x7d, 0x4f),
+    Color32::from_rgb(0xd6, 0x3a, 0xc8),
 ];
-const WT_COL_W: f32 = 14.0;
 
-/// A column of the strip: a selected branch or worktree.
-pub(crate) struct Column {
+/// A selected branch or worktree.
+pub(crate) struct SelectedItem {
     pub color: Color32,
     /// The row of the commit that the item points to.
     pub head: Option<usize>,
 }
 
 pub(crate) struct ViewState<'view> {
-    /// One column for each selected item, in the order of the list.
-    pub columns: &'view [Column],
-    /// For each commit, bit k is set when column k contains the commit.
+    /// The selected items. The first one that contains a commit gives its color.
+    pub items: &'view [SelectedItem],
+    /// For each row, the masks of the lanes at its top.
+    pub lane_masks: &'view [Vec<u64>],
+    /// For each commit, bit k is set when item k contains the commit.
     pub masks: &'view [u64],
     pub scroll_to: &'view mut Option<usize>,
     pub selected_commit: &'view mut Option<Oid>,
@@ -115,7 +112,9 @@ struct RowView<'view> {
     alpha: f32,
     commit: &'view CommitRow,
     is_hovered: bool,
-    /// Bit k is set when column k contains the commit.
+    /// The masks of the lanes at the top of the row.
+    lanes: &'view [u64],
+    /// Bit k is set when item k contains the commit.
     mask: u64,
     painter: egui::Painter,
     rect: Rect,
@@ -123,8 +122,9 @@ struct RowView<'view> {
 }
 
 impl RowView<'_> {
-    fn lane_color(&self, lane: usize) -> Color32 {
-        return palette(&LANE_COLORS, lane).gamma_multiply(self.alpha);
+    /// The mask of a lane at the top of the row.
+    fn lane_mask(&self, lane: usize) -> u64 {
+        return self.lanes.get(lane).copied().unwrap_or(0);
     }
 
     /// Writes a text in a column of the row.
@@ -143,11 +143,11 @@ impl RowView<'_> {
 struct Scene<'view> {
     /// The width of the branch column.
     branches_w: f32,
-    columns: &'view [Column],
     font: FontId,
     /// The width of the graph column.
     graph_w: f32,
     hover_fill: Color32,
+    items: &'view [SelectedItem],
     mono: FontId,
     panel_fill: Color32,
     /// The columns of labels go on a layer over the rows.
@@ -155,8 +155,6 @@ struct Scene<'view> {
     popup_fill: Color32,
     popup_stroke: Stroke,
     selected_fill: Color32,
-    /// The width of the strip of the selected items.
-    strip_w: f32,
     text_color: Color32,
     weak_color: Color32,
     /// The local branches that a worktree has: their labels get the worktree icon.
@@ -167,7 +165,7 @@ impl<'view> Scene<'view> {
     /// Draws the lanes of a row, then the node of its commit. The lanes after [`MAX_LANES`] are cut:
     /// they must not cover the texts.
     fn draw_graph(&self, view: &RowView<'_>, graph: &Row) {
-        let left = view.rect.left() + self.strip_w + self.branches_w;
+        let left = view.rect.left() + self.branches_w;
         let painter = view.painter.with_clip_rect(Rect::from_x_y_ranges(
             left..=left + self.graph_w,
             view.rect.y_range(),
@@ -177,29 +175,43 @@ impl<'view> Scene<'view> {
         let bottom = |lane: usize| return Pos2::new(lane_x(lane), view.rect.bottom());
         let node = Pos2::new(lane_x(graph.lane), view.rect.center().y);
 
-        for &lane in &graph.passing {
-            s_curve(&painter, top(lane), bottom(lane), view.lane_color(lane));
-        }
-        if graph.has_top {
-            s_curve(&painter, top(graph.lane), node, view.lane_color(graph.lane));
-        }
-        for &lane in &graph.incoming {
-            s_curve(&painter, top(lane), node, view.lane_color(lane));
-        }
-        for &lane in &graph.outgoing {
-            s_curve(&painter, node, bottom(lane), view.lane_color(lane));
+        let passing = graph
+            .passing
+            .iter()
+            .map(|&lane| return (top(lane), bottom(lane), view.lane_mask(lane)));
+        let from_top = graph
+            .has_top
+            .then_some(graph.lane)
+            .into_iter()
+            .chain(graph.incoming.iter().copied())
+            .map(|lane| return (top(lane), node, view.lane_mask(lane)));
+        let outgoing = graph
+            .outgoing
+            .iter()
+            .map(|&lane| return (node, bottom(lane), view.mask));
+        let mut segments: Vec<(Pos2, Pos2, u64)> =
+            passing.chain(from_top).chain(outgoing).collect();
+        // The gray lines go below the colored ones: they must not cut them
+        segments.sort_by_key(|(_, _, mask)| return *mask != 0);
+        for (start, end, mask) in segments {
+            s_curve(&painter, start, end, self.mask_color(mask));
         }
 
-        let color = view.lane_color(graph.lane);
+        let color = self.mask_color(view.mask);
         if view.commit.parents.len() > 1 {
             painter.circle_filled(node, NODE_R, self.panel_fill);
             painter.circle_stroke(node, NODE_R, Stroke::new(1.8, color));
         } else {
             painter.circle_filled(node, NODE_R, color);
         }
-        for column in self.columns {
-            if column.head == Some(view.row) {
-                painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, column.color));
+        match self
+            .items
+            .iter()
+            .find(|item| return item.head == Some(view.row))
+        {
+            None => {}
+            Some(item) => {
+                painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, item.color));
             }
         }
     }
@@ -265,33 +277,10 @@ impl<'view> Scene<'view> {
     }
 
     fn draw_row(&self, view: &RowView<'_>, graph: &Row) {
-        self.draw_strip(view);
         let (branches, tags) = split_refs(&view.commit.refs);
-        let branches_x = view.rect.left() + self.strip_w;
-        self.draw_labels(view, &view.painter, branches_x, &branches);
+        self.draw_labels(view, &view.painter, view.rect.left(), &branches);
         self.draw_graph(view, graph);
         self.draw_texts(view, &tags);
-    }
-
-    /// Draws the strip: one column for each selected item. A dot marks the commit of the item.
-    fn draw_strip(&self, view: &RowView<'_>) {
-        let middle = view.rect.center().y;
-        for (position, column) in self.columns.iter().enumerate() {
-            if view.mask & git::mask_bit(position) == 0 {
-                continue;
-            }
-            let x = view.rect.left() + px(position) * WT_COL_W + WT_COL_W / 2.0;
-            let is_head = column.head == Some(view.row);
-            let start = if is_head { middle } else { view.rect.top() };
-            view.painter.line_segment(
-                [Pos2::new(x, start), Pos2::new(x, view.rect.bottom())],
-                Stroke::new(3.0, column.color.gamma_multiply(0.8)),
-            );
-            if is_head {
-                view.painter
-                    .circle_filled(Pos2::new(x, middle), 4.0, column.color);
-            }
-        }
     }
 
     /// Draws the tags and the message, then the author, the date and the id of the commit.
@@ -299,7 +288,7 @@ impl<'view> Scene<'view> {
         let sha_x = view.rect.right() - SHA_W;
         let date_x = sha_x - DATE_W;
         let author_x = date_x - AUTHOR_W;
-        let tags_x = view.rect.left() + self.strip_w + self.branches_w + self.graph_w;
+        let tags_x = view.rect.left() + self.branches_w + self.graph_w;
 
         let message = view.painter.with_clip_rect(Rect::from_x_y_ranges(
             tags_x..=author_x - COL_GAP,
@@ -334,7 +323,15 @@ impl<'view> Scene<'view> {
         view.text(sha_x, &view.commit.short, &self.mono, self.weak_color);
     }
 
-    fn new(ui: &egui::Ui, snap: &'view RepoSnapshot, columns: &'view [Column]) -> Self {
+    /// The color of the first selected item of a mask, or gray when the mask is empty.
+    fn mask_color(&self, mask: u64) -> Color32 {
+        return first_item(self.items, mask).map_or_else(
+            || return self.weak_color.gamma_multiply(0.5),
+            |item| return item.color,
+        );
+    }
+
+    fn new(ui: &egui::Ui, snap: &'view RepoSnapshot, items: &'view [SelectedItem]) -> Self {
         let visuals = ui.visuals();
         // As wide as the widest group: the graph does not move when the user scrolls
         let widest = snap
@@ -344,10 +341,10 @@ impl<'view> Scene<'view> {
             .fold(0.0, f32::max);
         return Self {
             branches_w: widest + COL_GAP,
-            columns,
             font: FontId::proportional(14.0),
             graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
+            items,
             mono: FontId::monospace(13.0),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
@@ -357,7 +354,6 @@ impl<'view> Scene<'view> {
             popup_fill: visuals.window_fill,
             popup_stroke: visuals.window_stroke,
             selected_fill: visuals.selection.bg_fill.gamma_multiply(0.5),
-            strip_w: px(columns.len()) * WT_COL_W + COL_GAP,
             text_color: visuals.text_color(),
             weak_color: visuals.weak_text_color(),
             worktree_branches: snap
@@ -386,12 +382,13 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         return;
     }
     let ViewState {
-        columns,
+        items,
+        lane_masks,
         masks,
         scroll_to,
         selected_commit,
     } = state;
-    let scene = Scene::new(ui, snap, columns);
+    let scene = Scene::new(ui, snap, items);
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
     match scroll_to.take() {
@@ -435,6 +432,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 alpha: if mask == 0 { 0.3 } else { 1.0 },
                 commit,
                 is_hovered: response.hovered(),
+                lanes: lane_masks.get(row).map_or_default(Vec::as_slice),
                 mask,
                 painter,
                 rect,
@@ -455,6 +453,15 @@ fn count_text(refs: &[&RefLabel]) -> Option<String> {
         [] | [_] => return None,
         [_, others @ ..] => return Some(format!("+{}", others.len())),
     }
+}
+
+/// The first selected item of a mask.
+fn first_item(items: &[SelectedItem], mask: u64) -> Option<&SelectedItem> {
+    return items
+        .iter()
+        .enumerate()
+        .find(|(position, _)| return mask & git::mask_bit(*position) != 0)
+        .map(|(_, item)| return item);
 }
 
 /// The width of a group: the first label, and the counter label if there are more.
@@ -582,6 +589,17 @@ mod tests {
     fn date_has_minutes_and_is_empty_out_of_range() {
         assert_eq!(date(0).len(), "1970-01-01 00:00".len());
         assert_eq!(date(i64::MAX), "");
+    }
+
+    #[test]
+    fn first_item_is_the_first_one_that_has_the_bit() {
+        let items = [Color32::RED, Color32::BLUE].map(|color| {
+            return SelectedItem { color, head: None };
+        });
+        let color = |mask| return first_item(&items, mask).map(|item| return item.color);
+        assert_eq!(color(0b11), Some(Color32::RED));
+        assert_eq!(color(0b10), Some(Color32::BLUE));
+        assert_eq!(color(0), None);
     }
 
     fn label(name: &str, kind: RefKind) -> RefLabel {

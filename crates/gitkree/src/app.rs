@@ -18,11 +18,12 @@ use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, Worker};
 use gitkree_core::git::{self, CommitRow, Item, RepoSnapshot};
+use gitkree_core::graph;
 
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
 const MAX_COMMITS: usize = 20_000;
-/// The most items that can have a column: a mask has one bit for each.
+/// The most items that can have a color in the graph: a mask has one bit for each.
 const MAX_SELECTED: usize = 64;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
@@ -123,7 +124,7 @@ impl GitkreeApp {
         egui::ScrollArea::vertical().show(ui, |area| return area.label(commit.message.trim_end()));
     }
 
-    /// Shows the graph, with one column for each selected item.
+    /// Shows the graph, with the colors of the selected items.
     fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
         let keys = self
             .saved
@@ -131,14 +132,7 @@ impl GitkreeApp {
             .get(&snap.path)
             .cloned()
             .unwrap_or_default();
-        // The selected items, in the order of the list
-        let selected: Vec<(usize, &Item)> = snap
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| return keys.contains(&item.key))
-            .take(MAX_SELECTED)
-            .collect();
+        let selected = selected_items(&snap.items, &keys);
         let selected_keys: Vec<String> = selected
             .iter()
             .map(|(_, item)| return item.key.clone())
@@ -152,20 +146,21 @@ impl GitkreeApp {
                 .iter()
                 .map(|(_, item)| return Some(item.tip))
                 .collect();
+            let masks = git::reach_masks(&snap.commits, &snap.index, &tips);
             let reach = Reach {
                 keys: selected_keys,
-                masks: git::reach_masks(&snap.commits, &snap.index, &tips),
+                lane_masks: graph::lane_masks(&snap.graph.rows, &masks),
+                masks,
             };
             self.reach.insert(snap.path.clone(), reach);
         }
-        let masks = self
-            .reach
-            .get(&snap.path)
-            .map_or_default(|reach| return reach.masks.as_slice());
-        let columns: Vec<graph_view::Column> = selected
+        let (lane_masks, masks) = self.reach.get(&snap.path).map_or_default(|reach| {
+            return (reach.lane_masks.as_slice(), reach.masks.as_slice());
+        });
+        let items: Vec<graph_view::SelectedItem> = selected
             .iter()
             .map(|(position, item)| {
-                return graph_view::Column {
+                return graph_view::SelectedItem {
                     color: wt_color(*position),
                     head: snap.index.get(&item.tip).copied(),
                 };
@@ -175,7 +170,8 @@ impl GitkreeApp {
             ui,
             snap,
             graph_view::ViewState {
-                columns: &columns,
+                items: &items,
+                lane_masks,
                 masks,
                 selected_commit: &mut self.selected_commit,
                 scroll_to: &mut self.scroll_to,
@@ -469,6 +465,8 @@ enum ProjectAction {
 /// The masks of the checked items for each commit, and the keys that they come from.
 struct Reach {
     keys: Vec<String>,
+    /// For each row, the masks of the lanes at its top.
+    lane_masks: Vec<Vec<u64>>,
     masks: Vec<u64>,
 }
 
@@ -530,7 +528,7 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>)
 }
 
 /// Draws one row of the item list, and gives its response. A selected row has a tint of the color
-/// of its column, a bar of that color on the left, and an icon of that color.
+/// of its commits in the graph, a bar of that color on the left, and an icon of that color.
 fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, is_selected: bool) -> egui::Response {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -611,6 +609,19 @@ fn project_header(
     return action;
 }
 
+/// The selected items and their positions in the list. The item of the main worktree is the first
+/// one, then the order of the list: the first item that contains a commit gives its color.
+fn selected_items<'item>(items: &'item [Item], keys: &[String]) -> Vec<(usize, &'item Item)> {
+    let mut selected: Vec<(usize, &Item)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| return keys.contains(&item.key))
+        .collect();
+    selected.sort_by_key(|(_, item)| return item.worktree != Some(0));
+    selected.truncate(MAX_SELECTED);
+    return selected;
+}
+
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
 /// left of an indented list.
 const fn set_style(style: &mut egui::Style) {
@@ -636,11 +647,21 @@ fn toggle(keys: &mut Vec<String>, key: &str) {
     keys.push(key.to_owned());
 }
 
+/// The color of a worktree: the color of its item in the list.
+fn worktree_color(items: &[Item], worktree: usize) -> Option<Color32> {
+    return items
+        .iter()
+        .position(|item| return item.worktree == Some(worktree))
+        .map(wt_color);
+}
+
 /// The names of the worktrees whose HEAD contains the commit.
 fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         if commit.wt_mask & git::mask_bit(position) != 0 {
-            ui.label(RichText::new(&worktree.name).color(wt_color(position)))
+            let color = worktree_color(&snap.items, position)
+                .unwrap_or_else(|| return ui.visuals().text_color());
+            ui.label(RichText::new(&worktree.name).color(color))
                 .on_hover_text(worktree.path.display().to_string());
         }
     }
@@ -650,6 +671,8 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
 mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
+
+    use gitkree_core::git::ItemKind;
 
     use super::*;
 
@@ -694,6 +717,32 @@ mod tests {
         };
     }
 
+    fn item(name: &str, worktree: Option<usize>) -> Item {
+        return Item {
+            key: name.to_owned(),
+            kind: ItemKind::Worktree,
+            name: name.to_owned(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+            worktree,
+        };
+    }
+
+    #[test]
+    fn selected_items_start_with_the_main_worktree() {
+        let items = [
+            item("dev", None),
+            item("feat", Some(1)),
+            item("main", Some(0)),
+            item("old", None),
+        ];
+        let keys = ["feat", "main", "old"].map(str::to_owned);
+        let positions: Vec<usize> = selected_items(&items, &keys)
+            .iter()
+            .map(|(position, _)| return *position)
+            .collect();
+        assert_eq!(positions, [2, 1, 3]);
+    }
+
     #[test]
     fn toggle_adds_a_key_then_removes_it() {
         let mut keys = vec!["main".to_owned()];
@@ -701,5 +750,12 @@ mod tests {
         assert_eq!(keys, ["main", "dev"]);
         toggle(&mut keys, "main");
         assert_eq!(keys, ["dev"]);
+    }
+
+    #[test]
+    fn worktree_color_is_the_color_of_its_item() {
+        let items = [item("dev", None), item("main", Some(0))];
+        assert_eq!(worktree_color(&items, 0), Some(wt_color(1)));
+        assert_eq!(worktree_color(&items, 1), None);
     }
 }

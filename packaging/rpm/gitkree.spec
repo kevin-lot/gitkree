@@ -29,8 +29,8 @@ Recommends:     xdg-utils
 
 %description
 Gitkree shows the git history of more than one project in one window, with their
-worktrees. A colored column for each selected branch or worktree shows the commits
-that it contains. It only reads the local repositories: it does not fetch or push.
+worktrees. The graph has a color for each selected branch or worktree. It only
+reads the local repositories: it does not fetch or push.
 
 %prep
 %autosetup

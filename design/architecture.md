@@ -20,7 +20,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/folder_picker.rs` | The dialog "Add repository…". |
 | `gitkree/src/console.rs` | The only place that writes on the terminal. |
 | `gitkree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
-| `gitkree/src/graph_view.rs` | Draws the rows: worktree band, branch labels, graph, tag labels, text. |
+| `gitkree/src/graph_view.rs` | Draws the rows: branch labels, graph, tag labels, text. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
 | `gitkree/src/icons.rs` | The icon font, and the icon of each kind of item and label. |
 
@@ -50,6 +50,8 @@ ignores the `.lock` files. When no new event comes for 300 ms, it loads the repo
 - The UI uses it for the selected items of the sidebar. It calculates the masks again only when
   the selected items change, or when the repository loads again. This is not git I/O: it reads
   the snapshot.
+- `lane_masks` gives the masks of the lanes at the top of each row, from these masks. The color of
+  a lane comes from it: a lane that crosses a row does not belong to the commit of the row.
 - An item of the sidebar has a [key](feature/sidebar-items.md#items) that stays the same between
   two loads.
 - The graph view draws only the visible rows (`show_rows`).
