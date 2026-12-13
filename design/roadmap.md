@@ -1,10 +1,9 @@
 # Roadmap
 
-The next steps. The first four remove [limits](limits.md) of today.
+The next steps. The first three remove [limits](limits.md) of today.
 
 1. Load the history progressively, past the maximum number of commits.
 2. Give each branch a stable lane color, and keep the main branch on the left.
 3. Watch the working folders of the worktrees, so that a file change refreshes the app.
-4. Open the dialog "Add repository…" without blocking the UI (`rfd` async).
-5. Release the app for macOS: a CI job that makes the [package](architecture.md#packages), signed
+4. Release the app for macOS: a CI job that makes the [package](architecture.md#packages), signed
    and notarized.

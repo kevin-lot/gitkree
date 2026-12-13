@@ -13,6 +13,7 @@ use git2::Oid;
 use serde::{Deserialize, Serialize};
 
 use crate::console;
+use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, Worker};
@@ -27,6 +28,7 @@ const MAX_SELECTED: usize = 64;
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
 pub(crate) struct GitreeApp {
+    picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
     repos: BTreeMap<PathBuf, RepoState>,
@@ -55,6 +57,7 @@ impl GitreeApp {
         let mut app = Self {
             saved,
             repos: BTreeMap::new(),
+            picker: FolderPicker::new(cc.egui_ctx.clone()),
             worker,
             selected_commit: None,
             scroll_to: None,
@@ -330,13 +333,9 @@ impl GitreeApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|bar| {
-            if bar.button("➕ Add repository…").clicked() {
-                match rfd::FileDialog::new().pick_folder() {
-                    None => {}
-                    Some(folder) => {
-                        self.add_project(folder);
-                    }
-                }
+            let add = egui::Button::new("➕ Add repository…");
+            if bar.add_enabled(!self.picker.is_open(), add).clicked() {
+                self.picker.open();
             }
             if bar.button("⟳ Refresh").clicked() {
                 for project in self.saved.projects.clone() {
@@ -369,6 +368,10 @@ impl eframe::App for GitreeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Some(response) = self.worker.next_response() {
             self.receive(response);
+        }
+        match self.picker.take_folder() {
+            None => {}
+            Some(folder) => self.add_project(folder),
         }
         self.handle_dropped_folders(ctx);
     }
@@ -644,6 +647,7 @@ mod tests {
     fn a_project_removed_during_its_load_does_not_come_back() {
         let folder = PathBuf::from("/project");
         let mut app = GitreeApp {
+            picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             repos: BTreeMap::new(),
             saved: Persisted::default(),
