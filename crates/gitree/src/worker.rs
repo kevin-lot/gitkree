@@ -1,74 +1,74 @@
 //! Background thread: loads the repositories and watches their .git folders.
 //! The UI sends `Request` values, receives `Response` values, and never blocks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::PathBuf;
+use std::mem;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use gitree_core::git::{self, RepoSnapshot};
 
-/// Time to group file events (one `git commit` makes tens of
-/// them).
+use crate::console;
+
+/// Time to group file events (one `git commit` makes tens of them).
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
-pub enum Request {
-    /// Stop watching this repository
+pub(crate) enum Request {
+    /// Stop watching this repository.
     Forget(PathBuf),
-    /// Load (or load again) the repository at this path
+    /// Load (or load again) the repository at this path.
     Load(PathBuf),
 }
 
-pub enum Response {
+pub(crate) enum Response {
     Failed(PathBuf, String),
-    /// (requested path, result)
+    /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
 }
 
-pub struct Worker {
-    pub rx: Receiver<Response>,
+pub(crate) struct Worker {
+    rx: Receiver<Response>,
     tx: Sender<Msg>,
 }
 
 impl Worker {
-    pub fn send(&self, req: Request) {
-        let _ = self.tx.send(Msg::Ui(req));
+    /// The next response, if one is ready.
+    pub(crate) fn next_response(&self) -> Option<Response> {
+        return self.rx.try_recv().ok();
     }
 
-    pub fn spawn(ctx: egui::Context, max_commits: usize) -> io::Result<Self> {
-        let (tx, msg_rx) = mpsc::channel::<Msg>();
-        let (resp_tx, rx) = mpsc::channel::<Response>();
+    pub(crate) fn send(&self, request: Request) {
+        if self.tx.send(Msg::Ui(request)).is_err() {
+            console::error("the worker is stopped: the request is lost");
+        }
+    }
 
-        let fs_tx = tx.clone();
-        let on_event = move |res: notify::Result<notify::Event>| {
-            if let Ok(ev) = res {
-                // The system lost some events: this event has no path
-                if ev.need_rescan() {
-                    let _ = fs_tx.send(Msg::EventsLost);
-                }
-                for p in ev.paths {
-                    // A real change always comes with the .lock files
-                    if p.extension().is_some_and(|e| e == "lock") {
-                        continue;
-                    }
-                    let _ = fs_tx.send(Msg::FsChanged(p));
-                }
-            }
+    pub(crate) fn spawn(ctx: egui::Context, max_commits: usize) -> io::Result<Self> {
+        let (tx, messages) = mpsc::channel::<Msg>();
+        let (response_tx, rx) = mpsc::channel::<Response>();
+        let watcher = start_watcher(tx.clone());
+        let state = State {
+            ctx,
+            load_by: None,
+            max_commits,
+            pending: BTreeSet::new(),
+            tx: response_tx,
+            watched: BTreeMap::new(),
+            watcher,
         };
-        // No access events: a load opens files in .git, and would cause the next load
-        let config = Config::default().with_event_kinds(EventKindMask::CORE);
-        let watcher = RecommendedWatcher::new(on_event, config).ok();
-
-        thread::Builder::new()
+        match thread::Builder::new()
             .name("gitree-worker".into())
-            .spawn(move || run(msg_rx, resp_tx, watcher, ctx, max_commits))?;
-
-        Ok(Self { rx, tx })
+            .spawn(move || run(&messages, state))
+        {
+            Err(error) => return Err(error),
+            Ok(_) => return Ok(Self { rx, tx }),
+        }
     }
 }
 
@@ -78,100 +78,191 @@ enum Msg {
     Ui(Request),
 }
 
-fn run(
-    rx: Receiver<Msg>,
-    tx: Sender<Response>,
-    mut watcher: Option<RecommendedWatcher>,
+/// What the worker thread keeps between two messages.
+struct State {
     ctx: egui::Context,
+    /// The end of the wait for a request of the UI: continuous events must not delay it.
+    load_by: Option<Instant>,
     max_commits: usize,
-) {
-    // watched .git folder -> project path as the UI knows it
-    let mut watched: HashMap<PathBuf, PathBuf> = HashMap::new();
-    let mut pending: HashSet<PathBuf> = HashSet::new();
-    // The end of the wait for a request of the UI: continuous events must not delay it
-    let mut load_by: Option<Instant> = None;
+    /// The projects to load at the end of the debounce window.
+    pending: BTreeSet<PathBuf>,
+    tx: Sender<Response>,
+    /// The watched .git folder -> the project path as the UI knows it.
+    watched: BTreeMap<PathBuf, PathBuf>,
+    watcher: Option<RecommendedWatcher>,
+}
 
-    loop {
-        let wait = load_by.map_or(DEBOUNCE, |t| t.saturating_duration_since(Instant::now()));
-        let msg = if pending.is_empty() {
-            load_by = None;
-            match rx.recv() {
-                Err(_) => return, // the UI is closed
-                Ok(m) => Some(m),
-            }
-        } else if wait.is_zero() {
-            None
-        } else {
-            match rx.recv_timeout(wait) {
-                Ok(m) => Some(m),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        };
+impl State {
+    /// The time to wait for the next message before the load of the pending projects.
+    fn delay(&self) -> Duration {
+        return self.load_by.map_or(DEBOUNCE, |end| {
+            return end.saturating_duration_since(Instant::now());
+        });
+    }
 
-        match msg {
-            Some(Msg::Ui(Request::Load(p))) => {
-                pending.insert(p);
-                load_by.get_or_insert_with(|| Instant::now() + DEBOUNCE);
-            }
-            Some(Msg::Ui(Request::Forget(p))) => {
-                pending.remove(&p);
-                let dirs: Vec<PathBuf> = watched
-                    .iter()
-                    .filter(|(_, proj)| **proj == p)
-                    .map(|(d, _)| d.clone())
-                    .collect();
-                for d in dirs {
-                    watched.remove(&d);
-                    if let Some(w) = watcher.as_mut() {
-                        let _ = w.unwatch(&d);
+    fn forget(&mut self, project: &Path) {
+        self.pending.remove(project);
+        let folders: Vec<PathBuf> = self
+            .watched
+            .iter()
+            .filter(|(_, owner)| return owner.as_path() == project)
+            .map(|(folder, _)| return folder.clone())
+            .collect();
+        for folder in folders {
+            self.watched.remove(&folder);
+            match self.watcher.as_mut() {
+                None => {}
+                Some(watcher) => match watcher.unwatch(&folder) {
+                    Err(error) => {
+                        console::error(&format!(
+                            "cannot stop watching {}: {error}",
+                            folder.display()
+                        ));
                     }
-                }
+                    Ok(()) => {}
+                },
             }
-            Some(Msg::EventsLost) => pending.extend(watched.values().cloned()),
-            Some(Msg::FsChanged(p)) => {
+        }
+    }
+
+    fn handle(&mut self, message: Msg) {
+        match message {
+            Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
+            Msg::FsChanged(path) => {
                 // The .git folder of a submodule is in the one of its parent: both can match
-                let changed = watched.iter().filter(|(git_dir, _)| p.starts_with(git_dir));
-                pending.extend(changed.map(|(_, proj)| proj.clone()));
+                let changed = self
+                    .watched
+                    .iter()
+                    .filter(|(folder, _)| return path.starts_with(folder))
+                    .map(|(_, project)| return project.clone());
+                self.pending.extend(changed);
             }
-            None => {
-                // The debounce window is over: process all pending events
-                for proj in pending.drain() {
-                    // Before the load, so that no change is lost. At each load, because notify
-                    // then repairs the watch of a folder that was deleted and created again.
-                    if let (Some(w), Ok(git_dir)) = (watcher.as_mut(), git::git_dir(&proj)) {
-                        let _ = w.watch(&git_dir, RecursiveMode::Recursive);
-                        watched.entry(git_dir).or_insert_with(|| proj.clone());
-                    }
-                    let resp = match git::load(&proj, max_commits) {
-                        Err(e) => Response::Failed(proj, e.message().to_owned()),
-                        Ok(snap) => Response::Loaded(proj, Box::new(snap)),
-                    };
-                    if tx.send(resp).is_err() {
-                        return;
-                    }
-                    ctx.request_repaint();
+            Msg::Ui(Request::Forget(project)) => self.forget(&project),
+            Msg::Ui(Request::Load(project)) => {
+                self.pending.insert(project);
+                if self.load_by.is_none() {
+                    self.load_by = Instant::now().checked_add(DEBOUNCE);
                 }
+            }
+        }
+    }
+
+    fn load(&mut self, project: PathBuf) -> Response {
+        // Before the load, so that no change is lost
+        self.watch(&project);
+        match git::load(&project, self.max_commits) {
+            Err(error) => return Response::Failed(project, error.message().to_owned()),
+            Ok(snap) => return Response::Loaded(project, Box::new(snap)),
+        }
+    }
+
+    /// Watches at each load: notify then repairs the watch of a folder that was deleted and
+    /// created again.
+    fn watch(&mut self, project: &Path) {
+        match (self.watcher.as_mut(), git::common_folder(project)) {
+            (None, _) | (_, Err(_)) => {}
+            (Some(watcher), Ok(folder)) => {
+                match watcher.watch(&folder, RecursiveMode::Recursive) {
+                    Err(error) => {
+                        console::error(&format!("cannot watch {}: {error}", folder.display()));
+                    }
+                    Ok(()) => {}
+                }
+                self.watched
+                    .entry(folder)
+                    .or_insert_with(|| return project.to_path_buf());
             }
         }
     }
 }
 
+/// Runs until the UI closes one of the channels.
+fn run(messages: &Receiver<Msg>, mut state: State) {
+    loop {
+        if state.pending.is_empty() {
+            state.load_by = None;
+            match messages.recv() {
+                Err(_) => return,
+                Ok(message) => state.handle(message),
+            }
+            continue;
+        }
+        let delay = state.delay();
+        // With no time left, a message that is ready must not delay the load
+        let received = if delay.is_zero() {
+            Err(RecvTimeoutError::Timeout)
+        } else {
+            messages.recv_timeout(delay)
+        };
+        match received {
+            Err(RecvTimeoutError::Disconnected) => return,
+            // The debounce window is over: process all pending events
+            Err(RecvTimeoutError::Timeout) => {
+                for project in mem::take(&mut state.pending) {
+                    let response = state.load(project);
+                    if state.tx.send(response).is_err() {
+                        return;
+                    }
+                    state.ctx.request_repaint();
+                }
+            }
+            Ok(message) => state.handle(message),
+        }
+    }
+}
+
+/// Gives no watcher when the system refuses it: the user can still refresh.
+fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
+    let on_event = move |result: notify::Result<notify::Event>| {
+        let event = match result {
+            Err(error) => {
+                console::error(&format!("a change can be lost: {error}"));
+                return;
+            }
+            Ok(event) => event,
+        };
+        // The system lost some events: this event has no path
+        if event.need_rescan() && tx.send(Msg::EventsLost).is_err() {
+            return;
+        }
+        for path in event.paths {
+            // A real change always comes with the .lock files
+            if path
+                .extension()
+                .is_some_and(|extension| return extension == "lock")
+            {
+                continue;
+            }
+            if tx.send(Msg::FsChanged(path)).is_err() {
+                return;
+            }
+        }
+    };
+    // No access events: a load opens files in .git, and would cause the next load
+    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    match RecommendedWatcher::new(on_event, config) {
+        Err(error) => {
+            console::error(&format!("no automatic refresh: {error}"));
+            return None;
+        }
+        Ok(watcher) => return Some(watcher),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::Path;
-
     use git2::{Oid, Repository, Signature};
+    use std::collections::HashSet;
+    use std::fs;
     use tempfile::TempDir;
 
     use super::*;
 
-    /// Long enough for a reload: the debounce, then the load
+    /// Long enough for a reload: the debounce, then the load.
     const QUIET: Duration = Duration::from_secs(2);
     const TIMEOUT: Duration = Duration::from_secs(10);
 
-    /// A repository with one commit, loaded and watched by a worker
+    /// A repository with one commit, loaded and watched by a worker.
     struct Project {
         dir: TempDir,
         repo: Repository,
@@ -186,27 +277,35 @@ mod tests {
             let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
             worker.send(Request::Load(dir.path().to_path_buf()));
             let project = Self { dir, repo, worker };
-            project.wait_for(|snap| snap.commits.len() == 1);
-            project
+            project.wait_for(|snap| return snap.commits.len() == 1);
+            return project;
         }
 
         fn path(&self) -> PathBuf {
-            self.dir.path().to_path_buf()
+            return self.dir.path().to_path_buf();
         }
 
-        fn wait_for(&self, shows_change: impl Fn(&RepoSnapshot) -> bool) {
+        fn wait_for<F>(&self, shows_change: F)
+        where
+            F: Fn(&RepoSnapshot) -> bool,
+        {
             self.wait_for_path(self.dir.path(), shows_change);
         }
 
-        /// Waits for a snapshot that shows the change: one change can give more than one load
-        fn wait_for_path(&self, path: &Path, shows_change: impl Fn(&RepoSnapshot) -> bool) {
-            let end = Instant::now() + TIMEOUT;
+        /// Waits for a snapshot that shows the change: one change can give more than one load.
+        fn wait_for_path<F>(&self, path: &Path, shows_change: F)
+        where
+            F: Fn(&RepoSnapshot) -> bool,
+        {
+            let end = Instant::now().checked_add(TIMEOUT).unwrap();
             loop {
                 let left = end.saturating_duration_since(Instant::now());
                 match self.worker.rx.recv_timeout(left) {
-                    Err(e) => panic!("no snapshot shows the change: {e}"),
-                    Ok(Response::Failed(_, e)) => panic!("the load failed: {e}"),
-                    Ok(Response::Loaded(p, snap)) if p == path && shows_change(&snap) => return,
+                    Err(error) => panic!("no snapshot shows the change: {error}"),
+                    Ok(Response::Failed(_, message)) => panic!("the load failed: {message}"),
+                    Ok(Response::Loaded(loaded, snap)) if loaded == path && shows_change(&snap) => {
+                        return;
+                    }
                     Ok(Response::Loaded(..)) => {}
                 }
             }
@@ -223,7 +322,7 @@ mod tests {
         let head = project.repo.head().unwrap().peel_to_commit().unwrap();
         project.repo.branch("other", &head, false).unwrap();
         project.repo.set_head("refs/heads/other").unwrap();
-        project.wait_for(|snap| snap.worktrees[0].branch.as_deref() == Some("other"));
+        project.wait_for(|snap| return snap.worktrees[0].branch.as_deref() == Some("other"));
     }
 
     #[test]
@@ -233,15 +332,18 @@ mod tests {
         let sub = Repository::init(&path).unwrap();
         commit(&sub, &[]);
         project.worker.send(Request::Load(path.clone()));
-        project.wait_for_path(&path, |snap| snap.commits.len() == 1);
+        project.wait_for_path(&path, |snap| return snap.commits.len() == 1);
         project.wait_until_quiet();
 
         let head = sub.head().unwrap().target().unwrap();
         commit(&sub, &[head]);
         let mut loaded = HashSet::new();
-        while let Ok(resp) = project.worker.rx.recv_timeout(QUIET) {
-            if let Response::Loaded(path, _) = resp {
-                loaded.insert(path);
+        while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
+            match response {
+                Response::Failed(..) => {}
+                Response::Loaded(changed, _) => {
+                    loaded.insert(changed);
+                }
             }
         }
         assert_eq!(loaded, HashSet::from([project.path(), path]));
@@ -252,7 +354,7 @@ mod tests {
         let project = Project::loaded();
         let head = project.repo.head().unwrap().target().unwrap();
         commit(&project.repo, &[head]);
-        project.wait_for(|snap| snap.commits.len() == 2);
+        project.wait_for(|snap| return snap.commits.len() == 2);
     }
 
     #[test]
@@ -276,10 +378,10 @@ mod tests {
 
         // This load fails: only a watch that started before it can see the repair
         project.worker.send(Request::Load(project.path()));
-        let resp = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
-        assert!(matches!(resp, Response::Failed(..)));
+        let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(matches!(response, Response::Failed(..)));
         fs::rename(&hidden, &object).unwrap();
-        project.wait_for(|snap| snap.commits.len() == 2);
+        project.wait_for(|snap| return snap.commits.len() == 2);
     }
 
     #[test]
@@ -290,12 +392,12 @@ mod tests {
         let repo = Repository::init(project.path()).unwrap();
         commit(&repo, &[]);
         project.worker.send(Request::Load(project.path()));
-        project.wait_for(|snap| snap.commits.len() == 1);
+        project.wait_for(|snap| return snap.commits.len() == 1);
         project.wait_until_quiet();
 
         let head = repo.head().unwrap().target().unwrap();
         commit(&repo, &[head]);
-        project.wait_for(|snap| snap.commits.len() == 2);
+        project.wait_for(|snap| return snap.commits.len() == 2);
     }
 
     #[test]
@@ -304,13 +406,15 @@ mod tests {
         let events = project.worker.tx.clone();
         let file = project.repo.path().join("pack");
         thread::spawn(move || {
-            for _ in 0..100 {
-                let _ = events.send(Msg::FsChanged(file.clone()));
+            for _ in 0_u8..100 {
+                if events.send(Msg::FsChanged(file.clone())).is_err() {
+                    return;
+                }
                 thread::sleep(DEBOUNCE / 6);
             }
         });
         project.worker.send(Request::Load(project.path()));
-        assert!(project.worker.rx.recv_timeout(QUIET).is_ok());
+        project.worker.rx.recv_timeout(QUIET).unwrap();
     }
 
     #[test]
@@ -320,19 +424,19 @@ mod tests {
         let mut index = project.repo.index().unwrap();
         index.add_path(Path::new("new.txt")).unwrap();
         index.write().unwrap();
-        project.wait_for(|snap| snap.worktrees[0].dirty);
+        project.wait_for(|snap| return snap.worktrees[0].dirty);
     }
 
     fn commit(repo: &Repository, parents: &[Oid]) {
         let author = Signature::now("Test", "test@example.com").unwrap();
-        let tree = repo.treebuilder(None).unwrap().write().unwrap();
-        let tree = repo.find_tree(tree).unwrap();
-        let parents: Vec<_> = parents
+        let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let commits: Vec<_> = parents
             .iter()
-            .map(|p| repo.find_commit(*p).unwrap())
+            .map(|parent| return repo.find_commit(*parent).unwrap())
             .collect();
-        let parents: Vec<_> = parents.iter().collect();
-        repo.commit(Some("HEAD"), &author, &author, "test", &tree, &parents)
+        let links: Vec<_> = commits.iter().collect();
+        repo.commit(Some("HEAD"), &author, &author, "test", &tree, &links)
             .unwrap();
     }
 
@@ -340,6 +444,6 @@ mod tests {
     fn lost_events_load_the_watched_projects_again() {
         let project = Project::loaded();
         project.worker.tx.send(Msg::EventsLost).unwrap();
-        project.wait_for(|snap| snap.commits.len() == 1);
+        project.wait_for(|snap| return snap.commits.len() == 1);
     }
 }
