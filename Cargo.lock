@@ -1298,13 +1298,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "gitree"
+name = "gitkree"
 version = "0.0.0"
 dependencies = [
  "eframe",
  "egui-phosphor",
  "git2",
- "gitree-core",
+ "gitkree-core",
  "jiff",
  "notify",
  "open",
@@ -1314,7 +1314,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gitree-core"
+name = "gitkree-core"
 version = "0.0.0"
 dependencies = [
  "git2",

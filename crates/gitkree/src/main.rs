@@ -1,4 +1,4 @@
-//! Gitree: git history viewer for many projects, with a focus on worktrees.
+//! Gitkree: git history viewer for many projects, with a focus on worktrees.
 
 mod app;
 mod console;
@@ -14,22 +14,22 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use eframe::{egui, icon_data};
-use gitree_core::git;
+use gitkree_core::git;
 
-use crate::app::GitreeApp;
+use crate::app::GitkreeApp;
 
 /// The id of the window. The desktop uses it to find the menu entry, and eframe to find its data.
-const APP_ID: &str = "dev.kevin.gitree";
+const APP_ID: &str = "dev.kevin.gitkree";
 
 /// The number of commits of a dump.
 const DUMP_COMMITS: usize = 50;
 
 /// The icon of the window. Wayland ignores it: the desktop takes the icon of the menu entry.
-const ICON: &[u8] = include_bytes!("../icons/gitree-256.png");
+const ICON: &[u8] = include_bytes!("../icons/gitkree-256.png");
 
 /// The version of the package: `<version>-<release>`. `mise run local:package` reads it from the git
 /// tag. A build from the sources without it gives `0.0.0`.
-const VERSION: &str = match option_env!("GITREE_BUILD") {
+const VERSION: &str = match option_env!("GITKREE_BUILD") {
     None => env!("CARGO_PKG_VERSION"),
     Some(version) => version,
 };
@@ -48,9 +48,9 @@ fn dump(path: &Path) -> Result<(), Box<dyn Error>> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        // `gitree --dump <path>`: prints the loaded model, with no GUI
+        // `gitkree --dump <path>`: prints the loaded model, with no GUI
         Some("--dump") => dump(Path::new(args.get(1).map_or(".", String::as_str))),
-        Some("--version") => console::print(&format!("gitree {VERSION}\n")).map_err(Into::into),
+        Some("--version") => console::print(&format!("gitkree {VERSION}\n")).map_err(Into::into),
         None | Some(_) => show_window(args).map_err(Into::into),
     };
     match result {
@@ -70,7 +70,7 @@ fn show_window(args: Vec<String>) -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Gitree")
+            .with_title("Gitkree")
             .with_app_id(APP_ID)
             .with_icon(icon)
             .with_inner_size([1400.0, 850.0])
@@ -79,11 +79,11 @@ fn show_window(args: Vec<String>) -> eframe::Result {
         ..Default::default()
     };
     return eframe::run_native(
-        "Gitree",
+        "Gitkree",
         options,
-        // `gitree path1 path2…` adds these repositories at startup
+        // `gitkree path1 path2…` adds these repositories at startup
         Box::new(
-            move |cc| match GitreeApp::new(cc, args.iter().map(PathBuf::from)) {
+            move |cc| match GitkreeApp::new(cc, args.iter().map(PathBuf::from)) {
                 Err(error) => return Err(error.into()),
                 Ok(app) => return Ok(Box::new(app)),
             },
@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn menu_entry_has_the_id_of_the_window() {
-        let entry = include_str!("../icons/gitree.desktop");
+        let entry = include_str!("../icons/gitkree.desktop");
         let expected = format!("StartupWMClass={APP_ID}");
         assert!(entry.lines().any(|line| return line == expected));
     }

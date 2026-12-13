@@ -22,10 +22,10 @@ add_repositories() {
     return
   fi
   if [[ $format == rpm ]]; then
-    local_repository_file gitree.repo >/etc/yum.repos.d/gitree.repo
+    local_repository_file gitkree.repo >/etc/yum.repos.d/gitkree.repo
     return
   fi
-  local_repository_file gitree.sources >/etc/apt/sources.list.d/gitree.sources
+  local_repository_file gitkree.sources >/etc/apt/sources.list.d/gitkree.sources
 }
 
 # Runs the command after <what>, then prints "ok" or "FAILED" with <what>.
@@ -44,14 +44,14 @@ check() {
 check_install() {
   local format=$1 package program
   package=$(package_version "$format")
-  program=$(gitree --version | cut --delimiter=' ' --fields=2)
-  check "gitree $program, from the package $package" same_version "$package" "$program"
+  program=$(gitkree --version | cut --delimiter=' ' --fields=2)
+  check "gitkree $program, from the package $package" same_version "$package" "$program"
   if [[ $format == rpm ]]; then
     check "the RPM of this Fedora release" for_this_fedora "$package"
   fi
-  check "libraries of gitree" libraries_found /usr/bin/gitree
-  check "menu entry" desktop-file-validate /usr/share/applications/gitree.desktop
-  check "icon" test -s /usr/share/icons/hicolor/scalable/apps/gitree.svg
+  check "libraries of gitkree" libraries_found /usr/bin/gitkree
+  check "menu entry" desktop-file-validate /usr/share/applications/gitkree.desktop
+  check "icon" test -s /usr/share/icons/hicolor/scalable/apps/gitkree.svg
 }
 
 # Whether <package> is built for this Fedora release: it ends with `.fc45` on Fedora 45.
@@ -91,7 +91,7 @@ local_repository_file() {
   local name=$1
   # baseurl=https://…/rpm/$releasever becomes baseurl=file://<repo>/rpm/$releasever.
   sed --regexp-extended \
-    "s#^(baseurl|gpgkey|URIs)(=|: )https?://[^ ]*/(rpm/[^ ]*|deb/|gitree.asc)\$#\\1\\2file://$repo_path/\\3#" \
+    "s#^(baseurl|gpgkey|URIs)(=|: )https?://[^ ]*/(rpm/[^ ]*|deb/|gitkree.asc)\$#\\1\\2file://$repo_path/\\3#" \
     "$repo_path/$name"
 }
 
@@ -99,7 +99,7 @@ local_repository_file() {
 package_files() {
   local format=$1 name='*.deb'
   if [[ -n $from_repo ]]; then
-    echo gitree
+    echo gitkree
     return
   fi
   # dist has one RPM for each Fedora release.
@@ -122,10 +122,10 @@ package_format() {
 package_version() {
   local format=$1
   if [[ $format == rpm ]]; then
-    rpm --query --queryformat='%{VERSION}-%{RELEASE}' gitree
+    rpm --query --queryformat='%{VERSION}-%{RELEASE}' gitkree
     return
   fi
-  dpkg-query --show --showformat='${Version}' gitree
+  dpkg-query --show --showformat='${Version}' gitkree
 }
 
 # Stops unless this runs in a container or in the CI.

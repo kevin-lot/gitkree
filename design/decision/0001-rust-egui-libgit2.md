@@ -29,6 +29,6 @@ A worker thread does all the git I/O and the watching. The UI shows the last sna
 - gitoxide (`gix`): pure Rust. libgit2 has a more mature worktree and revwalk API.
 
 ## Consequences
-- The UI never does git I/O. New git work goes in `crates/gitree-core` and runs on the worker.
+- The UI never does git I/O. New git work goes in `crates/gitkree-core` and runs on the worker.
 - The app cannot fetch or push. It only reads the local repositories.
 - Each OS makes its own package.

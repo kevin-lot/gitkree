@@ -11,8 +11,8 @@ use std::collections::HashSet;
 use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
 
-use gitree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
-use gitree_core::graph::Row;
+use gitkree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
+use gitkree_core::graph::Row;
 
 use crate::icons;
 

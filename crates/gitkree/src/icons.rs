@@ -3,7 +3,7 @@
 
 use eframe::egui;
 use egui_phosphor::{Variant, regular};
-use gitree_core::git::ItemKind;
+use gitkree_core::git::ItemKind;
 
 pub(crate) const LOCAL_BRANCH: &str = regular::GIT_BRANCH;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;

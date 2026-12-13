@@ -26,7 +26,7 @@ build_image() {
   done
   # The sources of each COPY: all its words but the first and the last.
   mapfile -t copied < <(awk '$1 == "COPY" { for (i = 2; i < NF; i++) print $i }' "$file")
-  tag="gitree-$name:$({
+  tag="gitkree-$name:$({
     cat "$file" "${copied[@]/#/$dir/}"
     printf '%s\n' "$@"
   } | sha256sum | cut --characters=1-12)"

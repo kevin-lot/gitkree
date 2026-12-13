@@ -5,9 +5,9 @@ git2.workspace = true
 workspace = true
 
 [package]
-description = "Model of gitree: reads the repositories and their worktrees, calculates the graph"
+description = "Model of gitkree: reads the repositories and their worktrees, calculates the graph"
 edition.workspace = true
 license.workspace = true
-name = "gitree-core"
+name = "gitkree-core"
 rust-version.workspace = true
 version.workspace = true

@@ -3,8 +3,8 @@
 - Status: accepted
 
 ## Context
-gitree had no version and no release. `mise run install` compiled the app on the computer, and wrote
-its menu entry in the home folder.
+gitkree had no version and no release. `mise run install` compiled the app on the computer, and
+wrote its menu entry in the home folder.
 
 - A new version needed the sources, Rust and a build.
 - The other projects of the user release each commit of `main`, with the same tasks of Hardening.
@@ -28,11 +28,11 @@ the key, the release stops at `sign-package-repos`, and nothing is public.
 
 ### The packages
 One signed RPM for each supported Fedora release, and one deb. They come from dnf and apt
-repositories, so the system upgrades gitree with the other programs. The packages replace
+repositories, so the system upgrades gitkree with the other programs. The packages replace
 `mise run install`.
 
 ### The version
-The version comes only from the tag, and no file holds it. `gitree --version` shows it.
+The version comes only from the tag, and no file holds it. `gitkree --version` shows it.
 
 ### A pull request tests the release
 The CI of a pull request makes the same packages and the same repositories, with a temporary key, and

@@ -5,16 +5,16 @@ Start the app, add a repository, and read the window.
 ## Start the app
 
 ```bash
-gitree                      # opens the app with the saved projects
-gitree ~/dev/my-repo        # adds a repository when the app starts
-gitree --dump ~/dev/my-repo # no UI: writes the worktrees, the branches and 50 commits of the graph
-gitree --version            # no UI: writes the version
+gitkree                      # opens the app with the saved projects
+gitkree ~/dev/my-repo        # adds a repository when the app starts
+gitkree --dump ~/dev/my-repo # no UI: writes the worktrees, the branches and 50 commits of the graph
+gitkree --version            # no UI: writes the version
 ```
 
-To start it from the sources without an install, use `cargo run --` in place of `gitree`.
+To start it from the sources without an install, use `cargo run --` in place of `gitkree`.
 
 To add a repository, click "Add repository…", or drag a folder into the window. If the
-folder is a linked worktree, gitree finds its main repository.
+folder is a linked worktree, gitkree finds its main repository.
 
 The app saves the projects and the selection every 30 seconds, and when it stops.
 

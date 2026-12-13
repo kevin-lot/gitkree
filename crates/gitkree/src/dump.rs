@@ -1,9 +1,9 @@
-//! The model of a repository as a text, for `gitree --dump`.
+//! The model of a repository as a text, for `gitkree --dump`.
 
 use std::fmt::{self, Write as _};
 
-use gitree_core::git::{CommitRow, RepoSnapshot};
-use gitree_core::graph::Row;
+use gitkree_core::git::{CommitRow, RepoSnapshot};
+use gitkree_core::graph::Row;
 
 use crate::icons;
 
