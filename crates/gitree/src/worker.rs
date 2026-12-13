@@ -211,7 +211,7 @@ fn run(messages: &Receiver<Msg>, mut state: State) {
     }
 }
 
-/// Gives no watcher when the system refuses it: the user can still refresh.
+/// Gives no watcher when the system refuses it: the app then loads only when the user asks.
 fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
     let on_event = move |result: notify::Result<notify::Event>| {
         let event = match result {

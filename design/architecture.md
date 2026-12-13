@@ -17,6 +17,7 @@ How gitree is built, and the rules for new code.
 | `gitree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
 | `gitree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
 | `gitree/src/dump.rs` | Writes the model as a text, for `--dump`. |
+| `gitree/src/folder_picker.rs` | The dialog "Add repository…". |
 | `gitree/src/console.rs` | The only place that writes on the terminal. |
 | `gitree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
 | `gitree/src/graph_view.rs` | Draws the rows: worktree band, branch labels, graph, tag labels, text. |
@@ -33,6 +34,9 @@ The app only reads the local repositories: it cannot fetch or push.
 
 The UI thread never does git I/O. It sends requests to the worker and shows the last snapshot
 that it received. All the git work runs on the worker.
+
+The dialog "Add repository…" is a future of `rfd`. The UI polls it at each frame, and its waker
+asks for a frame when the user answers: no async runtime is necessary.
 
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.

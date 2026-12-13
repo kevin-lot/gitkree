@@ -61,5 +61,5 @@ it. "Worktrees" lists the worktrees whose HEAD contains the commit. Hover a work
 folder.
 
 ### Refresh
-The app refreshes when the refs, HEAD, the index or the list of the worktrees change. A change to
-a file does not refresh the app before `git add`: click "⟳ Refresh".
+The app refreshes when the refs, HEAD, the index or the list of the worktrees change. When a
+project shows an error, correct the cause, then click "Retry" below the error.
