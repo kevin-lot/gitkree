@@ -1305,6 +1305,7 @@ dependencies = [
  "egui-phosphor",
  "git2",
  "gitkree-core",
+ "gitkree-exit",
  "jiff",
  "notify",
  "open",
@@ -1318,8 +1319,13 @@ name = "gitkree-core"
 version = "0.0.0"
 dependencies = [
  "git2",
+ "gitkree-exit",
  "tempfile",
 ]
+
+[[package]]
+name = "gitkree-exit"
+version = "0.0.0"
 
 [[package]]
 name = "gl_generator"

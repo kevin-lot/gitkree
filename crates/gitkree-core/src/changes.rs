@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid};
+use gitkree_exit::OrError as _;
 
 use crate::git;
 
@@ -33,41 +34,29 @@ pub struct ChangedFile {
 /// Gives the error of libgit2 when `path` is not in a repository, or when the repository does not
 /// have the commit or its parent.
 pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, git2::Error> {
-    let repo = match git::open_main(path) {
-        Err(error) => return Err(error),
-        Ok(repo) => repo,
-    };
-    let commit = match repo.find_commit(oid) {
-        Err(error) => return Err(error),
-        Ok(commit) => commit,
-    };
-    let tree = match commit.tree() {
-        Err(error) => return Err(error),
-        Ok(tree) => tree,
-    };
+    let repo = git::open_main(path).or_error()?;
+    let commit = repo.find_commit(oid).or_error()?;
+    let tree = commit.tree().or_error()?;
     let parent_tree = if commit.parent_count() == 0 {
         None
     } else {
-        match commit.parent(0).and_then(|parent| return parent.tree()) {
-            Err(error) => return Err(error),
-            Ok(parent_tree) => Some(parent_tree),
-        }
+        Some(
+            commit
+                .parent(0)
+                .and_then(|parent| return parent.tree())
+                .or_error()?,
+        )
     };
     let mut options = DiffOptions::new();
     options.include_typechange(true);
-    let mut diff =
-        match repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options)) {
-            Err(error) => return Err(error),
-            Ok(diff) => diff,
-        };
+    let mut diff = repo
+        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
+        .or_error()?;
     let mut search = DiffFindOptions::new();
     search
         .renames(true)
         .exact_match_only(has_too_many_pairs(&diff));
-    match diff.find_similar(Some(&mut search)) {
-        Err(error) => return Err(error),
-        Ok(()) => {}
-    }
+    diff.find_similar(Some(&mut search)).or_error()?;
     return Ok(diff
         .deltas()
         .filter_map(|delta| {

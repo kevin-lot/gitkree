@@ -15,6 +15,7 @@ use std::process::ExitCode;
 
 use eframe::{egui, icon_data};
 use gitkree_core::git;
+use gitkree_exit::OrError as _;
 
 use crate::app::GitkreeApp;
 
@@ -35,14 +36,9 @@ const VERSION: &str = match option_env!("GITKREE_BUILD") {
 };
 
 fn dump(path: &Path) -> Result<(), Box<dyn Error>> {
-    let snap = match git::load(path, DUMP_COMMITS) {
-        Err(error) => return Err(error.into()),
-        Ok(snap) => snap,
-    };
-    match dump::text(&snap) {
-        Err(error) => return Err(error.into()),
-        Ok(text) => return console::print(&text).map_err(Into::into),
-    }
+    let snap = git::load(path, DUMP_COMMITS).or_error()?;
+    let text = dump::text(&snap).or_error()?;
+    return console::print(&text).map_err(Into::into);
 }
 
 fn main() -> ExitCode {
@@ -64,10 +60,9 @@ fn main() -> ExitCode {
 
 /// Runs the app until the user closes the window.
 fn show_window(args: Vec<String>) -> eframe::Result {
-    let icon = match icon_data::from_png_bytes(ICON) {
-        Err(error) => return Err(eframe::Error::AppCreation(error.into())),
-        Ok(icon) => icon,
-    };
+    let icon = icon_data::from_png_bytes(ICON)
+        .map_err(|error| return eframe::Error::AppCreation(error.into()))
+        .or_error()?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Gitkree")
@@ -82,12 +77,10 @@ fn show_window(args: Vec<String>) -> eframe::Result {
         "Gitkree",
         options,
         // `gitkree path1 path2…` adds these repositories at startup
-        Box::new(
-            move |cc| match GitkreeApp::new(cc, args.iter().map(PathBuf::from)) {
-                Err(error) => return Err(error.into()),
-                Ok(app) => return Ok(Box::new(app)),
-            },
-        ),
+        Box::new(move |cc| {
+            let app = GitkreeApp::new(cc, args.iter().map(PathBuf::from)).or_error()?;
+            return Ok(Box::new(app));
+        }),
     );
 }
 

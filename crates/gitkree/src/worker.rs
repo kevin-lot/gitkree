@@ -15,6 +15,7 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 use git2::Oid;
 use gitkree_core::changes::{self, ChangedFile};
 use gitkree_core::git::{self, RepoSnapshot};
+use gitkree_exit::OrError as _;
 
 use crate::console;
 
@@ -68,13 +69,11 @@ impl Worker {
             watched: BTreeMap::new(),
             watcher,
         };
-        match thread::Builder::new()
+        thread::Builder::new()
             .name("gitkree-worker".into())
             .spawn(move || run(&messages, state))
-        {
-            Err(error) => return Err(error),
-            Ok(_) => return Ok(Self { rx, tx }),
-        }
+            .or_error()?;
+        return Ok(Self { rx, tx });
     }
 }
 

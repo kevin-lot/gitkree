@@ -7,6 +7,7 @@ use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository, Sort, StatusOptions, Worktree, WorktreeLockStatus};
+use gitkree_exit::OrError as _;
 
 use crate::graph::{self, Layout};
 
@@ -124,14 +125,8 @@ pub fn common_folder(path: &Path) -> Result<PathBuf, git2::Error> {
 /// Gives the error of libgit2 when `path` is not in a repository, or when the repository cannot be
 /// read.
 pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error> {
-    let repo = match open_main(path) {
-        Err(error) => return Err(error),
-        Ok(repo) => repo,
-    };
-    let worktrees = match collect_worktrees(&repo) {
-        Err(error) => return Err(error),
-        Ok(worktrees) => worktrees,
-    };
+    let repo = open_main(path).or_error()?;
+    let worktrees = collect_worktrees(&repo).or_error()?;
     let root = match worktrees.first() {
         None => return Err(git2::Error::from_str("the repository has no main worktree")),
         Some(main) => main.path.clone(),
@@ -140,20 +135,14 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, git2::Error
         || return root.display().to_string(),
         |folder| return folder.to_string_lossy().into_owned(),
     );
-    let refs = match collect_refs(&repo) {
-        Err(error) => return Err(error),
-        Ok(refs) => refs,
-    };
+    let refs = collect_refs(&repo).or_error()?;
     let tips: Vec<Oid> = refs
         .branches
         .iter()
         .map(|branch| return branch.tip)
         .chain(worktrees.iter().filter_map(|worktree| return worktree.head))
         .collect();
-    let (mut commits, truncated) = match walk(&repo, &tips, refs.labels, max_commits) {
-        Err(error) => return Err(error),
-        Ok(history) => history,
-    };
+    let (mut commits, truncated) = walk(&repo, &tips, refs.labels, max_commits).or_error()?;
     let items = collect_items(refs.branches, &worktrees);
 
     let index: HashMap<Oid, usize> = commits
@@ -213,10 +202,7 @@ pub fn mask_bit(position: usize) -> u64 {
 
 /// Opens the main repository, also if `path` is a linked worktree.
 pub(crate) fn open_main(path: &Path) -> Result<Repository, git2::Error> {
-    let repo = match Repository::discover(path) {
-        Err(error) => return Err(error),
-        Ok(repo) => repo,
-    };
+    let repo = Repository::discover(path).or_error()?;
     if repo.is_worktree() {
         return Repository::open(repo.commondir());
     }
@@ -336,10 +322,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
 }
 
 fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
-    let references = match repo.references() {
-        Err(error) => return Err(error),
-        Ok(references) => references,
-    };
+    let references = repo.references().or_error()?;
     let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
     let mut branches = Vec::new();
     for reference in references.flatten() {
@@ -372,10 +355,7 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
 }
 
 fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error> {
-    let names = match main.worktrees() {
-        Err(error) => return Err(error),
-        Ok(names) => names,
-    };
+    let names = main.worktrees().or_error()?;
     // The components remove the '/' that libgit2 puts at the end
     let main_path: PathBuf = main
         .workdir()
@@ -445,34 +425,21 @@ fn walk(
     mut labels: HashMap<Oid, Vec<RefLabel>>,
     max_commits: usize,
 ) -> Result<(Vec<CommitRow>, bool), git2::Error> {
-    let mut revwalk = match repo.revwalk() {
-        Err(error) => return Err(error),
-        Ok(revwalk) => revwalk,
-    };
-    match revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME) {
-        Err(error) => return Err(error),
-        Ok(()) => {}
-    }
+    let mut revwalk = repo.revwalk().or_error()?;
+    revwalk
+        .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .or_error()?;
     for tip in tips {
-        match revwalk.push(*tip) {
-            Err(error) => return Err(error),
-            Ok(()) => {}
-        }
+        revwalk.push(*tip).or_error()?;
     }
 
     let mut commits = Vec::new();
     for step in revwalk {
-        let oid = match step {
-            Err(error) => return Err(error),
-            Ok(oid) => oid,
-        };
+        let oid = step.or_error()?;
         if commits.len() >= max_commits {
             return Ok((commits, true));
         }
-        let commit = match repo.find_commit(oid) {
-            Err(error) => return Err(error),
-            Ok(commit) => commit,
-        };
+        let commit = repo.find_commit(oid).or_error()?;
         let author = commit.author();
         commits.push(CommitRow {
             oid,

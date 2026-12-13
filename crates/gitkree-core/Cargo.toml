@@ -1,5 +1,6 @@
 [dependencies]
 git2.workspace = true
+gitkree-exit = { path = "../gitkree-exit" }
 
 [dev-dependencies]
 tempfile = "3"

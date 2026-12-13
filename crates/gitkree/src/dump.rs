@@ -4,6 +4,7 @@ use std::fmt::{self, Write as _};
 
 use gitkree_core::git::{CommitRow, RepoSnapshot};
 use gitkree_core::graph::Row;
+use gitkree_exit::OrError as _;
 
 use crate::icons;
 
@@ -16,27 +17,22 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
         snap.git_dir.display()
     );
     for (position, worktree) in snap.worktrees.iter().enumerate() {
-        match writeln!(
+        writeln!(
             out,
             "  wt{position} {:<12} {:<20} dirty={} {}",
             worktree.name,
             worktree.branch.as_deref().unwrap_or("-"),
             worktree.dirty,
             worktree.path.display()
-        ) {
-            Err(error) => return Err(error),
-            Ok(()) => {}
-        }
+        )
+        .or_error()?;
     }
     for item in &snap.items {
         let worktree = item
             .worktree
             .map_or_default(|position| format!(" wt{position}"));
         let kind = icons::item_hint(item.kind);
-        match writeln!(out, "  {kind}: {}{worktree}", item.name) {
-            Err(error) => return Err(error),
-            Ok(()) => {}
-        }
+        writeln!(out, "  {kind}: {}{worktree}", item.name).or_error()?;
     }
     for (commit, row) in snap.commits.iter().zip(&snap.graph.rows) {
         let lanes = lanes_text(commit, row, snap.graph.max_lanes);
@@ -45,17 +41,15 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             .iter()
             .map(|label| return label.name.as_str())
             .collect();
-        match writeln!(
+        writeln!(
             out,
             "  {lanes}  {} mask={:03b} [{}] {}",
             commit.short,
             commit.wt_mask,
             refs.join(", "),
             commit.summary
-        ) {
-            Err(error) => return Err(error),
-            Ok(()) => {}
-        }
+        )
+        .or_error()?;
     }
     return Ok(out);
 }

@@ -7,6 +7,7 @@ How gitkree is built, and the rules for new code.
 | Crate | Function |
 |---|---|
 | `crates/gitkree-core` | The model: reads the repositories and calculates the graph. No UI. New git work goes here. |
+| `crates/gitkree-exit` | The names of the early exits: `or_error()` on a `Result` and `or_none()` on an `Option`, before each `?`. The other crates use it. |
 | `crates/gitkree` | The app: the UI, the worker thread and the command line. |
 
 ## Modules

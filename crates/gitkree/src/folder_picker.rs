@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
 use eframe::egui;
+use gitkree_exit::OrNone as _;
 
 pub(crate) struct FolderPicker {
     /// The open dialog. It gives no folder when the user cancels.
@@ -38,10 +39,7 @@ impl FolderPicker {
 
     /// The folder, one time, when the user has chosen it.
     pub(crate) fn take_folder(&mut self) -> Option<PathBuf> {
-        let dialog = match self.dialog.as_mut() {
-            None => return None,
-            Some(dialog) => dialog,
-        };
+        let dialog = self.dialog.as_mut().or_none()?;
         match dialog.as_mut().poll(&mut Context::from_waker(&self.waker)) {
             Poll::Pending => return None,
             Poll::Ready(folder) => {
