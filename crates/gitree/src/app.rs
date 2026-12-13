@@ -280,6 +280,12 @@ impl GitreeApp {
         self.worker.send(Request::Load(path));
     }
 
+    /// Nothing watches a project that has an error: only the user can load it again.
+    fn retry(&mut self, path: PathBuf) {
+        self.repos.remove(&path);
+        self.request_load(path);
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         if self.saved.projects.is_empty() {
             ui.label(RichText::new("Add a repository, or drop a folder into the window.").weak());
@@ -309,6 +315,9 @@ impl GitreeApp {
                         }
                         Some(RepoState::Error(message)) => {
                             body.colored_label(Color32::LIGHT_RED, message);
+                            if body.button("Retry").clicked() {
+                                action = Some(ProjectAction::Retry(project.clone()));
+                            }
                         }
                         Some(RepoState::Ready(snap)) => {
                             let selected = self.saved.selected.entry(project.clone()).or_default();
@@ -328,6 +337,7 @@ impl GitreeApp {
                 self.saved.active = Some(project);
             }
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
+            Some(ProjectAction::Retry(project)) => self.retry(project),
         }
     }
 
@@ -336,11 +346,6 @@ impl GitreeApp {
             let add = egui::Button::new("➕ Add repository…");
             if bar.add_enabled(!self.picker.is_open(), add).clicked() {
                 self.picker.open();
-            }
-            if bar.button("⟳ Refresh").clicked() {
-                for project in self.saved.projects.clone() {
-                    self.worker.send(Request::Load(project));
-                }
             }
             bar.separator();
             match self
@@ -457,6 +462,8 @@ struct Persisted {
 enum ProjectAction {
     Activate(PathBuf),
     Remove(PathBuf),
+    /// Load a project again after an error.
+    Retry(PathBuf),
 }
 
 /// The masks of the checked items for each commit, and the keys that they come from.
@@ -644,9 +651,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_project_is_loading_after_a_retry() {
+        let folder = PathBuf::from("/project");
+        let mut app = empty_app();
+        app.repos
+            .insert(folder.clone(), RepoState::Error("no repository".to_owned()));
+        app.retry(folder.clone());
+        assert!(matches!(app.repos.get(&folder), Some(RepoState::Loading)));
+    }
+
+    #[test]
     fn a_project_removed_during_its_load_does_not_come_back() {
         let folder = PathBuf::from("/project");
-        let mut app = GitreeApp {
+        let mut app = empty_app();
+        let failed = || return Response::Failed(folder.clone(), "no repository".to_owned());
+        app.receive(failed());
+        assert!(app.repos.is_empty(), "not in the list");
+        app.saved.projects.push(folder.clone());
+        app.receive(failed());
+        assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
+    }
+
+    fn empty_app() -> GitreeApp {
+        return GitreeApp {
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             repos: BTreeMap::new(),
@@ -655,12 +682,6 @@ mod tests {
             selected_commit: None,
             worker: Worker::spawn(egui::Context::default(), 1).unwrap(),
         };
-        let failed = || return Response::Failed(folder.clone(), "no repository".to_owned());
-        app.receive(failed());
-        assert!(app.repos.is_empty(), "not in the list");
-        app.saved.projects.push(folder.clone());
-        app.receive(failed());
-        assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
     }
 
     #[test]

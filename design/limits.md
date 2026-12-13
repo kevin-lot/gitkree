@@ -7,5 +7,7 @@ What the app does not do, and why.
   keep the main branch on the left.
 - A change to a file of a worktree does not refresh the app before `git add`. The watcher sees
   only the `.git` folder.
+- When the system refuses to watch a `.git` folder (the limit of inotify, some network folders),
+  the app writes it on the terminal only. Start the app again to see the changes.
 - The app loads 64 worktrees of a repository at most, with the main worktree, and 64 selected
   items at most have a column. A [reach mask](architecture.md#data-model) has one bit for each.
