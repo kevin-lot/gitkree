@@ -9,12 +9,12 @@ mod icons;
 mod worker;
 
 use std::env;
-use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::{fmt, io};
 
 use eframe::{egui, icon_data};
-use gitkree_core::git;
+use gitkree_core::git::{self, LoadError};
 use gitkree_exit::OrError as _;
 
 use crate::app::GitkreeApp;
@@ -35,10 +35,23 @@ const VERSION: &str = match option_env!("GITKREE_BUILD") {
     Some(version) => version,
 };
 
-fn dump(path: &Path) -> Result<(), Box<dyn Error>> {
+/// Why the program stops with a failure.
+#[derive(Debug, thiserror::Error)]
+enum CommandError {
+    #[error("cannot write the model as a text: {0}")]
+    Dump(#[source] fmt::Error),
+    #[error(transparent)]
+    Load(#[from] LoadError),
+    #[error("cannot write on the terminal: {0}")]
+    Print(#[source] io::Error),
+    #[error("the window failed: {0}")]
+    Window(#[source] eframe::Error),
+}
+
+fn dump(path: &Path) -> Result<(), CommandError> {
     let snap = git::load(path, DUMP_COMMITS).or_error()?;
-    let text = dump::text(&snap).or_error()?;
-    return console::print(&text).map_err(Into::into);
+    let text = dump::text(&snap).map_err(CommandError::Dump).or_error()?;
+    return console::print(&text).map_err(CommandError::Print);
 }
 
 fn main() -> ExitCode {
@@ -46,8 +59,10 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         // `gitkree --dump <path>`: prints the loaded model, with no GUI
         Some("--dump") => dump(Path::new(args.get(1).map_or(".", String::as_str))),
-        Some("--version") => console::print(&format!("gitkree {VERSION}\n")).map_err(Into::into),
-        None | Some(_) => show_window(args).map_err(Into::into),
+        Some("--version") => {
+            console::print(&format!("gitkree {VERSION}\n")).map_err(CommandError::Print)
+        }
+        None | Some(_) => show_window(args).map_err(CommandError::Window),
     };
     match result {
         Err(error) => {
@@ -86,9 +101,23 @@ fn show_window(args: Vec<String>) -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
-    use eframe::icon_data;
+    use super::*;
 
-    use super::{APP_ID, ICON};
+    #[test]
+    fn a_dump_of_a_folder_without_repository_is_a_load_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let error = dump(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, CommandError::Load(LoadError::Open(_))),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .starts_with("cannot open the repository: "),
+            "{error}"
+        );
+    }
 
     #[test]
     fn icon_is_a_square_png() {

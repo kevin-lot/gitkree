@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid};
 use gitkree_exit::OrError as _;
 
-use crate::git;
+use crate::git::{self, OpenError};
 
 /// The most pairs of an added and a deleted file to compare, as the default of git
 /// (`diff.renameLimit` is 1000 files on each side).
@@ -27,16 +27,32 @@ pub struct ChangedFile {
     pub path: PathBuf,
 }
 
+/// Why the files of a commit cannot be read.
+#[derive(Debug, thiserror::Error)]
+pub enum FilesError {
+    #[error("cannot compare the commit with its parent: {}", .0.message())]
+    Compare(#[source] git2::Error),
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error("cannot read the commit: {}", .0.message())]
+    ReadCommit(#[source] git2::Error),
+    #[error("cannot read the parent of the commit: {}", .0.message())]
+    ReadParent(#[source] git2::Error),
+}
+
 /// Gives the files that a commit changes, compared to its first parent. The first commit of a
 /// history adds all its files. `path` is a folder of the repository.
 ///
 /// # Errors
-/// Gives the error of libgit2 when `path` is not in a repository, or when the repository does not
-/// have the commit or its parent.
-pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, git2::Error> {
+/// When `path` is not in a repository, or when the repository does not have the commit or its
+/// parent.
+pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, FilesError> {
     let repo = git::open_main(path).or_error()?;
-    let commit = repo.find_commit(oid).or_error()?;
-    let tree = commit.tree().or_error()?;
+    let commit = repo
+        .find_commit(oid)
+        .map_err(FilesError::ReadCommit)
+        .or_error()?;
+    let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
     let parent_tree = if commit.parent_count() == 0 {
         None
     } else {
@@ -44,6 +60,7 @@ pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, git2::Er
             commit
                 .parent(0)
                 .and_then(|parent| return parent.tree())
+                .map_err(FilesError::ReadParent)
                 .or_error()?,
         )
     };
@@ -51,12 +68,15 @@ pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, git2::Er
     options.include_typechange(true);
     let mut diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
+        .map_err(FilesError::Compare)
         .or_error()?;
     let mut search = DiffFindOptions::new();
     search
         .renames(true)
         .exact_match_only(has_too_many_pairs(&diff));
-    diff.find_similar(Some(&mut search)).or_error()?;
+    diff.find_similar(Some(&mut search))
+        .map_err(FilesError::Compare)
+        .or_error()?;
     return Ok(diff
         .deltas()
         .filter_map(|delta| {
@@ -107,6 +127,8 @@ fn has_too_many_pairs(diff: &Diff<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use git2::{Repository, Signature};
     use tempfile::TempDir;
 
@@ -192,7 +214,20 @@ mod tests {
     #[test]
     fn a_missing_commit_is_an_error() {
         let (dir, _repo) = repository();
-        changed_files(dir.path(), Oid::from_bytes(&[1; 20]).unwrap()).unwrap_err();
+        let error = changed_files(dir.path(), Oid::from_bytes(&[1; 20]).unwrap()).unwrap_err();
+        assert!(matches!(error, FilesError::ReadCommit(_)), "{error}");
+    }
+
+    #[test]
+    fn a_missing_parent_is_an_error() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("base", "1")], &[]);
+        let next = commit(&repo, &[("base", "2")], &[root]);
+        let root_id = root.to_string();
+        let (folder, file) = root_id.split_at(2);
+        fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
+        let error = changed_files(dir.path(), next).unwrap_err();
+        assert!(matches!(error, FilesError::ReadParent(_)), "{error}");
     }
 
     fn commit(repo: &Repository, files: &[(&str, &str)], parents: &[Oid]) -> Oid {

@@ -45,6 +45,24 @@ The worker reads the files of a commit when the user selects it, without the wai
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
 
+## Errors
+
+The error types use `thiserror`. The error of a `Result` is never a `String` or a `Box<dyn Error>`.
+
+| Type | What it tells |
+|---|---|
+| `OpenError` (`git.rs`) | Why a repository cannot open. |
+| `LoadError` (`git.rs`) | Why a repository cannot load. |
+| `FilesError` (`changes.rs`) | Why the files of a commit cannot be read. |
+| `SpawnError` (`worker.rs`) | Why the worker thread does not start. |
+| `CommandError` (`main.rs`) | Why the program stops with a failure. |
+
+- The message of a variant contains the message of its cause. Show an error with `{error}`, not with
+  its chain of sources: the cause would show two times.
+- `#[from]` is only for an error type of this project. For the others, write `.map_err(…)`: the
+  line tells what failed.
+- For a `git2::Error`, the message uses `message()`: its `Display` adds the codes of libgit2.
+
 ## Data model
 
 - The revwalk gives the commits in topological order.
