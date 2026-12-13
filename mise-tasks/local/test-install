@@ -95,14 +95,18 @@ local_repository_file() {
     "$repo_path/$name"
 }
 
-# Prints the package to install: the file of dist, or its name (FROM_REPO=1).
+# Prints the package to install: the file of dist for this system, or its name (FROM_REPO=1).
 package_files() {
-  local format=$1
+  local format=$1 name='*.deb'
   if [[ -n $from_repo ]]; then
     echo gitree
     return
   fi
-  find "$(realpath "$out_path")" -maxdepth 1 -name "*.$format" | sort
+  # dist has one RPM for each Fedora release.
+  if [[ $format == rpm ]]; then
+    name="*.fc$(rpm --eval '%{fedora}').*.rpm"
+  fi
+  find "$(realpath "$out_path")" -maxdepth 1 -name "$name" | sort
 }
 
 # Prints the package format of this system: rpm when dnf is there, else deb.

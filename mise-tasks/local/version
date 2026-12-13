@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Print this build's version, from the last git tag (packages and builds from source)"
+#MISE description="Print this build's version, from the last git tag (the packages)"
 set -o errexit -o nounset -o pipefail
 
 # Prints the version of this build: <version>-<release>.
