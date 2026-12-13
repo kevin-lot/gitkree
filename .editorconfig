@@ -1,4 +1,4 @@
-# The format of the shell scripts: shfmt reads these options (mise run check).
+# The format of the shell scripts: shfmt reads these options (mise run local:check).
 [*.sh]
 binary_next_line = true
 indent_size = 2

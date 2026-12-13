@@ -8,6 +8,7 @@ Start the app, add a repository, and read the window.
 gitree                      # opens the app with the saved projects
 gitree ~/dev/my-repo        # adds a repository when the app starts
 gitree --dump ~/dev/my-repo # no UI: writes the worktrees, the branches and 50 commits of the graph
+gitree --version            # no UI: writes the version
 ```
 
 To start it from the sources without an install, use `cargo run --` in place of `gitree`.

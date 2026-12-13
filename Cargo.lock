@@ -1299,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "gitree"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "eframe",
  "egui-phosphor",
@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "gitree-core"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "git2",
 ]

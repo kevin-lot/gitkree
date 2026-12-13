@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#MISE description="Build the signed dnf and apt repositories from the packages built last (packaging/repo)"
+# Makes the website of the signed dnf and apt repositories, that the Release workflow publishes.
+# It uses only the packages in dist.
+set -o errexit -o nounset -o pipefail
+
+cd "$(dirname "$0")/../.."
+# shellcheck source=packaging/container/build-image.sh
+source packaging/container/build-image.sh
+
+url=${REPO_URL:-https://kevin-lot.github.io/gitree}
+# The website links the docs of its release tag, else main: a later move of the docs breaks no
+# link. A broken git stops here, so that it does not look like "no tag" to git describe.
+git rev-parse --verify --quiet HEAD >/dev/null
+ref=$(git describe --exact-match --exclude '*-*' --match 'v[0-9]*.[0-9]*.[0-9]*' --tags HEAD \
+  2>/dev/null || true)
+ref=${ref:-main}
+echo "The website links the docs of $ref" >&2
+if [[ -z "${REPO_SIGNING_KEY:-}" && -z "${TEST_KEY:-}" ]]; then
+  echo "No signing key: set REPO_SIGNING_KEY (or TEST_KEY=1 for a throwaway one)" >&2
+  exit 1
+fi
+for format in deb rpm; do
+  if ! compgen -G "dist/*.$format" >/dev/null; then
+    echo "No $format package in dist: mise run local:package $format" >&2
+    exit 1
+  fi
+done
+
+image=$(build_image sign-package-repos BASE="$debian_image")
+# The key goes into the container through the environment, never on a command line.
+"$engine" run --env REF="$ref" --env REPO_SIGNING_KEY --env TEST_KEY --env URL="$url" --rm \
+  --volume "$PWD/dist:/dist:Z" --volume "$PWD/packaging:/packaging:Z" "$image" \
+  bash /packaging/container/sign-package-repos.sh
+find packaging/repo -maxdepth 2 -type f | sort

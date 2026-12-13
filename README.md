@@ -16,15 +16,22 @@ local repositories: it does not fetch or push.
 
 ## Install
 
-You need Rust 1.100 or later ([mise](https://mise.jdx.dev) installs it: `mise install`) and a C compiler (`gcc` on Linux, `xcode-select --install` on
-macOS).
+Fedora:
 
 ```bash
-mise run install
+sudo dnf config-manager addrepo --from-repofile=https://kevin-lot.github.io/gitree/gitree.repo
+sudo dnf install gitree
 ```
 
-On Linux, it also adds gitree and its icon to the app menu. Without mise, run the script of the
-task from the root of the repository: `./mise-tasks/install`.
+Debian, Ubuntu:
+
+```bash
+sudo curl --fail --location --output /etc/apt/sources.list.d/gitree.sources --show-error --silent https://kevin-lot.github.io/gitree/gitree.sources
+sudo apt update
+sudo apt install gitree
+```
+
+On macOS, build it from the sources.
 
 ## Run
 
@@ -39,7 +46,7 @@ You can also drag a folder into the window.
 ## Develop
 
 ```bash
-mise run check
+mise run local:check
 ```
 
 It checks the format, the coding rules, clippy, the tests, the shell scripts and the workflows.

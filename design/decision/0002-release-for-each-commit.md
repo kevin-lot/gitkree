@@ -1,0 +1,57 @@
+# 0002. Each commit of `main` is a release
+- Date: 2026-12-13
+- Status: accepted
+
+## Context
+gitree had no version and no release. `mise run install` compiled the app on the computer, and wrote
+its menu entry in the home folder.
+
+- A new version needed the sources, Rust and a build.
+- The other projects of the user release each commit of `main`, with the same tasks of Hardening.
+
+## Decision
+
+### The release
+`.github/workflows/release.yml` runs on a push to `main`. Its jobs run in this sequence:
+
+1. `create-tag` runs `mise run hardening:create-tag`. The version comes from the Conventional Commits
+   since the last release tag: `feat` gives a minor version, a breaking change (`!`) a major version,
+   all the others a patch.
+2. `ci` runs the full CI on this commit, with the input `release`. The packages use no cache, and the
+   real key signs the repositories.
+3. `create-release` runs `mise run hardening:create-release`: one GitHub release, with the packages.
+4. `publish-package-repos` publishes the repositories of this run on GitHub Pages, unless a newer
+   release exists: a run that starts again must not bring old packages back.
+
+The workflow has a queue (`queue: max`): two close merges give two releases, in their order. Without
+the key, the release stops at `sign-package-repos`, and nothing is public.
+
+### The packages
+One signed RPM for each supported Fedora release, and one deb. They come from dnf and apt
+repositories, so the system upgrades gitree with the other programs. The packages replace
+`mise run install`.
+
+### The version
+The version comes only from the tag, and no file holds it. `gitree --version` shows it.
+
+### A pull request tests the release
+The CI of a pull request makes the same packages and the same repositories, with a temporary key, and
+installs the package from them. Only the real key and the publication come after the merge.
+
+## Other options
+- The packages of `cargo-packager` on Linux: it makes no RPM.
+- One RPM for all the Fedora releases: it needs the oldest glibc of them, and dnf has one repository
+  for each release.
+- An AppImage: no signature that the system checks, and no automatic upgrade.
+- Packages for macOS: they need an Apple certificate.
+- A release only for `feat` and `fix`. The user wants one rule with no exception.
+
+## Consequences
+- Each merge is public some minutes later, also when it changes only the docs.
+- The title of a pull request, and the commits in the body of its squash commit, give the version:
+  use the type that the change has.
+- A tag can have no release, when a check fails. Run the failed jobs again, or merge a fix: the next
+  commit gets a new tag.
+- A build from the sources with Cargo has the version `0.0.0`.
+- The tasks of the project are in `mise-tasks/local/`. Hardening brings the audit, `actionlint`,
+  `shellcheck`, `shfmt` and `zizmor`.

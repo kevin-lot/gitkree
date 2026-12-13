@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gitree</title>
+<meta name="description" content="The git history of more than one project in one window.">
+<!-- One file, no dependency: the styles and the script are in this page. sign-package-repos.sh
+replaces the words between two @. -->
+<script>
+  // The theme before the first paint: the saved choice, otherwise the one of the system.
+  try {
+    const saved = localStorage.getItem("theme");
+    if (saved) document.documentElement.dataset.theme = saved;
+  } catch (e) {}
+</script>
+<style>
+  :root {
+    --accent: #2f8f5b;
+    --bg: #f6faf7;
+    --card: #ffffffd9;
+    --line: #d6e4db;
+    --muted: #56665c;
+    --text: #172033;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --accent: #6fcf97;
+      --bg: #0e1612;
+      --card: #16211bd9;
+      --line: #263a2f;
+      --muted: #9ab3a4;
+      --text: #e8edf7;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --accent: #6fcf97;
+    --bg: #0e1612;
+    --card: #16211bd9;
+    --line: #263a2f;
+    --muted: #9ab3a4;
+    --text: #e8edf7;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  a { color: var(--accent); }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 system-ui, sans-serif;
+    margin: 0;
+    transition: background 0.3s, color 0.3s;
+  }
+  code { font-size: 0.9em; overflow-wrap: anywhere; }
+  h1 { font-size: 2.4rem; letter-spacing: -0.02em; margin: 0 0 0.3rem; }
+  h2 { font-size: 1rem; letter-spacing: 0.04em; margin: 0 0 0.6rem; text-transform: uppercase; }
+  li { margin: 0.35rem 0; }
+  main { margin: 0 auto; max-width: 46rem; padding: 3rem 1rem; }
+  ul { margin: 0; padding-left: 1.2rem; }
+  .card {
+    backdrop-filter: blur(6px);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    margin-top: 1.2rem;
+    padding: 1.2rem 1.4rem;
+  }
+  .lead { color: var(--muted); font-size: 1.15rem; margin: 0; }
+  .theme {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 1.1rem;
+    height: 2.4rem;
+    position: fixed;
+    right: 1rem;
+    top: 1rem;
+    width: 2.4rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<button class="theme" type="button" title="Light or dark theme" aria-label="Light or dark theme">◐</button>
+
+<main>
+  <h1>Gitree</h1>
+  <p class="lead">The git history of more than one project in one window, with their worktrees.</p>
+
+  <section class="card">
+    <h2>Documentation</h2>
+    <ul>
+      <li><a href="https://github.com/kevin-lot/gitree/blob/@REF@/doc/install.md">Install</a></li>
+      <li><a href="https://github.com/kevin-lot/gitree/blob/@REF@/doc/usage.md">Usage</a></li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Packages</h2>
+    <ul>
+      <li><a href="gitree.repo">gitree.repo</a>: the dnf repository (Fedora)</li>
+      <li><a href="gitree.sources">gitree.sources</a>: the apt repository (Debian, Ubuntu)</li>
+      <li><a href="gitree.asc">gitree.asc</a>: the signing key, fingerprint<br><code>@FINGERPRINT@</code></li>
+      <li><a href="https://github.com/kevin-lot/gitree/releases/latest">Latest release</a></li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Source</h2>
+    <ul>
+      <li><a href="https://github.com/kevin-lot/gitree">github.com/kevin-lot/gitree</a> (MIT)</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+  // The theme button: light ↔ dark, kept for the next visits.
+  const root = document.documentElement;
+  const dark = () => root.dataset.theme
+    ? root.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.querySelector(".theme").addEventListener("click", () => {
+    root.dataset.theme = dark() ? "light" : "dark";
+    try { localStorage.setItem("theme", root.dataset.theme); } catch (e) {}
+  });
+</script>
+</body>
+</html>

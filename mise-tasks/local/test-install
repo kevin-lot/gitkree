@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+#MISE description="Install the packages built last as root and check them: in a container or the CI only"
+# Finds what shows only after the install: dependencies, file places, menu entry.
+# It runs as root: only in a container or in the CI, never on a workstation.
+set -o errexit -o nounset -o pipefail
+
+cd "$(dirname "$0")/../.."
+# Set in the CI: then the task runs outside a container too.
+ci=${CI:-}
+# `check` sets it to 1: all the checks run, then the task fails.
+failed=0
+# FROM_REPO=1: install from the repositories of `mise run local:sign-package-repos`, as
+# `dnf upgrade` does.
+from_repo=${FROM_REPO:-}
+out_path=dist
+repo_path=$(realpath --canonicalize-missing packaging/repo)
+
+# Adds the repository files of packaging/repo (FROM_REPO=1), with local addresses.
+add_repositories() {
+  local format=$1
+  if [[ -z $from_repo ]]; then
+    return
+  fi
+  if [[ $format == rpm ]]; then
+    local_repository_file gitree.repo >/etc/yum.repos.d/gitree.repo
+    return
+  fi
+  local_repository_file gitree.sources >/etc/apt/sources.list.d/gitree.sources
+}
+
+# Runs the command after <what>, then prints "ok" or "FAILED" with <what>.
+check() {
+  local what=$1
+  shift
+  if "$@"; then
+    echo "ok: $what"
+    return
+  fi
+  echo "FAILED: $what" >&2
+  failed=1
+}
+
+# Checks the installed files: version, libraries, menu entry, icon.
+check_install() {
+  local format=$1 package program
+  package=$(package_version "$format")
+  program=$(gitree --version | cut --delimiter=' ' --fields=2)
+  check "gitree $program, from the package $package" same_version "$package" "$program"
+  if [[ $format == rpm ]]; then
+    check "the RPM of this Fedora release" for_this_fedora "$package"
+  fi
+  check "libraries of gitree" libraries_found /usr/bin/gitree
+  check "menu entry" desktop-file-validate /usr/share/applications/gitree.desktop
+  check "icon" test -s /usr/share/icons/hicolor/scalable/apps/gitree.svg
+}
+
+# Whether <package> is built for this Fedora release: it ends with `.fc45` on Fedora 45.
+# shellcheck disable=SC2329 # called through check
+for_this_fedora() {
+  local package=$1
+  [[ $package == *".fc$(rpm --eval '%{fedora}')" ]]
+}
+
+# Installs the checking tool and the package, with its dependencies, as a user gets them.
+install_packages() {
+  local format=$1 install packages
+  install=(env DEBIAN_FRONTEND=noninteractive apt-get --quiet=2 install --yes)
+  if [[ $format == rpm ]]; then
+    install=(dnf --assumeyes --quiet install)
+  fi
+  if [[ $format == deb ]]; then
+    apt-get --quiet=2 update
+  fi
+  mapfile -t packages < <(package_files "$format")
+  if ((${#packages[@]} != 1)); then
+    echo "Expected 1 package in $out_path, found ${#packages[@]}: mise run local:package $format" >&2
+    exit 1
+  fi
+  "${install[@]}" desktop-file-utils "${packages[@]}" >/dev/null
+}
+
+# Whether all the libraries of <program> are found.
+# shellcheck disable=SC2329 # called through check
+libraries_found() {
+  local program=$1
+  ! grep --quiet "not found" <<<"$(ldd "$program")"
+}
+
+# Prints the repository file <name> of packaging/repo, with file:// addresses to this folder.
+local_repository_file() {
+  local name=$1
+  # baseurl=https://…/rpm/$releasever becomes baseurl=file://<repo>/rpm/$releasever.
+  sed --regexp-extended \
+    "s#^(baseurl|gpgkey|URIs)(=|: )https?://[^ ]*/(rpm/[^ ]*|deb/|gitree.asc)\$#\\1\\2file://$repo_path/\\3#" \
+    "$repo_path/$name"
+}
+
+# Prints the package to install: the file of dist for this system, or its name (FROM_REPO=1).
+package_files() {
+  local format=$1 name='*.deb'
+  if [[ -n $from_repo ]]; then
+    echo gitree
+    return
+  fi
+  # dist has one RPM for each Fedora release.
+  if [[ $format == rpm ]]; then
+    name="*.fc$(rpm --eval '%{fedora}').*.rpm"
+  fi
+  find "$(realpath "$out_path")" -maxdepth 1 -name "$name" | sort
+}
+
+# Prints the package format of this system: rpm when dnf is there, else deb.
+package_format() {
+  if [[ -x /usr/bin/dnf ]]; then
+    echo rpm
+    return
+  fi
+  echo deb
+}
+
+# Prints the version of the installed package: <version>-<release>.
+package_version() {
+  local format=$1
+  if [[ $format == rpm ]]; then
+    rpm --query --queryformat='%{VERSION}-%{RELEASE}' gitree
+    return
+  fi
+  dpkg-query --show --showformat='${Version}' gitree
+}
+
+# Stops unless this runs in a container or in the CI.
+require_container() {
+  if [[ -e /run/.containerenv || -e /.dockerenv || -n $ci ]]; then
+    return
+  fi
+  echo "This installs packages as root: run it in a container or the CI" >&2
+  exit 1
+}
+
+# Whether the program has the version of its package, <version>-<release>.
+# The RPM adds the distribution after a dot: `.fc45`. A prefix alone would accept 1-1 for 1-10.
+# shellcheck disable=SC2329 # called through check
+same_version() {
+  local package=$1 program=$2
+  [[ -n $program && $program != 0.0.0 && ($package == "$program" || $package == "$program."*) ]]
+}
+
+main() {
+  local format
+  require_container
+  format=$(package_format)
+  add_repositories "$format"
+  install_packages "$format"
+  check_install "$format"
+  exit "$failed"
+}
+
+main "$@"
