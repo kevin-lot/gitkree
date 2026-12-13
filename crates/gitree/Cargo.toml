@@ -32,5 +32,9 @@ version.workspace = true
 [package.metadata.packager]
 before-packaging-command = "cargo build --release"
 category = "DeveloperTool"
+icons = ["icons/*.png"]
 identifier = "dev.kevin.gitree"
 product-name = "Gitree"
+
+[package.metadata.packager.deb]
+desktop-template = "icons/gitree.desktop"

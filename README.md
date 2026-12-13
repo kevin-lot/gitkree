@@ -20,8 +20,11 @@ You need Rust 1.100 or later ([mise](https://mise.jdx.dev) installs it: `mise in
 macOS).
 
 ```bash
-cargo install --locked --path crates/gitree
+mise run install
 ```
+
+On Linux, it also adds gitree and its icon to the app menu. Without mise, install only the
+command: `cargo install --locked --path crates/gitree`.
 
 ## Run
 
