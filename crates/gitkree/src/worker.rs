@@ -32,8 +32,8 @@ pub(crate) enum Request {
 
 pub(crate) enum Response {
     Failed(PathBuf, String),
-    /// The files that a commit changes, or the error.
-    Files(Oid, Result<Vec<ChangedFile>, String>),
+    /// The files that a commit of this repository changes, or the error.
+    Files(PathBuf, Oid, Result<Vec<ChangedFile>, String>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
 }
@@ -147,7 +147,7 @@ impl State {
                 let changed = changes::changed_files(&project, oid)
                     .map_err(|error| return error.message().to_owned());
                 // When the UI is closed, the next load stops the thread
-                if self.tx.send(Response::Files(oid, changed)).is_ok() {
+                if self.tx.send(Response::Files(project, oid, changed)).is_ok() {
                     self.ctx.request_repaint();
                 }
             }
@@ -464,10 +464,10 @@ mod tests {
         }
         let first = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         assert!(
-            matches!(first, Response::Files(oid, Ok(files)) if oid == head && files.is_empty())
+            matches!(first, Response::Files(_, oid, Ok(files)) if oid == head && files.is_empty())
         );
         let second = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
-        assert!(matches!(second, Response::Files(oid, Err(_)) if oid == missing));
+        assert!(matches!(second, Response::Files(_, oid, Err(_)) if oid == missing));
     }
 
     #[test]
