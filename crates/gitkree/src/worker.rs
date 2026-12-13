@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
+use git2::Oid;
+use gitkree_core::changes::{self, ChangedFile};
 use gitkree_core::git::{self, RepoSnapshot};
 
 use crate::console;
@@ -20,6 +22,8 @@ use crate::console;
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
+    /// Read the files that a commit of this repository changes.
+    Files(PathBuf, Oid),
     /// Stop watching this repository.
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
@@ -28,6 +32,8 @@ pub(crate) enum Request {
 
 pub(crate) enum Response {
     Failed(PathBuf, String),
+    /// The files that a commit changes, or the error.
+    Files(Oid, Result<Vec<ChangedFile>, String>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
 }
@@ -136,6 +142,14 @@ impl State {
                     .filter(|(folder, _)| return path.starts_with(folder))
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
+            }
+            Msg::Ui(Request::Files(project, oid)) => {
+                let changed = changes::changed_files(&project, oid)
+                    .map_err(|error| return error.message().to_owned());
+                // When the UI is closed, the next load stops the thread
+                if self.tx.send(Response::Files(oid, changed)).is_ok() {
+                    self.ctx.request_repaint();
+                }
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
             Msg::Ui(Request::Load(project)) => {
@@ -251,7 +265,7 @@ fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
 
 #[cfg(test)]
 mod tests {
-    use git2::{Oid, Repository, Signature};
+    use git2::{Repository, Signature};
     use std::collections::HashSet;
     use std::fs;
     use tempfile::TempDir;
@@ -306,7 +320,7 @@ mod tests {
                     Ok(Response::Loaded(loaded, snap)) if loaded == path && shows_change(&snap) => {
                         return;
                     }
-                    Ok(Response::Loaded(..)) => {}
+                    Ok(Response::Files(..) | Response::Loaded(..)) => {}
                 }
             }
         }
@@ -340,7 +354,7 @@ mod tests {
         let mut loaded = HashSet::new();
         while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
             match response {
-                Response::Failed(..) => {}
+                Response::Failed(..) | Response::Files(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
                 }
@@ -438,6 +452,22 @@ mod tests {
         let links: Vec<_> = commits.iter().collect();
         repo.commit(Some("HEAD"), &author, &author, "test", &tree, &links)
             .unwrap();
+    }
+
+    #[test]
+    fn files_gives_the_files_of_a_commit_or_the_error() {
+        let project = Project::loaded();
+        let head = project.repo.head().unwrap().target().unwrap();
+        let missing = Oid::from_bytes(&[1; 20]).unwrap();
+        for oid in [head, missing] {
+            project.worker.send(Request::Files(project.path(), oid));
+        }
+        let first = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(
+            matches!(first, Response::Files(oid, Ok(files)) if oid == head && files.is_empty())
+        );
+        let second = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(matches!(second, Response::Files(oid, Err(_)) if oid == missing));
     }
 
     #[test]
