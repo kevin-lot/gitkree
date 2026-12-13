@@ -90,7 +90,8 @@ unwrap_used = "deny"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"
-version = "0.1.0"
+# No release has this version: the version comes from the release tag (mise-tasks/local/version).
+version = "0.0.0"
 
 [workspace.lints.rust]
 unreachable_pub = "deny"

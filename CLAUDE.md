@@ -4,7 +4,7 @@ A desktop app that shows the git history of more than one project, with their wo
 Rust, egui/eframe and libgit2. The design docs are listed in
 [design/INDEX.md](design/INDEX.md).
 
-- After a change, run `mise run hardening:fix-code`, then `mise run check`.
+- After a change, run `mise run hardening:fix-code`, then `mise run local:check`.
 - `crates/gitree-core` reads the repositories and calculates the graph. It has no UI.
   `crates/gitree` is the app: the UI and the worker thread.
 - The UI never does git I/O: the worker loads the data, the UI shows the last snapshot.

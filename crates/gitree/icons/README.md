@@ -2,7 +2,9 @@
 
 - `gitree.svg`: the icon (rounded square, green gradient, a git branch made of K). It is the
   source of the PNG files.
-- `gitree-<size>.png`: the window icon (256), and the icons of the [packages](../../../doc/packaging.md).
+  The packages for Linux install it.
+- `gitree-<size>.png`: the window icon (256), and the icons of the
+  [app for macOS](../../../doc/install.md#from-the-sources).
 - `gitree.desktop`: the entry of the app menu on Linux. `StartupWMClass` is the app id of the
   window (`APP_ID` in `src/main.rs`): a test compares them, because GNOME needs it for the icon.
 

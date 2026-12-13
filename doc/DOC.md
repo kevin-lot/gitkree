@@ -1,4 +1,4 @@
 # Documentation
 
-- [packaging.md](packaging.md)
+- [install.md](install.md)
 - [usage.md](usage.md)

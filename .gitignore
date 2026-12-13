@@ -1,5 +1,10 @@
 /target
-/dist
+# The packages, their sources and their signed repositories (mise run local:package,
+# local:sign-package-repos), and the Cargo cache of the CI
+/.package-cache/
+/dist/
+/packaging/repo/
+/packaging/sources/
 
 # Local files of each developer: settings, secrets, Claude memory
 *.local

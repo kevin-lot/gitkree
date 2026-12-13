@@ -13,7 +13,7 @@ How gitree is built, and the rules for new code.
 
 | File | Function |
 |---|---|
-| `gitree/src/main.rs` | Reads the arguments (`--dump`, paths) and starts eframe. |
+| `gitree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
 | `gitree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
 | `gitree/src/dump.rs` | Writes the model as a text, for `--dump`. |
@@ -53,11 +53,9 @@ ignores the `.lock` files. When no new event comes for 300 ms, it loads the repo
 
 ## Packages
 
-`cargo-packager` makes the packages. Its configuration is in `[package.metadata.packager]` of
-`crates/gitree/Cargo.toml`.
-
+- Linux: an RPM and a deb, from signed repositories. See [release.md](release.md).
+- macOS: `cargo-packager` makes the `.app`, on a Mac. Its configuration is in
+  `[package.metadata.packager]` of `crates/gitree/Cargo.toml`. A release for macOS needs a signed and
+  notarized app, or Gatekeeper shows a warning.
 - The icon and the menu entry are in [crates/gitree/icons](../crates/gitree/icons/README.md).
-  The packages and `mise run install` use the same files.
 - wgpu draws the window: Metal on macOS, Vulkan or GL on Linux.
-- Each OS makes its own package.
-- A release for macOS needs a signed and notarized app, or Gatekeeper shows a warning.
