@@ -32,12 +32,13 @@ pub struct Row {
 /// that the lane comes from.
 ///
 /// `masks` has one mask for each row. The lane of an edge to a parent has the mask of the child.
+/// Each row keeps the first `max_lanes` lanes only.
 #[must_use]
-pub fn lane_masks(rows: &[Row], masks: &[u64]) -> Vec<Vec<u64>> {
+pub fn lane_masks(rows: &[Row], masks: &[u64], max_lanes: usize) -> Vec<Vec<u64>> {
     let mut lanes: Vec<u64> = Vec::new();
     let mut tops = Vec::with_capacity(rows.len());
     for (position, row) in rows.iter().enumerate() {
-        tops.push(lanes.clone());
+        tops.push(lanes.iter().take(max_lanes).copied().collect());
         for &ended in iter::once(&row.lane).chain(&row.incoming) {
             match lanes.get_mut(ended) {
                 None => {}
@@ -188,9 +189,26 @@ mod tests {
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
-        let tops = lane_masks(&graph.rows, &[0b01, 0b10, 0b11, 0b11]);
+        let tops = lane_masks(&graph.rows, &[0b01, 0b10, 0b11, 0b11], 8);
         // The second branch joins lane 0 at its row: the lane has the two masks only below it
         assert_eq!(tops, [vec![], vec![0b01], vec![0b11], vec![0b11]]);
+    }
+
+    #[test]
+    fn lane_masks_keep_the_lanes_after_the_maximum_for_the_next_rows() {
+        // Lane 1 is not in the output, and its commit comes back to lane 0
+        let rows = [
+            Row {
+                outgoing: vec![0, 1],
+                ..Row::default()
+            },
+            Row {
+                incoming: vec![1],
+                ..Row::default()
+            },
+        ];
+        assert_eq!(lane_masks(&rows, &[0b1, 0b1], 1), [vec![], vec![0b1]]);
+        assert_eq!(lane_masks(&rows, &[0b1, 0b1], 2), [vec![], vec![0b1, 0b1]]);
     }
 
     #[test]
@@ -206,7 +224,7 @@ mod tests {
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
-        let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0]);
+        let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0], 8);
         assert_eq!(graph.rows[1].passing, [0]);
         // The lane of the second branch has no mask: it is not in the list
         assert_eq!(tops, [vec![], vec![0b1], vec![0b1], vec![]]);

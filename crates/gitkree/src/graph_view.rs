@@ -16,6 +16,9 @@ use gitkree_core::graph::Row;
 
 use crate::icons;
 
+/// The most lanes that the graph column shows.
+pub(crate) const MAX_LANES: usize = 40;
+
 /// The width of the author column.
 const AUTHOR_W: f32 = 170.0;
 /// The width of each branch label. A longer name ends with "…".
@@ -29,8 +32,6 @@ const COL_GAP: f32 = 16.0;
 /// The width of the date column.
 const DATE_W: f32 = 150.0;
 const LANE_W: f32 = 18.0;
-/// The most lanes that the graph column shows.
-const MAX_LANES: usize = 40;
 const NODE_R: f32 = 5.0;
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
@@ -174,22 +175,30 @@ impl<'view> Scene<'view> {
         let top = |lane: usize| return Pos2::new(lane_x(lane), view.rect.top());
         let bottom = |lane: usize| return Pos2::new(lane_x(lane), view.rect.bottom());
         let node = Pos2::new(lane_x(graph.lane), view.rect.center().y);
-        let lane_color = |lane: usize| return self.mask_color(view.lane_mask(lane));
 
-        for &lane in &graph.passing {
-            s_curve(&painter, top(lane), bottom(lane), lane_color(lane));
+        let passing = graph
+            .passing
+            .iter()
+            .map(|&lane| return (top(lane), bottom(lane), view.lane_mask(lane)));
+        let from_top = graph
+            .has_top
+            .then_some(graph.lane)
+            .into_iter()
+            .chain(graph.incoming.iter().copied())
+            .map(|lane| return (top(lane), node, view.lane_mask(lane)));
+        let outgoing = graph
+            .outgoing
+            .iter()
+            .map(|&lane| return (node, bottom(lane), view.mask));
+        let mut segments: Vec<(Pos2, Pos2, u64)> =
+            passing.chain(from_top).chain(outgoing).collect();
+        // The gray lines go below the colored ones: they must not cut them
+        segments.sort_by_key(|(_, _, mask)| return *mask != 0);
+        for (start, end, mask) in segments {
+            s_curve(&painter, start, end, self.mask_color(mask));
         }
-        if graph.has_top {
-            s_curve(&painter, top(graph.lane), node, lane_color(graph.lane));
-        }
-        for &lane in &graph.incoming {
-            s_curve(&painter, top(lane), node, lane_color(lane));
-        }
+
         let color = self.mask_color(view.mask);
-        for &lane in &graph.outgoing {
-            s_curve(&painter, node, bottom(lane), color);
-        }
-
         if view.commit.parents.len() > 1 {
             painter.circle_filled(node, NODE_R, self.panel_fill);
             painter.circle_stroke(node, NODE_R, Stroke::new(1.8, color));

@@ -149,7 +149,7 @@ impl GitkreeApp {
             let masks = git::reach_masks(&snap.commits, &snap.index, &tips);
             let reach = Reach {
                 keys: selected_keys,
-                lane_masks: graph::lane_masks(&snap.graph.rows, &masks),
+                lane_masks: graph::lane_masks(&snap.graph.rows, &masks, graph_view::MAX_LANES),
                 masks,
             };
             self.reach.insert(snap.path.clone(), reach);
@@ -647,11 +647,21 @@ fn toggle(keys: &mut Vec<String>, key: &str) {
     keys.push(key.to_owned());
 }
 
+/// The color of a worktree: the color of its item in the list.
+fn worktree_color(items: &[Item], worktree: usize) -> Option<Color32> {
+    return items
+        .iter()
+        .position(|item| return item.worktree == Some(worktree))
+        .map(wt_color);
+}
+
 /// The names of the worktrees whose HEAD contains the commit.
 fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         if commit.wt_mask & git::mask_bit(position) != 0 {
-            ui.label(RichText::new(&worktree.name).color(wt_color(position)))
+            let color = worktree_color(&snap.items, position)
+                .unwrap_or_else(|| return ui.visuals().text_color());
+            ui.label(RichText::new(&worktree.name).color(color))
                 .on_hover_text(worktree.path.display().to_string());
         }
     }
@@ -707,17 +717,18 @@ mod tests {
         };
     }
 
+    fn item(name: &str, worktree: Option<usize>) -> Item {
+        return Item {
+            key: name.to_owned(),
+            kind: ItemKind::Worktree,
+            name: name.to_owned(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+            worktree,
+        };
+    }
+
     #[test]
     fn selected_items_start_with_the_main_worktree() {
-        let item = |name: &str, worktree| {
-            return Item {
-                key: name.to_owned(),
-                kind: ItemKind::Worktree,
-                name: name.to_owned(),
-                tip: Oid::from_bytes(&[1; 20]).unwrap(),
-                worktree,
-            };
-        };
         let items = [
             item("dev", None),
             item("feat", Some(1)),
@@ -739,5 +750,12 @@ mod tests {
         assert_eq!(keys, ["main", "dev"]);
         toggle(&mut keys, "main");
         assert_eq!(keys, ["dev"]);
+    }
+
+    #[test]
+    fn worktree_color_is_the_color_of_its_item() {
+        let items = [item("dev", None), item("main", Some(0))];
+        assert_eq!(worktree_color(&items, 0), Some(wt_color(1)));
+        assert_eq!(worktree_color(&items, 1), None);
     }
 }
