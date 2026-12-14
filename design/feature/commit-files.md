@@ -23,7 +23,7 @@ each changed file.
 - The worker reads the list when the user selects the commit. A spinner shows until then.
 - When the repository cannot give the list (a parent that a shallow clone does not have), the panel
   shows the error.
-- There is no diff, and a click on a file does nothing.
+- A click on a file shows its [diff](file-diff.md).
 
 ## Examples
 Good: a commit moves `doc/a.md` to `doc/b.md` and changes one line. The list has one line:

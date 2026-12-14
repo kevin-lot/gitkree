@@ -198,12 +198,12 @@ impl<'view> Scene<'view> {
         }
 
         let color = self.mask_color(view.mask);
-        if view.commit.parents.len() > 1 {
-            painter.circle_filled(node, NODE_R, self.panel_fill);
-            painter.circle_stroke(node, NODE_R, Stroke::new(1.8, color));
-        } else {
-            painter.circle_filled(node, NODE_R, color);
-        }
+        let (fill, stroke) = match view.commit.parents.as_slice() {
+            [] | [_] => (color, Stroke::NONE),
+            // A merge is a hollow circle
+            [..] => (self.panel_fill, Stroke::new(1.8, color)),
+        };
+        painter.circle(node, NODE_R, fill, stroke);
         match self
             .items
             .iter()

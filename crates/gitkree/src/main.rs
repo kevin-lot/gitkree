@@ -2,6 +2,7 @@
 
 mod app;
 mod console;
+mod diff_view;
 mod dump;
 mod folder_picker;
 mod graph_view;
