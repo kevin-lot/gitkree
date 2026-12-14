@@ -16,8 +16,8 @@ How gitkree is built, and the rules for new code.
 |---|---|
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
-| `gitkree-core/src/changes.rs` | Gives the files that a commit changes. |
-| `gitkree-core/src/file_diff.rs` | Gives the diff of one file of a commit. |
+| `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
+| `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
 | `gitkree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
 | `gitkree/src/dump.rs` | Writes the model as a text, for `--dump`. |
 | `gitkree/src/folder_picker.rs` | The dialog "Add repository…". |
@@ -49,6 +49,10 @@ clicks it, without the wait of a load.
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
 
+Nothing watches the files of the worktrees. The UI tells the worker which project to follow: the active
+one, when the window has the focus. The worker reads its worktrees every 5 seconds
+([Uncommitted changes](feature/uncommitted-changes.md#refresh)).
+
 ## Errors
 
 The error types use `thiserror`. The error of a `Result` is never a `String` or a `Box<dyn Error>`.
@@ -57,7 +61,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 |---|---|
 | `OpenError` (`git.rs`) | Why a repository cannot open. |
 | `LoadError` (`git.rs`) | Why a repository cannot load. |
-| `FilesError` (`changes.rs`) | Why the files of a commit cannot be read. |
+| `FilesError` (`changes.rs`) | Why the changed files cannot be read. |
 | `DiffError` (`file_diff.rs`) | Why the diff of a file cannot be read. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |
 | `CommandError` (`main.rs`) | Why the program stops with a failure. |
@@ -79,6 +83,8 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
   the snapshot.
 - `lane_masks` gives the masks of the lanes at the top of each row, from these masks. The color of
   a lane comes from it: a lane that crosses a row does not belong to the commit of the row.
+- The rows of the graph are the uncommitted changes, then the commits. `graph_row` gives the row of a
+  commit. In the layout, each uncommitted row has its own lane, down to the last commit of its worktree.
 - An item of the sidebar has a [key](feature/sidebar-items.md#items) that stays the same between
   two loads.
 - The graph view draws only the visible rows (`show_rows`).

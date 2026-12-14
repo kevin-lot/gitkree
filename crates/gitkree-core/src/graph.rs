@@ -1,10 +1,12 @@
 //! Calculates the "lanes" (columns) of the commit graph.
 //!
-//! Input: the commits in topological order (children before parents).
+//! Input: the last commits of the worktrees with uncommitted changes, then the commits in
+//! topological order (children before parents).
 //! Output: for each row, the lane of the commit and the segments to draw.
 //! Calculated one time for each load. The UI only reads it.
 
 use std::iter;
+use std::slice;
 
 use git2::Oid;
 
@@ -26,6 +28,14 @@ pub struct Row {
     pub outgoing: Vec<usize>,
     /// Lanes that cross the row and do not touch the node.
     pub passing: Vec<usize>,
+}
+
+/// What the bottom of a lane waits for.
+#[derive(Clone, Copy)]
+struct Waiting {
+    /// The edge of a different commit can join the lane.
+    is_shared: bool,
+    parent: Oid,
 }
 
 /// Gives, for each row, the masks of the lanes at its top: the union of the masks of the commits
@@ -65,17 +75,24 @@ pub fn lane_masks(rows: &[Row], masks: &[u64]) -> Vec<Vec<u64>> {
     return tops;
 }
 
-pub fn layout<'commit, I>(commits: I) -> Layout
+/// Gives a row for each of the `uncommitted` changes, then a row for each commit. `uncommitted` has the
+/// last commit of each worktree with changes: no edge of the history joins its lane.
+pub fn layout<'commit, I>(uncommitted: &[Oid], commits: I) -> Layout
 where
     I: Iterator<Item = (Oid, &'commit [Oid])>,
 {
-    // lanes[i] = commit that the bottom of lane i waits for
-    let mut lanes: Vec<Option<Oid>> = Vec::new();
+    let mut lanes: Vec<Option<Waiting>> = Vec::new();
     let mut rows = Vec::new();
     let mut max_lanes = 0;
 
-    for (oid, parents) in commits {
-        let matching = lanes_where(&lanes, |waiting| return waiting == Some(oid));
+    let all_rows = uncommitted
+        .iter()
+        .map(|head| return (None, slice::from_ref(head)))
+        .chain(commits.map(|(oid, parents)| return (Some(oid), parents)));
+    for (oid, parents) in all_rows {
+        let matching = lanes_where(&lanes, |waiting| {
+            return waiting.is_some_and(|found| return oid == Some(found.parent));
+        });
         let (lane, has_top) = match matching.first() {
             None => (free_slot(&mut lanes), false),
             Some(&first) => (first, true),
@@ -90,7 +107,13 @@ where
         let outgoing: Vec<usize> = parents
             .iter()
             .enumerate()
-            .map(|(rank, parent)| return parent_lane(&mut lanes, lane, rank == 0, *parent))
+            .map(|(rank, &parent)| {
+                let waiting = Waiting {
+                    is_shared: oid.is_some(),
+                    parent,
+                };
+                return parent_lane(&mut lanes, lane, rank == 0, waiting);
+            })
             .collect();
 
         let widest = iter::once(lane)
@@ -117,7 +140,23 @@ where
     return Layout { max_lanes, rows };
 }
 
-fn free_slot(lanes: &mut Vec<Option<Oid>>) -> usize {
+/// The row where the line from `start` to its first parent ends: the row of the parent. Gives the
+/// number of rows when the line has no end.
+#[must_use]
+pub fn line_end(rows: &[Row], start: usize) -> usize {
+    let lane = match rows.get(start).and_then(|row| return row.outgoing.first()) {
+        None => return start,
+        Some(&lane) => lane,
+    };
+    return rows
+        .iter()
+        .enumerate()
+        .skip(start.saturating_add(1))
+        .find(|(_, row)| return row.lane == lane || row.incoming.contains(&lane))
+        .map_or(rows.len(), |(position, _)| return position);
+}
+
+fn free_slot(lanes: &mut Vec<Option<Waiting>>) -> usize {
     match lanes.iter().position(Option::is_none) {
         None => {
             let slot = lanes.len();
@@ -129,9 +168,9 @@ fn free_slot(lanes: &mut Vec<Option<Oid>>) -> usize {
 }
 
 /// The positions of the lanes that match `keep`.
-fn lanes_where<F>(lanes: &[Option<Oid>], keep: F) -> Vec<usize>
+fn lanes_where<F>(lanes: &[Option<Waiting>], keep: F) -> Vec<usize>
 where
-    F: Fn(Option<Oid>) -> bool,
+    F: Fn(Option<Waiting>) -> bool,
 {
     return lanes
         .iter()
@@ -142,26 +181,30 @@ where
 }
 
 /// Gives the lane that goes down to a parent. `lane` is the lane of the commit.
-fn parent_lane(lanes: &mut Vec<Option<Oid>>, lane: usize, is_first: bool, parent: Oid) -> usize {
+fn parent_lane(
+    lanes: &mut Vec<Option<Waiting>>,
+    lane: usize,
+    is_first: bool,
+    next: Waiting,
+) -> usize {
     // Another lane waits for the parent: join that lane
-    match lanes
-        .iter()
-        .position(|waiting| return *waiting == Some(parent))
-    {
+    match lanes.iter().position(|waiting| {
+        return waiting.is_some_and(|found| return found.is_shared && found.parent == next.parent);
+    }) {
         None => {}
         Some(existing) => return existing,
     }
     // First parent: the branch continues straight down
     if is_first && lanes.get(lane).is_some_and(Option::is_none) {
-        set_lane(lanes, lane, Some(parent));
+        set_lane(lanes, lane, Some(next));
         return lane;
     }
     let slot = free_slot(lanes);
-    set_lane(lanes, slot, Some(parent));
+    set_lane(lanes, slot, Some(next));
     return slot;
 }
 
-fn set_lane(lanes: &mut [Option<Oid>], lane: usize, waiting: Option<Oid>) {
+fn set_lane(lanes: &mut [Option<Waiting>], lane: usize, waiting: Option<Waiting>) {
     match lanes.get_mut(lane) {
         None => {}
         Some(slot) => {
@@ -185,6 +228,7 @@ mod tests {
             (root, vec![]),
         ];
         let graph = layout(
+            &[],
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
@@ -220,6 +264,7 @@ mod tests {
             (second_root, vec![]),
         ];
         let graph = layout(
+            &[],
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
@@ -227,6 +272,25 @@ mod tests {
         assert_eq!(graph.rows[1].passing, [0]);
         // The lane of the second branch has no mask: it is not in the list
         assert_eq!(tops, [vec![], vec![0b1], vec![0b1], vec![]]);
+    }
+
+    #[test]
+    fn line_end_is_the_row_of_the_last_commit() {
+        // Two worktrees have changes on the same commit, and a branch starts from it
+        let (branch, head) = (oid(1), oid(2));
+        let data = [(branch, vec![head]), (head, vec![])];
+        let graph = layout(
+            &[head, head, oid(3)],
+            data.iter()
+                .map(|(id, parents)| return (*id, parents.as_slice())),
+        );
+        let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
+        // No edge joins the lanes of the changes
+        assert_eq!(lanes, [0, 1, 2, 3, 0]);
+        assert_eq!(graph.rows[3].outgoing, [3]);
+        assert_eq!(graph.rows[4].incoming, [1, 3]);
+        assert_eq!([0, 1].map(|row| return line_end(&graph.rows, row)), [4, 4]);
+        assert_eq!(line_end(&graph.rows, 2), 5, "the commit is not loaded");
     }
 
     #[test]
@@ -238,6 +302,7 @@ mod tests {
             (oldest, vec![]),
         ];
         let graph = layout(
+            &[],
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
@@ -256,6 +321,7 @@ mod tests {
             (root, vec![]),
         ];
         let graph = layout(
+            &[],
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );

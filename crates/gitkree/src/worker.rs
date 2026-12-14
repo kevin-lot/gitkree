@@ -1,4 +1,5 @@
-//! Background thread: loads the repositories and watches their .git folders.
+//! Background thread: loads the repositories and watches their .git folders. It reads the worktrees
+//! of one project again at a regular interval: nothing watches their files.
 //! The UI sends `Request` values, receives `Response` values, and never blocks.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,21 +14,26 @@ use eframe::egui;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use git2::Oid;
-use gitkree_core::changes::{self, ChangedFile, FilesError};
+use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_exit::OrError as _;
 
 use crate::console;
 
+/// The time between two reads of the worktrees of the followed project.
+const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Time to group file events (one `git commit` makes tens of them).
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
-    /// Read the diff of a file that a commit of this repository changes.
-    Diff(PathBuf, Oid, ChangedFile),
+    /// Read the diff of a file of a change set of this repository.
+    Diff(PathBuf, ChangeSet, ChangedFile),
     /// Read the files that a commit of this repository changes.
     Files(PathBuf, Oid),
+    /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
+    /// before.
+    Follow(Option<PathBuf>),
     /// Stop watching this repository.
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
@@ -35,8 +41,10 @@ pub(crate) enum Request {
 }
 
 pub(crate) enum Response {
-    /// The diff of a file that a commit of this repository changes, or the error.
-    Diff(PathBuf, Oid, ChangedFile, Result<FileDiff, DiffError>),
+    /// The worktrees of the followed repository are read: the text of their files can be different.
+    Checked(PathBuf),
+    /// The diff of a file of a change set of this repository, or the error.
+    Diff(PathBuf, ChangeSet, ChangedFile, Result<FileDiff, DiffError>),
     Failed(PathBuf, LoadError),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
@@ -71,7 +79,10 @@ impl Worker {
         let (response_tx, rx) = mpsc::channel::<Response>();
         let watcher = start_watcher(tx.clone());
         let state = State {
+            changes: BTreeMap::new(),
+            check_at: None,
             ctx,
+            followed: None,
             load_by: None,
             max_commits,
             pending: BTreeSet::new(),
@@ -96,7 +107,12 @@ enum Msg {
 
 /// What the worker thread keeps between two messages.
 struct State {
+    /// project -> the folders of its worktrees and their changes, at the last load.
+    changes: BTreeMap<PathBuf, Vec<(PathBuf, Vec<ChangedFile>)>>,
+    /// The time of the next read of the worktrees of the followed project.
+    check_at: Option<Instant>,
     ctx: egui::Context,
+    followed: Option<PathBuf>,
     /// The end of the wait for a request of the UI: continuous events must not delay it.
     load_by: Option<Instant>,
     max_commits: usize,
@@ -109,6 +125,25 @@ struct State {
 }
 
 impl State {
+    /// Reads the worktrees of the followed project, and loads the project when a change is new.
+    fn check(&mut self) {
+        self.check_at = None;
+        let project = match &self.followed {
+            None => return,
+            Some(followed) => followed.clone(),
+        };
+        let has_new_change = self.changes.get(&project).is_some_and(|worktrees| {
+            return worktrees.iter().any(|(folder, files)| {
+                return changes::uncommitted_files(folder).unwrap_or_default() != *files;
+            });
+        });
+        if has_new_change {
+            self.pending.insert(project.clone());
+        }
+        self.reply(Response::Checked(project));
+        self.check_at = Instant::now().checked_add(CHECK_INTERVAL);
+    }
+
     /// The time to wait for the next message before the load of the pending projects.
     fn delay(&self) -> Duration {
         return self.load_by.map_or(DEBOUNCE, |end| {
@@ -117,6 +152,7 @@ impl State {
     }
 
     fn forget(&mut self, project: &Path) {
+        self.changes.remove(project);
         self.pending.remove(project);
         let folders: Vec<PathBuf> = self
             .watched
@@ -128,15 +164,7 @@ impl State {
             self.watched.remove(&folder);
             match self.watcher.as_mut() {
                 None => {}
-                Some(watcher) => match watcher.unwatch(&folder) {
-                    Err(error) => {
-                        console::error(&format!(
-                            "cannot stop watching {}: {error}",
-                            folder.display()
-                        ));
-                    }
-                    Ok(()) => {}
-                },
+                Some(watcher) => unwatch(watcher, &folder),
             }
         }
     }
@@ -153,13 +181,17 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
-            Msg::Ui(Request::Diff(project, oid, file)) => {
-                let diff = file_diff::read(&project, oid, &file);
-                self.reply(Response::Diff(project, oid, file, diff));
+            Msg::Ui(Request::Diff(project, change_set, file)) => {
+                let diff = file_diff::read(&project, &change_set, &file);
+                self.reply(Response::Diff(project, change_set, file, diff));
             }
             Msg::Ui(Request::Files(project, oid)) => {
                 let changed = changes::changed_files(&project, oid);
                 self.reply(Response::Files(project, oid, changed));
+            }
+            Msg::Ui(Request::Follow(followed)) => {
+                self.check_at = followed.as_ref().map(|_| return Instant::now());
+                self.followed = followed;
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
             Msg::Ui(Request::Load(project)) => {
@@ -176,7 +208,15 @@ impl State {
         self.watch(&project);
         match git::load(&project, self.max_commits) {
             Err(error) => return Response::Failed(project, error),
-            Ok(snap) => return Response::Loaded(project, Box::new(snap)),
+            Ok(snap) => {
+                let worktrees = snap
+                    .worktrees
+                    .iter()
+                    .map(|worktree| return (worktree.path.clone(), worktree.changes.clone()))
+                    .collect();
+                self.changes.insert(project.clone(), worktrees);
+                return Response::Loaded(project, Box::new(snap));
+            }
         }
     }
 
@@ -215,13 +255,27 @@ fn next_message(messages: &Receiver<Msg>, delay: Duration) -> Result<Msg, RecvTi
     return messages.recv_timeout(delay);
 }
 
+/// Waits for a message until `end`, or with no limit.
+fn next_message_before(
+    messages: &Receiver<Msg>,
+    end: Option<Instant>,
+) -> Result<Msg, RecvTimeoutError> {
+    match end {
+        None => return messages.recv().map_err(RecvTimeoutError::from),
+        Some(time) => {
+            return next_message(messages, time.saturating_duration_since(Instant::now()));
+        }
+    }
+}
+
 /// Runs until the UI closes one of the channels.
 fn run(messages: &Receiver<Msg>, mut state: State) {
     loop {
         if state.pending.is_empty() {
             state.load_by = None;
-            match messages.recv() {
-                Err(_) => return,
+            match next_message_before(messages, state.check_at) {
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => state.check(),
                 Ok(message) => state.handle(message),
             }
             continue;
@@ -278,6 +332,18 @@ fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
             return None;
         }
         Ok(watcher) => return Some(watcher),
+    }
+}
+
+fn unwatch(watcher: &mut RecommendedWatcher, folder: &Path) {
+    match watcher.unwatch(folder) {
+        Err(error) => {
+            console::error(&format!(
+                "cannot stop watching {}: {error}",
+                folder.display()
+            ));
+        }
+        Ok(()) => {}
     }
 }
 
@@ -339,7 +405,12 @@ mod tests {
                     Ok(Response::Loaded(loaded, snap)) if loaded == path && shows_change(&snap) => {
                         return;
                     }
-                    Ok(Response::Diff(..) | Response::Files(..) | Response::Loaded(..)) => {}
+                    Ok(
+                        Response::Checked(_)
+                        | Response::Diff(..)
+                        | Response::Files(..)
+                        | Response::Loaded(..),
+                    ) => {}
                 }
             }
         }
@@ -347,6 +418,26 @@ mod tests {
         fn wait_until_quiet(&self) {
             while self.worker.rx.recv_timeout(QUIET).is_ok() {}
         }
+    }
+
+    #[test]
+    fn a_change_of_a_worktree_loads_again_only_when_the_project_is_followed() {
+        let project = Project::loaded();
+        fs::write(project.path().join("new.txt"), "new").unwrap();
+        assert!(
+            project.worker.rx.recv_timeout(QUIET).is_err(),
+            "not followed"
+        );
+        project.worker.send(Request::Follow(Some(project.path())));
+        project.wait_for(|snap| return snap.worktrees[0].changes.len() == 1);
+        // The next read is at the end of the interval
+        fs::write(project.path().join("next.txt"), "next").unwrap();
+        project.wait_for(|snap| return snap.worktrees[0].changes.len() == 2);
+        project.worker.send(Request::Follow(None));
+        project.wait_until_quiet();
+        fs::write(project.path().join("last.txt"), "last").unwrap();
+        let is_quiet = project.worker.rx.recv_timeout(CHECK_INTERVAL + QUIET);
+        assert!(is_quiet.is_err(), "not followed any more");
     }
 
     #[test]
@@ -373,7 +464,10 @@ mod tests {
         let mut loaded = HashSet::new();
         while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
             match response {
-                Response::Diff(..) | Response::Failed(..) | Response::Files(..) => {}
+                Response::Checked(_)
+                | Response::Diff(..)
+                | Response::Failed(..)
+                | Response::Files(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
                 }
@@ -460,7 +554,7 @@ mod tests {
         let mut index = project.repo.index().unwrap();
         index.add_path(Path::new("new.txt")).unwrap();
         index.write().unwrap();
-        project.wait_for(|snap| return snap.worktrees[0].dirty);
+        project.wait_for(|snap| return !snap.worktrees[0].changes.is_empty());
     }
 
     fn commit(repo: &Repository, parents: &[Oid]) {
@@ -494,17 +588,23 @@ mod tests {
                 old_path: None,
                 path: PathBuf::from(path),
             };
-            project
-                .worker
-                .send(Request::Diff(project.path(), added, file.clone()));
+            let change_set = ChangeSet::Commit(added);
+            project.worker.send(Request::Diff(
+                project.path(),
+                change_set.clone(),
+                file.clone(),
+            ));
             // The new objects can also cause a load
             loop {
                 match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
-                    Response::Diff(_, oid, asked, result) => {
-                        assert_eq!((oid, asked), (added, file));
+                    Response::Checked(_)
+                    | Response::Failed(..)
+                    | Response::Files(..)
+                    | Response::Loaded(..) => {}
+                    Response::Diff(_, read, asked, result) => {
+                        assert_eq!((read, asked), (change_set, file));
                         return result;
                     }
-                    Response::Failed(..) | Response::Files(..) | Response::Loaded(..) => {}
                 }
             }
         });

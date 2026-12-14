@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
@@ -17,7 +18,7 @@ use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, SpawnError, Worker};
-use gitkree_core::changes::{ChangeKind, ChangedFile, FilesError};
+use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
 use gitkree_core::file_diff::{DiffError, FileDiff};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
@@ -38,14 +39,17 @@ pub(crate) struct GitkreeApp {
     diff: Option<OpenDiff>,
     /// The files of the last commit that the details showed.
     files: Option<CommitFiles>,
+    /// The project whose worktrees the worker reads at a regular interval.
+    followed: Option<PathBuf>,
     picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
     repos: BTreeMap<PathBuf, RepoState>,
     /// The data that stays after a restart.
     saved: Persisted,
+    /// The row of the graph to show.
     scroll_to: Option<usize>,
-    selected_commit: Option<Oid>,
+    selected: Option<ChangeSet>,
     worker: Worker,
 }
 
@@ -66,10 +70,11 @@ impl GitkreeApp {
             repos: BTreeMap::new(),
             picker: FolderPicker::new(cc.egui_ctx.clone()),
             worker,
-            selected_commit: None,
+            selected: None,
             scroll_to: None,
             diff: None,
             files: None,
+            followed: None,
             reach: HashMap::new(),
         };
         for project in app.saved.projects.clone() {
@@ -87,39 +92,30 @@ impl GitkreeApp {
             self.saved.projects.push(path.clone());
         }
         self.saved.active = Some(path.clone());
-        self.selected_commit = None;
+        self.selected = None;
         self.request_load(path);
     }
 
-    /// Closes the diff when the details do not show its commit any more.
+    /// Closes the diff when the details do not show its changes any more.
     fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
-        let shown = match snap {
-            None => None,
-            Some(shown_snap) => self
-                .selected_commit
-                .filter(|oid| return shown_snap.index.contains_key(oid))
-                .map(|oid| return (shown_snap.path.as_path(), oid)),
-        };
-        self.diff = self
-            .diff
-            .take()
-            .filter(|diff| return shown == Some((diff.project.as_path(), diff.oid)));
+        let selected = self.selected.as_ref();
+        self.diff = self.diff.take().filter(|diff| {
+            return selected == Some(&diff.change_set)
+                && snap.is_some_and(|shown| {
+                    return shown.path == diff.project && has_changes(shown, &diff.change_set);
+                });
+        });
     }
 
-    fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
-        // A refresh can remove the selected commit from the history (an amend, a rebase)
-        let commit = match self
-            .selected_commit
-            .and_then(|oid| return snap.index.get(&oid))
+    fn commit_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, oid: Oid) {
+        let commit = match snap
+            .index
+            .get(&oid)
             .and_then(|&row| return snap.commits.get(row))
         {
-            None => {
-                ui.label(RichText::new("Select a commit").weak());
-                return;
-            }
+            None => return,
             Some(commit) => commit,
         };
-
         ui.heading(&commit.summary);
         ui.add_space(12.0);
         egui::Grid::new("commit_meta")
@@ -153,14 +149,39 @@ impl GitkreeApp {
         ui.separator();
         self.request_files(&snap.path, commit.oid);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
-        let clicked = match &self.files {
-            None => None,
-            Some(files) => file_list(ui, files, open),
-        };
+        let clicked = self
+            .files
+            .as_ref()
+            .and_then(|files| return commit_files(ui, files, open));
         match clicked {
             None => {}
-            Some(file) => self.toggle_diff(&snap.path, commit.oid, file),
+            Some(file) => self.toggle_diff(&snap.path, ChangeSet::Commit(commit.oid), file),
         }
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
+        // A refresh can remove the selected commit from the history (an amend, a rebase)
+        let selected = self
+            .selected
+            .clone()
+            .filter(|change_set| return has_changes(snap, change_set));
+        match selected {
+            None => {
+                ui.label(RichText::new("Select a commit").weak());
+            }
+            Some(ChangeSet::Commit(oid)) => self.commit_details(ui, snap, oid),
+            Some(ChangeSet::Worktree(folder)) => self.worktree_details(ui, snap, &folder),
+        }
+    }
+
+    /// Asks the worker to follow the active project, when the window has the focus.
+    fn follow_active(&mut self, has_focus: bool) {
+        let followed = self.saved.active.clone().filter(|_| return has_focus);
+        if followed == self.followed {
+            return;
+        }
+        self.followed.clone_from(&followed);
+        self.worker.send(Request::Follow(followed));
     }
 
     /// Shows the graph, with the colors of the selected items.
@@ -185,7 +206,10 @@ impl GitkreeApp {
                 .iter()
                 .map(|(_, item)| return Some(item.tip))
                 .collect();
-            let masks = git::reach_masks(&snap.commits, &snap.index, &tips);
+            // The changes that are not committed are in no item
+            let masks: Vec<u64> = iter::repeat_n(0, snap.uncommitted.len())
+                .chain(git::reach_masks(&snap.commits, &snap.index, &tips))
+                .collect();
             let reach = Reach {
                 keys: selected_keys,
                 lane_masks: graph::lane_masks(&snap.graph.rows, &masks),
@@ -201,10 +225,11 @@ impl GitkreeApp {
             .map(|(position, item)| {
                 return graph_view::SelectedItem {
                     color: wt_color(*position),
-                    head: snap.index.get(&item.tip).copied(),
+                    head: snap.graph_row(item.tip),
                 };
             })
             .collect();
+        let uncommitted = uncommitted_rows(snap);
         graph_view::show(
             ui,
             snap,
@@ -212,8 +237,9 @@ impl GitkreeApp {
                 items: &items,
                 lane_masks,
                 masks,
-                selected_commit: &mut self.selected_commit,
                 scroll_to: &mut self.scroll_to,
+                selected: &mut self.selected,
+                uncommitted: &uncommitted,
             },
         );
     }
@@ -237,13 +263,13 @@ impl GitkreeApp {
     fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
         for parent in &commit.parents {
             let short = git::short_id(*parent);
-            match snap.index.get(parent) {
+            match snap.graph_row(*parent) {
                 None => {
                     ui.monospace(short);
                 }
-                Some(&row) => {
+                Some(row) => {
                     if ui.link(RichText::new(short).monospace()).clicked() {
-                        self.selected_commit = Some(*parent);
+                        self.selected = Some(ChangeSet::Commit(*parent));
                         self.scroll_to = Some(row);
                     }
                 }
@@ -255,8 +281,9 @@ impl GitkreeApp {
     /// ignored.
     fn receive(&mut self, response: Response) {
         match response {
-            Response::Diff(project, oid, file, result) => {
-                self.receive_diff(&project, oid, &file, result);
+            Response::Checked(project) => self.refresh_diff(&project),
+            Response::Diff(project, change_set, file, result) => {
+                self.receive_diff(&project, &change_set, &file, result);
             }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
@@ -276,12 +303,16 @@ impl GitkreeApp {
     fn receive_diff(
         &mut self,
         project: &Path,
-        oid: Oid,
+        change_set: &ChangeSet,
         file: &ChangedFile,
         result: Result<FileDiff, DiffError>,
     ) {
         match &mut self.diff {
-            Some(diff) if diff.oid == oid && diff.project == project && diff.file == *file => {
+            Some(diff)
+                if diff.change_set == *change_set
+                    && diff.project == project
+                    && diff.file == *file =>
+            {
                 diff.state = match result {
                     Err(error) => DiffState::Error(error),
                     Ok(read) => DiffState::Ready(DiffText::new(read)),
@@ -342,14 +373,53 @@ impl GitkreeApp {
         self.files = self.files.take().filter(|files| {
             return files.project != root || !matches!(files.state, FilesState::Error(_));
         });
-        let failed = self.diff.take_if(|diff| {
-            return diff.project == root && matches!(diff.state, DiffState::Error(_));
-        });
-        match failed {
-            None => {}
-            Some(diff) => self.toggle_diff(&root, diff.oid, diff.file),
-        }
+        self.reload_diff(&snap);
         self.repos.insert(root, RepoState::Ready(snap));
+    }
+
+    /// Reads the open diff again when its file is not committed: its text can be different.
+    fn refresh_diff(&self, project: &Path) {
+        match &self.diff {
+            Some(diff)
+                if diff.project == project && matches!(diff.change_set, ChangeSet::Worktree(_)) =>
+            {
+                self.worker.send(Request::Diff(
+                    diff.project.clone(),
+                    diff.change_set.clone(),
+                    diff.file.clone(),
+                ));
+            }
+            None | Some(_) => {}
+        }
+    }
+
+    /// Updates the open diff after a load. A commit does not change: only an error is asked again. A
+    /// file that is not committed can have a new kind of change, or no change any more.
+    fn reload_diff(&mut self, snap: &RepoSnapshot) {
+        let mut diff = match self.diff.take_if(|diff| return diff.project == snap.path) {
+            None => return,
+            Some(diff) => diff,
+        };
+        let is_error = matches!(diff.state, DiffState::Error(_));
+        let file = match &diff.change_set {
+            ChangeSet::Commit(_) if is_error => {
+                self.toggle_diff(&snap.path, diff.change_set, diff.file);
+                return;
+            }
+            ChangeSet::Commit(_) => Some(diff.file.clone()),
+            ChangeSet::Worktree(folder) => worktree_changes(snap, folder)
+                .iter()
+                .find(|file| return file.path == diff.file.path)
+                .cloned(),
+        };
+        match file {
+            None => {}
+            Some(found) => {
+                diff.file = found;
+                self.diff = Some(diff);
+                self.refresh_diff(&snap.path);
+            }
+        }
     }
 
     fn remove_project(&mut self, path: &Path) {
@@ -436,7 +506,7 @@ impl GitkreeApp {
             None => {}
             Some(ProjectAction::Activate(project)) => {
                 if self.saved.active.as_ref() != Some(&project) {
-                    self.selected_commit = None;
+                    self.selected = None;
                 }
                 self.saved.active = Some(project);
             }
@@ -460,19 +530,22 @@ impl GitkreeApp {
     }
 
     /// Opens the diff of a file, or closes it when it is already open.
-    fn toggle_diff(&mut self, project: &Path, oid: Oid, file: ChangedFile) {
+    fn toggle_diff(&mut self, project: &Path, change_set: ChangeSet, file: ChangedFile) {
         if self
             .diff
             .take()
-            .is_some_and(|open| return open.file == file)
+            .is_some_and(|open| return open.change_set == change_set && open.file == file)
         {
             return;
         }
-        self.worker
-            .send(Request::Diff(project.to_path_buf(), oid, file.clone()));
+        self.worker.send(Request::Diff(
+            project.to_path_buf(),
+            change_set.clone(),
+            file.clone(),
+        ));
         self.diff = Some(OpenDiff {
+            change_set,
             file,
-            oid,
             project: project.to_path_buf(),
             state: DiffState::Loading,
         });
@@ -498,6 +571,33 @@ impl GitkreeApp {
             }
         });
     }
+
+    /// The details of the changes of a worktree that are not committed.
+    fn worktree_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &Path) {
+        ui.heading("Uncommitted changes");
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|line| {
+            line.label(RichText::new("Worktree").weak());
+            match uncommitted_rows(snap)
+                .iter()
+                .find(|row| return row.folder == folder)
+            {
+                None => {}
+                Some(row) => {
+                    line.label(RichText::new(row.name).color(row.color))
+                        .on_hover_text(folder.display().to_string());
+                }
+            }
+        });
+        ui.separator();
+        let change_set = ChangeSet::Worktree(folder.to_path_buf());
+        let open = self.diff.as_ref().map(|diff| return &diff.file);
+        let clicked = file_list(ui, &change_set, worktree_changes(snap, folder), open);
+        match clicked {
+            None => {}
+            Some(file) => self.toggle_diff(&snap.path, change_set, file),
+        }
+    }
 }
 
 impl eframe::App for GitkreeApp {
@@ -510,6 +610,7 @@ impl eframe::App for GitkreeApp {
             Some(folder) => self.add_project(folder),
         }
         self.handle_dropped_folders(ctx);
+        self.follow_active(ctx.input(|input| return input.focused));
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -604,8 +705,8 @@ enum FilesState {
 
 /// The file whose diff is open.
 struct OpenDiff {
+    change_set: ChangeSet,
     file: ChangedFile,
-    oid: Oid,
     project: PathBuf,
     state: DiffState,
 }
@@ -652,6 +753,27 @@ const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32)
     }
 }
 
+/// Shows the files of a commit, and gives the one that the user clicks.
+fn commit_files(
+    ui: &mut egui::Ui,
+    commit: &CommitFiles,
+    open: Option<&ChangedFile>,
+) -> Option<ChangedFile> {
+    match &commit.state {
+        FilesState::Error(error) => {
+            ui.colored_label(Color32::LIGHT_RED, error.to_string());
+            return None;
+        }
+        FilesState::Loading => {
+            ui.spinner();
+            return None;
+        }
+        FilesState::Ready(files) => {
+            return file_list(ui, &ChangeSet::Commit(commit.oid), files, open);
+        }
+    }
+}
+
 /// The short id of a commit. A click copies the full id.
 fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
     let text = RichText::new(format!("{} {}", commit.short, icons::COPY)).monospace();
@@ -691,7 +813,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff) -> bool {
         }
         // Each file has its own scroll position
         DiffState::Ready(text) => {
-            ui.push_id((diff.oid, &diff.file.path), |body| {
+            ui.push_id((&diff.change_set, &diff.file.path), |body| {
                 text.show(body, diff.file.kind);
             });
         }
@@ -721,29 +843,19 @@ fn escapes_diff(ctx: &egui::Context) -> bool {
         && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
-/// Shows the files that a commit changes, and gives the one that the user clicks. Only the visible
-/// rows are drawn: a commit can change thousands of files.
+/// Shows the files of a change set, and gives the one that the user clicks. Only the visible rows are
+/// drawn: a commit can change thousands of files.
 fn file_list(
     ui: &mut egui::Ui,
-    commit: &CommitFiles,
+    change_set: &ChangeSet,
+    files: &[ChangedFile],
     open: Option<&ChangedFile>,
 ) -> Option<ChangedFile> {
-    let files = match &commit.state {
-        FilesState::Error(error) => {
-            ui.colored_label(Color32::LIGHT_RED, error.to_string());
-            return None;
-        }
-        FilesState::Loading => {
-            ui.spinner();
-            return None;
-        }
-        FilesState::Ready(files) => files,
-    };
     ui.label(RichText::new(format!("Files ({})", files.len())).strong());
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut clicked = None;
     egui::ScrollArea::both()
-        .id_salt(("files", commit.oid))
+        .id_salt(("files", change_set))
         .auto_shrink([false, false])
         .show_rows(ui, FILE_ROW_H, files.len(), |list, range| {
             for file in files.get(range).unwrap_or_default() {
@@ -798,6 +910,14 @@ fn file_text(file: &ChangedFile) -> String {
         || return path.to_string(),
         |old_path| return format!("{} → {path}", old_path.display()),
     );
+}
+
+/// Tells if the snapshot still has these changes.
+fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
+    match change_set {
+        ChangeSet::Commit(oid) => return snap.index.contains_key(oid),
+        ChangeSet::Worktree(folder) => return !worktree_changes(snap, folder).is_empty(),
+    }
 }
 
 /// The colors of the icon and of the name of an item.
@@ -969,6 +1089,39 @@ fn toggle(keys: &mut Vec<String>, key: &str) {
     keys.push(key.to_owned());
 }
 
+/// The rows of the worktrees with changes, with the name and the color of their items.
+fn uncommitted_rows(snap: &RepoSnapshot) -> Vec<graph_view::UncommittedRow<'_>> {
+    return snap
+        .uncommitted
+        .iter()
+        .filter_map(|uncommitted| {
+            let worktree = snap.worktrees.get(uncommitted.worktree).or_none()?;
+            let (position, item) = snap
+                .items
+                .iter()
+                .enumerate()
+                .find(|(_, item)| return item.worktree == Some(uncommitted.worktree))
+                .or_none()?;
+            return Some(graph_view::UncommittedRow {
+                color: wt_color(position),
+                count: worktree.changes.len(),
+                folder: &worktree.path,
+                line_end: uncommitted.line_end,
+                name: &item.name,
+            });
+        })
+        .collect();
+}
+
+/// The files of a worktree that are not committed.
+fn worktree_changes<'snap>(snap: &'snap RepoSnapshot, folder: &Path) -> &'snap [ChangedFile] {
+    return snap
+        .worktrees
+        .iter()
+        .find(|worktree| return worktree.path == folder)
+        .map_or_default(|worktree| return worktree.changes.as_slice());
+}
+
 /// The color of a worktree: the color of its item in the list.
 fn worktree_color(items: &[Item], worktree: usize) -> Option<Color32> {
     return items
@@ -994,7 +1147,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use gitkree_core::git::ItemKind;
+    use gitkree_core::git::{ItemKind, Uncommitted, WorktreeInfo};
 
     use super::*;
 
@@ -1011,29 +1164,32 @@ mod tests {
                 .as_ref()
                 .map(|diff| return diff.file.path.clone());
         };
-        app.selected_commit = Some(shown);
-        app.toggle_diff(&project, shown, changed_file("a"));
-        app.toggle_diff(&project, shown, changed_file("b"));
+        app.selected = Some(ChangeSet::Commit(shown));
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
         app.close_old_diff(Some(&snap));
         assert_eq!(open_path(&app), Some(PathBuf::from("b")), "another file");
-        app.toggle_diff(&project, shown, changed_file("b"));
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
         assert_eq!(open_path(&app), None, "a second click");
-        app.toggle_diff(&project, shown, changed_file("a"));
-        app.selected_commit = Some(other);
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
+        app.selected = Some(ChangeSet::Commit(other));
         app.close_old_diff(Some(&snap));
         assert_eq!(open_path(&app), None, "another commit");
     }
 
     #[test]
     fn a_diff_error_is_asked_again_after_a_load() {
-        let (project, oid) = (
-            PathBuf::from("/project"),
-            Oid::from_bytes(&[1; 20]).unwrap(),
-        );
+        let project = PathBuf::from("/project");
+        let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
-        app.toggle_diff(&project, oid, file.clone());
-        app.receive_diff(&project, oid, &changed_file("b"), Ok(FileDiff::Binary));
+        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.receive_diff(
+            &project,
+            &change_set,
+            &changed_file("b"),
+            Ok(FileDiff::Binary),
+        );
         let is_loading = |shown_app: &GitkreeApp| {
             return shown_app
                 .diff
@@ -1041,7 +1197,7 @@ mod tests {
                 .is_some_and(|diff| return matches!(diff.state, DiffState::Loading));
         };
         assert!(is_loading(&app), "the diff of another file is ignored");
-        app.receive_diff(&project, oid, &file, Err(DiffError::NoChange));
+        app.receive_diff(&project, &change_set, &file, Err(DiffError::NoChange));
         assert!(!is_loading(&app), "the error");
         app.receive_snapshot(&project, empty_snapshot(&project));
         assert!(is_loading(&app), "asked again");
@@ -1106,6 +1262,26 @@ mod tests {
         };
     }
 
+    /// A snapshot whose main worktree has one commit and these changes.
+    fn changed_snapshot(path: &Path, changes: Vec<ChangedFile>) -> Box<RepoSnapshot> {
+        let mut snap = empty_snapshot(path);
+        snap.items = vec![item("main", Some(0))];
+        snap.uncommitted = vec![Uncommitted {
+            line_end: 1,
+            worktree: 0,
+        }];
+        snap.worktrees = vec![WorktreeInfo {
+            branch: None,
+            changes,
+            head: None,
+            locked: false,
+            name: "main".to_owned(),
+            path: path.to_path_buf(),
+            prunable: false,
+        }];
+        return snap;
+    }
+
     #[test]
     fn commit_id_copies_the_full_id_on_a_click() {
         let oid = Oid::from_bytes(&[0xab; 20]).unwrap();
@@ -1159,12 +1335,13 @@ mod tests {
         return GitkreeApp {
             diff: None,
             files: None,
+            followed: None,
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             repos: BTreeMap::new(),
             saved: Persisted::default(),
             scroll_to: None,
-            selected_commit: None,
+            selected: None,
             worker: Worker::spawn(egui::Context::default(), 1).unwrap(),
         };
     }
@@ -1179,6 +1356,7 @@ mod tests {
             name: String::new(),
             path: path.to_path_buf(),
             truncated: false,
+            uncommitted: Vec::new(),
             worktrees: Vec::new(),
         });
     }
@@ -1264,6 +1442,16 @@ mod tests {
         assert!(is_ready(&app), "the files of the commit");
     }
 
+    #[test]
+    fn follow_active_stops_without_the_focus() {
+        let mut app = empty_app();
+        app.saved.active = Some(PathBuf::from("/project"));
+        app.follow_active(true);
+        assert_eq!(app.followed, app.saved.active);
+        app.follow_active(false);
+        assert_eq!(app.followed, None);
+    }
+
     fn item(name: &str, worktree: Option<usize>) -> Item {
         return Item {
             key: name.to_owned(),
@@ -1307,12 +1495,42 @@ mod tests {
     }
 
     #[test]
+    fn the_diff_of_an_uncommitted_file_follows_the_worktree() {
+        let project = PathBuf::from("/project");
+        let change_set = ChangeSet::Worktree(project.clone());
+        let mut app = empty_app();
+        app.selected = Some(change_set.clone());
+        app.toggle_diff(&project, change_set, changed_file("a"));
+        let mut deleted = changed_file("a");
+        deleted.kind = ChangeKind::Deleted;
+        let snap = changed_snapshot(&project, vec![deleted]);
+        app.close_old_diff(Some(&snap));
+        app.receive_snapshot(&project, snap);
+        let kind = app.diff.as_ref().map(|diff| return diff.file.kind);
+        assert_eq!(kind, Some(ChangeKind::Deleted), "a new kind of change");
+        let other = changed_snapshot(&project, vec![changed_file("b")]);
+        app.receive_snapshot(&project, other);
+        assert!(app.diff.is_none(), "the file has no change any more");
+    }
+
+    #[test]
     fn toggle_adds_a_key_then_removes_it() {
         let mut keys = vec!["main".to_owned()];
         toggle(&mut keys, "dev");
         assert_eq!(keys, ["main", "dev"]);
         toggle(&mut keys, "main");
         assert_eq!(keys, ["dev"]);
+    }
+
+    #[test]
+    fn uncommitted_rows_have_the_name_and_the_color_of_the_item() {
+        let mut snap = changed_snapshot(Path::new("/project"), vec![changed_file("a")]);
+        snap.items.insert(0, item("dev", None));
+        let rows: Vec<_> = uncommitted_rows(&snap)
+            .iter()
+            .map(|row| return (row.name.to_owned(), row.color, row.count))
+            .collect();
+        assert_eq!(rows, [("main".to_owned(), wt_color(1), 1)]);
     }
 
     #[test]

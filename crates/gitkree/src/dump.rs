@@ -19,10 +19,10 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         writeln!(
             out,
-            "  wt{position} {:<12} {:<20} dirty={} {}",
+            "  wt{position} {:<12} {:<20} changes={} {}",
             worktree.name,
             worktree.branch.as_deref().unwrap_or("-"),
-            worktree.dirty,
+            worktree.changes.len(),
             worktree.path.display()
         )
         .or_error()?;
@@ -34,8 +34,18 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
         let kind = icons::item_hint(item.kind);
         writeln!(out, "  {kind}: {}{worktree}", item.name).or_error()?;
     }
-    for (commit, row) in snap.commits.iter().zip(&snap.graph.rows) {
-        let lanes = lanes_text(commit, row, snap.graph.max_lanes);
+    for (uncommitted, row) in snap.uncommitted.iter().zip(&snap.graph.rows) {
+        let lanes = lanes_text('o', row, snap.graph.max_lanes);
+        writeln!(
+            out,
+            "  {lanes}  uncommitted changes of wt{}",
+            uncommitted.worktree
+        )
+        .or_error()?;
+    }
+    let commit_rows = snap.graph.rows.iter().skip(snap.uncommitted.len());
+    for (commit, row) in snap.commits.iter().zip(commit_rows) {
+        let lanes = lanes_text(node_symbol(commit), row, snap.graph.max_lanes);
         let refs: Vec<&str> = commit
             .refs
             .iter()
@@ -54,9 +64,8 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
     return Ok(out);
 }
 
-/// One character for each lane: `*` is a commit, `M` is a merge.
-fn lanes_text(commit: &CommitRow, row: &Row, max_lanes: usize) -> String {
-    let node = node_symbol(commit);
+/// One character for each lane: `node` is at the lane of the row.
+fn lanes_text(node: char, row: &Row, max_lanes: usize) -> String {
     return (0..max_lanes)
         .map(|lane| {
             if lane == row.lane {
@@ -70,6 +79,7 @@ fn lanes_text(commit: &CommitRow, row: &Row, max_lanes: usize) -> String {
         .collect();
 }
 
+/// `*` is a commit, `M` is a merge.
 const fn node_symbol(commit: &CommitRow) -> char {
     if commit.parents.len() > 1 {
         return 'M';
@@ -107,7 +117,7 @@ mod tests {
             passing: vec![0, 3],
             ..Row::default()
         };
-        assert_eq!(lanes_text(&commit(1), &row, 4), "|* |");
-        assert_eq!(lanes_text(&commit(2), &row, 4), "|M |");
+        assert_eq!(lanes_text(node_symbol(&commit(1)), &row, 4), "|* |");
+        assert_eq!(lanes_text(node_symbol(&commit(2)), &row, 4), "|M |");
     }
 }

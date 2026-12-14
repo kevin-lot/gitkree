@@ -1,8 +1,12 @@
-//! The files that a commit changes. It reads the repository: it runs in the worker thread.
+//! The files that a commit changes, and the ones that are not committed. It reads the repository:
+//! it runs in the worker thread.
 
 use std::path::{Path, PathBuf};
 
-use git2::{Commit, Delta, Diff, DiffFindOptions, DiffOptions, Oid, Repository, Tree};
+use git2::{
+    Commit, Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, Index, IndexEntryExtendedFlag,
+    Oid, Repository, Tree,
+};
 use gitkree_exit::OrError as _;
 
 use crate::git::{self, OpenError};
@@ -19,6 +23,15 @@ pub enum ChangeKind {
     Renamed,
 }
 
+/// Where the changes of a file come from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ChangeSet {
+    /// The changes of a commit, compared to its first parent.
+    Commit(Oid),
+    /// The changes of the worktree in this folder that are not committed.
+    Worktree(PathBuf),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
     pub kind: ChangeKind,
@@ -27,15 +40,19 @@ pub struct ChangedFile {
     pub path: PathBuf,
 }
 
-/// Why the files of a commit cannot be read.
+/// Why the changed files cannot be read.
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
     #[error("cannot compare the commit with its parent: {}", .0.message())]
     Compare(#[source] git2::Error),
+    #[error("cannot compare the files of the worktree with the last commit: {}", .0.message())]
+    CompareWorktree(#[source] git2::Error),
     #[error(transparent)]
     Open(#[from] OpenError),
     #[error("cannot read the commit: {}", .0.message())]
     ReadCommit(#[source] git2::Error),
+    #[error("cannot read the last commit of the worktree: {}", .0.message())]
+    ReadHead(#[source] git2::Error),
     #[error("cannot read the parent of the commit: {}", .0.message())]
     ReadParent(#[source] git2::Error),
 }
@@ -56,23 +73,20 @@ pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, FilesErr
     diff.find_similar(Some(&mut search))
         .map_err(FilesError::Compare)
         .or_error()?;
-    return Ok(diff
-        .deltas()
-        .filter_map(|delta| {
-            let kind = change_kind(delta.status());
-            let old_path = match kind {
-                ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Modified => None,
-                ChangeKind::Renamed => delta.old_file().path().map(Path::to_path_buf),
-            };
-            return delta.new_file().path().map(|new_path| {
-                return ChangedFile {
-                    kind,
-                    old_path,
-                    path: new_path.to_path_buf(),
-                };
-            });
-        })
-        .collect());
+    return Ok(files_of(&diff));
+}
+
+/// Compares the files of a worktree to its last commit, without the index. libgit2 gives no text for a
+/// file in conflict when it reads the index.
+pub(crate) fn conflict_diff<'repo>(
+    repo: &'repo Repository,
+    options: &mut DiffOptions,
+) -> Result<Diff<'repo>, FilesError> {
+    let tree = head_tree(repo).map_err(FilesError::ReadHead).or_error()?;
+    set_worktree_options(options);
+    return repo
+        .diff_tree_to_workdir(tree.as_ref(), Some(options))
+        .map_err(FilesError::CompareWorktree);
 }
 
 /// Compares a commit to its first parent. The renamed files are still an added and a deleted file.
@@ -95,21 +109,82 @@ pub(crate) fn parent_diff<'repo>(
         .map_err(FilesError::Compare);
 }
 
-/// The kind of a change. A change of type (a file that becomes a link) is a modification. A diff of
-/// two commits does not give the other cases.
+/// Gives the files of a worktree that are not committed: the staged, the changed and the new ones.
+/// `worktree` is the folder of the worktree.
+///
+/// # Errors
+/// When `worktree` is not a worktree, or when the repository cannot be read.
+pub fn uncommitted_files(worktree: &Path) -> Result<Vec<ChangedFile>, FilesError> {
+    let repo = git::open(worktree).or_error()?;
+    let mut diff = worktree_diff(&repo, &mut DiffOptions::new()).or_error()?;
+    // As `git status`: only a staged file can have a new name
+    let mut search = DiffFindOptions::new();
+    search
+        .renames(true)
+        .exact_match_only(has_too_many_pairs(&diff));
+    diff.find_similar(Some(&mut search))
+        .map_err(FilesError::CompareWorktree)
+        .or_error()?;
+    let index = repo
+        .index()
+        .map_err(FilesError::CompareWorktree)
+        .or_error()?;
+    return Ok(files_of(&diff)
+        .into_iter()
+        .filter(|file| return file.kind != ChangeKind::Deleted || !is_skipped(&index, &file.path))
+        .collect());
+}
+
+/// Compares the files of a worktree to its last commit. The index is between the two: a file can be
+/// staged or not. The renamed files are still an added and a deleted file.
+pub(crate) fn worktree_diff<'repo>(
+    repo: &'repo Repository,
+    options: &mut DiffOptions,
+) -> Result<Diff<'repo>, FilesError> {
+    let tree = head_tree(repo).map_err(FilesError::ReadHead).or_error()?;
+    set_worktree_options(options);
+    return repo
+        .diff_tree_to_workdir_with_index(tree.as_ref(), Some(options))
+        .map_err(FilesError::CompareWorktree);
+}
+
+/// The kind of a change. A change of type (a file that becomes a link) and a conflict are
+/// modifications. A new file that git does not know yet is an added file.
 const fn change_kind(status: Delta) -> ChangeKind {
     match status {
-        Delta::Added | Delta::Copied => return ChangeKind::Added,
+        Delta::Added | Delta::Copied | Delta::Untracked => return ChangeKind::Added,
         Delta::Conflicted
         | Delta::Ignored
         | Delta::Modified
         | Delta::Typechange
         | Delta::Unmodified
-        | Delta::Unreadable
-        | Delta::Untracked => return ChangeKind::Modified,
+        | Delta::Unreadable => return ChangeKind::Modified,
         Delta::Deleted => return ChangeKind::Deleted,
         Delta::Renamed => return ChangeKind::Renamed,
     }
+}
+
+/// The changed files of a diff.
+fn files_of(diff: &Diff<'_>) -> Vec<ChangedFile> {
+    return diff
+        .deltas()
+        // A staged file that is deleted before its commit
+        .filter(|delta| return delta.status() != Delta::Unmodified)
+        .filter_map(|delta| {
+            let kind = change_kind(delta.status());
+            let old_path = match kind {
+                ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Modified => None,
+                ChangeKind::Renamed => delta.old_file().path().map(Path::to_path_buf),
+            };
+            return delta.new_file().path().map(|new_path| {
+                return ChangedFile {
+                    kind,
+                    old_path,
+                    path: new_path.to_path_buf(),
+                };
+            });
+        })
+        .collect();
 }
 
 /// The files of the first parent of a commit. The first commit of a repository has no parent.
@@ -134,11 +209,36 @@ fn has_too_many_pairs(diff: &Diff<'_>) -> bool {
     return count(Delta::Added).saturating_mul(count(Delta::Deleted)) > MAX_COMPARED_PAIRS;
 }
 
+/// The files of the last commit. A repository without a commit has none.
+fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, git2::Error> {
+    match repo.head() {
+        Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(None),
+        Err(error) => return Err(error),
+        Ok(head) => return head.peel_to_tree().map(Some),
+    }
+}
+
+/// Tells if a sparse checkout leaves the file out of the disk. libgit2 gives it as a deleted file.
+fn is_skipped(index: &Index, path: &Path) -> bool {
+    return index.get_path(path, 0).is_some_and(|entry| {
+        return IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended).is_skip_worktree();
+    });
+}
+
+fn set_worktree_options(options: &mut DiffOptions) {
+    options
+        .ignore_submodules(true)
+        .include_typechange(true)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true);
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use git2::Signature;
+    use git2::{ResetType, Signature};
     use tempfile::TempDir;
 
     use super::*;
@@ -237,6 +337,79 @@ mod tests {
         fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
         let error = changed_files(dir.path(), next).unwrap_err();
         assert!(matches!(error, FilesError::ReadParent(_)), "{error}");
+    }
+
+    #[test]
+    fn a_sparse_checkout_has_no_deleted_file() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("gone", "1"), ("skipped", "1")], &[]);
+        checkout(&repo, root);
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(Path::new("skipped"), 0).unwrap();
+        entry.flags_extended |= IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+        for name in ["gone", "skipped"] {
+            fs::remove_file(dir.path().join(name)).unwrap();
+        }
+        assert_eq!(
+            uncommitted_files(dir.path()).unwrap(),
+            [file(ChangeKind::Deleted, None, "gone")]
+        );
+    }
+
+    #[test]
+    fn a_worktree_gives_the_staged_the_changed_and_the_new_files() {
+        let (dir, repo) = repository();
+        let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
+        let root = commit(
+            &repo,
+            &[("gone", "1"), ("kept", "1"), ("old", text), ("same", "1")],
+            &[],
+        );
+        checkout(&repo, root);
+        assert_eq!(uncommitted_files(dir.path()).unwrap(), [], "no change");
+        fs::remove_file(dir.path().join("gone")).unwrap();
+        fs::write(dir.path().join("kept"), "changed").unwrap();
+        fs::rename(dir.path().join("old"), dir.path().join("renamed")).unwrap();
+        fs::write(dir.path().join(".gitignore"), "ignored\n").unwrap();
+        fs::write(dir.path().join("ignored"), "ignored").unwrap();
+        fs::create_dir_all(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("folder/new"), "new").unwrap();
+        // A staged file that is deleted before its commit has no change
+        fs::write(dir.path().join("short"), "short").unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("old")).unwrap();
+        index.add_path(Path::new("renamed")).unwrap();
+        index.add_path(Path::new("short")).unwrap();
+        index.write().unwrap();
+        fs::remove_file(dir.path().join("short")).unwrap();
+        assert_eq!(
+            uncommitted_files(dir.path()).unwrap(),
+            [
+                file(ChangeKind::Added, None, ".gitignore"),
+                file(ChangeKind::Added, None, "folder/new"),
+                file(ChangeKind::Deleted, None, "gone"),
+                file(ChangeKind::Modified, None, "kept"),
+                file(ChangeKind::Renamed, Some("old"), "renamed"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_worktree_without_a_commit_gives_its_files() {
+        let (dir, _repo) = repository();
+        fs::write(dir.path().join("new"), "new").unwrap();
+        assert_eq!(
+            uncommitted_files(dir.path()).unwrap(),
+            [file(ChangeKind::Added, None, "new")]
+        );
+    }
+
+    /// Puts the files of the commit in the worktree.
+    fn checkout(repo: &Repository, oid: Oid) {
+        let object = repo.find_object(oid, None).unwrap();
+        repo.reset(&object, ResetType::Hard, None).unwrap();
     }
 
     fn commit(repo: &Repository, files: &[(&str, &str)], parents: &[Oid]) -> Oid {

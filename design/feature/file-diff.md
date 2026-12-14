@@ -27,7 +27,9 @@ A message takes the place of the text in these cases:
 |---|---|
 | A binary file | There is no text to show. |
 | An added or a deleted file without content | The file is empty. |
-| A modified file with the same text | The file has a new mode, and the same text. |
+| A modified file with the same text | The file has the same text. Its mode or its staged version is different. |
+| A file that becomes a link, or a link that becomes a file | The file has a new type. |
+| A folder that is a different repository | The folder is a different git repository. |
 | A renamed file with the same text | The file has a new name, and the same text. |
 | A file that is too large: see [Limits](../limits.md) | The file is too large. |
 | An error of the repository | The error. |
