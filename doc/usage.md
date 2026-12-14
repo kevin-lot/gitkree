@@ -70,7 +70,8 @@ worktrees whose HEAD contains the commit. Hover a worktree to see its folder.
 deleted, `M` is modified, and `R` is renamed (`old → new`).
 
 Click a file to see its diff in place of the graph, and click another file to see the next one. The
-cross, `Esc` or a second click on the file closes the diff.
+cross, `Esc` or a second click on the file closes the diff. "Split" puts the old text on the left and
+the new one on the right.
 
 Click "Uncommitted changes" to see the files of the worktree that are not committed, staged or not,
 and click a file to see its diff.

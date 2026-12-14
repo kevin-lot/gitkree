@@ -13,7 +13,7 @@ use git2::Oid;
 use serde::{Deserialize, Serialize};
 
 use crate::console;
-use crate::diff_view::DiffText;
+use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
@@ -656,7 +656,7 @@ impl eframe::App for GitkreeApp {
                 match &self.diff {
                     None => {}
                     Some(diff) => {
-                        if diff_panel(panel, diff) {
+                        if diff_panel(panel, diff, &mut self.saved.diff_mode) {
                             self.diff = None;
                         }
                         return;
@@ -716,6 +716,7 @@ struct OpenDiff {
 #[serde(default)]
 struct Persisted {
     active: Option<PathBuf>,
+    diff_mode: DiffMode,
     projects: Vec<PathBuf>,
     /// project -> keys of the checked branches and worktrees.
     selected: HashMap<PathBuf, Vec<String>>,
@@ -792,16 +793,29 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
 }
 
 /// Shows the diff of a file in the center, and tells if the user closes it.
-fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff) -> bool {
+fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, mode: &mut DiffMode) -> bool {
     let (letter, name, color) = change_label(diff.file.kind);
     let is_closed = ui
         .horizontal(|line| {
-            let close = line.button(icons::CLOSE).on_hover_text("Close (Esc)");
-            line.label(RichText::new(letter).monospace().color(color))
-                .on_hover_text(name);
-            line.add(egui::Label::new(RichText::new(file_text(&diff.file)).strong()).truncate());
-            return close.clicked();
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            return line.with_layout(layout, |right| {
+                let close = right.button(icons::CLOSE).on_hover_text("Close (Esc)");
+                // From the right
+                right.selectable_value(mode, DiffMode::Split, "Split");
+                right.selectable_value(mode, DiffMode::Unified, "Unified");
+                // The path takes the space that is left
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                right.with_layout(left, |title| {
+                    title
+                        .label(RichText::new(letter).monospace().color(color))
+                        .on_hover_text(name);
+                    let path = RichText::new(file_text(&diff.file)).strong();
+                    title.add(egui::Label::new(path).truncate());
+                });
+                return close.clicked();
+            });
         })
+        .inner
         .inner;
     ui.separator();
     match &diff.state {
@@ -814,7 +828,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff) -> bool {
         // Each file has its own scroll position
         DiffState::Ready(text) => {
             ui.push_id((&diff.change_set, &diff.file.path), |body| {
-                text.show(body, diff.file.kind);
+                text.show(body, diff.file.kind, *mode);
             });
         }
     }

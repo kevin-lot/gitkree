@@ -9,11 +9,11 @@ The details of a commit gave the list of its files, but not what changes in them
 A click on a file of "Files (n)" shows its diff in the center, in place of the graph. The list stays
 on the right: a click on another file shows its diff. The row of the open file has a background.
 
-- The cross, `Esc` or a second click on the file closes the diff. With an open menu, `Esc` closes
+- The cross on the right, `Esc` or a second click on the file closes the diff. With an open menu, `Esc` closes
   only the menu. The graph comes back with the same scroll position and the same commit.
 - The diff also closes when the user selects another commit, or when a refresh removes the commit
   from the history.
-- The diff is unified, with 3 lines of context, and with the old and the new line numbers. The added
+- The diff has 3 lines of context, and with the old and the new line numbers. The added
   lines are green, and the deleted lines are red. A copy takes only the text of the lines.
 - When a commit changes the line endings, the changed lines that end with CRLF end with `^M`, as in
   git. A copy does not take this mark.
@@ -34,7 +34,16 @@ A message takes the place of the text in these cases:
 | A file that is too large: see [Limits](../limits.md) | The file is too large. |
 | An error of the repository | The error. |
 
-There are no syntax colors and no view side by side.
+### Modes
+"Unified" and "Split", at the top on the right, change the mode. The app keeps the mode for the other
+files and after a restart.
+
+- Unified, the default: the deleted lines are above the added ones.
+- Split: the old text is on the left, and the new one on the right. The added lines are on the right of
+  the deleted lines that they replace. A side without a line has a discreet background.
+- In the split mode, the two sides scroll together, and a selection of the text stays in its side.
+
+There are no syntax colors.
 
 ## Examples
 Good: the user selects a commit, clicks `app.rs`, reads its diff, then clicks `worker.rs`: the center
