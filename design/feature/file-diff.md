@@ -9,12 +9,12 @@ The details of a commit gave the list of its files, but not what changes in them
 A click on a file of "Files (n)" shows its diff in the center, in place of the graph. The list stays
 on the right: a click on another file shows its diff. The row of the open file has a background.
 
-- The cross on the right, `Esc` or a second click on the file closes the diff. With an open menu, `Esc` closes
-  only the menu. The graph comes back with the same scroll position and the same commit.
+- The cross on the right, `Esc` or a second click on the file closes the diff. With an open menu,
+  `Esc` closes only the menu. The graph comes back with the same scroll position and the same commit.
 - The diff also closes when the user selects another commit, or when a refresh removes the commit
   from the history.
-- The diff has 3 lines of context, and with the old and the new line numbers. The added
-  lines are green, and the deleted lines are red. A copy takes only the text of the lines.
+- The diff has 3 lines of context, and the old and the new line numbers. The added lines are
+  green, and the deleted lines are red. A copy takes only the text of the lines.
 - When a commit changes the line endings, the changed lines that end with CRLF end with `^M`, as in
   git. A copy does not take this mark.
 - The comparison is the same as in [Commit files](commit-files.md): the first parent, and the old

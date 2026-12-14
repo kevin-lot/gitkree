@@ -102,11 +102,11 @@ impl Touchpad {
         match (event, now) {
             (
                 Event::MouseWheel {
-                    unit: MouseWheelUnit::Point,
                     delta,
+                    modifiers,
                     phase,
                     source: MouseWheelSource::Unknown,
-                    modifiers,
+                    unit: MouseWheelUnit::Point,
                 },
                 Some(time),
             ) => self.handle_fingers(time, delta, phase, modifiers, events),
@@ -149,11 +149,23 @@ impl Touchpad {
                     events.push(wheel(Vec2::ZERO, TouchPhase::Start, modifiers));
                 }
                 events.push(wheel(delta, TouchPhase::Move, modifiers));
-                self.moves
-                    .retain(|(moved_at, _)| return time - moved_at < REST_TIME);
-                self.moves.push((time, delta));
+                self.record(time, delta);
             }
         }
+    }
+
+    /// Keeps a move of the fingers. All the moves of an input have the same time.
+    fn record(&mut self, time: f64, delta: Vec2) {
+        match self.moves.last_mut() {
+            Some((moved_at, distance)) if *moved_at >= time => {
+                *distance = Vec2::new(distance.x + delta.x, distance.y + delta.y);
+                return;
+            }
+            None | Some(_) => {}
+        }
+        self.moves
+            .retain(|(moved_at, _)| return time - moved_at < REST_TIME);
+        self.moves.push((time, delta));
     }
 
     /// Moves the content for the time since the last input.
@@ -204,13 +216,15 @@ fn seconds(time: f64) -> f32 {
         .as_secs_f32();
 }
 
+/// A corrected event. Its source is not the one of winit: eframe can give it again, when the window
+/// is hidden, and it must not change again.
 const fn wheel(delta: Vec2, phase: TouchPhase, modifiers: Modifiers) -> Event {
     return Event::MouseWheel {
-        unit: MouseWheelUnit::Point,
         delta,
-        phase,
-        source: MouseWheelSource::Unknown,
         modifiers,
+        phase,
+        source: MouseWheelSource::Wheel,
+        unit: MouseWheelUnit::Point,
     };
 }
 
@@ -231,7 +245,7 @@ mod tests {
 
     impl Player {
         fn fingers(&mut self, phase: TouchPhase, distance: f32) -> f32 {
-            return self.play(vec![wheel(
+            return self.play(vec![touch(
                 Vec2::new(0.0, distance),
                 phase,
                 Modifiers::NONE,
@@ -288,17 +302,17 @@ mod tests {
     #[test]
     fn a_click_a_key_or_a_far_pointer_stops_the_glide() {
         let click = Event::PointerButton {
-            pos: Pos2::ZERO,
             button: egui::PointerButton::Primary,
-            pressed: true,
             modifiers: Modifiers::NONE,
+            pos: Pos2::ZERO,
+            pressed: true,
         };
         let key = Event::Key {
             key: egui::Key::Escape,
+            modifiers: Modifiers::NONE,
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: Modifiers::NONE,
         };
         let far = Event::PointerMoved(Pos2::new(50.0, 0.0));
         for event in [click, key, far] {
@@ -324,13 +338,46 @@ mod tests {
     }
 
     #[test]
+    fn a_glide_has_the_same_length_with_more_events_in_a_frame() {
+        let mut player = Player::new();
+        for phase in [TouchPhase::Start, TouchPhase::Move, TouchPhase::Move] {
+            let half = Vec2::new(0.0, 10.0);
+            player.play(vec![
+                touch(half, phase, Modifiers::NONE),
+                touch(half, TouchPhase::Move, Modifiers::NONE),
+            ]);
+        }
+        player.fingers(TouchPhase::End, 0.0);
+        let total = player.glide();
+        assert!((380.0..=391.0).contains(&total), "{total}");
+    }
+
+    #[test]
+    fn a_hidden_window_does_not_start_the_glide_again() {
+        let mut player = Player::new();
+        player.swipe();
+        // eframe gives the events again while the window is hidden
+        let mut input = RawInput::default();
+        for _ in 0..600_u16 {
+            player.time += FRAME;
+            input.time = Some(player.time);
+            player.touchpad.correct(&mut input);
+        }
+        assert!(player.touchpad.glide.is_none());
+        let count = input.events.len();
+        input.time = Some(player.time + FRAME);
+        player.touchpad.correct(&mut input);
+        assert_eq!(input.events.len(), count);
+    }
+
+    #[test]
     fn a_wheel_of_a_mouse_is_not_changed() {
         let notch = Event::MouseWheel {
-            unit: MouseWheelUnit::Line,
             delta: Vec2::new(0.0, 1.0),
+            modifiers: Modifiers::NONE,
             phase: TouchPhase::Move,
             source: MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
+            unit: MouseWheelUnit::Line,
         };
         let mut input = RawInput {
             events: vec![notch.clone()],
@@ -351,7 +398,7 @@ mod tests {
             (3.0_f64 * FRAME, TouchPhase::End),
         ] {
             input.time = Some(time);
-            input.events = vec![wheel(Vec2::new(0.0, 20.0), phase, Modifiers::COMMAND)];
+            input.events = vec![touch(Vec2::new(0.0, 20.0), phase, Modifiers::COMMAND)];
             touchpad.correct(&mut input);
         }
         input.time = Some(4.0_f64 * FRAME);
@@ -384,5 +431,16 @@ mod tests {
             scrolls.push(player.fingers(TouchPhase::Move, 20.0));
         }
         assert_eq!(scrolls, [20.0; 4]);
+    }
+
+    /// An event of a touchpad, as winit gives it.
+    const fn touch(delta: Vec2, phase: TouchPhase, modifiers: Modifiers) -> Event {
+        return Event::MouseWheel {
+            delta,
+            modifiers,
+            phase,
+            source: MouseWheelSource::Unknown,
+            unit: MouseWheelUnit::Point,
+        };
     }
 }

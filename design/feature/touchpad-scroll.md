@@ -16,7 +16,8 @@ to all the lists of the app.
 - When the fingers leave the touchpad, the content continues with their last speed, then slows down
   and stops.
 - The content does not continue when the fingers rest before they leave.
-- A click, a key, a new scroll of the touchpad, or a pointer that moves more than 8 points stops the content.
+- A click, a key, a new scroll of the touchpad, or a pointer that moves more than 8 points
+  stops the content.
 - The zoom (`Ctrl` and the scroll) does not continue.
 - The wheel of a mouse does not change.
 
