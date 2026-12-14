@@ -17,6 +17,7 @@ use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
+use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
 use gitkree_core::file_diff::{DiffError, FileDiff};
@@ -50,6 +51,7 @@ pub(crate) struct GitkreeApp {
     /// The row of the graph to show.
     scroll_to: Option<usize>,
     selected: Option<ChangeSet>,
+    touchpad: Touchpad,
     worker: Worker,
 }
 
@@ -76,6 +78,7 @@ impl GitkreeApp {
             files: None,
             followed: None,
             reach: HashMap::new(),
+            touchpad: Touchpad::default(),
         };
         for project in app.saved.projects.clone() {
             app.request_load(project);
@@ -611,6 +614,11 @@ impl eframe::App for GitkreeApp {
         }
         self.handle_dropped_folders(ctx);
         self.follow_active(ctx.input(|input| return input.focused));
+        self.touchpad.continue_glide(ctx);
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.touchpad.correct(raw_input);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1352,6 +1360,7 @@ mod tests {
             followed: None,
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
+            touchpad: Touchpad::default(),
             repos: BTreeMap::new(),
             saved: Persisted::default(),
             scroll_to: None,
