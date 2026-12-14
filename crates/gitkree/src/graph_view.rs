@@ -460,10 +460,9 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 *selected_commit = Some(commit.oid);
             }
 
-            // When no item is selected, all the commits are gray
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
-                alpha: if mask == 0 { 0.3 } else { 1.0 },
+                alpha: row_alpha(mask),
                 commit,
                 is_hovered: response.hovered(),
                 lanes: lane_masks.get(row).map_or_default(Vec::as_slice),
@@ -559,6 +558,14 @@ fn ref_text(label: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
         RefKind::Tag => icons::TAG,
     };
     return format!("{icon} {}", label.name);
+}
+
+/// The opacity of a row. When no item is selected, all the commits are gray.
+const fn row_alpha(mask: u64) -> f32 {
+    if mask == 0 {
+        return 0.3;
+    }
+    return 1.0;
 }
 
 fn s_curve(painter: &egui::Painter, start: Pos2, end: Pos2, color: Color32) {

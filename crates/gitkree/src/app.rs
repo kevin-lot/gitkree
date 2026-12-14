@@ -21,7 +21,7 @@ use gitkree_core::changes::{ChangeKind, ChangedFile, FilesError};
 use gitkree_core::file_diff::{DiffError, FileDiff};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
-use gitkree_exit::OrError as _;
+use gitkree_exit::{OrError as _, OrNone as _};
 
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
@@ -445,6 +445,20 @@ impl GitkreeApp {
         }
     }
 
+    /// Takes the snapshot of the active project out of the list. A project without a snapshot stays in
+    /// the list.
+    fn take_active_snapshot(&mut self) -> Option<Box<RepoSnapshot>> {
+        let project = self.saved.active.as_ref().or_none()?;
+        let state = self.repos.remove(project).or_none()?;
+        match state {
+            RepoState::Error(_) | RepoState::Loading => {
+                self.repos.insert(project.clone(), state);
+                return None;
+            }
+            RepoState::Ready(snap) => return Some(snap),
+        }
+    }
+
     /// Opens the diff of a file, or closes it when it is already open.
     fn toggle_diff(&mut self, project: &Path, oid: Oid, file: ChangedFile) {
         if self
@@ -479,13 +493,7 @@ impl GitkreeApp {
             {
                 None | Some(RepoState::Error(_) | RepoState::Loading) => {}
                 Some(RepoState::Ready(snap)) => {
-                    let limit = if snap.truncated {
-                        format!(" (limited to {MAX_COMMITS})")
-                    } else {
-                        String::new()
-                    };
-                    let summary = format!("{} — {} commits{limit}", snap.name, snap.commits.len());
-                    bar.label(RichText::new(summary).weak());
+                    bar.label(RichText::new(summary(snap)).weak());
                 }
             }
         });
@@ -526,17 +534,7 @@ impl eframe::App for GitkreeApp {
         // Take the active snapshot out for a short time, so that the panels
         // can borrow `self` as mutable.
         let active = self.saved.active.clone();
-        let taken = match &active {
-            None => None,
-            Some(project) => match self.repos.remove(project) {
-                None => None,
-                Some(RepoState::Ready(snap)) => Some(snap),
-                Some(other @ (RepoState::Error(_) | RepoState::Loading)) => {
-                    self.repos.insert(project.clone(), other);
-                    None
-                }
-            },
-        };
+        let taken = self.take_active_snapshot();
 
         match &taken {
             None => {}
@@ -802,6 +800,14 @@ fn file_text(file: &ChangedFile) -> String {
     );
 }
 
+/// The colors of the icon and of the name of an item.
+fn item_colors(visuals: &egui::Visuals, color: Color32, is_selected: bool) -> (Color32, Color32) {
+    if is_selected {
+        return (color, visuals.strong_text_color());
+    }
+    return (visuals.weak_text_color(), visuals.text_color());
+}
+
 /// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
 /// it or not. `selected` is the list of the keys of the selected items.
 fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) {
@@ -855,11 +861,7 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, is_selected: bool) -
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
         painter.rect_filled(bar, egui::CornerRadius::same(2), color);
     }
-    let (icon_color, text_color) = if is_selected {
-        (color, visuals.strong_text_color())
-    } else {
-        (visuals.weak_text_color(), visuals.text_color())
-    };
+    let (icon_color, text_color) = item_colors(visuals, color, is_selected);
     let middle = rect.center().y;
     painter.text(
         egui::pos2(rect.left() + 12.0, middle),
@@ -944,6 +946,15 @@ const fn set_style(style: &mut egui::Style) {
     spacing.button_padding = egui::vec2(12.0, 5.0);
     spacing.interact_size.y = 26.0;
     spacing.indent = 22.0;
+}
+
+/// The name of a project and the number of its commits.
+fn summary(snap: &RepoSnapshot) -> String {
+    let text = format!("{} — {} commits", snap.name, snap.commits.len());
+    if snap.truncated {
+        return format!("{text} (limited to {MAX_COMMITS})");
+    }
+    return text;
 }
 
 /// Adds the key, or removes it when the list has it.
@@ -1277,6 +1288,22 @@ mod tests {
             .map(|(position, _)| return *position)
             .collect();
         assert_eq!(positions, [2, 1, 3]);
+    }
+
+    #[test]
+    fn take_active_snapshot_takes_only_a_loaded_project() {
+        let project = PathBuf::from("/project");
+        let mut app = empty_app();
+        assert!(app.take_active_snapshot().is_none(), "no active project");
+        app.saved.active = Some(project.clone());
+        assert!(app.take_active_snapshot().is_none(), "not in the list");
+        app.repos.insert(project.clone(), RepoState::Loading);
+        assert!(app.take_active_snapshot().is_none(), "not loaded");
+        assert!(matches!(app.repos.get(&project), Some(RepoState::Loading)));
+        app.repos
+            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+        assert!(app.take_active_snapshot().is_some());
+        assert!(app.repos.is_empty());
     }
 
     #[test]
