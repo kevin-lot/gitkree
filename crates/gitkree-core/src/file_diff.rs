@@ -450,8 +450,11 @@ mod tests {
                     LineKind::Deleted => "-",
                     LineKind::Hunk => "",
                 };
-                let mark = if line.has_crlf_mark { "^M" } else { "" };
-                return format!("{sign}{}{mark}", line.text);
+                let text = format!("{sign}{}", line.text);
+                if line.has_crlf_mark {
+                    return format!("{text}^M");
+                }
+                return text;
             })
             .collect();
     }

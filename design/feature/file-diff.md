@@ -10,8 +10,7 @@ A click on a file of "Files (n)" shows its diff in the center, in place of the g
 on the right: a click on another file shows its diff. The row of the open file has a background.
 
 - The cross, `Esc` or a second click on the file closes the diff. With an open menu, `Esc` closes
-  only the menu. The graph comes back with the same
-  scroll position and the same commit.
+  only the menu. The graph comes back with the same scroll position and the same commit.
 - The diff also closes when the user selects another commit, or when a refresh removes the commit
   from the history.
 - The diff is unified, with 3 lines of context, and with the old and the new line numbers. The added

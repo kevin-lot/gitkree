@@ -86,16 +86,15 @@ pub(crate) fn parent_diff<'repo>(
         .map_err(FilesError::ReadCommit)
         .or_error()?;
     let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
-    let parent_tree = if commit.parent_count() == 0 {
-        None
-    } else {
-        Some(
+    let parent_tree = match commit.parent_count() {
+        0 => None,
+        _ => Some(
             commit
                 .parent(0)
                 .and_then(|parent| return parent.tree())
                 .map_err(FilesError::ReadParent)
                 .or_error()?,
-        )
+        ),
     };
     options.include_typechange(true);
     return repo
