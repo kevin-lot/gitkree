@@ -55,10 +55,13 @@ that these items do not have. The commits that no selected item contains are gra
 
 A ring around a commit marks the last commit of a selected item.
 
+A thin line with a text on its right, such as "1 day ago", shows the age of the commits below it. See
+[the ages](../design/feature/time-marks.md#ages).
+
 ### Details
-Select a commit to see its full message, its author and its parents. Click a parent to go to
-it. "Worktrees" lists the worktrees whose HEAD contains the commit. Hover a worktree to see its
-folder.
+Select a commit to see its full message, its short id, its author and its parents. Click the id to
+copy the full id, and hover it to see the full id. Click a parent to go to it. "Worktrees" lists the
+worktrees whose HEAD contains the commit. Hover a worktree to see its folder.
 
 "Files" lists the files that the commit changes, compared to its first parent: `A` is added, `D` is
 deleted, `M` is modified, and `R` is renamed (`old → new`).

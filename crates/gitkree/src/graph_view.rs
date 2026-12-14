@@ -6,7 +6,8 @@ use eframe::egui::{
     epaint::CubicBezierShape,
     text::{LayoutJob, TextWrapping},
 };
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
@@ -14,7 +15,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use gitkree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
 use gitkree_core::graph::Row;
 
-use crate::icons;
+use crate::{icons, time_marks};
 
 /// The width of the author column.
 const AUTHOR_W: f32 = 170.0;
@@ -29,14 +30,18 @@ const COL_GAP: f32 = 16.0;
 /// The width of the date column.
 const DATE_W: f32 = 150.0;
 const LANE_W: f32 = 18.0;
+/// The size of the text of a time mark.
+const MARK_FONT: f32 = 11.0;
+/// The time between two updates of the time marks.
+const MARK_UPDATE: Duration = Duration::from_secs(60);
+/// The width of the column of the time marks.
+const MARK_W: f32 = 90.0;
 /// The most lanes that the graph column shows.
 const MAX_LANES: usize = 40;
 const NODE_R: f32 = 5.0;
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
 const ROW_H: f32 = 30.0;
-/// The width of the commit id column.
-const SHA_W: f32 = 90.0;
 /// The width of each tag label. A longer name ends with "…".
 const TAG_LABEL_W: f32 = 100.0;
 /// The colors of the items and of the worktrees (sidebar, lanes, rings).
@@ -148,7 +153,10 @@ struct Scene<'view> {
     graph_w: f32,
     hover_fill: Color32,
     items: &'view [SelectedItem],
-    mono: FontId,
+    /// The line of a time mark.
+    mark_stroke: Stroke,
+    /// For each row below a time mark, the text of the mark.
+    marks: BTreeMap<usize, String>,
     panel_fill: Color32,
     /// The columns of labels go on a layer over the rows.
     popup: egui::Painter,
@@ -247,6 +255,26 @@ impl<'view> Scene<'view> {
         }
     }
 
+    /// Draws the time mark at the top of a row: a line, and its text below it on the right.
+    fn draw_mark(&self, view: &RowView<'_>) {
+        match self.marks.get(&view.row) {
+            None => {}
+            Some(text) => {
+                // In the row: the next row covers what goes below it
+                let line_y = view.rect.top() + 0.5;
+                view.painter
+                    .hline(view.rect.x_range(), line_y, self.mark_stroke);
+                view.painter.text(
+                    Pos2::new(view.rect.right() - CHIP_PAD, line_y + 2.0),
+                    Align2::RIGHT_TOP,
+                    text,
+                    FontId::proportional(MARK_FONT),
+                    self.weak_color,
+                );
+            }
+        }
+    }
+
     /// Draws all the labels in a column from `x`, on a popup over the next rows. The first label
     /// is at the height `middle`.
     fn draw_popup(&self, x: f32, middle: f32, refs: &[&RefLabel]) {
@@ -278,15 +306,16 @@ impl<'view> Scene<'view> {
 
     fn draw_row(&self, view: &RowView<'_>, graph: &Row) {
         let (branches, tags) = split_refs(&view.commit.refs);
+        // Before the graph: the lanes go over the line
+        self.draw_mark(view);
         self.draw_labels(view, &view.painter, view.rect.left(), &branches);
         self.draw_graph(view, graph);
         self.draw_texts(view, &tags);
     }
 
-    /// Draws the tags and the message, then the author, the date and the id of the commit.
+    /// Draws the tags and the message, then the author and the date of the commit.
     fn draw_texts(&self, view: &RowView<'_>, tags: &[&RefLabel]) {
-        let sha_x = view.rect.right() - SHA_W;
-        let date_x = sha_x - DATE_W;
+        let date_x = view.rect.right() - MARK_W - DATE_W;
         let author_x = date_x - AUTHOR_W;
         let tags_x = view.rect.left() + self.branches_w + self.graph_w;
 
@@ -320,7 +349,6 @@ impl<'view> Scene<'view> {
                 self.weak_color.gamma_multiply(view.alpha),
             );
         view.text(date_x, &date(view.commit.time), &self.font, self.weak_color);
-        view.text(sha_x, &view.commit.short, &self.mono, self.weak_color);
     }
 
     /// The color of the first selected item of a mask, or gray when the mask is empty.
@@ -345,7 +373,11 @@ impl<'view> Scene<'view> {
             graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
             items,
-            mono: FontId::monospace(13.0),
+            mark_stroke: visuals.widgets.noninteractive.bg_stroke,
+            marks: time_marks::marks(
+                snap.commits.iter().map(|commit| return commit.time),
+                Timestamp::now().as_second(),
+            ),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
@@ -389,6 +421,8 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         selected_commit,
     } = state;
     let scene = Scene::new(ui, snap, items);
+    // The marks move when no event comes
+    ui.ctx().request_repaint_after(MARK_UPDATE);
 
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
     match scroll_to.take() {
@@ -426,10 +460,9 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 *selected_commit = Some(commit.oid);
             }
 
-            // When no item is selected, all the commits are gray
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
-                alpha: if mask == 0 { 0.3 } else { 1.0 },
+                alpha: row_alpha(mask),
                 commit,
                 is_hovered: response.hovered(),
                 lanes: lane_masks.get(row).map_or_default(Vec::as_slice),
@@ -525,6 +558,14 @@ fn ref_text(label: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
         RefKind::Tag => icons::TAG,
     };
     return format!("{icon} {}", label.name);
+}
+
+/// The opacity of a row. When no item is selected, all the commits are gray.
+const fn row_alpha(mask: u64) -> f32 {
+    if mask == 0 {
+        return 0.3;
+    }
+    return 1.0;
 }
 
 fn s_curve(painter: &egui::Painter, start: Pos2, end: Pos2, color: Color32) {

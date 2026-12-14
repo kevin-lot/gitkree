@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
-use git2::{Oid, Repository, Sort, StatusOptions, Worktree, WorktreeLockStatus};
+use git2::{Oid, Reference, Repository, Sort, StatusOptions, Worktree, WorktreeLockStatus};
 use gitkree_exit::OrError as _;
 
 use crate::graph::{self, Layout};
@@ -418,14 +418,17 @@ fn head_info(repo: &Repository) -> (Option<Oid>, Option<String>) {
         Err(_) => return (None, None),
         Ok(head) => {
             let oid = head.peel_to_commit().ok().map(|commit| return commit.id());
-            let branch = if head.is_branch() {
-                head.shorthand().ok().map(str::to_owned)
-            } else {
-                Some("detached HEAD".to_owned())
-            };
-            return (oid, branch);
+            return (oid, head_name(&head));
         }
     }
+}
+
+/// The name of the branch of HEAD, or a text when HEAD has no branch.
+fn head_name(head: &Reference<'_>) -> Option<String> {
+    if head.is_branch() {
+        return head.shorthand().ok().map(str::to_owned);
+    }
+    return Some("detached HEAD".to_owned());
 }
 
 fn is_dirty(repo: &Repository) -> bool {

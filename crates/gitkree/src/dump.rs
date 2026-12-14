@@ -56,7 +56,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
 
 /// One character for each lane: `*` is a commit, `M` is a merge.
 fn lanes_text(commit: &CommitRow, row: &Row, max_lanes: usize) -> String {
-    let node = if commit.parents.len() > 1 { 'M' } else { '*' };
+    let node = node_symbol(commit);
     return (0..max_lanes)
         .map(|lane| {
             if lane == row.lane {
@@ -68,6 +68,13 @@ fn lanes_text(commit: &CommitRow, row: &Row, max_lanes: usize) -> String {
             return ' ';
         })
         .collect();
+}
+
+const fn node_symbol(commit: &CommitRow) -> char {
+    if commit.parents.len() > 1 {
+        return 'M';
+    }
+    return '*';
 }
 
 #[cfg(test)]

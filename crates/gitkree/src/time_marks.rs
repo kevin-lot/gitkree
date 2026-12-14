@@ -1,0 +1,145 @@
+//! The time marks of the history: where the commits become older than an hour, a day, a month…
+
+use std::collections::BTreeMap;
+
+/// The ages that get a mark, in seconds. After them, each year gets one.
+const AGES: [i64; 10] = [
+    HOUR,
+    4 * HOUR,
+    12 * HOUR,
+    DAY,
+    3 * DAY,
+    WEEK,
+    2 * WEEK,
+    MONTH,
+    3 * MONTH,
+    6 * MONTH,
+];
+const DAY: i64 = 24 * HOUR;
+const HOUR: i64 = 60 * 60;
+const MONTH: i64 = 30 * DAY;
+/// The units of the texts, from the longest.
+const UNITS: [(i64, &str); 5] = [
+    (YEAR, "year"),
+    (MONTH, "month"),
+    (WEEK, "week"),
+    (DAY, "day"),
+    (HOUR, "hour"),
+];
+const WEEK: i64 = 7 * DAY;
+const YEAR: i64 = 365 * DAY;
+
+/// The text of the mark above each row that starts an age. `times` gives the time of each row.
+///
+/// The graph can put a recent commit below an old one: an age has its mark one time only.
+pub(crate) fn marks(times: impl Iterator<Item = i64>, now: i64) -> BTreeMap<usize, String> {
+    let mut oldest = 0;
+    let mut marks = BTreeMap::new();
+    for (row, time) in times.enumerate() {
+        let age = marked_age(now.saturating_sub(time));
+        if age > oldest {
+            oldest = age;
+            marks.insert(row, text(age));
+        }
+    }
+    return marks;
+}
+
+/// The last age with a mark that a commit has reached, or 0.
+fn marked_age(age: i64) -> i64 {
+    let years = age.div_euclid(YEAR);
+    if years > 0 {
+        return years.saturating_mul(YEAR);
+    }
+    return AGES
+        .into_iter()
+        .rfind(|mark| return *mark <= age)
+        .unwrap_or(0);
+}
+
+/// The text of an age, in its longest unit.
+fn text(age: i64) -> String {
+    return UNITS
+        .into_iter()
+        .map(|(unit, name)| return (age.div_euclid(unit), name))
+        .find(|(count, _)| return *count > 0)
+        .map_or_default(|(count, name)| {
+            let plural = match count {
+                1 => "",
+                _ => "s",
+            };
+            return format!("{count} {name}{plural} ago");
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn a_gap_has_only_the_mark_of_its_oldest_age() {
+        assert_eq!(texts(&[20 * 60, 8 * DAY]), [(1, "1 week ago".to_owned())]);
+    }
+
+    #[test]
+    fn a_mark_starts_at_its_exact_age() {
+        assert_eq!(texts(&[HOUR - 1]), []);
+        assert_eq!(texts(&[HOUR]), [(0, "1 hour ago".to_owned())]);
+    }
+
+    #[test]
+    fn a_recent_commit_below_an_old_one_adds_no_mark() {
+        assert_eq!(
+            texts(&[DAY, HOUR, DAY, 3 * DAY]),
+            [(0, "1 day ago".to_owned()), (3, "3 days ago".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_time_out_of_range_or_in_the_future_is_accepted() {
+        assert_eq!(
+            marks([NOW + DAY, i64::MAX].into_iter(), NOW),
+            BTreeMap::new()
+        );
+        assert_eq!(marks([i64::MIN].into_iter(), NOW).len(), 1);
+    }
+
+    #[test]
+    fn each_age_has_its_text() {
+        let ages: Vec<i64> = AGES
+            .into_iter()
+            .chain([YEAR, 2 * YEAR, 10 * YEAR])
+            .collect();
+        let found: Vec<String> = texts(&ages)
+            .into_iter()
+            .map(|(_, text)| return text)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "1 hour ago",
+                "4 hours ago",
+                "12 hours ago",
+                "1 day ago",
+                "3 days ago",
+                "1 week ago",
+                "2 weeks ago",
+                "1 month ago",
+                "3 months ago",
+                "6 months ago",
+                "1 year ago",
+                "2 years ago",
+                "10 years ago",
+            ]
+        );
+    }
+
+    /// The rows and the texts of the marks, for commits of these ages.
+    fn texts(ages: &[i64]) -> Vec<(usize, String)> {
+        return marks(ages.iter().map(|age| return NOW.saturating_sub(*age)), NOW)
+            .into_iter()
+            .collect();
+    }
+}

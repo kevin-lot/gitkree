@@ -7,6 +7,7 @@ mod dump;
 mod folder_picker;
 mod graph_view;
 mod icons;
+mod time_marks;
 mod worker;
 
 use std::env;

@@ -207,6 +207,14 @@ impl State {
     }
 }
 
+/// Waits for a message. With no time left, a message that is ready must not delay the load.
+fn next_message(messages: &Receiver<Msg>, delay: Duration) -> Result<Msg, RecvTimeoutError> {
+    if delay.is_zero() {
+        return Err(RecvTimeoutError::Timeout);
+    }
+    return messages.recv_timeout(delay);
+}
+
 /// Runs until the UI closes one of the channels.
 fn run(messages: &Receiver<Msg>, mut state: State) {
     loop {
@@ -218,14 +226,7 @@ fn run(messages: &Receiver<Msg>, mut state: State) {
             }
             continue;
         }
-        let delay = state.delay();
-        // With no time left, a message that is ready must not delay the load
-        let received = if delay.is_zero() {
-            Err(RecvTimeoutError::Timeout)
-        } else {
-            messages.recv_timeout(delay)
-        };
-        match received {
+        match next_message(messages, state.delay()) {
             Err(RecvTimeoutError::Disconnected) => return,
             // The debounce window is over: process all pending events
             Err(RecvTimeoutError::Timeout) => {

@@ -21,7 +21,7 @@ use gitkree_core::changes::{ChangeKind, ChangedFile, FilesError};
 use gitkree_core::file_diff::{DiffError, FileDiff};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
-use gitkree_exit::OrError as _;
+use gitkree_exit::{OrError as _, OrNone as _};
 
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
@@ -54,10 +54,10 @@ impl GitkreeApp {
     where
         I: Iterator<Item = PathBuf>,
     {
-        let saved: Persisted = cc
-            .storage
-            .and_then(|storage| return eframe::get_value(storage, eframe::APP_KEY))
-            .unwrap_or_default();
+        let saved: Persisted = match cc.storage {
+            None => Persisted::default(),
+            Some(storage) => eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default(),
+        };
         cc.egui_ctx.all_styles_mut(set_style);
         icons::set_fonts(&cc.egui_ctx);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
@@ -93,12 +93,13 @@ impl GitkreeApp {
 
     /// Closes the diff when the details do not show its commit any more.
     fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
-        let shown = snap.and_then(|shown_snap| {
-            return self
+        let shown = match snap {
+            None => None,
+            Some(shown_snap) => self
                 .selected_commit
                 .filter(|oid| return shown_snap.index.contains_key(oid))
-                .map(|oid| return (shown_snap.path.as_path(), oid));
-        });
+                .map(|oid| return (shown_snap.path.as_path(), oid)),
+        };
         self.diff = self
             .diff
             .take()
@@ -126,7 +127,7 @@ impl GitkreeApp {
             .spacing([16.0, 10.0])
             .show(ui, |grid| {
                 grid.label(RichText::new("Commit").weak());
-                grid.monospace(commit.oid.to_string());
+                commit_id(grid, commit);
                 grid.end_row();
                 grid.label(RichText::new("Author").weak());
                 grid.label(format!("{} <{}>", commit.author, commit.email));
@@ -152,10 +153,10 @@ impl GitkreeApp {
         ui.separator();
         self.request_files(&snap.path, commit.oid);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
-        let clicked = self
-            .files
-            .as_ref()
-            .and_then(|files| return file_list(ui, files, open));
+        let clicked = match &self.files {
+            None => None,
+            Some(files) => file_list(ui, files, open),
+        };
         match clicked {
             None => {}
             Some(file) => self.toggle_diff(&snap.path, commit.oid, file),
@@ -444,6 +445,20 @@ impl GitkreeApp {
         }
     }
 
+    /// Takes the snapshot of the active project out of the list. A project without a snapshot stays in
+    /// the list.
+    fn take_active_snapshot(&mut self) -> Option<Box<RepoSnapshot>> {
+        let project = self.saved.active.as_ref().or_none()?;
+        let state = self.repos.remove(project).or_none()?;
+        match state {
+            RepoState::Error(_) | RepoState::Loading => {
+                self.repos.insert(project.clone(), state);
+                return None;
+            }
+            RepoState::Ready(snap) => return Some(snap),
+        }
+    }
+
     /// Opens the diff of a file, or closes it when it is already open.
     fn toggle_diff(&mut self, project: &Path, oid: Oid, file: ChangedFile) {
         if self
@@ -478,13 +493,7 @@ impl GitkreeApp {
             {
                 None | Some(RepoState::Error(_) | RepoState::Loading) => {}
                 Some(RepoState::Ready(snap)) => {
-                    let limit = if snap.truncated {
-                        format!(" (limited to {MAX_COMMITS})")
-                    } else {
-                        String::new()
-                    };
-                    let summary = format!("{} — {} commits{limit}", snap.name, snap.commits.len());
-                    bar.label(RichText::new(summary).weak());
+                    bar.label(RichText::new(summary(snap)).weak());
                 }
             }
         });
@@ -525,16 +534,7 @@ impl eframe::App for GitkreeApp {
         // Take the active snapshot out for a short time, so that the panels
         // can borrow `self` as mutable.
         let active = self.saved.active.clone();
-        let taken = active
-            .as_ref()
-            .and_then(|project| match self.repos.remove(project) {
-                None => return None,
-                Some(RepoState::Ready(snap)) => return Some(snap),
-                Some(other @ (RepoState::Error(_) | RepoState::Loading)) => {
-                    self.repos.insert(project.clone(), other);
-                    return None;
-                }
-            });
+        let taken = self.take_active_snapshot();
 
         match &taken {
             None => {}
@@ -650,6 +650,23 @@ const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32)
         ChangeKind::Modified => return ("M", "Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
         ChangeKind::Renamed => return ("R", "Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
     }
+}
+
+/// The short id of a commit. A click copies the full id.
+fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
+    let text = RichText::new(format!("{} {}", commit.short, icons::COPY)).monospace();
+    // A text that the user can select takes the click
+    let label = egui::Label::new(text)
+        .selectable(false)
+        .sense(egui::Sense::click());
+    let response = ui
+        .add(label)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!("{}\nClick to copy the full id", commit.oid));
+    if response.clicked() {
+        ui.copy_text(commit.oid.to_string());
+    }
+    return response;
 }
 
 /// Shows the diff of a file in the center, and tells if the user closes it.
@@ -783,6 +800,14 @@ fn file_text(file: &ChangedFile) -> String {
     );
 }
 
+/// The colors of the icon and of the name of an item.
+fn item_colors(visuals: &egui::Visuals, color: Color32, is_selected: bool) -> (Color32, Color32) {
+    if is_selected {
+        return (color, visuals.strong_text_color());
+    }
+    return (visuals.weak_text_color(), visuals.text_color());
+}
+
 /// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
 /// it or not. `selected` is the list of the keys of the selected items.
 fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) {
@@ -836,11 +861,7 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, is_selected: bool) -
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
         painter.rect_filled(bar, egui::CornerRadius::same(2), color);
     }
-    let (icon_color, text_color) = if is_selected {
-        (color, visuals.strong_text_color())
-    } else {
-        (visuals.weak_text_color(), visuals.text_color())
-    };
+    let (icon_color, text_color) = item_colors(visuals, color, is_selected);
     let middle = rect.center().y;
     painter.text(
         egui::pos2(rect.left() + 12.0, middle),
@@ -925,6 +946,15 @@ const fn set_style(style: &mut egui::Style) {
     spacing.button_padding = egui::vec2(12.0, 5.0);
     spacing.interact_size.y = 26.0;
     spacing.indent = 22.0;
+}
+
+/// The name of a project and the number of its commits.
+fn summary(snap: &RepoSnapshot) -> String {
+    let text = format!("{} — {} commits", snap.name, snap.commits.len());
+    if snap.truncated {
+        return format!("{text} (limited to {MAX_COMMITS})");
+    }
+    return text;
 }
 
 /// Adds the key, or removes it when the list has it.
@@ -1076,6 +1106,55 @@ mod tests {
         };
     }
 
+    #[test]
+    fn commit_id_copies_the_full_id_on_a_click() {
+        let oid = Oid::from_bytes(&[0xab; 20]).unwrap();
+        let commit = CommitRow {
+            author: String::new(),
+            email: String::new(),
+            heads_of: Vec::new(),
+            message: String::new(),
+            oid,
+            parents: Vec::new(),
+            refs: Vec::new(),
+            short: git::short_id(oid),
+            summary: String::new(),
+            time: 0,
+            wt_mask: 0,
+        };
+        let ctx = egui::Context::default();
+        let mut target = egui::Pos2::ZERO;
+        let mut copied = Vec::new();
+        // The first frame gives the place of the id, the others click on it
+        for pressed in [None, Some(true), Some(false)] {
+            let events = pressed.map_or_default(|is_pressed| {
+                return vec![
+                    egui::Event::PointerMoved(target),
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                        pos: target,
+                        pressed: is_pressed,
+                    },
+                ];
+            });
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                target = commit_id(ui, &commit).rect.center();
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            copied.extend(output.platform_output.commands);
+        }
+        assert!(
+            matches!(copied.as_slice(), [egui::OutputCommand::CopyText(text)] if *text == oid.to_string()),
+            "{copied:?}"
+        );
+    }
+
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             diff: None,
@@ -1209,6 +1288,22 @@ mod tests {
             .map(|(position, _)| return *position)
             .collect();
         assert_eq!(positions, [2, 1, 3]);
+    }
+
+    #[test]
+    fn take_active_snapshot_takes_only_a_loaded_project() {
+        let project = PathBuf::from("/project");
+        let mut app = empty_app();
+        assert!(app.take_active_snapshot().is_none(), "no active project");
+        app.saved.active = Some(project.clone());
+        assert!(app.take_active_snapshot().is_none(), "not in the list");
+        app.repos.insert(project.clone(), RepoState::Loading);
+        assert!(app.take_active_snapshot().is_none(), "not loaded");
+        assert!(matches!(app.repos.get(&project), Some(RepoState::Loading)));
+        app.repos
+            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+        assert!(app.take_active_snapshot().is_some());
+        assert!(app.repos.is_empty());
     }
 
     #[test]

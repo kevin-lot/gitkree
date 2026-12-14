@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid, Repository};
+use git2::{Commit, Delta, Diff, DiffFindOptions, DiffOptions, Oid, Repository, Tree};
 use gitkree_exit::OrError as _;
 
 use crate::git::{self, OpenError};
@@ -86,16 +86,9 @@ pub(crate) fn parent_diff<'repo>(
         .map_err(FilesError::ReadCommit)
         .or_error()?;
     let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
-    let parent_tree = match commit.parent_count() {
-        0 => None,
-        _ => Some(
-            commit
-                .parent(0)
-                .and_then(|parent| return parent.tree())
-                .map_err(FilesError::ReadParent)
-                .or_error()?,
-        ),
-    };
+    let parent_tree = first_parent_tree(&commit)
+        .map_err(FilesError::ReadParent)
+        .or_error()?;
     options.include_typechange(true);
     return repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(options))
@@ -117,6 +110,16 @@ const fn change_kind(status: Delta) -> ChangeKind {
         Delta::Deleted => return ChangeKind::Deleted,
         Delta::Renamed => return ChangeKind::Renamed,
     }
+}
+
+/// The files of the first parent of a commit. The first commit of a repository has no parent.
+fn first_parent_tree<'repo>(commit: &Commit<'repo>) -> Result<Option<Tree<'repo>>, git2::Error> {
+    if commit.parent_count() == 0 {
+        return Ok(None);
+    }
+    let parent = commit.parent(0).or_error()?;
+    let tree = parent.tree().or_error()?;
+    return Ok(Some(tree));
 }
 
 /// Tells if the search of the renamed files must compare only their ids: to compare the texts of
