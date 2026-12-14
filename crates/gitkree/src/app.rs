@@ -12,11 +12,13 @@ use git2::Oid;
 use serde::{Deserialize, Serialize};
 
 use crate::console;
+use crate::diff_view::DiffText;
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangedFile, FilesError};
+use gitkree_core::file_diff::{DiffError, FileDiff};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_exit::OrError as _;
@@ -32,6 +34,8 @@ const MAX_SELECTED: usize = 64;
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
 pub(crate) struct GitkreeApp {
+    /// The file whose diff takes the place of the graph.
+    diff: Option<OpenDiff>,
     /// The files of the last commit that the details showed.
     files: Option<CommitFiles>,
     picker: FolderPicker,
@@ -64,6 +68,7 @@ impl GitkreeApp {
             worker,
             selected_commit: None,
             scroll_to: None,
+            diff: None,
             files: None,
             reach: HashMap::new(),
         };
@@ -84,6 +89,20 @@ impl GitkreeApp {
         self.saved.active = Some(path.clone());
         self.selected_commit = None;
         self.request_load(path);
+    }
+
+    /// Closes the diff when the details do not show its commit any more.
+    fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
+        let shown = snap.and_then(|shown_snap| {
+            return self
+                .selected_commit
+                .filter(|oid| return shown_snap.index.contains_key(oid))
+                .map(|oid| return (shown_snap.path.as_path(), oid));
+        });
+        self.diff = self
+            .diff
+            .take()
+            .filter(|diff| return shown == Some((diff.project.as_path(), diff.oid)));
     }
 
     fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
@@ -132,9 +151,14 @@ impl GitkreeApp {
             .show(ui, |area| return area.label(commit.message.trim_end()));
         ui.separator();
         self.request_files(&snap.path, commit.oid);
-        match &self.files {
+        let open = self.diff.as_ref().map(|diff| return &diff.file);
+        let clicked = self
+            .files
+            .as_ref()
+            .and_then(|files| return file_list(ui, files, open));
+        match clicked {
             None => {}
-            Some(files) => file_list(ui, files),
+            Some(file) => self.toggle_diff(&snap.path, commit.oid, file),
         }
     }
 
@@ -230,6 +254,9 @@ impl GitkreeApp {
     /// ignored.
     fn receive(&mut self, response: Response) {
         match response {
+            Response::Diff(project, oid, file, result) => {
+                self.receive_diff(&project, oid, &file, result);
+            }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
                     self.repos.insert(path, RepoState::Error(error));
@@ -241,6 +268,25 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+        }
+    }
+
+    /// Keeps the diff of a file, if the center still shows it.
+    fn receive_diff(
+        &mut self,
+        project: &Path,
+        oid: Oid,
+        file: &ChangedFile,
+        result: Result<FileDiff, DiffError>,
+    ) {
+        match &mut self.diff {
+            Some(diff) if diff.oid == oid && diff.project == project && diff.file == *file => {
+                diff.state = match result {
+                    Err(error) => DiffState::Error(error),
+                    Ok(read) => DiffState::Ready(DiffText::new(read)),
+                };
+            }
+            None | Some(_) => {}
         }
     }
 
@@ -295,6 +341,13 @@ impl GitkreeApp {
         self.files = self.files.take().filter(|files| {
             return files.project != root || !matches!(files.state, FilesState::Error(_));
         });
+        let failed = self.diff.take_if(|diff| {
+            return diff.project == root && matches!(diff.state, DiffState::Error(_));
+        });
+        match failed {
+            None => {}
+            Some(diff) => self.toggle_diff(&root, diff.oid, diff.file),
+        }
         self.repos.insert(root, RepoState::Ready(snap));
     }
 
@@ -391,6 +444,25 @@ impl GitkreeApp {
         }
     }
 
+    /// Opens the diff of a file, or closes it when it is already open.
+    fn toggle_diff(&mut self, project: &Path, oid: Oid, file: ChangedFile) {
+        if self
+            .diff
+            .take()
+            .is_some_and(|open| return open.file == file)
+        {
+            return;
+        }
+        self.worker
+            .send(Request::Diff(project.to_path_buf(), oid, file.clone()));
+        self.diff = Some(OpenDiff {
+            file,
+            oid,
+            project: project.to_path_buf(),
+            state: DiffState::Loading,
+        });
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|bar| {
             let add = egui::Button::new("➕ Add repository…");
@@ -472,10 +544,20 @@ impl eframe::App for GitkreeApp {
                     .show(ui, |panel| self.details(panel, snap));
             }
         }
+        self.close_old_diff(taken.as_deref());
 
         egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
             .show(ui, |panel| {
+                match &self.diff {
+                    None => {}
+                    Some(diff) => {
+                        if diff_panel(panel, diff) {
+                            self.diff = None;
+                        }
+                        return;
+                    }
+                }
                 match &taken {
                     None => {}
                     Some(snap) => {
@@ -505,10 +587,24 @@ struct CommitFiles {
     state: FilesState,
 }
 
+enum DiffState {
+    Error(DiffError),
+    Loading,
+    Ready(DiffText),
+}
+
 enum FilesState {
     Error(FilesError),
     Loading,
     Ready(Vec<ChangedFile>),
+}
+
+/// The file whose diff is open.
+struct OpenDiff {
+    file: ChangedFile,
+    oid: Oid,
+    project: PathBuf,
+    state: DiffState,
 }
 
 /// The data that stays after a restart (eframe saves it).
@@ -553,6 +649,36 @@ const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32)
     }
 }
 
+/// Shows the diff of a file in the center, and tells if the user closes it.
+fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff) -> bool {
+    let (letter, name, color) = change_label(diff.file.kind);
+    let is_closed = ui
+        .horizontal(|line| {
+            let close = line.button(icons::CLOSE).on_hover_text("Close (Esc)");
+            line.label(RichText::new(letter).monospace().color(color))
+                .on_hover_text(name);
+            line.add(egui::Label::new(RichText::new(file_text(&diff.file)).strong()).truncate());
+            return close.clicked();
+        })
+        .inner;
+    ui.separator();
+    match &diff.state {
+        DiffState::Error(error) => {
+            ui.colored_label(Color32::LIGHT_RED, error.to_string());
+        }
+        DiffState::Loading => {
+            ui.spinner();
+        }
+        // Each file has its own scroll position
+        DiffState::Ready(text) => {
+            ui.push_id((diff.oid, &diff.file.path), |body| {
+                text.show(body, diff.file.kind);
+            });
+        }
+    }
+    return is_closed || ui.input(|input| return input.key_pressed(egui::Key::Escape));
+}
+
 /// What the center shows when no repository is ready.
 fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
     ui.centered_and_justified(|center| match state {
@@ -568,44 +694,74 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
     });
 }
 
-/// Shows the files that a commit changes. Only the visible rows are drawn: a commit can change
-/// thousands of files.
-fn file_list(ui: &mut egui::Ui, commit: &CommitFiles) {
+/// Shows the files that a commit changes, and gives the one that the user clicks. Only the visible
+/// rows are drawn: a commit can change thousands of files.
+fn file_list(
+    ui: &mut egui::Ui,
+    commit: &CommitFiles,
+    open: Option<&ChangedFile>,
+) -> Option<ChangedFile> {
     let files = match &commit.state {
         FilesState::Error(error) => {
             ui.colored_label(Color32::LIGHT_RED, error.to_string());
-            return;
+            return None;
         }
         FilesState::Loading => {
             ui.spinner();
-            return;
+            return None;
         }
         FilesState::Ready(files) => files,
     };
     ui.label(RichText::new(format!("Files ({})", files.len())).strong());
     ui.spacing_mut().item_spacing.y = 0.0;
+    let mut clicked = None;
     egui::ScrollArea::both()
         .id_salt(("files", commit.oid))
         .auto_shrink([false, false])
         .show_rows(ui, FILE_ROW_H, files.len(), |list, range| {
             for file in files.get(range).unwrap_or_default() {
-                file_row(list, file);
+                if file_row(list, file, open == Some(file)).clicked() {
+                    clicked = Some(file.clone());
+                }
             }
         });
+    return clicked;
 }
 
 /// Draws one row of the file list. Its height must be [`FILE_ROW_H`]: the list calculates the
 /// visible rows with it.
-fn file_row(ui: &mut egui::Ui, file: &ChangedFile) -> egui::Response {
+fn file_row(ui: &mut egui::Ui, file: &ChangedFile, is_open: bool) -> egui::Response {
     let (letter, name, color) = change_label(file.kind);
     ui.spacing_mut().interact_size.y = FILE_ROW_H;
-    return ui
+    let background = ui.painter().add(egui::Shape::Noop);
+    let row = ui
         .horizontal(|line| {
-            line.label(RichText::new(letter).monospace().color(color))
-                .on_hover_text(name);
-            line.add(egui::Label::new(file_text(file)).extend());
+            // A text that can be selected takes the clicks of the row
+            for text in [
+                RichText::new(letter).monospace().color(color),
+                RichText::new(file_text(file)),
+            ] {
+                line.add(egui::Label::new(text).extend().selectable(false));
+            }
         })
         .response;
+    let right = row.rect.right().max(ui.clip_rect().right());
+    let rect = row.rect.with_max_x(right);
+    let response = ui
+        .interact(rect, ui.scope_id().with(&file.path), egui::Sense::click())
+        .on_hover_text(name)
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let visuals = ui.visuals();
+    let tint = match (is_open, response.hovered()) {
+        (true, _) => visuals.selection.bg_fill.gamma_multiply(0.5),
+        (false, true) => visuals.widgets.hovered.weak_bg_fill,
+        (false, false) => Color32::TRANSPARENT,
+    };
+    ui.painter().set(
+        background,
+        egui::Shape::rect_filled(rect, egui::CornerRadius::same(4), tint),
+    );
+    return response;
 }
 
 /// The path of a file, with the old one before it when the file has a new name.
@@ -803,6 +959,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_diff_closes_with_a_second_click_or_with_another_commit() {
+        let project = PathBuf::from("/project");
+        let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let mut snap = empty_snapshot(&project);
+        snap.index = HashMap::from([(shown, 0), (other, 1)]);
+        let mut app = empty_app();
+        let open_path = |shown_app: &GitkreeApp| {
+            return shown_app
+                .diff
+                .as_ref()
+                .map(|diff| return diff.file.path.clone());
+        };
+        app.selected_commit = Some(shown);
+        app.toggle_diff(&project, shown, changed_file("a"));
+        app.toggle_diff(&project, shown, changed_file("b"));
+        app.close_old_diff(Some(&snap));
+        assert_eq!(open_path(&app), Some(PathBuf::from("b")), "another file");
+        app.toggle_diff(&project, shown, changed_file("b"));
+        assert_eq!(open_path(&app), None, "a second click");
+        app.toggle_diff(&project, shown, changed_file("a"));
+        app.selected_commit = Some(other);
+        app.close_old_diff(Some(&snap));
+        assert_eq!(open_path(&app), None, "another commit");
+    }
+
+    #[test]
+    fn a_diff_error_is_asked_again_after_a_load() {
+        let (project, oid) = (
+            PathBuf::from("/project"),
+            Oid::from_bytes(&[1; 20]).unwrap(),
+        );
+        let mut app = empty_app();
+        let file = changed_file("a");
+        app.toggle_diff(&project, oid, file.clone());
+        app.receive_diff(&project, oid, &changed_file("b"), Ok(FileDiff::Binary));
+        let is_loading = |shown_app: &GitkreeApp| {
+            return shown_app
+                .diff
+                .as_ref()
+                .is_some_and(|diff| return matches!(diff.state, DiffState::Loading));
+        };
+        assert!(is_loading(&app), "the diff of another file is ignored");
+        app.receive_diff(&project, oid, &file, Err(DiffError::NoChange));
+        assert!(!is_loading(&app), "the error");
+        app.receive_snapshot(&project, empty_snapshot(&project));
+        assert!(is_loading(&app), "asked again");
+    }
+
+    #[test]
     fn a_files_error_is_asked_again_after_a_load() {
         let (project, oid) = (
             PathBuf::from("/project"),
@@ -853,8 +1058,17 @@ mod tests {
         assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
     }
 
+    fn changed_file(path: &str) -> ChangedFile {
+        return ChangedFile {
+            kind: ChangeKind::Modified,
+            old_path: None,
+            path: PathBuf::from(path),
+        };
+    }
+
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
+            diff: None,
             files: None,
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
@@ -882,16 +1096,12 @@ mod tests {
 
     #[test]
     fn file_row_has_the_height_that_the_list_expects() {
-        let file = ChangedFile {
-            kind: ChangeKind::Modified,
-            old_path: None,
-            path: PathBuf::from("doc/usage.md"),
-        };
+        let file = changed_file("doc/usage.md");
         let ctx = egui::Context::default();
         ctx.all_styles_mut(set_style);
         let mut height = 0.0;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            height = file_row(ui, &file).rect.height();
+            height = file_row(ui, &file, false).rect.height();
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();

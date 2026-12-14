@@ -5,6 +5,7 @@
 - [decision/0002-release-for-each-commit.md](decision/0002-release-for-each-commit.md)
 - [feature/branch-tree.md](feature/branch-tree.md)
 - [feature/commit-files.md](feature/commit-files.md)
+- [feature/file-diff.md](feature/file-diff.md)
 - [feature/lane-colors.md](feature/lane-colors.md)
 - [feature/sidebar-items.md](feature/sidebar-items.md)
 - [limits.md](limits.md)

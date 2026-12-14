@@ -8,6 +8,9 @@ What the app does not do, and why.
 - The app does not find a file that a commit renames and changes when the added files × the deleted
   files of the commit are more than 1 000 000 (`MAX_COMPARED_PAIRS` in
   `crates/gitkree-core/src/changes.rs`). This search takes seconds. Git has the same limit.
+- The app does not show the diff of a file of more than 5 MB (`MAX_BYTES` in
+  `crates/gitkree-core/src/file_diff.rs`): the comparison stops the worker. It shows the first
+  50 000 lines of a diff (`MAX_LINES`), and the first 2000 characters of a line (`MAX_LINE_CHARS`).
 - A change to a file of a worktree does not refresh the app before `git add`. The watcher sees
   only the `.git` folder.
 - A worktree that is deleted without `git worktree remove` stays in the sidebar until the next

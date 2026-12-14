@@ -1,0 +1,390 @@
+//! The diff of one file of a commit. It reads the repository: it runs in the worker thread.
+
+use std::path::Path;
+
+use git2::{Delta, DiffDelta, DiffFindOptions, DiffLineType, DiffOptions, Oid, Patch, Repository};
+use gitkree_exit::OrError as _;
+
+use crate::changes::{self, ChangedFile, FilesError};
+use crate::git;
+
+/// The most bytes of a file to compare: the comparison of a larger file stops the worker.
+const MAX_BYTES: usize = 5_000_000;
+/// The most characters of a line: a generated file can have all its text on one line.
+const MAX_LINE_CHARS: usize = 2000;
+const MAX_LINES: usize = 50_000;
+
+/// Why the diff of a file cannot be read.
+#[derive(Debug, thiserror::Error)]
+pub enum DiffError {
+    #[error(transparent)]
+    Commit(#[from] FilesError),
+    #[error("cannot compare the two versions of the file: {}", .0.message())]
+    Compare(#[source] git2::Error),
+    #[error("the commit does not change this file")]
+    NoChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileDiff {
+    Binary,
+    /// The text does not change: a new name, a new mode, or an empty file.
+    SameText,
+    Text(TextDiff),
+    TooLarge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub kind: LineKind,
+    /// The line number after the commit.
+    pub new_number: Option<u32>,
+    /// The line number before the commit.
+    pub old_number: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Added,
+    Context,
+    Deleted,
+    /// The title of a group of lines: `@@ -1,4 +1,5 @@`.
+    Hunk,
+    /// A remark of git: the file has no newline at its end.
+    Note,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextDiff {
+    /// The diff has more lines than these ones.
+    pub is_cut: bool,
+    pub lines: Vec<Line>,
+}
+
+/// Gives the diff of a file that a commit changes, compared to the first parent of the commit.
+/// `path` is a folder of the repository, and `file` comes from [`changes::changed_files`].
+///
+/// # Errors
+/// When the repository does not have the commit, its parent or the file, or when the commit does
+/// not change the file.
+pub fn read(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, DiffError> {
+    let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
+    let mut options = DiffOptions::new();
+    // A path can contain `*`: it is not a pattern
+    options
+        .disable_pathspec_match(true)
+        .pathspec(file.path.as_path());
+    match &file.old_path {
+        None => {}
+        Some(old_path) => {
+            options.pathspec(old_path.as_path());
+        }
+    }
+    let mut diff = changes::parent_diff(&repo, oid, &mut options).or_error()?;
+    if file.old_path.is_some() {
+        diff.find_similar(Some(DiffFindOptions::new().renames(true)))
+            .map_err(DiffError::Compare)
+            .or_error()?;
+    }
+    // A path can also match a folder with this name
+    let (position, delta) = diff
+        .deltas()
+        .enumerate()
+        .find(|(_, delta)| return delta.new_file().path() == Some(file.path.as_path()))
+        .ok_or(DiffError::NoChange)
+        .or_error()?;
+    if is_too_large(&repo, &delta) {
+        return Ok(FileDiff::TooLarge);
+    }
+    let compared = Patch::from_diff(&diff, position)
+        .map_err(DiffError::Compare)
+        .or_error()?;
+    // The comparison of the texts finds the binary files
+    let is_binary = diff
+        .get_delta(position)
+        .is_some_and(|read_delta| return read_delta.flags().is_binary());
+    match compared {
+        None if is_binary => return Ok(FileDiff::Binary),
+        None => return Ok(FileDiff::SameText),
+        Some(found) if found.delta().flags().is_binary() => return Ok(FileDiff::Binary),
+        Some(found) => return text_diff(&found).map_err(DiffError::Compare),
+    }
+}
+
+/// The size comes from the object: the delta does not have it before the comparison.
+fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
+    let sides = match delta.status() {
+        Delta::Added => vec![delta.new_file()],
+        Delta::Deleted => vec![delta.old_file()],
+        Delta::Conflicted
+        | Delta::Copied
+        | Delta::Ignored
+        | Delta::Modified
+        | Delta::Renamed
+        | Delta::Typechange
+        | Delta::Unmodified
+        | Delta::Unreadable
+        | Delta::Untracked => vec![delta.old_file(), delta.new_file()],
+    };
+    return repo.odb().is_ok_and(|odb| {
+        return sides.iter().any(|side| {
+            return odb
+                .read_header(side.id())
+                .is_ok_and(|(size, _)| return size > MAX_BYTES);
+        });
+    });
+}
+
+/// The text of a line, without its newline.
+fn line_text(content: &[u8]) -> String {
+    return String::from_utf8_lossy(content)
+        .trim_matches(['\n', '\r'])
+        .chars()
+        .take(MAX_LINE_CHARS)
+        .collect();
+}
+
+fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
+    let mut lines = Vec::new();
+    for hunk_position in 0..patch.num_hunks() {
+        let (hunk, count) = patch.hunk(hunk_position).or_error()?;
+        lines.push(Line {
+            kind: LineKind::Hunk,
+            new_number: None,
+            old_number: None,
+            text: line_text(hunk.header()),
+        });
+        for line_position in 0..count {
+            if lines.len() >= MAX_LINES {
+                return Ok(FileDiff::Text(TextDiff {
+                    is_cut: true,
+                    lines,
+                }));
+            }
+            let line = patch
+                .line_in_hunk(hunk_position, line_position)
+                .or_error()?;
+            let kind = match line.origin_value() {
+                DiffLineType::AddEOFNL
+                | DiffLineType::Binary
+                | DiffLineType::ContextEOFNL
+                | DiffLineType::DeleteEOFNL
+                | DiffLineType::FileHeader
+                | DiffLineType::HunkHeader => LineKind::Note,
+                DiffLineType::Addition => LineKind::Added,
+                DiffLineType::Context => LineKind::Context,
+                DiffLineType::Deletion => LineKind::Deleted,
+            };
+            lines.push(Line {
+                kind,
+                new_number: line.new_lineno(),
+                old_number: line.old_lineno(),
+                text: line_text(line.content()),
+            });
+        }
+    }
+    if lines.is_empty() {
+        return Ok(FileDiff::SameText);
+    }
+    return Ok(FileDiff::Text(TextDiff {
+        is_cut: false,
+        lines,
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use git2::Signature;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::changes::ChangeKind;
+
+    /// The mode of a normal file.
+    const FILE: i32 = 0o100_644;
+
+    #[test]
+    fn a_binary_file_has_no_text() {
+        let diff = diff_of(Some((b"a\0b", FILE)), Some((b"a\0c", FILE)));
+        assert_eq!(diff, FileDiff::Binary);
+    }
+
+    #[test]
+    fn a_commit_that_does_not_change_the_file_is_an_error() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("a", b"1", FILE)], None);
+        let error = read(dir.path(), root, &file(None, "b")).unwrap_err();
+        assert!(matches!(error, DiffError::NoChange), "{error}");
+    }
+
+    #[test]
+    fn a_deleted_file_gives_its_lines() {
+        let diff = diff_of(Some((b"one\ntwo\n", FILE)), None);
+        assert_eq!(texts(&diff), ["@@ -1,2 +0,0 @@", "-one", "-two"]);
+    }
+
+    #[test]
+    fn a_file_with_a_special_name_is_not_a_pattern() {
+        let (dir, repo) = repository();
+        let files: [(&str, &[u8], i32); 2] = [("*", b"star\n", FILE), ("a", b"letter\n", FILE)];
+        let root = commit(&repo, &files, None);
+        let diff = read(dir.path(), root, &file(None, "*")).unwrap();
+        assert_eq!(texts(&diff), ["@@ -0,0 +1 @@", "+star"]);
+    }
+
+    #[test]
+    fn a_file_without_a_newline_at_its_end_has_a_note() {
+        let diff = diff_of(Some((b"one\n", FILE)), Some((b"one", FILE)));
+        assert_eq!(
+            texts(&diff),
+            [
+                "@@ -1 +1 @@",
+                "-one",
+                "+one",
+                " \\ No newline at end of file"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_huge_diff_is_cut() {
+        let text = "x\n".repeat(MAX_LINES + 10);
+        match diff_of(None, Some((text.as_bytes(), FILE))) {
+            FileDiff::Text(text_diff) => {
+                assert_eq!((text_diff.is_cut, text_diff.lines.len()), (true, MAX_LINES));
+            }
+            other @ (FileDiff::Binary | FileDiff::SameText | FileDiff::TooLarge) => {
+                panic!("{other:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_file_is_not_compared() {
+        let text = vec![b'x'; MAX_BYTES + 1];
+        assert_eq!(
+            diff_of(Some((b"x", FILE)), Some((&text, FILE))),
+            FileDiff::TooLarge
+        );
+        assert_eq!(diff_of(Some((&text, FILE)), None), FileDiff::TooLarge);
+    }
+
+    #[test]
+    fn a_long_line_is_cut() {
+        assert_eq!(line_text(&[b'x'; MAX_LINE_CHARS + 1]).len(), MAX_LINE_CHARS);
+    }
+
+    #[test]
+    fn a_modified_file_gives_the_numbers_of_its_lines() {
+        let before = b"1\n2\n3\n4\n5\n6\n";
+        let diff = diff_of(Some((before, FILE)), Some((b"1\n2\n3\n4\nfive\n6\n", FILE)));
+        let numbers: Vec<_> = lines(&diff)
+            .iter()
+            .map(|line| return (line.kind, line.old_number, line.new_number))
+            .collect();
+        assert_eq!(
+            numbers,
+            [
+                (LineKind::Hunk, None, None),
+                (LineKind::Context, Some(2), Some(2)),
+                (LineKind::Context, Some(3), Some(3)),
+                (LineKind::Context, Some(4), Some(4)),
+                (LineKind::Deleted, Some(5), None),
+                (LineKind::Added, None, Some(5)),
+                (LineKind::Context, Some(6), Some(6)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_mode_or_an_empty_file_does_not_change_the_text() {
+        let script = diff_of(Some((b"a\n", FILE)), Some((b"a\n", 0o100_755_i32)));
+        assert_eq!(script, FileDiff::SameText);
+        assert_eq!(diff_of(None, Some((b"", FILE))), FileDiff::SameText);
+    }
+
+    #[test]
+    fn a_renamed_file_is_compared_to_its_old_path() {
+        let (dir, repo) = repository();
+        let before = b"a text\nthat is long enough\nfor the search\nof the renamed files\n";
+        let after = b"a text\nthat is long enough\nfor the search\nof the renamed files\nend\n";
+        let root = commit(&repo, &[("old", before, FILE)], None);
+        let next = commit(&repo, &[("new", after, FILE)], Some(root));
+        let diff = read(dir.path(), next, &file(Some("old"), "new")).unwrap();
+        assert_eq!(texts(&diff).last().unwrap(), "+end");
+        assert_eq!(texts(&diff).len(), 5);
+    }
+
+    fn commit(repo: &Repository, files: &[(&str, &[u8], i32)], parent: Option<Oid>) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for (name, content, mode) in files {
+            builder
+                .insert(name, repo.blob(content).unwrap(), *mode)
+                .unwrap();
+        }
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let commits: Vec<_> = parent
+            .iter()
+            .map(|id| return repo.find_commit(*id).unwrap())
+            .collect();
+        let links: Vec<_> = commits.iter().collect();
+        return repo
+            .commit(None, &author, &author, "test", &tree, &links)
+            .unwrap();
+    }
+
+    /// The diff of the file `a` between two versions: its content and its mode.
+    fn diff_of(before: Option<(&[u8], i32)>, after: Option<(&[u8], i32)>) -> FileDiff {
+        let (dir, repo) = repository();
+        let [old, new] = [before, after].map(|version| {
+            return version
+                .iter()
+                .map(|(content, mode)| return ("a", *content, *mode))
+                .collect::<Vec<_>>();
+        });
+        let root = commit(&repo, &old, None);
+        let next = commit(&repo, &new, Some(root));
+        return read(dir.path(), next, &file(None, "a")).unwrap();
+    }
+
+    fn file(old_path: Option<&str>, path: &str) -> ChangedFile {
+        return ChangedFile {
+            kind: ChangeKind::Modified,
+            old_path: old_path.map(PathBuf::from),
+            path: PathBuf::from(path),
+        };
+    }
+
+    fn lines(diff: &FileDiff) -> &[Line] {
+        match diff {
+            FileDiff::Binary | FileDiff::SameText | FileDiff::TooLarge => panic!("{diff:?}"),
+            FileDiff::Text(text) => return &text.lines,
+        }
+    }
+
+    fn repository() -> (TempDir, Repository) {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        return (dir, repo);
+    }
+
+    /// The lines as git writes them.
+    fn texts(diff: &FileDiff) -> Vec<String> {
+        return lines(diff)
+            .iter()
+            .map(|line| {
+                let sign = match line.kind {
+                    LineKind::Added => "+",
+                    LineKind::Context | LineKind::Note => " ",
+                    LineKind::Deleted => "-",
+                    LineKind::Hunk => "",
+                };
+                return format!("{sign}{}", line.text);
+            })
+            .collect();
+    }
+}

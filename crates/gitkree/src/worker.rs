@@ -14,6 +14,7 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 
 use git2::Oid;
 use gitkree_core::changes::{self, ChangedFile, FilesError};
+use gitkree_core::file_diff::{self, DiffError, FileDiff};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_exit::OrError as _;
 
@@ -23,6 +24,8 @@ use crate::console;
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
+    /// Read the diff of a file that a commit of this repository changes.
+    Diff(PathBuf, Oid, ChangedFile),
     /// Read the files that a commit of this repository changes.
     Files(PathBuf, Oid),
     /// Stop watching this repository.
@@ -32,6 +35,8 @@ pub(crate) enum Request {
 }
 
 pub(crate) enum Response {
+    /// The diff of a file that a commit of this repository changes, or the error.
+    Diff(PathBuf, Oid, ChangedFile, Result<FileDiff, DiffError>),
     Failed(PathBuf, LoadError),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
@@ -148,12 +153,13 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
+            Msg::Ui(Request::Diff(project, oid, file)) => {
+                let diff = file_diff::read(&project, oid, &file);
+                self.reply(Response::Diff(project, oid, file, diff));
+            }
             Msg::Ui(Request::Files(project, oid)) => {
                 let changed = changes::changed_files(&project, oid);
-                // When the UI is closed, the next load stops the thread
-                if self.tx.send(Response::Files(project, oid, changed)).is_ok() {
-                    self.ctx.request_repaint();
-                }
+                self.reply(Response::Files(project, oid, changed));
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
             Msg::Ui(Request::Load(project)) => {
@@ -171,6 +177,13 @@ impl State {
         match git::load(&project, self.max_commits) {
             Err(error) => return Response::Failed(project, error),
             Ok(snap) => return Response::Loaded(project, Box::new(snap)),
+        }
+    }
+
+    /// Sends the answer to a request. When the UI is closed, the next load stops the thread.
+    fn reply(&self, response: Response) {
+        if self.tx.send(response).is_ok() {
+            self.ctx.request_repaint();
         }
     }
 
@@ -270,6 +283,7 @@ fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
 #[cfg(test)]
 mod tests {
     use git2::{Repository, Signature};
+    use gitkree_core::changes::ChangeKind;
     use std::collections::HashSet;
     use std::fs;
     use tempfile::TempDir;
@@ -324,7 +338,7 @@ mod tests {
                     Ok(Response::Loaded(loaded, snap)) if loaded == path && shows_change(&snap) => {
                         return;
                     }
-                    Ok(Response::Files(..) | Response::Loaded(..)) => {}
+                    Ok(Response::Diff(..) | Response::Files(..) | Response::Loaded(..)) => {}
                 }
             }
         }
@@ -358,7 +372,7 @@ mod tests {
         let mut loaded = HashSet::new();
         while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
             match response {
-                Response::Failed(..) | Response::Files(..) => {}
+                Response::Diff(..) | Response::Failed(..) | Response::Files(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
                 }
@@ -459,6 +473,24 @@ mod tests {
         let links: Vec<_> = commits.iter().collect();
         repo.commit(Some("HEAD"), &author, &author, "test", &tree, &links)
             .unwrap();
+    }
+
+    #[test]
+    fn diff_gives_the_diff_of_a_file_or_the_error() {
+        let project = Project::loaded();
+        let head = project.repo.head().unwrap().target().unwrap();
+        let file = ChangedFile {
+            kind: ChangeKind::Added,
+            old_path: None,
+            path: PathBuf::from("missing"),
+        };
+        project
+            .worker
+            .send(Request::Diff(project.path(), head, file.clone()));
+        let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(
+            matches!(response, Response::Diff(_, oid, asked, Err(DiffError::NoChange)) if oid == head && asked == file)
+        );
     }
 
     #[test]

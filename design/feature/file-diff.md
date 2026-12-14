@@ -1,0 +1,39 @@
+# File diff
+- Date: 2026-12-14
+- Status: accepted
+
+## Context
+The details of a commit gave the list of its files, but not what changes in them.
+
+## Feature
+A click on a file of "Files (n)" shows its diff in the center, in place of the graph. The list stays
+on the right: a click on another file shows its diff. The row of the open file has a background.
+
+- The cross, `Esc` or a second click on the file closes the diff. The graph comes back with the same
+  scroll position and the same commit.
+- The diff also closes when the user selects another commit, or when a refresh removes the commit
+  from the history.
+- The diff is unified, with 3 lines of context, and with the old and the new line numbers. The added
+  lines are green, and the deleted lines are red. A copy takes only the text of the lines.
+- The comparison is the same as in [Commit files](commit-files.md): the first parent, and the old
+  path for a renamed file.
+- The worker reads the diff when the user selects the file. A spinner shows until then.
+
+A message takes the place of the text in these cases:
+
+| Case | Message |
+|---|---|
+| A binary file | There is no text to show. |
+| An added or a deleted file without content | The file is empty. |
+| A modified file with the same text | Only the mode changes. |
+| A renamed file with the same text | Only the name changes. |
+| A file that is too large: see [Limits](../limits.md) | The file is too large. |
+| An error of the repository | The error. |
+
+There are no syntax colors and no view side by side.
+
+## Examples
+Good: the user selects a commit, clicks `app.rs`, reads its diff, then clicks `worker.rs`: the center
+shows the diff of `worker.rs`.
+
+Bad: the diff hides the list of the files. The user must close it before each file.

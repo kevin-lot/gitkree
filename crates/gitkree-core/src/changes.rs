@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid};
+use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid, Repository};
 use gitkree_exit::OrError as _;
 
 use crate::git::{self, OpenError};
@@ -48,28 +48,7 @@ pub enum FilesError {
 /// parent.
 pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, FilesError> {
     let repo = git::open_main(path).or_error()?;
-    let commit = repo
-        .find_commit(oid)
-        .map_err(FilesError::ReadCommit)
-        .or_error()?;
-    let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
-    let parent_tree = if commit.parent_count() == 0 {
-        None
-    } else {
-        Some(
-            commit
-                .parent(0)
-                .and_then(|parent| return parent.tree())
-                .map_err(FilesError::ReadParent)
-                .or_error()?,
-        )
-    };
-    let mut options = DiffOptions::new();
-    options.include_typechange(true);
-    let mut diff = repo
-        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
-        .map_err(FilesError::Compare)
-        .or_error()?;
+    let mut diff = parent_diff(&repo, oid, &mut DiffOptions::new()).or_error()?;
     let mut search = DiffFindOptions::new();
     search
         .renames(true)
@@ -94,6 +73,34 @@ pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, FilesErr
             });
         })
         .collect());
+}
+
+/// Compares a commit to its first parent. The renamed files are still an added and a deleted file.
+pub(crate) fn parent_diff<'repo>(
+    repo: &'repo Repository,
+    oid: Oid,
+    options: &mut DiffOptions,
+) -> Result<Diff<'repo>, FilesError> {
+    let commit = repo
+        .find_commit(oid)
+        .map_err(FilesError::ReadCommit)
+        .or_error()?;
+    let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
+    let parent_tree = if commit.parent_count() == 0 {
+        None
+    } else {
+        Some(
+            commit
+                .parent(0)
+                .and_then(|parent| return parent.tree())
+                .map_err(FilesError::ReadParent)
+                .or_error()?,
+        )
+    };
+    options.include_typechange(true);
+    return repo
+        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(options))
+        .map_err(FilesError::Compare);
 }
 
 /// The kind of a change. A change of type (a file that becomes a link) is a modification. A diff of
@@ -129,7 +136,7 @@ fn has_too_many_pairs(diff: &Diff<'_>) -> bool {
 mod tests {
     use std::fs;
 
-    use git2::{Repository, Signature};
+    use git2::Signature;
     use tempfile::TempDir;
 
     use super::*;

@@ -63,6 +63,9 @@ folder.
 "Files" lists the files that the commit changes, compared to its first parent: `A` is added, `D` is
 deleted, `M` is modified, and `R` is renamed (`old → new`).
 
+Click a file to see its diff in place of the graph, and click another file to see the next one. The
+cross, `Esc` or a second click on the file closes the diff.
+
 ### Refresh
 The app refreshes when the refs, HEAD, the index or the list of the worktrees change. When a
 project shows an error, correct the cause, then click "Retry" below the error.
