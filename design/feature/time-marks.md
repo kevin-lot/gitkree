@@ -13,7 +13,7 @@ the age is on the right, below the line. The line and the text are discreet.
 ### Ages
 | Unit | Marks |
 |---|---|
-| Hours | 1, 4, 12 |
+| Hours | 1, 12 |
 | Days | 1, 3 |
 | Weeks | 1, 2 |
 | Months | 1, 3, 6 |

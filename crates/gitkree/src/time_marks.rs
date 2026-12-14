@@ -3,9 +3,8 @@
 use std::collections::BTreeMap;
 
 /// The ages that get a mark, in seconds. After them, each year gets one.
-const AGES: [i64; 10] = [
+const AGES: [i64; 9] = [
     HOUR,
-    4 * HOUR,
     12 * HOUR,
     DAY,
     3 * DAY,
@@ -120,7 +119,6 @@ mod tests {
             found,
             [
                 "1 hour ago",
-                "4 hours ago",
                 "12 hours ago",
                 "1 day ago",
                 "3 days ago",
