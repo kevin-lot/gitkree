@@ -36,4 +36,4 @@ the details show it.
 Good: the last commit is 20 minutes old, and the next one is 8 days old. One line is between them,
 with the text "1 week ago".
 
-Bad: the same two commits have seven lines between them, from "1 hour ago" to "1 week ago".
+Bad: the same two commits have six lines between them, from "1 hour ago" to "1 week ago".
