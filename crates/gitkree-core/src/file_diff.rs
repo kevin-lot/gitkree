@@ -36,6 +36,8 @@ pub enum FileDiff {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// The line ends with CRLF, and a different changed line does not.
+    pub has_crlf_mark: bool,
     pub kind: LineKind,
     /// The line number after the commit.
     pub new_number: Option<u32>,
@@ -161,6 +163,7 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
             break;
         }
         lines.push(Line {
+            has_crlf_mark: false,
             kind: LineKind::Hunk,
             new_number: None,
             old_number: None,
@@ -199,6 +202,7 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
                 LineKind::Hunk | LineKind::Note => (None, None),
             };
             lines.push(Line {
+                has_crlf_mark: false,
                 kind,
                 new_number,
                 old_number,
@@ -214,7 +218,7 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
         for position in crlf_positions {
             match lines.get_mut(position) {
                 None => {}
-                Some(line) => line.text.push_str("^M"),
+                Some(line) => line.has_crlf_mark = true,
             }
         }
     }
@@ -446,7 +450,8 @@ mod tests {
                     LineKind::Deleted => "-",
                     LineKind::Hunk => "",
                 };
-                return format!("{sign}{}", line.text);
+                let mark = if line.has_crlf_mark { "^M" } else { "" };
+                return format!("{sign}{}{mark}", line.text);
             })
             .collect();
     }

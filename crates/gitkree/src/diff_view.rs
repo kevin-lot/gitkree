@@ -5,10 +5,14 @@ use gitkree_core::changes::ChangeKind;
 use gitkree_core::file_diff::{FileDiff, Line, LineKind};
 
 const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
+/// The mark of a line that ends with CRLF, as in git.
+const CRLF_MARK: &str = "^M";
 const DELETED: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
+/// The characters after the text, for the CRLF mark and a space.
+const END_CHARS: f32 = 3.0;
 const FONT: FontId = FontId::monospace(13.0);
 const HUNK: Color32 = Color32::from_rgb(0x4e, 0x9a, 0xf1);
-/// The characters of the two numbers, of the sign and of their spaces.
+/// The characters of the two numbers, of the sign and of their spaces, before the text.
 const MARGIN_CHARS: f32 = 17.0;
 const ROW_H: f32 = 19.0;
 /// The characters that a tab takes in egui.
@@ -61,7 +65,7 @@ impl DiffText {
             .ctx()
             .fonts_mut(|fonts| return fonts.glyph_width(&FONT, '0'));
         let columns = f32::from(u16::try_from(self.columns).unwrap_or(u16::MAX));
-        let text_width = (MARGIN_CHARS + columns + 1.0) * char_width;
+        let text_width = (MARGIN_CHARS + columns + END_CHARS) * char_width;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         egui::ScrollArea::both()
             .auto_shrink([false, false])
@@ -113,7 +117,13 @@ fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
         LineKind::Added | LineKind::Context | LineKind::Deleted => ui.visuals().text_color(),
         LineKind::Hunk | LineKind::Note => weak,
     };
-    text_label(ui, text_rect, &line.text, text_color);
+    let right = text_label(ui, text_rect, &line.text, text_color);
+    // Out of the label: a copy does not take it
+    if line.has_crlf_mark {
+        let position = Pos2::new(right, rect.center().y);
+        ui.painter()
+            .text(position, Align2::LEFT_CENTER, CRLF_MARK, FONT, weak);
+    }
 }
 
 fn number_text(number: Option<u32>) -> String {
@@ -124,18 +134,22 @@ fn number_text(number: Option<u32>) -> String {
 const fn same_text_reason(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Added | ChangeKind::Deleted => return "The file is empty.",
-        ChangeKind::Modified => return "Only the mode of the file changes.",
-        ChangeKind::Renamed => return "Only the name of the file changes.",
+        ChangeKind::Modified => return "The file has a new mode, and the same text.",
+        ChangeKind::Renamed => return "The file has a new name, and the same text.",
     }
 }
 
-/// Writes a text in a place of the row, without a change to the place of the next row.
-fn text_label(ui: &mut egui::Ui, rect: Rect, text: &str, color: Color32) {
+/// Writes a text in a place of the row, without a change to the place of the next row. Gives the
+/// right side of the text.
+fn text_label(ui: &mut egui::Ui, rect: Rect, text: &str, color: Color32) -> f32 {
     let builder = egui::UiBuilder::new()
         .max_rect(rect)
         .layout(egui::Layout::left_to_right(Align::Center));
-    ui.new_child(builder)
-        .add(egui::Label::new(RichText::new(text).font(FONT).color(color)).extend());
+    return ui
+        .new_child(builder)
+        .add(egui::Label::new(RichText::new(text).font(FONT).color(color)).extend())
+        .rect
+        .right();
 }
 
 #[cfg(test)]
@@ -150,6 +164,7 @@ mod tests {
     #[test]
     fn line_row_has_the_height_that_the_list_expects() {
         let line = Line {
+            has_crlf_mark: true,
             kind: LineKind::Added,
             new_number: Some(1),
             old_number: None,

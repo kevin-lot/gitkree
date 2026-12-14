@@ -9,14 +9,15 @@ The details of a commit gave the list of its files, but not what changes in them
 A click on a file of "Files (n)" shows its diff in the center, in place of the graph. The list stays
 on the right: a click on another file shows its diff. The row of the open file has a background.
 
-- The cross, `Esc` or a second click on the file closes the diff. The graph comes back with the same
+- The cross, `Esc` or a second click on the file closes the diff. With an open menu, `Esc` closes
+  only the menu. The graph comes back with the same
   scroll position and the same commit.
 - The diff also closes when the user selects another commit, or when a refresh removes the commit
   from the history.
 - The diff is unified, with 3 lines of context, and with the old and the new line numbers. The added
   lines are green, and the deleted lines are red. A copy takes only the text of the lines.
 - When a commit changes the line endings, the changed lines that end with CRLF end with `^M`, as in
-  git.
+  git. A copy does not take this mark.
 - The comparison is the same as in [Commit files](commit-files.md): the first parent, and the old
   path for a renamed file.
 - The worker reads the diff when the user selects the file. A spinner shows until then.
@@ -27,8 +28,8 @@ A message takes the place of the text in these cases:
 |---|---|
 | A binary file | There is no text to show. |
 | An added or a deleted file without content | The file is empty. |
-| A modified file with the same text | Only the mode changes. |
-| A renamed file with the same text | Only the name changes. |
+| A modified file with the same text | The file has a new mode, and the same text. |
+| A renamed file with the same text | The file has a new name, and the same text. |
 | A file that is too large: see [Limits](../limits.md) | The file is too large. |
 | An error of the repository | The error. |
 

@@ -508,6 +508,9 @@ impl eframe::App for GitkreeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if escapes_diff(ui.ctx()) {
+            self.diff = None;
+        }
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
         egui::Panel::top("toolbar")
             .frame(panel_frame)
@@ -676,7 +679,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff) -> bool {
             });
         }
     }
-    return is_closed || ui.input(|input| return input.key_pressed(egui::Key::Escape));
+    return is_closed;
 }
 
 /// What the center shows when no repository is ready.
@@ -692,6 +695,13 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
         }
         Some(RepoState::Loading) => return center.spinner(),
     });
+}
+
+/// Tells if the user closes the diff with the keyboard. Call it before the panels: with an open menu,
+/// `Esc` closes only the menu.
+fn escapes_diff(ctx: &egui::Context) -> bool {
+    return !egui::Popup::is_any_open(ctx)
+        && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
 /// Shows the files that a commit changes, and gives the one that the user clicks. Only the visible
@@ -1066,37 +1076,6 @@ mod tests {
         };
     }
 
-    #[test]
-    fn diff_panel_closes_with_escape() {
-        let diff = OpenDiff {
-            file: changed_file("a"),
-            oid: Oid::from_bytes(&[1; 20]).unwrap(),
-            project: PathBuf::from("/project"),
-            state: DiffState::Loading,
-        };
-        let is_closed_by = |key: egui::Key| {
-            let input = egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key,
-                    modifiers: egui::Modifiers::NONE,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                }],
-                ..Default::default()
-            };
-            let mut is_closed = false;
-            let mut output = egui::Context::default().run_ui(input, |ui| {
-                is_closed |= diff_panel(ui, &diff);
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return is_closed;
-        };
-        assert!(is_closed_by(egui::Key::Escape));
-        assert!(!is_closed_by(egui::Key::A));
-    }
-
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             diff: None,
@@ -1123,6 +1102,41 @@ mod tests {
             truncated: false,
             worktrees: Vec::new(),
         });
+    }
+
+    #[test]
+    fn escapes_diff_with_the_key_and_without_a_menu() {
+        let is_escaped = |key: egui::Key, has_menu: bool| {
+            let ctx = egui::Context::default();
+            let mut is_escaped = false;
+            let mut run = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    is_escaped = escapes_diff(ui.ctx());
+                    let button = ui.button("menu");
+                    egui::Popup::menu(&button)
+                        .open_memory(has_menu.then_some(egui::SetOpenCommand::Bool(true)))
+                        .show(|menu| return menu.label("text"));
+                });
+                // egui stops the test when nothing draws the textures
+                output.textures_delta.clear();
+            };
+            run(Vec::new());
+            run(vec![egui::Event::Key {
+                key,
+                modifiers: egui::Modifiers::NONE,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+            }]);
+            return is_escaped;
+        };
+        assert!(is_escaped(egui::Key::Escape, false));
+        assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
+        assert!(!is_escaped(egui::Key::A, false), "a different key");
     }
 
     #[test]
