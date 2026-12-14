@@ -8,11 +8,11 @@ use gitkree_exit::OrError as _;
 use crate::changes::{self, ChangedFile, FilesError};
 use crate::git;
 
-/// The most bytes of a file to compare: the comparison of a larger file stops the worker.
-const MAX_BYTES: usize = 5_000_000;
+/// The most bytes of a file to compare. The worst comparison at this size stops the worker for 2 s.
+const MAX_BYTES: usize = 2_000_000;
+const MAX_LINES: usize = 50_000;
 /// The most characters of a line: a generated file can have all its text on one line.
 const MAX_LINE_CHARS: usize = 2000;
-const MAX_LINES: usize = 50_000;
 
 /// Why the diff of a file cannot be read.
 #[derive(Debug, thiserror::Error)]
@@ -116,7 +116,6 @@ pub fn read(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, DiffE
 fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
     let sides = match delta.status() {
         Delta::Added => vec![delta.new_file()],
-        Delta::Deleted => vec![delta.old_file()],
         Delta::Conflicted
         | Delta::Copied
         | Delta::Ignored
@@ -126,6 +125,7 @@ fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
         | Delta::Unmodified
         | Delta::Unreadable
         | Delta::Untracked => vec![delta.old_file(), delta.new_file()],
+        Delta::Deleted => vec![delta.old_file()],
     };
     return repo.odb().is_ok_and(|odb| {
         return sides.iter().any(|side| {
@@ -136,19 +136,30 @@ fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
     });
 }
 
-/// The text of a line, without its newline.
+/// The text of a line, without its newline. A line that is cut ends with "…".
 fn line_text(content: &[u8]) -> String {
-    return String::from_utf8_lossy(content)
-        .trim_matches(['\n', '\r'])
-        .chars()
-        .take(MAX_LINE_CHARS)
-        .collect();
+    let text = String::from_utf8_lossy(content);
+    let mut chars = text.trim_matches(['\n', '\r']).chars();
+    let mut shown: String = chars.by_ref().take(MAX_LINE_CHARS).collect();
+    if chars.next().is_some() {
+        shown.push('…');
+    }
+    return shown;
 }
 
 fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
-    let mut lines = Vec::new();
-    for hunk_position in 0..patch.num_hunks() {
+    let mut lines: Vec<Line> = Vec::new();
+    // The changed lines that end with CRLF, and if a changed line ends with LF only
+    let mut crlf_positions = Vec::new();
+    let mut has_lf = false;
+    let mut is_cut = false;
+    'hunks: for hunk_position in 0..patch.num_hunks() {
         let (hunk, count) = patch.hunk(hunk_position).or_error()?;
+        // A title needs a line below it
+        if lines.len().saturating_add(1) >= MAX_LINES {
+            is_cut = true;
+            break;
+        }
         lines.push(Line {
             kind: LineKind::Hunk,
             new_number: None,
@@ -157,10 +168,8 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
         });
         for line_position in 0..count {
             if lines.len() >= MAX_LINES {
-                return Ok(FileDiff::Text(TextDiff {
-                    is_cut: true,
-                    lines,
-                }));
+                is_cut = true;
+                break 'hunks;
             }
             let line = patch
                 .line_in_hunk(hunk_position, line_position)
@@ -176,6 +185,12 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
                 DiffLineType::Context => LineKind::Context,
                 DiffLineType::Deletion => LineKind::Deleted,
             };
+            if matches!(kind, LineKind::Added | LineKind::Deleted) {
+                if line.content().ends_with(b"\r\n") {
+                    crlf_positions.push(lines.len());
+                }
+                has_lf |= line.content().ends_with(b"\n") && !line.content().ends_with(b"\r\n");
+            }
             lines.push(Line {
                 kind,
                 new_number: line.new_lineno(),
@@ -187,10 +202,16 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
     if lines.is_empty() {
         return Ok(FileDiff::SameText);
     }
-    return Ok(FileDiff::Text(TextDiff {
-        is_cut: false,
-        lines,
-    }));
+    // Without a mark, a change of the line endings shows the same text two times
+    if has_lf {
+        for position in crlf_positions {
+            match lines.get_mut(position) {
+                None => {}
+                Some(line) => line.text.push_str("^M"),
+            }
+        }
+    }
+    return Ok(FileDiff::Text(TextDiff { is_cut, lines }));
 }
 
 #[cfg(test)]
@@ -213,11 +234,39 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_the_line_endings_has_a_mark() {
+        let diff = diff_of(Some((b"a\r\n", FILE)), Some((b"a\n", FILE)));
+        assert_eq!(texts(&diff), ["@@ -1 +1 @@", "-a^M", "+a"]);
+        let same_endings = diff_of(Some((b"a\r\n", FILE)), Some((b"b\r\n", FILE)));
+        assert_eq!(texts(&same_endings), ["@@ -1 +1 @@", "-a", "+b"]);
+    }
+
+    #[test]
     fn a_commit_that_does_not_change_the_file_is_an_error() {
         let (dir, repo) = repository();
         let root = commit(&repo, &[("a", b"1", FILE)], None);
         let error = read(dir.path(), root, &file(None, "b")).unwrap_err();
         assert!(matches!(error, DiffError::NoChange), "{error}");
+    }
+
+    #[test]
+    fn a_cut_diff_does_not_end_with_a_title() {
+        // Each hunk has 8 rows: the title, 6 lines and a deleted line. The limit is a multiple of 8
+        let text_of = |is_kept: fn(u32) -> bool| -> String {
+            return (0..70_000)
+                .filter(|number| return is_kept(*number))
+                .map(|number| return format!("{number}\n"))
+                .collect();
+        };
+        let before = text_of(|_| return true);
+        let after = text_of(|number| return number % 10 != 5);
+        let diff = diff_of(
+            Some((before.as_bytes(), FILE)),
+            Some((after.as_bytes(), FILE)),
+        );
+        let shown = lines(&diff);
+        assert_eq!(shown.len(), MAX_LINES);
+        assert_ne!(shown.last().unwrap().kind, LineKind::Hunk);
     }
 
     #[test]
@@ -274,7 +323,12 @@ mod tests {
 
     #[test]
     fn a_long_line_is_cut() {
-        assert_eq!(line_text(&[b'x'; MAX_LINE_CHARS + 1]).len(), MAX_LINE_CHARS);
+        let full = "x".repeat(MAX_LINE_CHARS);
+        assert_eq!(line_text(format!("{full}\n").as_bytes()), full);
+        assert_eq!(
+            line_text(format!("{full}x\n").as_bytes()),
+            format!("{full}…")
+        );
     }
 
     #[test]

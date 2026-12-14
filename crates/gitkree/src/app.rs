@@ -1066,6 +1066,37 @@ mod tests {
         };
     }
 
+    #[test]
+    fn diff_panel_closes_with_escape() {
+        let diff = OpenDiff {
+            file: changed_file("a"),
+            oid: Oid::from_bytes(&[1; 20]).unwrap(),
+            project: PathBuf::from("/project"),
+            state: DiffState::Loading,
+        };
+        let is_closed_by = |key: egui::Key| {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    modifiers: egui::Modifiers::NONE,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                }],
+                ..Default::default()
+            };
+            let mut is_closed = false;
+            let mut output = egui::Context::default().run_ui(input, |ui| {
+                is_closed |= diff_panel(ui, &diff);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return is_closed;
+        };
+        assert!(is_closed_by(egui::Key::Escape));
+        assert!(!is_closed_by(egui::Key::A));
+    }
+
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             diff: None,

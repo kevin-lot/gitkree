@@ -74,13 +74,16 @@ impl DiffText {
     }
 }
 
-/// The width of a text, in characters.
+/// The width of a text, in characters. An emoji or an Asian character is wider than the others.
 fn column_count(text: &str) -> usize {
-    let tabs = text.matches('\t').count();
     return text
         .chars()
-        .count()
-        .saturating_add(tabs.saturating_mul(TAB_CHARS.saturating_sub(1)));
+        .map(|character| match character {
+            '\t' => return TAB_CHARS,
+            '\u{1100}'.. => return 2,
+            _ => return 1,
+        })
+        .sum();
 }
 
 /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
@@ -140,8 +143,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn column_count_gives_the_width_of_a_tab() {
-        assert_eq!(column_count("\tété"), 7);
+    fn column_count_gives_the_width_of_a_tab_and_of_an_emoji() {
+        assert_eq!(column_count("\tété🦀"), 9);
     }
 
     #[test]

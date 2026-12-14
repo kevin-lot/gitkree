@@ -15,6 +15,8 @@ on the right: a click on another file shows its diff. The row of the open file h
   from the history.
 - The diff is unified, with 3 lines of context, and with the old and the new line numbers. The added
   lines are green, and the deleted lines are red. A copy takes only the text of the lines.
+- When a commit changes the line endings, the changed lines that end with CRLF end with `^M`, as in
+  git.
 - The comparison is the same as in [Commit files](commit-files.md): the first parent, and the old
   path for a renamed file.
 - The worker reads the diff when the user selects the file. A spinner shows until then.
