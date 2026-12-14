@@ -26,7 +26,8 @@ A click on the row shows the worktree and its files on the right, with the lette
 - A new file is `A`, also when git does not know it yet. The list does not have the ignored files.
 - As in `git status`, only a staged file can be renamed.
 - A file in conflict is `M`. Its diff shows the text on the disk, with the marks of the conflict.
-- The list does not have the submodules.
+- The list has a new submodule, but not the changes of a submodule that the last commit has.
+- The list does not have the files that a sparse checkout leaves out of the disk.
 
 ### Refresh
 Nothing watches the files of the worktrees: each folder takes a watch of inotify, and the system has a

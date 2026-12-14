@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use git2::{Commit, Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, Oid, Repository, Tree};
+use git2::{
+    Commit, Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, Index, IndexEntryExtendedFlag,
+    Oid, Repository, Tree,
+};
 use gitkree_exit::OrError as _;
 
 use crate::git::{self, OpenError};
@@ -122,7 +125,14 @@ pub fn uncommitted_files(worktree: &Path) -> Result<Vec<ChangedFile>, FilesError
     diff.find_similar(Some(&mut search))
         .map_err(FilesError::CompareWorktree)
         .or_error()?;
-    return Ok(files_of(&diff));
+    let index = repo
+        .index()
+        .map_err(FilesError::CompareWorktree)
+        .or_error()?;
+    return Ok(files_of(&diff)
+        .into_iter()
+        .filter(|file| return file.kind != ChangeKind::Deleted || !is_skipped(&index, &file.path))
+        .collect());
 }
 
 /// Compares the files of a worktree to its last commit. The index is between the two: a file can be
@@ -206,6 +216,13 @@ fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, git2::Error> {
         Err(error) => return Err(error),
         Ok(head) => return head.peel_to_tree().map(Some),
     }
+}
+
+/// Tells if a sparse checkout leaves the file out of the disk. libgit2 gives it as a deleted file.
+fn is_skipped(index: &Index, path: &Path) -> bool {
+    return index.get_path(path, 0).is_some_and(|entry| {
+        return IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended).is_skip_worktree();
+    });
 }
 
 fn set_worktree_options(options: &mut DiffOptions) {
@@ -320,6 +337,25 @@ mod tests {
         fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
         let error = changed_files(dir.path(), next).unwrap_err();
         assert!(matches!(error, FilesError::ReadParent(_)), "{error}");
+    }
+
+    #[test]
+    fn a_sparse_checkout_has_no_deleted_file() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("gone", "1"), ("skipped", "1")], &[]);
+        checkout(&repo, root);
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(Path::new("skipped"), 0).unwrap();
+        entry.flags_extended |= IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+        for name in ["gone", "skipped"] {
+            fs::remove_file(dir.path().join(name)).unwrap();
+        }
+        assert_eq!(
+            uncommitted_files(dir.path()).unwrap(),
+            [file(ChangeKind::Deleted, None, "gone")]
+        );
     }
 
     #[test]
