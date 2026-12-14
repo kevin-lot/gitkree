@@ -33,11 +33,14 @@ pub(crate) enum DiffMode {
 
 /// A diff, ready to show.
 pub(crate) struct DiffText {
-    /// The characters of the longest line. It keeps the horizontal scroll when the rows change.
+    /// The characters of the longest line, without the titles of the hunks. It keeps the horizontal
+    /// scroll when the rows change.
     columns: usize,
     diff: FileDiff,
     /// The rows of the split mode.
     split: Vec<SplitRow>,
+    /// The characters of the longest title of a hunk.
+    title_columns: usize,
 }
 
 impl DiffText {
@@ -50,16 +53,16 @@ impl DiffText {
             | FileDiff::TooLarge => &[],
             FileDiff::Text(text) => text.lines.as_slice(),
         };
-        let columns = lines
+        let (titles, texts): (Vec<&Line>, Vec<&Line>) = lines
             .iter()
-            .map(|line| return column_count(&line.text))
-            .max()
-            .unwrap_or(0);
+            .partition(|line| return line.kind == LineKind::Hunk);
+        let (columns, title_columns) = (longest(&texts), longest(&titles));
         let split = split_rows(lines);
         return Self {
             columns,
             diff,
             split,
+            title_columns,
         };
     }
 
@@ -97,8 +100,10 @@ impl DiffText {
         let char_width = ui
             .ctx()
             .fonts_mut(|fonts| return fonts.glyph_width(&FONT, '0'));
-        let columns = f32::from(u16::try_from(self.columns).unwrap_or(u16::MAX));
-        let text_width = (columns + END_CHARS) * char_width;
+        let [text_width, title_width] = [self.columns, self.title_columns].map(|count| {
+            let columns = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+            return (columns + END_CHARS) * char_width;
+        });
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let area = egui::ScrollArea::both().auto_shrink([false, false]);
         match mode {
@@ -112,13 +117,13 @@ impl DiffText {
                         lines: &text.lines,
                         width: list.available_width(),
                     };
-                    view.show(list, rows, text_width);
+                    view.show(list, rows, view.row_width(text_width, title_width));
                 });
             }
             DiffMode::Unified => {
                 area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
-                    let width =
-                        (MARGIN_CHARS * char_width + text_width).max(list.available_width());
+                    let width = (MARGIN_CHARS * char_width + text_width.max(title_width))
+                        .max(list.available_width());
                     for line in text.lines.get(range).unwrap_or_default() {
                         line_row(list, line, width, char_width);
                     }
@@ -195,11 +200,18 @@ impl SplitView<'_> {
         line_label(ui, text_rect, clip, line);
     }
 
-    /// Draws the rows. `text_width` is the width of the longest line.
-    fn show(&self, ui: &mut egui::Ui, rows: &[SplitRow], text_width: f32) {
-        let side_width = SIDE_MARGIN_CHARS * self.char_width + text_width;
-        let hidden_width = (side_width - self.width / 2.0).max(0.0);
-        let size = Vec2::new(self.width + hidden_width, ROW_H);
+    /// The width of a row, with the part that the horizontal scroll shows. A text has one side, and a
+    /// title has the two.
+    fn row_width(&self, text_width: f32, title_width: f32) -> f32 {
+        let margin = SIDE_MARGIN_CHARS * self.char_width;
+        let hidden_text = margin + text_width - self.width / 2.0;
+        let hidden_title = margin + title_width - self.width;
+        return self.width + hidden_text.max(hidden_title).max(0.0);
+    }
+
+    /// Draws the rows.
+    fn show(&self, ui: &mut egui::Ui, rows: &[SplitRow], row_width: f32) {
+        let size = Vec2::new(row_width, ROW_H);
         let rects: Vec<Rect> = rows
             .iter()
             .map(|_| return ui.allocate_exact_size(size, Sense::hover()).0)
@@ -273,6 +285,15 @@ fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
     }
     let text_rect = rect.with_min_x(rect.left() + MARGIN_CHARS * char_width);
     line_label(ui, text_rect, text_rect, line);
+}
+
+/// The characters of the longest line.
+fn longest(lines: &[&Line]) -> usize {
+    return lines
+        .iter()
+        .map(|line| return column_count(&line.text))
+        .max()
+        .unwrap_or(0);
 }
 
 fn number_text(number: Option<u32>) -> String {
@@ -384,6 +405,22 @@ mod tests {
             .into_iter()
             .map(|row| return (row.old, row.new))
             .collect();
+    }
+
+    #[test]
+    fn row_width_compares_a_title_with_the_two_sides() {
+        let view = SplitView {
+            char_width: 1.0,
+            left: 0.0,
+            lines: &[],
+            width: 100.0,
+        };
+        // A side has 50 characters, with its margin of 10
+        let widths = [(40.0, 90.0), (45.0, 0.0), (0.0, 97.0)]
+            .map(|(text, title)| return view.row_width(text, title));
+        for (width, expected) in widths.into_iter().zip([100.0, 105.0, 107.0]) {
+            assert!((width - expected).abs() < 0.1, "{width}");
+        }
     }
 
     #[test]
