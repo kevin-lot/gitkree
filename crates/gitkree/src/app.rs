@@ -126,7 +126,7 @@ impl GitkreeApp {
             .spacing([16.0, 10.0])
             .show(ui, |grid| {
                 grid.label(RichText::new("Commit").weak());
-                grid.monospace(commit.oid.to_string());
+                commit_id(grid, commit);
                 grid.end_row();
                 grid.label(RichText::new("Author").weak());
                 grid.label(format!("{} <{}>", commit.author, commit.email));
@@ -652,6 +652,23 @@ const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32)
     }
 }
 
+/// The short id of a commit. A click copies the full id.
+fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
+    let text = RichText::new(format!("{} {}", commit.short, icons::COPY)).monospace();
+    // A text that the user can select takes the click
+    let label = egui::Label::new(text)
+        .selectable(false)
+        .sense(egui::Sense::click());
+    let response = ui
+        .add(label)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!("{}\nClick to copy the full id", commit.oid));
+    if response.clicked() {
+        ui.copy_text(commit.oid.to_string());
+    }
+    return response;
+}
+
 /// Shows the diff of a file in the center, and tells if the user closes it.
 fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff) -> bool {
     let (letter, name, color) = change_label(diff.file.kind);
@@ -1074,6 +1091,55 @@ mod tests {
             old_path: None,
             path: PathBuf::from(path),
         };
+    }
+
+    #[test]
+    fn commit_id_copies_the_full_id_on_a_click() {
+        let oid = Oid::from_bytes(&[0xab; 20]).unwrap();
+        let commit = CommitRow {
+            author: String::new(),
+            email: String::new(),
+            heads_of: Vec::new(),
+            message: String::new(),
+            oid,
+            parents: Vec::new(),
+            refs: Vec::new(),
+            short: git::short_id(oid),
+            summary: String::new(),
+            time: 0,
+            wt_mask: 0,
+        };
+        let ctx = egui::Context::default();
+        let mut target = egui::Pos2::ZERO;
+        let mut copied = Vec::new();
+        // The first frame gives the place of the id, the others click on it
+        for pressed in [None, Some(true), Some(false)] {
+            let events = pressed.map_or_default(|is_pressed| {
+                return vec![
+                    egui::Event::PointerMoved(target),
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                        pos: target,
+                        pressed: is_pressed,
+                    },
+                ];
+            });
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                target = commit_id(ui, &commit).rect.center();
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            copied.extend(output.platform_output.commands);
+        }
+        assert!(
+            matches!(copied.as_slice(), [egui::OutputCommand::CopyText(text)] if *text == oid.to_string()),
+            "{copied:?}"
+        );
     }
 
     fn empty_app() -> GitkreeApp {

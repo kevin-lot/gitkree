@@ -6,10 +6,14 @@ use egui_phosphor::{Variant, regular};
 use gitkree_core::git::ItemKind;
 
 pub(crate) const CLOSE: &str = regular::X;
+pub(crate) const COPY: &str = regular::COPY;
 pub(crate) const LOCAL_BRANCH: &str = regular::GIT_BRANCH;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
 pub(crate) const TAG: &str = regular::TAG;
 pub(crate) const WORKTREE: &str = regular::FOLDER;
+
+/// The name that `egui_phosphor` gives to its font.
+const FONT: &str = "phosphor";
 
 /// The name of a kind of item.
 pub(crate) const fn item_hint(kind: ItemKind) -> &'static str {
@@ -33,5 +37,34 @@ pub(crate) const fn item_icon(kind: ItemKind) -> &'static str {
 pub(crate) fn set_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, Variant::Regular);
+    // `add_to_fonts` adds the icons to the proportional texts only
+    fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .push(FONT.to_owned());
     ctx.set_fonts(fonts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_text_font_has_the_icons() {
+        let ctx = egui::Context::default();
+        set_fonts(&ctx);
+        let mut found = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            found = [
+                egui::FontId::monospace(13.0),
+                egui::FontId::proportional(13.0),
+            ]
+            .map(|font| return ui.fonts_mut(|fonts| return fonts.has_glyphs(&font, COPY)))
+            .to_vec();
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        assert_eq!(found, [true, true]);
+    }
 }

@@ -35,8 +35,6 @@ const NODE_R: f32 = 5.0;
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
 const ROW_H: f32 = 30.0;
-/// The width of the commit id column.
-const SHA_W: f32 = 90.0;
 /// The width of each tag label. A longer name ends with "…".
 const TAG_LABEL_W: f32 = 100.0;
 /// The colors of the items and of the worktrees (sidebar, lanes, rings).
@@ -148,7 +146,6 @@ struct Scene<'view> {
     graph_w: f32,
     hover_fill: Color32,
     items: &'view [SelectedItem],
-    mono: FontId,
     panel_fill: Color32,
     /// The columns of labels go on a layer over the rows.
     popup: egui::Painter,
@@ -283,10 +280,9 @@ impl<'view> Scene<'view> {
         self.draw_texts(view, &tags);
     }
 
-    /// Draws the tags and the message, then the author, the date and the id of the commit.
+    /// Draws the tags and the message, then the author and the date of the commit.
     fn draw_texts(&self, view: &RowView<'_>, tags: &[&RefLabel]) {
-        let sha_x = view.rect.right() - SHA_W;
-        let date_x = sha_x - DATE_W;
+        let date_x = view.rect.right() - DATE_W;
         let author_x = date_x - AUTHOR_W;
         let tags_x = view.rect.left() + self.branches_w + self.graph_w;
 
@@ -320,7 +316,6 @@ impl<'view> Scene<'view> {
                 self.weak_color.gamma_multiply(view.alpha),
             );
         view.text(date_x, &date(view.commit.time), &self.font, self.weak_color);
-        view.text(sha_x, &view.commit.short, &self.mono, self.weak_color);
     }
 
     /// The color of the first selected item of a mask, or gray when the mask is empty.
@@ -345,7 +340,6 @@ impl<'view> Scene<'view> {
             graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
             items,
-            mono: FontId::monospace(13.0),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
