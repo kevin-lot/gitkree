@@ -191,10 +191,17 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
                 }
                 has_lf |= line.content().ends_with(b"\n") && !line.content().ends_with(b"\r\n");
             }
+            // libgit2 gives a number to a note, but the file does not have this line
+            let (new_number, old_number) = match kind {
+                LineKind::Added | LineKind::Context | LineKind::Deleted => {
+                    (line.new_lineno(), line.old_lineno())
+                }
+                LineKind::Hunk | LineKind::Note => (None, None),
+            };
             lines.push(Line {
                 kind,
-                new_number: line.new_lineno(),
-                old_number: line.old_lineno(),
+                new_number,
+                old_number,
                 text: line_text(line.content()),
             });
         }
@@ -296,6 +303,8 @@ mod tests {
                 " \\ No newline at end of file"
             ]
         );
+        let note = lines(&diff).last().unwrap();
+        assert_eq!((note.old_number, note.new_number), (None, None));
     }
 
     #[test]

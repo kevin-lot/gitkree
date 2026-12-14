@@ -478,19 +478,37 @@ mod tests {
     #[test]
     fn diff_gives_the_diff_of_a_file_or_the_error() {
         let project = Project::loaded();
-        let head = project.repo.head().unwrap().target().unwrap();
-        let file = ChangedFile {
-            kind: ChangeKind::Added,
-            old_path: None,
-            path: PathBuf::from("missing"),
-        };
-        project
-            .worker
-            .send(Request::Diff(project.path(), head, file.clone()));
-        let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
-        assert!(
-            matches!(response, Response::Diff(_, oid, asked, Err(DiffError::NoChange)) if oid == head && asked == file)
-        );
+        let mut builder = project.repo.treebuilder(None).unwrap();
+        let blob = project.repo.blob(b"text\n").unwrap();
+        builder.insert("new", blob, 0o100_644_i32).unwrap();
+        let tree = project.repo.find_tree(builder.write().unwrap()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let added = project
+            .repo
+            .commit(None, &author, &author, "test", &tree, &[])
+            .unwrap();
+        let [found, missing] = ["new", "missing"].map(|path| {
+            let file = ChangedFile {
+                kind: ChangeKind::Added,
+                old_path: None,
+                path: PathBuf::from(path),
+            };
+            project
+                .worker
+                .send(Request::Diff(project.path(), added, file.clone()));
+            // The new objects can also cause a load
+            loop {
+                match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
+                    Response::Diff(_, oid, asked, result) => {
+                        assert_eq!((oid, asked), (added, file));
+                        return result;
+                    }
+                    Response::Failed(..) | Response::Files(..) | Response::Loaded(..) => {}
+                }
+            }
+        });
+        assert!(matches!(found, Ok(FileDiff::Text(text)) if text.lines.len() == 2));
+        assert!(matches!(missing, Err(DiffError::NoChange)));
     }
 
     #[test]
