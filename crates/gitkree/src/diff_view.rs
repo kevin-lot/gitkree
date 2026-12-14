@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Vec2};
 use gitkree_core::changes::ChangeKind;
 use gitkree_core::file_diff::{FileDiff, Line, LineKind};
+use serde::{Deserialize, Serialize};
 
 const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
 /// The mark of a line that ends with CRLF, as in git.
@@ -15,36 +16,58 @@ const HUNK: Color32 = Color32::from_rgb(0x4e, 0x9a, 0xf1);
 /// The characters of the two numbers, of the sign and of their spaces, before the text.
 const MARGIN_CHARS: f32 = 17.0;
 const ROW_H: f32 = 19.0;
+/// The characters of the number, of the sign and of their spaces, before the text of a side.
+const SIDE_MARGIN_CHARS: f32 = 10.0;
 /// The characters that a tab takes in egui.
 const TAB_CHARS: usize = 4;
 
+/// How the center shows a diff.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub(crate) enum DiffMode {
+    /// The old text on the left, and the new one on the right.
+    Split,
+    /// The deleted lines above the added ones.
+    #[default]
+    Unified,
+}
+
 /// A diff, ready to show.
 pub(crate) struct DiffText {
-    /// The characters of the longest line. It keeps the horizontal scroll when the rows change.
+    /// The characters of the longest line, without the titles of the hunks. It keeps the horizontal
+    /// scroll when the rows change.
     columns: usize,
     diff: FileDiff,
+    /// The rows of the split mode.
+    split: Vec<SplitRow>,
+    /// The characters of the longest title of a hunk.
+    title_columns: usize,
 }
 
 impl DiffText {
     pub(crate) fn new(diff: FileDiff) -> Self {
-        let columns = match &diff {
+        let lines = match &diff {
             FileDiff::Binary
             | FileDiff::NewType
             | FileDiff::Repository
             | FileDiff::SameText
-            | FileDiff::TooLarge => 0,
-            FileDiff::Text(text) => text
-                .lines
-                .iter()
-                .map(|line| return column_count(&line.text))
-                .max()
-                .unwrap_or(0),
+            | FileDiff::TooLarge => &[],
+            FileDiff::Text(text) => text.lines.as_slice(),
         };
-        return Self { columns, diff };
+        let (titles, texts): (Vec<&Line>, Vec<&Line>) = lines
+            .iter()
+            .partition(|line| return line.kind == LineKind::Hunk);
+        let (columns, title_columns) = (longest(&texts), longest(&titles));
+        let split = split_rows(lines);
+        return Self {
+            columns,
+            diff,
+            split,
+            title_columns,
+        };
     }
 
     /// Shows the diff, or why there is no text. `kind` is the change of the file.
-    pub(crate) fn show(&self, ui: &mut egui::Ui, kind: ChangeKind) {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, kind: ChangeKind, mode: DiffMode) {
         let text = match &self.diff {
             FileDiff::Binary => {
                 ui.label(RichText::new("Binary file: there is no text to show.").weak());
@@ -77,17 +100,133 @@ impl DiffText {
         let char_width = ui
             .ctx()
             .fonts_mut(|fonts| return fonts.glyph_width(&FONT, '0'));
-        let columns = f32::from(u16::try_from(self.columns).unwrap_or(u16::MAX));
-        let text_width = (MARGIN_CHARS + columns + END_CHARS) * char_width;
+        let [text_width, title_width] = [self.columns, self.title_columns].map(|count| {
+            let columns = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+            return (columns + END_CHARS) * char_width;
+        });
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW_H, text.lines.len(), |list, range| {
-                let width = text_width.max(list.available_width());
-                for line in text.lines.get(range).unwrap_or_default() {
-                    line_row(list, line, width, char_width);
-                }
-            });
+        let area = egui::ScrollArea::both().auto_shrink([false, false]);
+        match mode {
+            DiffMode::Split => {
+                let left = ui.cursor().left();
+                area.show_rows(ui, ROW_H, self.split.len(), |list, range| {
+                    let rows = self.split.get(range).unwrap_or_default();
+                    let view = SplitView {
+                        char_width,
+                        left,
+                        lines: &text.lines,
+                        width: list.available_width(),
+                    };
+                    view.show(list, rows, view.row_width(text_width, title_width));
+                });
+            }
+            DiffMode::Unified => {
+                area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
+                    let width = (MARGIN_CHARS * char_width + text_width.max(title_width))
+                        .max(list.available_width());
+                    for line in text.lines.get(range).unwrap_or_default() {
+                        line_row(list, line, width, char_width);
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// A side of the split mode.
+#[derive(Clone, Copy)]
+enum Side {
+    New,
+    Old,
+}
+
+/// A row of the split mode: the positions of its lines in the diff. The two sides of a context line
+/// and of the title of a hunk have the same position.
+#[derive(Debug, PartialEq, Eq)]
+struct SplitRow {
+    new: Option<usize>,
+    old: Option<usize>,
+}
+
+/// The visible part of the split mode. Its two sides do not move with the horizontal scroll: only
+/// their texts do.
+struct SplitView<'view> {
+    char_width: f32,
+    /// The left side of the view on the screen.
+    left: f32,
+    lines: &'view [Line],
+    width: f32,
+}
+
+impl SplitView<'_> {
+    /// Draws a side of a row. `scroll` is the horizontal scroll.
+    fn draw_side(&self, ui: &mut egui::Ui, rect: Rect, row: &SplitRow, side: Side, scroll: f32) {
+        let middle = self.left + self.width / 2.0;
+        let (index, side_rect) = match side {
+            Side::New => (row.new, rect.with_min_x(middle)),
+            Side::Old => (row.old, rect.with_max_x(middle)),
+        };
+        let line = match index.and_then(|found| return self.lines.get(found)) {
+            None => {
+                let color = ui.visuals().faint_bg_color;
+                ui.painter().rect_filled(side_rect, 0.0, color);
+                return;
+            }
+            Some(line) => line,
+        };
+        let (number, shown_rect) = match (line.kind, side) {
+            // The title takes the two sides
+            (LineKind::Hunk, Side::New) => return,
+            (LineKind::Hunk, Side::Old) => (None, rect),
+            (_, Side::New) => (line.new_number, side_rect),
+            (_, Side::Old) => (line.old_number, side_rect),
+        };
+        let (sign, color) = sign(line.kind);
+        let weak = ui.visuals().weak_text_color();
+        let painter = ui.painter();
+        painter.rect_filled(shown_rect, 0.0, color.gamma_multiply(0.15));
+        // The right side of each column, in characters
+        let columns = [
+            (6.0, number_text(number), weak),
+            (8.5, sign.to_owned(), color),
+        ];
+        for (right, text, text_color) in columns {
+            let x = shown_rect.left() + right * self.char_width;
+            let position = Pos2::new(x, shown_rect.center().y);
+            painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
+        }
+        let clip = shown_rect.with_min_x(shown_rect.left() + SIDE_MARGIN_CHARS * self.char_width);
+        let text_rect = clip.translate(Vec2::new(-scroll, 0.0));
+        line_label(ui, text_rect, clip, line);
+    }
+
+    /// The width of a row, with the part that the horizontal scroll shows. A text has one side, and a
+    /// title has the two.
+    fn row_width(&self, text_width: f32, title_width: f32) -> f32 {
+        let margin = SIDE_MARGIN_CHARS * self.char_width;
+        let hidden_text = margin + text_width - self.width / 2.0;
+        let hidden_title = margin + title_width - self.width;
+        return self.width + hidden_text.max(hidden_title).max(0.0);
+    }
+
+    /// Draws the rows.
+    fn show(&self, ui: &mut egui::Ui, rows: &[SplitRow], row_width: f32) {
+        let size = Vec2::new(row_width, ROW_H);
+        let rects: Vec<Rect> = rows
+            .iter()
+            .map(|_| return ui.allocate_exact_size(size, Sense::hover()).0)
+            .collect();
+        // A side after the other: a selection of the text stays in its side
+        for side in [Side::Old, Side::New] {
+            for (row, rect) in rows.iter().zip(&rects) {
+                let scroll = self.left - rect.left();
+                let shown = Rect::from_min_size(
+                    Pos2::new(self.left, rect.top()),
+                    Vec2::new(self.width, ROW_H),
+                );
+                self.draw_side(ui, shown, row, side, scroll);
+            }
+        }
     }
 }
 
@@ -103,15 +242,34 @@ fn column_count(text: &str) -> usize {
         .sum();
 }
 
+/// Writes the text of a line, and its CRLF mark. Only the part in `clip` is visible.
+fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line) {
+    let weak = ui.visuals().weak_text_color();
+    let color = match line.kind {
+        LineKind::Added | LineKind::Context | LineKind::Deleted => ui.visuals().text_color(),
+        LineKind::Hunk | LineKind::Note => weak,
+    };
+    let builder = egui::UiBuilder::new()
+        .max_rect(rect)
+        .layout(egui::Layout::left_to_right(Align::Center));
+    // A child: it does not change the place of the next row
+    let mut child = ui.new_child(builder);
+    child.shrink_clip_rect(clip);
+    let label = egui::Label::new(RichText::new(&line.text).font(FONT).color(color)).extend();
+    let right = child.add(label).rect.right();
+    // Out of the label: a copy does not take it
+    if line.has_crlf_mark {
+        let position = Pos2::new(right, rect.center().y);
+        child
+            .painter()
+            .text(position, Align2::LEFT_CENTER, CRLF_MARK, FONT, weak);
+    }
+}
+
 /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
 fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
-    let (sign, color) = match line.kind {
-        LineKind::Added => ("+", ADDED),
-        LineKind::Context | LineKind::Note => ("", Color32::TRANSPARENT),
-        LineKind::Deleted => ("-", DELETED),
-        LineKind::Hunk => ("", HUNK),
-    };
+    let (sign, color) = sign(line.kind);
     let weak = ui.visuals().weak_text_color();
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, color.gamma_multiply(0.15));
@@ -126,17 +284,16 @@ fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
         painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
     }
     let text_rect = rect.with_min_x(rect.left() + MARGIN_CHARS * char_width);
-    let text_color = match line.kind {
-        LineKind::Added | LineKind::Context | LineKind::Deleted => ui.visuals().text_color(),
-        LineKind::Hunk | LineKind::Note => weak,
-    };
-    let right = text_label(ui, text_rect, &line.text, text_color);
-    // Out of the label: a copy does not take it
-    if line.has_crlf_mark {
-        let position = Pos2::new(right, rect.center().y);
-        ui.painter()
-            .text(position, Align2::LEFT_CENTER, CRLF_MARK, FONT, weak);
-    }
+    line_label(ui, text_rect, text_rect, line);
+}
+
+/// The characters of the longest line.
+fn longest(lines: &[&Line]) -> usize {
+    return lines
+        .iter()
+        .map(|line| return column_count(&line.text))
+        .max()
+        .unwrap_or(0);
 }
 
 fn number_text(number: Option<u32>) -> String {
@@ -154,17 +311,50 @@ const fn same_text_reason(kind: ChangeKind) -> &'static str {
     }
 }
 
-/// Writes a text in a place of the row, without a change to the place of the next row. Gives the
-/// right side of the text.
-fn text_label(ui: &mut egui::Ui, rect: Rect, text: &str, color: Color32) -> f32 {
-    let builder = egui::UiBuilder::new()
-        .max_rect(rect)
-        .layout(egui::Layout::left_to_right(Align::Center));
-    return ui
-        .new_child(builder)
-        .add(egui::Label::new(RichText::new(text).font(FONT).color(color)).extend())
-        .rect
-        .right();
+/// The sign of a line, and the color of its row.
+const fn sign(kind: LineKind) -> (&'static str, Color32) {
+    match kind {
+        LineKind::Added => return ("+", ADDED),
+        LineKind::Context | LineKind::Note => return ("", Color32::TRANSPARENT),
+        LineKind::Deleted => return ("-", DELETED),
+        LineKind::Hunk => return ("", HUNK),
+    }
+}
+
+/// Puts the deleted lines on the left of the added lines that replace them.
+fn split_rows(lines: &[Line]) -> Vec<SplitRow> {
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    let mut last = LineKind::Context;
+    for (position, line) in lines.iter().enumerate() {
+        // A note is about the line above it
+        if line.kind != LineKind::Note {
+            last = line.kind;
+        }
+        match last {
+            LineKind::Added => new.push(Some(position)),
+            LineKind::Context | LineKind::Hunk | LineKind::Note => {
+                let row = old.len().max(new.len());
+                for side in [&mut old, &mut new] {
+                    side.resize(row, None);
+                    side.push(Some(position));
+                }
+            }
+            LineKind::Deleted => old.push(Some(position)),
+        }
+    }
+    let count = old.len().max(new.len());
+    old.resize(count, None);
+    new.resize(count, None);
+    return old
+        .into_iter()
+        .zip(new)
+        .map(|(old_line, new_line)| {
+            return SplitRow {
+                new: new_line,
+                old: old_line,
+            };
+        })
+        .collect();
 }
 
 #[cfg(test)]
@@ -195,5 +385,84 @@ mod tests {
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
         assert!((height - ROW_H).abs() < 0.1, "{height}");
+    }
+
+    /// The positions of the old and of the new line of each row.
+    fn pairs(kinds: &[LineKind]) -> Vec<(Option<usize>, Option<usize>)> {
+        let lines: Vec<Line> = kinds
+            .iter()
+            .map(|kind| {
+                return Line {
+                    has_crlf_mark: false,
+                    kind: *kind,
+                    new_number: None,
+                    old_number: None,
+                    text: String::new(),
+                };
+            })
+            .collect();
+        return split_rows(&lines)
+            .into_iter()
+            .map(|row| return (row.old, row.new))
+            .collect();
+    }
+
+    #[test]
+    fn row_width_compares_a_title_with_the_two_sides() {
+        let view = SplitView {
+            char_width: 1.0,
+            left: 0.0,
+            lines: &[],
+            width: 100.0,
+        };
+        // A side has 50 characters, with its margin of 10
+        let widths = [(40.0, 90.0), (45.0, 0.0), (0.0, 97.0)]
+            .map(|(text, title)| return view.row_width(text, title));
+        for (width, expected) in widths.into_iter().zip([100.0, 105.0, 107.0]) {
+            assert!((width - expected).abs() < 0.1, "{width}");
+        }
+    }
+
+    #[test]
+    fn split_rows_puts_a_note_on_the_side_of_its_line() {
+        let kinds = [
+            LineKind::Deleted,
+            LineKind::Note,
+            LineKind::Added,
+            LineKind::Added,
+            LineKind::Context,
+            LineKind::Note,
+        ];
+        assert_eq!(
+            pairs(&kinds),
+            [
+                (Some(0), Some(2)),
+                (Some(1), Some(3)),
+                (Some(4), Some(4)),
+                (Some(5), Some(5)),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_rows_puts_the_new_lines_on_the_right_of_the_old_ones() {
+        let kinds = [
+            LineKind::Hunk,
+            LineKind::Added,
+            LineKind::Context,
+            LineKind::Deleted,
+            LineKind::Deleted,
+            LineKind::Added,
+        ];
+        assert_eq!(
+            pairs(&kinds),
+            [
+                (Some(0), Some(0)),
+                (None, Some(1)),
+                (Some(2), Some(2)),
+                (Some(3), Some(5)),
+                (Some(4), None),
+            ]
+        );
     }
 }
