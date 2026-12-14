@@ -54,10 +54,10 @@ impl GitkreeApp {
     where
         I: Iterator<Item = PathBuf>,
     {
-        let saved: Persisted = cc
-            .storage
-            .and_then(|storage| return eframe::get_value(storage, eframe::APP_KEY))
-            .unwrap_or_default();
+        let saved: Persisted = match cc.storage {
+            None => Persisted::default(),
+            Some(storage) => eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default(),
+        };
         cc.egui_ctx.all_styles_mut(set_style);
         icons::set_fonts(&cc.egui_ctx);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
@@ -93,12 +93,13 @@ impl GitkreeApp {
 
     /// Closes the diff when the details do not show its commit any more.
     fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
-        let shown = snap.and_then(|shown_snap| {
-            return self
+        let shown = match snap {
+            None => None,
+            Some(shown_snap) => self
                 .selected_commit
                 .filter(|oid| return shown_snap.index.contains_key(oid))
-                .map(|oid| return (shown_snap.path.as_path(), oid));
-        });
+                .map(|oid| return (shown_snap.path.as_path(), oid)),
+        };
         self.diff = self
             .diff
             .take()
@@ -152,10 +153,10 @@ impl GitkreeApp {
         ui.separator();
         self.request_files(&snap.path, commit.oid);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
-        let clicked = self
-            .files
-            .as_ref()
-            .and_then(|files| return file_list(ui, files, open));
+        let clicked = match &self.files {
+            None => None,
+            Some(files) => file_list(ui, files, open),
+        };
         match clicked {
             None => {}
             Some(file) => self.toggle_diff(&snap.path, commit.oid, file),
@@ -525,16 +526,17 @@ impl eframe::App for GitkreeApp {
         // Take the active snapshot out for a short time, so that the panels
         // can borrow `self` as mutable.
         let active = self.saved.active.clone();
-        let taken = active
-            .as_ref()
-            .and_then(|project| match self.repos.remove(project) {
-                None => return None,
-                Some(RepoState::Ready(snap)) => return Some(snap),
+        let taken = match &active {
+            None => None,
+            Some(project) => match self.repos.remove(project) {
+                None => None,
+                Some(RepoState::Ready(snap)) => Some(snap),
                 Some(other @ (RepoState::Error(_) | RepoState::Loading)) => {
                     self.repos.insert(project.clone(), other);
-                    return None;
+                    None
                 }
-            });
+            },
+        };
 
         match &taken {
             None => {}
