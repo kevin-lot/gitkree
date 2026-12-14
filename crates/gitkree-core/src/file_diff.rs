@@ -30,7 +30,12 @@ pub enum DiffError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileDiff {
     Binary,
-    /// The text does not change: a new name, a new mode, or an empty file.
+    /// A file becomes a link, or a link becomes a file.
+    NewType,
+    /// A folder that is a different repository.
+    Repository,
+    /// The text does not change: a new name, a new mode, an empty file, or a staged change that is
+    /// not on the disk any more.
     SameText,
     Text(TextDiff),
     TooLarge,
@@ -100,6 +105,13 @@ fn diff_of_file(
         .find(|(_, delta)| return delta.new_file().path() == Some(file.path.as_path()))
         .ok_or(DiffError::NoChange)
         .or_error()?;
+    if delta.status() == Delta::Typechange {
+        return Ok(FileDiff::NewType);
+    }
+    // git gives the folder of a different repository as one file, with a `/` at its end
+    if file.path.as_os_str().as_encoded_bytes().ends_with(b"/") {
+        return Ok(FileDiff::Repository);
+    }
     if is_too_large(repo, &delta) {
         return Ok(FileDiff::TooLarge);
     }
@@ -183,6 +195,12 @@ fn read_commit(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, Di
 fn read_worktree(folder: &Path, file: &ChangedFile) -> Result<FileDiff, DiffError> {
     let repo = git::open(folder).map_err(FilesError::from).or_error()?;
     let mut diff = changes::worktree_diff(&repo, &mut file_options(file)).or_error()?;
+    let has_conflict = diff
+        .deltas()
+        .any(|delta| return delta.status() == Delta::Conflicted);
+    if has_conflict {
+        diff = changes::conflict_diff(&repo, &mut file_options(file)).or_error()?;
+    }
     return diff_of_file(&repo, &mut diff, file);
 }
 
@@ -325,6 +343,43 @@ mod tests {
     }
 
     #[test]
+    fn a_file_in_conflict_gives_its_text_on_the_disk() {
+        let (dir, repo) = repository();
+        let [base, ours, theirs] = [b"1\n", b"2\n", b"3\n"].map(|text| {
+            return commit(&repo, &[("a", text, FILE)], None);
+        });
+        repo.reset(
+            &repo.find_object(ours, None).unwrap(),
+            ResetType::Hard,
+            None,
+        )
+        .unwrap();
+        let [base_tree, our_tree, their_tree] =
+            [base, ours, theirs].map(|id| return repo.find_commit(id).unwrap().tree().unwrap());
+        let mut merged = repo
+            .merge_trees(&base_tree, &our_tree, &their_tree, None)
+            .unwrap();
+        assert!(merged.has_conflicts());
+        repo.checkout_index(Some(&mut merged), None).unwrap();
+        let mut index = repo.index().unwrap();
+        for entry in merged.iter() {
+            index.add(&entry).unwrap();
+        }
+        assert!(index.has_conflicts());
+        index.write().unwrap();
+        fs::write(dir.path().join("a"), "2\nboth\n").unwrap();
+        let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
+        let diff = read(dir.path(), &change_set, &file(None, "a")).unwrap();
+        assert_eq!(texts(&diff), ["@@ -1 +1,2 @@", " 2", "+both"]);
+    }
+
+    #[test]
+    fn a_file_that_becomes_a_link_has_a_new_type() {
+        let diff = diff_of(Some((b"a\n", FILE)), Some((b"b", 0o120_000_i32)));
+        assert_eq!(diff, FileDiff::NewType);
+    }
+
+    #[test]
     fn a_file_with_a_special_name_is_not_a_pattern() {
         let (dir, repo) = repository();
         let files: [(&str, &[u8], i32); 2] = [("*", b"star\n", FILE), ("a", b"letter\n", FILE)];
@@ -356,7 +411,11 @@ mod tests {
             FileDiff::Text(text_diff) => {
                 assert_eq!((text_diff.is_cut, text_diff.lines.len()), (true, MAX_LINES));
             }
-            other @ (FileDiff::Binary | FileDiff::SameText | FileDiff::TooLarge) => {
+            other @ (FileDiff::Binary
+            | FileDiff::NewType
+            | FileDiff::Repository
+            | FileDiff::SameText
+            | FileDiff::TooLarge) => {
                 panic!("{other:?}")
             }
         }
@@ -402,6 +461,20 @@ mod tests {
                 (LineKind::Context, Some(6), Some(6)),
             ]
         );
+    }
+
+    #[test]
+    fn a_nested_repository_is_not_an_empty_file() {
+        let (dir, _repo) = repository();
+        Repository::init(dir.path().join("nested")).unwrap();
+        fs::write(dir.path().join("nested/a"), "a").unwrap();
+        let files = changes::uncommitted_files(dir.path()).unwrap();
+        let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
+        let diffs: Vec<FileDiff> = files
+            .iter()
+            .map(|nested| return read(dir.path(), &change_set, nested).unwrap())
+            .collect();
+        assert_eq!(diffs, [FileDiff::Repository]);
     }
 
     #[test]
@@ -493,7 +566,11 @@ mod tests {
 
     fn lines(diff: &FileDiff) -> &[Line] {
         match diff {
-            FileDiff::Binary | FileDiff::SameText | FileDiff::TooLarge => panic!("{diff:?}"),
+            FileDiff::Binary
+            | FileDiff::NewType
+            | FileDiff::Repository
+            | FileDiff::SameText
+            | FileDiff::TooLarge => panic!("{diff:?}"),
             FileDiff::Text(text) => return &text.lines,
         }
     }

@@ -28,7 +28,11 @@ pub(crate) struct DiffText {
 impl DiffText {
     pub(crate) fn new(diff: FileDiff) -> Self {
         let columns = match &diff {
-            FileDiff::Binary | FileDiff::SameText | FileDiff::TooLarge => 0,
+            FileDiff::Binary
+            | FileDiff::NewType
+            | FileDiff::Repository
+            | FileDiff::SameText
+            | FileDiff::TooLarge => 0,
             FileDiff::Text(text) => text
                 .lines
                 .iter()
@@ -44,6 +48,15 @@ impl DiffText {
         let text = match &self.diff {
             FileDiff::Binary => {
                 ui.label(RichText::new("Binary file: there is no text to show.").weak());
+                return;
+            }
+            FileDiff::NewType => {
+                let reason = "The file has a new type: a link becomes a file, or a file a link.";
+                ui.label(RichText::new(reason).weak());
+                return;
+            }
+            FileDiff::Repository => {
+                ui.label(RichText::new("This folder is a different git repository.").weak());
                 return;
             }
             FileDiff::SameText => {
@@ -134,7 +147,9 @@ fn number_text(number: Option<u32>) -> String {
 const fn same_text_reason(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Added | ChangeKind::Deleted => return "The file is empty.",
-        ChangeKind::Modified => return "The file has a new mode, and the same text.",
+        ChangeKind::Modified => {
+            return "The file has the same text. Its mode or its staged version is different.";
+        }
         ChangeKind::Renamed => return "The file has a new name, and the same text.",
     }
 }

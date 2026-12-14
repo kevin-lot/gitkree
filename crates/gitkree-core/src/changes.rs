@@ -1,4 +1,5 @@
-//! The files that a commit changes, and the ones that are not committed. It reads the repository: it runs in the worker thread.
+//! The files that a commit changes, and the ones that are not committed. It reads the repository:
+//! it runs in the worker thread.
 
 use std::path::{Path, PathBuf};
 
@@ -72,6 +73,19 @@ pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, FilesErr
     return Ok(files_of(&diff));
 }
 
+/// Compares the files of a worktree to its last commit, without the index. libgit2 gives no text for a
+/// file in conflict when it reads the index.
+pub(crate) fn conflict_diff<'repo>(
+    repo: &'repo Repository,
+    options: &mut DiffOptions,
+) -> Result<Diff<'repo>, FilesError> {
+    let tree = head_tree(repo).map_err(FilesError::ReadHead).or_error()?;
+    set_worktree_options(options);
+    return repo
+        .diff_tree_to_workdir(tree.as_ref(), Some(options))
+        .map_err(FilesError::CompareWorktree);
+}
+
 /// Compares a commit to its first parent. The renamed files are still an added and a deleted file.
 pub(crate) fn parent_diff<'repo>(
     repo: &'repo Repository,
@@ -118,12 +132,7 @@ pub(crate) fn worktree_diff<'repo>(
     options: &mut DiffOptions,
 ) -> Result<Diff<'repo>, FilesError> {
     let tree = head_tree(repo).map_err(FilesError::ReadHead).or_error()?;
-    options
-        .ignore_submodules(true)
-        .include_typechange(true)
-        .include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .show_untracked_content(true);
+    set_worktree_options(options);
     return repo
         .diff_tree_to_workdir_with_index(tree.as_ref(), Some(options))
         .map_err(FilesError::CompareWorktree);
@@ -197,6 +206,15 @@ fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, git2::Error> {
         Err(error) => return Err(error),
         Ok(head) => return head.peel_to_tree().map(Some),
     }
+}
+
+fn set_worktree_options(options: &mut DiffOptions) {
+    options
+        .ignore_submodules(true)
+        .include_typechange(true)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true);
 }
 
 #[cfg(test)]

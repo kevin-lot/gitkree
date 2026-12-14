@@ -25,6 +25,7 @@ A click on the row shows the worktree and its files on the right, with the lette
   not staged are in the same list.
 - A new file is `A`, also when git does not know it yet. The list does not have the ignored files.
 - As in `git status`, only a staged file can be renamed.
+- A file in conflict is `M`. Its diff shows the text on the disk, with the marks of the conflict.
 - The list does not have the submodules.
 
 ### Refresh
