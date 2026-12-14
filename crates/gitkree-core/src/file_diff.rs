@@ -1,11 +1,13 @@
-//! The diff of one file of a commit. It reads the repository: it runs in the worker thread.
+//! The diff of one file, committed or not. It reads the repository: it runs in the worker thread.
 
 use std::path::Path;
 
-use git2::{Delta, DiffDelta, DiffFindOptions, DiffLineType, DiffOptions, Oid, Patch, Repository};
+use git2::{
+    Delta, Diff, DiffDelta, DiffFindOptions, DiffLineType, DiffOptions, Oid, Patch, Repository,
+};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, ChangedFile, FilesError};
+use crate::changes::{self, ChangeSet, ChangedFile, FilesError};
 use crate::git;
 
 /// The most bytes of a file to compare. The worst comparison at this size stops the worker for 2 s.
@@ -17,11 +19,11 @@ const MAX_LINE_CHARS: usize = 2000;
 /// Why the diff of a file cannot be read.
 #[derive(Debug, thiserror::Error)]
 pub enum DiffError {
-    #[error(transparent)]
-    Commit(#[from] FilesError),
     #[error("cannot compare the two versions of the file: {}", .0.message())]
     Compare(#[source] git2::Error),
-    #[error("the commit does not change this file")]
+    #[error(transparent)]
+    Files(#[from] FilesError),
+    #[error("this file has no change")]
     NoChange,
 }
 
@@ -39,9 +41,9 @@ pub struct Line {
     /// The line ends with CRLF, and a different changed line does not.
     pub has_crlf_mark: bool,
     pub kind: LineKind,
-    /// The line number after the commit.
+    /// The line number after the change.
     pub new_number: Option<u32>,
-    /// The line number before the commit.
+    /// The line number before the change.
     pub old_number: Option<u32>,
     pub text: String,
 }
@@ -64,26 +66,28 @@ pub struct TextDiff {
     pub lines: Vec<Line>,
 }
 
-/// Gives the diff of a file that a commit changes, compared to the first parent of the commit.
-/// `path` is a folder of the repository, and `file` comes from [`changes::changed_files`].
+/// Gives the diff of a file of a change set. `path` is a folder of the repository. `file` comes from
+/// [`changes::changed_files`] or from [`changes::uncommitted_files`].
 ///
 /// # Errors
-/// When the repository does not have the commit, its parent or the file, or when the commit does
-/// not change the file.
-pub fn read(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, DiffError> {
-    let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
-    let mut options = DiffOptions::new();
-    // A path can contain `*`: it is not a pattern
-    options
-        .disable_pathspec_match(true)
-        .pathspec(file.path.as_path());
-    match &file.old_path {
-        None => {}
-        Some(old_path) => {
-            options.pathspec(old_path.as_path());
-        }
+/// When the repository cannot be read, or when the file has no change.
+pub fn read(
+    path: &Path,
+    change_set: &ChangeSet,
+    file: &ChangedFile,
+) -> Result<FileDiff, DiffError> {
+    match change_set {
+        ChangeSet::Commit(oid) => return read_commit(path, *oid, file),
+        ChangeSet::Worktree(folder) => return read_worktree(folder, file),
     }
-    let mut diff = changes::parent_diff(&repo, oid, &mut options).or_error()?;
+}
+
+/// Compares the file in a diff that comes from [`file_options`].
+fn diff_of_file(
+    repo: &Repository,
+    diff: &mut Diff<'_>,
+    file: &ChangedFile,
+) -> Result<FileDiff, DiffError> {
     if file.old_path.is_some() {
         diff.find_similar(Some(DiffFindOptions::new().renames(true)))
             .map_err(DiffError::Compare)
@@ -96,10 +100,10 @@ pub fn read(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, DiffE
         .find(|(_, delta)| return delta.new_file().path() == Some(file.path.as_path()))
         .ok_or(DiffError::NoChange)
         .or_error()?;
-    if is_too_large(&repo, &delta) {
+    if is_too_large(repo, &delta) {
         return Ok(FileDiff::TooLarge);
     }
-    let compared = Patch::from_diff(&diff, position)
+    let compared = Patch::from_diff(diff, position)
         .map_err(DiffError::Compare)
         .or_error()?;
     // The comparison of the texts finds the binary files
@@ -114,7 +118,24 @@ pub fn read(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, DiffE
     }
 }
 
-/// The size comes from the object: the delta does not have it before the comparison.
+/// The options that compare only this file.
+fn file_options(file: &ChangedFile) -> DiffOptions {
+    let mut options = DiffOptions::new();
+    // A path can contain `*`: it is not a pattern
+    options
+        .disable_pathspec_match(true)
+        .pathspec(file.path.as_path());
+    match &file.old_path {
+        None => {}
+        Some(old_path) => {
+            options.pathspec(old_path.as_path());
+        }
+    }
+    return options;
+}
+
+/// The size comes from the object: the delta does not have it before the comparison. A file of a
+/// worktree that is not staged has no object, but the delta has its size.
 fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
     let sides = match delta.status() {
         Delta::Added => vec![delta.new_file()],
@@ -129,6 +150,10 @@ fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
         | Delta::Untracked => vec![delta.old_file(), delta.new_file()],
         Delta::Deleted => vec![delta.old_file()],
     };
+    let max_size = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
+    if sides.iter().any(|side| return side.size() > max_size) {
+        return true;
+    }
     return repo.odb().is_ok_and(|odb| {
         return sides.iter().any(|side| {
             return odb
@@ -147,6 +172,18 @@ fn line_text(content: &[u8]) -> String {
         shown.push('…');
     }
     return shown;
+}
+
+fn read_commit(path: &Path, oid: Oid, file: &ChangedFile) -> Result<FileDiff, DiffError> {
+    let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
+    let mut diff = changes::parent_diff(&repo, oid, &mut file_options(file)).or_error()?;
+    return diff_of_file(&repo, &mut diff, file);
+}
+
+fn read_worktree(folder: &Path, file: &ChangedFile) -> Result<FileDiff, DiffError> {
+    let repo = git::open(folder).map_err(FilesError::from).or_error()?;
+    let mut diff = changes::worktree_diff(&repo, &mut file_options(file)).or_error()?;
+    return diff_of_file(&repo, &mut diff, file);
 }
 
 fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
@@ -227,9 +264,10 @@ fn text_diff(patch: &Patch<'_>) -> Result<FileDiff, git2::Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
 
-    use git2::Signature;
+    use git2::{ResetType, Signature};
     use tempfile::TempDir;
 
     use super::*;
@@ -256,7 +294,7 @@ mod tests {
     fn a_commit_that_does_not_change_the_file_is_an_error() {
         let (dir, repo) = repository();
         let root = commit(&repo, &[("a", b"1", FILE)], None);
-        let error = read(dir.path(), root, &file(None, "b")).unwrap_err();
+        let error = read(dir.path(), &ChangeSet::Commit(root), &file(None, "b")).unwrap_err();
         assert!(matches!(error, DiffError::NoChange), "{error}");
     }
 
@@ -291,7 +329,7 @@ mod tests {
         let (dir, repo) = repository();
         let files: [(&str, &[u8], i32); 2] = [("*", b"star\n", FILE), ("a", b"letter\n", FILE)];
         let root = commit(&repo, &files, None);
-        let diff = read(dir.path(), root, &file(None, "*")).unwrap();
+        let diff = read(dir.path(), &ChangeSet::Commit(root), &file(None, "*")).unwrap();
         assert_eq!(texts(&diff), ["@@ -0,0 +1 @@", "+star"]);
     }
 
@@ -380,9 +418,36 @@ mod tests {
         let after = b"a text\nthat is long enough\nfor the search\nof the renamed files\nend\n";
         let root = commit(&repo, &[("old", before, FILE)], None);
         let next = commit(&repo, &[("new", after, FILE)], Some(root));
-        let diff = read(dir.path(), next, &file(Some("old"), "new")).unwrap();
+        let diff = read(
+            dir.path(),
+            &ChangeSet::Commit(next),
+            &file(Some("old"), "new"),
+        )
+        .unwrap();
         assert_eq!(texts(&diff).last().unwrap(), "+end");
         assert_eq!(texts(&diff).len(), 5);
+    }
+
+    #[test]
+    fn an_uncommitted_file_is_compared_to_the_last_commit() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("a", b"1\n", FILE), ("gone", b"1\n", FILE)], None);
+        let object = repo.find_object(root, None).unwrap();
+        repo.reset(&object, ResetType::Hard, None).unwrap();
+        fs::write(dir.path().join("a"), "2\n").unwrap();
+        fs::write(dir.path().join("empty"), "").unwrap();
+        fs::write(dir.path().join("large"), vec![b'x'; MAX_BYTES + 1]).unwrap();
+        fs::write(dir.path().join("new"), "new\n").unwrap();
+        fs::remove_file(dir.path().join("gone")).unwrap();
+        let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
+        let read_file = |path| return read(dir.path(), &change_set, &file(None, path));
+        assert_eq!(texts(&read_file("a").unwrap()), ["@@ -1 +1 @@", "-1", "+2"]);
+        assert_eq!(read_file("empty").unwrap(), FileDiff::SameText);
+        assert_eq!(read_file("large").unwrap(), FileDiff::TooLarge);
+        assert_eq!(texts(&read_file("new").unwrap()), ["@@ -0,0 +1 @@", "+new"]);
+        assert_eq!(texts(&read_file("gone").unwrap()), ["@@ -1 +0,0 @@", "-1"]);
+        let error = read_file("other").unwrap_err();
+        assert!(matches!(error, DiffError::NoChange), "{error}");
     }
 
     fn commit(repo: &Repository, files: &[(&str, &[u8], i32)], parent: Option<Oid>) -> Oid {
@@ -415,7 +480,7 @@ mod tests {
         });
         let root = commit(&repo, &old, None);
         let next = commit(&repo, &new, Some(root));
-        return read(dir.path(), next, &file(None, "a")).unwrap();
+        return read(dir.path(), &ChangeSet::Commit(next), &file(None, "a")).unwrap();
     }
 
     fn file(old_path: Option<&str>, path: &str) -> ChangedFile {

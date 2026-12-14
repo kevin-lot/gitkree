@@ -14,8 +14,12 @@ What the app does not do, and why.
   (`MAX_LINE_CHARS`): a line that is cut ends with "…".
 - A copy from a diff takes only the lines on the screen: egui does not know the lines that it does
   not draw.
-- A change to a file of a worktree does not refresh the app before `git add`. The watcher sees
+- A change to a file of a worktree can take 5 seconds to show (`CHECK_INTERVAL` in
+  `crates/gitkree/src/worker.rs`), and it shows only when the window has the focus. The watcher sees
   only the `.git` folder.
+- The uncommitted changes of a repository without a commit have no row: there is no commit to link
+  them to.
+- A worktree that the app cannot read has no row of uncommitted changes, and no error.
 - A worktree that is deleted without `git worktree remove` stays in the sidebar until the next
   change in the `.git` folder, for the same reason.
 - When the system refuses to watch a `.git` folder (the limit of inotify, some network folders),

@@ -7,11 +7,13 @@ use eframe::egui::{
     text::{LayoutJob, TextWrapping},
 };
 use std::collections::{BTreeMap, HashSet};
+use std::f32::consts::TAU;
+use std::path::Path;
 use std::time::Duration;
 
-use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
 
+use gitkree_core::changes::ChangeSet;
 use gitkree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
 use gitkree_core::graph::Row;
 
@@ -27,6 +29,10 @@ const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 6.0;
 /// The space between the columns of a row.
 const COL_GAP: f32 = 16.0;
+/// The dashes of the line from the uncommitted changes to the last commit. With the gap, they divide
+/// the height of a row: the line continues in the next row.
+const DASH: f32 = 3.0;
+const DASH_GAP: f32 = 2.0;
 /// The width of the date column.
 const DATE_W: f32 = 150.0;
 const LANE_W: f32 = 18.0;
@@ -67,15 +73,29 @@ pub(crate) struct SelectedItem {
     pub head: Option<usize>,
 }
 
+/// The row of a worktree with changes that are not committed.
+pub(crate) struct UncommittedRow<'view> {
+    pub color: Color32,
+    /// The number of the files.
+    pub count: usize,
+    pub folder: &'view Path,
+    /// The row where the line to the last commit ends.
+    pub line_end: usize,
+    /// The name of the worktree, as in the sidebar.
+    pub name: &'view str,
+}
+
 pub(crate) struct ViewState<'view> {
     /// The selected items. The first one that contains a commit gives its color.
     pub items: &'view [SelectedItem],
     /// For each row, the masks of the lanes at its top.
     pub lane_masks: &'view [Vec<u64>],
-    /// For each commit, bit k is set when item k contains the commit.
+    /// For each row, bit k is set when item k contains the commit.
     pub masks: &'view [u64],
     pub scroll_to: &'view mut Option<usize>,
-    pub selected_commit: &'view mut Option<Oid>,
+    pub selected: &'view mut Option<ChangeSet>,
+    /// The first rows of the graph.
+    pub uncommitted: &'view [UncommittedRow<'view>],
 }
 
 /// A label: a text on a background.
@@ -111,11 +131,46 @@ impl Chip {
     }
 }
 
+/// What a row of the graph shows.
+#[derive(Clone, Copy)]
+enum RowKind<'view> {
+    Commit(&'view CommitRow),
+    Uncommitted(&'view UncommittedRow<'view>),
+}
+
+impl RowKind<'_> {
+    /// The opacity of the row: see [`row_alpha`].
+    const fn alpha(self, mask: u64) -> f32 {
+        match self {
+            Self::Commit(_) => return row_alpha(mask),
+            Self::Uncommitted(_) => return 1.0,
+        }
+    }
+
+    fn change_set(self) -> ChangeSet {
+        match self {
+            Self::Commit(commit) => return ChangeSet::Commit(commit.oid),
+            Self::Uncommitted(changes) => return ChangeSet::Worktree(changes.folder.to_path_buf()),
+        }
+    }
+
+    fn is_selected(self, selected: Option<&ChangeSet>) -> bool {
+        match (self, selected) {
+            (Self::Commit(commit), Some(ChangeSet::Commit(oid))) => return commit.oid == *oid,
+            (Self::Uncommitted(changes), Some(ChangeSet::Worktree(folder))) => {
+                return changes.folder == folder;
+            }
+            (_, None)
+            | (Self::Commit(_), Some(ChangeSet::Worktree(_)))
+            | (Self::Uncommitted(_), Some(ChangeSet::Commit(_))) => return false,
+        }
+    }
+}
+
 /// A row on the screen.
 struct RowView<'view> {
     /// The opacity of the row: the commits that no selected item contains are gray.
     alpha: f32,
-    commit: &'view CommitRow,
     is_hovered: bool,
     /// The masks of the lanes at the top of the row.
     lanes: &'view [u64],
@@ -164,49 +219,20 @@ struct Scene<'view> {
     popup_stroke: Stroke,
     selected_fill: Color32,
     text_color: Color32,
+    uncommitted: &'view [UncommittedRow<'view>],
+    /// The lane of the line that starts at each uncommitted row.
+    uncommitted_lanes: Vec<Option<usize>>,
     weak_color: Color32,
     /// The local branches that a worktree has: their labels get the worktree icon.
     worktree_branches: HashSet<&'view str>,
 }
 
 impl<'view> Scene<'view> {
-    /// Draws the lanes of a row, then the node of its commit. The lanes after [`MAX_LANES`] are cut:
-    /// they must not cover the texts.
-    fn draw_graph(&self, view: &RowView<'_>, graph: &Row) {
-        let left = view.rect.left() + self.branches_w;
-        let painter = view.painter.with_clip_rect(Rect::from_x_y_ranges(
-            left..=left + self.graph_w,
-            view.rect.y_range(),
-        ));
-        let lane_x = |lane: usize| return left + px(lane) * LANE_W + LANE_W / 2.0;
-        let top = |lane: usize| return Pos2::new(lane_x(lane), view.rect.top());
-        let bottom = |lane: usize| return Pos2::new(lane_x(lane), view.rect.bottom());
-        let node = Pos2::new(lane_x(graph.lane), view.rect.center().y);
-
-        let passing = graph
-            .passing
-            .iter()
-            .map(|&lane| return (top(lane), bottom(lane), view.lane_mask(lane)));
-        let from_top = graph
-            .has_top
-            .then_some(graph.lane)
-            .into_iter()
-            .chain(graph.incoming.iter().copied())
-            .map(|lane| return (top(lane), node, view.lane_mask(lane)));
-        let outgoing = graph
-            .outgoing
-            .iter()
-            .map(|&lane| return (node, bottom(lane), view.mask));
-        let mut segments: Vec<(Pos2, Pos2, u64)> =
-            passing.chain(from_top).chain(outgoing).collect();
-        // The gray lines go below the colored ones: they must not cut them
-        segments.sort_by_key(|(_, _, mask)| return *mask != 0);
-        for (start, end, mask) in segments {
-            s_curve(&painter, start, end, self.mask_color(mask));
-        }
-
+    /// Draws the node of a commit, with a ring when a selected item points to it.
+    fn draw_commit_node(&self, view: &RowView<'_>, graph: &Row, commit: &CommitRow) {
+        let (painter, node) = (self.graph_painter(view), self.node(view, graph));
         let color = self.mask_color(view.mask);
-        let (fill, stroke) = match view.commit.parents.as_slice() {
+        let (fill, stroke) = match commit.parents.as_slice() {
             [] | [_] => (color, Stroke::NONE),
             // A merge is a hollow circle
             [..] => (self.panel_fill, Stroke::new(1.8, color)),
@@ -222,6 +248,16 @@ impl<'view> Scene<'view> {
                 painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, item.color));
             }
         }
+    }
+
+    fn draw_commit_row(&self, view: &RowView<'_>, graph: &Row, commit: &CommitRow) {
+        let (branches, tags) = split_refs(&commit.refs);
+        // Before the graph: the lanes go over the line
+        self.draw_mark(view);
+        self.draw_labels(view, &view.painter, view.rect.left(), &branches);
+        self.draw_lanes(view, graph);
+        self.draw_commit_node(view, graph, commit);
+        self.draw_texts(view, commit, &tags);
     }
 
     /// Draws the first label and a counter, or all the labels in a column when the mouse is on
@@ -252,6 +288,35 @@ impl<'view> Scene<'view> {
                 chip.width = text_w(painter, &count);
                 chip.draw(painter, &count);
             }
+        }
+    }
+
+    /// Draws the lanes of a row. The lanes after [`MAX_LANES`] are cut: they must not cover the texts.
+    fn draw_lanes(&self, view: &RowView<'_>, graph: &Row) {
+        let painter = self.graph_painter(view);
+        let top = |lane: usize| return Pos2::new(self.lane_x(view, lane), view.rect.top());
+        let bottom = |lane: usize| return Pos2::new(self.lane_x(view, lane), view.rect.bottom());
+        let node = self.node(view, graph);
+
+        let passing = graph
+            .passing
+            .iter()
+            .map(|&lane| return self.lane_segment(view, lane, top(lane), bottom(lane)));
+        let from_top = graph
+            .has_top
+            .then_some(graph.lane)
+            .into_iter()
+            .chain(graph.incoming.iter().copied())
+            .map(|lane| return self.lane_segment(view, lane, top(lane), node));
+        let outgoing = graph
+            .outgoing
+            .iter()
+            .map(|&lane| return self.node_segment(view, node, bottom(lane)));
+        let mut segments: Vec<Segment> = passing.chain(from_top).chain(outgoing).collect();
+        // The gray lines go below the colored ones: they must not cut them
+        segments.sort_by_key(|segment| return !segment.is_gray);
+        for segment in &segments {
+            s_curve(&painter, segment);
         }
     }
 
@@ -304,17 +369,8 @@ impl<'view> Scene<'view> {
         }
     }
 
-    fn draw_row(&self, view: &RowView<'_>, graph: &Row) {
-        let (branches, tags) = split_refs(&view.commit.refs);
-        // Before the graph: the lanes go over the line
-        self.draw_mark(view);
-        self.draw_labels(view, &view.painter, view.rect.left(), &branches);
-        self.draw_graph(view, graph);
-        self.draw_texts(view, &tags);
-    }
-
     /// Draws the tags and the message, then the author and the date of the commit.
-    fn draw_texts(&self, view: &RowView<'_>, tags: &[&RefLabel]) {
+    fn draw_texts(&self, view: &RowView<'_>, commit: &CommitRow, tags: &[&RefLabel]) {
         let date_x = view.rect.right() - MARK_W - DATE_W;
         let author_x = date_x - AUTHOR_W;
         let tags_x = view.rect.left() + self.branches_w + self.graph_w;
@@ -331,7 +387,7 @@ impl<'view> Scene<'view> {
         message.text(
             Pos2::new(tags_x + tags_w, view.rect.center().y),
             Align2::LEFT_CENTER,
-            &view.commit.summary,
+            &commit.summary,
             self.font.clone(),
             self.text_color.gamma_multiply(view.alpha),
         );
@@ -344,11 +400,73 @@ impl<'view> Scene<'view> {
             .text(
                 Pos2::new(author_x, view.rect.center().y),
                 Align2::LEFT_CENTER,
-                &view.commit.author,
+                &commit.author,
                 self.font.clone(),
                 self.weak_color.gamma_multiply(view.alpha),
             );
-        view.text(date_x, &date(view.commit.time), &self.font, self.weak_color);
+        view.text(date_x, &date(commit.time), &self.font, self.weak_color);
+    }
+
+    /// Draws the row of a worktree with changes that are not committed: its name, a hollow node and
+    /// the number of the files.
+    fn draw_uncommitted_row(
+        &self,
+        view: &RowView<'_>,
+        graph: &Row,
+        uncommitted: &UncommittedRow<'_>,
+    ) {
+        let name = Chip {
+            color: self.text_color,
+            fill: uncommitted.color.gamma_multiply(0.25),
+            left: view.rect.left(),
+            middle: view.rect.center().y,
+            width: BRANCH_LABEL_W,
+        };
+        name.draw(
+            &view.painter,
+            &format!("{} {}", icons::WORKTREE, uncommitted.name),
+        );
+        self.draw_lanes(view, graph);
+        let node = self.node(view, graph);
+        let painter = self.graph_painter(view);
+        painter.circle_filled(node, NODE_R, self.panel_fill);
+        painter.extend(dashes(&circle(node), Stroke::new(1.8, uncommitted.color)));
+        view.text(
+            view.rect.left() + self.branches_w + self.graph_w,
+            &uncommitted_text(uncommitted.count),
+            &self.font,
+            self.text_color,
+        );
+    }
+
+    /// The painter of the graph column.
+    fn graph_painter(&self, view: &RowView<'_>) -> egui::Painter {
+        let left = view.rect.left() + self.branches_w;
+        return view.painter.with_clip_rect(Rect::from_x_y_ranges(
+            left..=left + self.graph_w,
+            view.rect.y_range(),
+        ));
+    }
+
+    /// A line that comes from the top of the row in a lane.
+    fn lane_segment(&self, view: &RowView<'_>, lane: usize, start: Pos2, end: Pos2) -> Segment {
+        match self.uncommitted_color(view.row, lane) {
+            None => return self.mask_segment(view.lane_mask(lane), start, end),
+            Some(color) => {
+                return Segment {
+                    color,
+                    end,
+                    is_dashed: true,
+                    is_gray: false,
+                    start,
+                };
+            }
+        }
+    }
+
+    /// The middle of a lane.
+    fn lane_x(&self, view: &RowView<'_>, lane: usize) -> f32 {
+        return view.rect.left() + self.branches_w + px(lane) * LANE_W + LANE_W / 2.0;
     }
 
     /// The color of the first selected item of a mask, or gray when the mask is empty.
@@ -359,13 +477,29 @@ impl<'view> Scene<'view> {
         );
     }
 
-    fn new(ui: &egui::Ui, snap: &'view RepoSnapshot, items: &'view [SelectedItem]) -> Self {
+    fn mask_segment(&self, mask: u64, start: Pos2, end: Pos2) -> Segment {
+        return Segment {
+            color: self.mask_color(mask),
+            end,
+            is_dashed: false,
+            is_gray: mask == 0,
+            start,
+        };
+    }
+
+    fn new(
+        ui: &egui::Ui,
+        snap: &'view RepoSnapshot,
+        items: &'view [SelectedItem],
+        uncommitted: &'view [UncommittedRow<'view>],
+    ) -> Self {
         let visuals = ui.visuals();
         // As wide as the widest group: the graph does not move when the user scrolls
         let widest = snap
             .commits
             .iter()
             .map(|commit| return group_w(ui.painter(), &split_refs(&commit.refs).0))
+            .chain(uncommitted.iter().map(|_| return BRANCH_LABEL_W))
             .fold(0.0, f32::max);
         return Self {
             branches_w: widest + COL_GAP,
@@ -377,7 +511,10 @@ impl<'view> Scene<'view> {
             marks: time_marks::marks(
                 snap.commits.iter().map(|commit| return commit.time),
                 Timestamp::now().as_second(),
-            ),
+            )
+            .into_iter()
+            .map(|(row, text)| return (row.saturating_add(uncommitted.len()), text))
+            .collect(),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
@@ -387,6 +524,14 @@ impl<'view> Scene<'view> {
             popup_stroke: visuals.window_stroke,
             selected_fill: visuals.selection.bg_fill.gamma_multiply(0.5),
             text_color: visuals.text_color(),
+            uncommitted,
+            uncommitted_lanes: snap
+                .graph
+                .rows
+                .iter()
+                .take(uncommitted.len())
+                .map(|row| return row.outgoing.first().copied())
+                .collect(),
             weak_color: visuals.weak_text_color(),
             worktree_branches: snap
                 .worktrees
@@ -396,6 +541,50 @@ impl<'view> Scene<'view> {
                 .collect(),
         };
     }
+
+    /// The place of the node of the row.
+    fn node(&self, view: &RowView<'_>, graph: &Row) -> Pos2 {
+        return Pos2::new(self.lane_x(view, graph.lane), view.rect.center().y);
+    }
+
+    /// A line that goes from the node of the row to a parent.
+    fn node_segment(&self, view: &RowView<'_>, start: Pos2, end: Pos2) -> Segment {
+        match self.uncommitted.get(view.row) {
+            None => return self.mask_segment(view.mask, start, end),
+            Some(uncommitted) => {
+                return Segment {
+                    color: uncommitted.color,
+                    end,
+                    is_dashed: true,
+                    is_gray: false,
+                    start,
+                };
+            }
+        }
+    }
+
+    /// The color of the uncommitted changes whose line is in this lane at the top of the row.
+    fn uncommitted_color(&self, row: usize, lane: usize) -> Option<Color32> {
+        return self
+            .uncommitted
+            .iter()
+            .zip(&self.uncommitted_lanes)
+            .enumerate()
+            .find(|(start, (uncommitted, line_lane))| {
+                return **line_lane == Some(lane) && *start < row && row <= uncommitted.line_end;
+            })
+            .map(|(_, (uncommitted, _))| return uncommitted.color);
+    }
+}
+
+/// A line of the graph in a row.
+struct Segment {
+    color: Color32,
+    end: Pos2,
+    is_dashed: bool,
+    /// No selected item contains the commits of the line.
+    is_gray: bool,
+    start: Pos2,
 }
 
 /// The local date and time of a commit. Empty when the time is out of range.
@@ -418,9 +607,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         lane_masks,
         masks,
         scroll_to,
-        selected_commit,
+        selected,
+        uncommitted,
     } = state;
-    let scene = Scene::new(ui, snap, items);
+    let scene = Scene::new(ui, snap, items, uncommitted);
     // The marks move when no event comes
     ui.ctx().request_repaint_after(MARK_UPDATE);
 
@@ -436,11 +626,11 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     // No space between rows: the graph lines must connect
     // (and show_rows uses this spacing to calculate the visible rows)
     ui.spacing_mut().item_spacing.y = 0.0;
-    area.show_rows(ui, ROW_H, snap.commits.len(), |list, range| {
+    area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
         let width = list.available_width().max(800.0);
         for row in range {
-            let (commit, graph) = match (snap.commits.get(row), snap.graph.rows.get(row)) {
-                (Some(commit), Some(graph)) => (commit, graph),
+            let (kind, graph) = match (row_kind(snap, uncommitted, row), snap.graph.rows.get(row)) {
+                (Some(kind), Some(graph)) => (kind, graph),
                 (None, _) | (_, None) => continue,
             };
             let (rect, area_response) =
@@ -450,20 +640,19 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 continue;
             }
             let painter = list.painter_at(rect);
-            let fill = match (*selected_commit == Some(commit.oid), response.hovered()) {
+            let fill = match (kind.is_selected(selected.as_ref()), response.hovered()) {
                 (true, _) => scene.selected_fill,
                 (false, true) => scene.hover_fill,
                 (false, false) => Color32::TRANSPARENT,
             };
             painter.rect_filled(rect, CornerRadius::ZERO, fill);
             if response.clicked() {
-                *selected_commit = Some(commit.oid);
+                *selected = Some(kind.change_set());
             }
 
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
-                alpha: row_alpha(mask),
-                commit,
+                alpha: kind.alpha(mask),
                 is_hovered: response.hovered(),
                 lanes: lane_masks.get(row).map_or_default(Vec::as_slice),
                 mask,
@@ -471,7 +660,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 rect,
                 row,
             };
-            scene.draw_row(&view, graph);
+            match kind {
+                RowKind::Commit(commit) => scene.draw_commit_row(&view, graph, commit),
+                RowKind::Uncommitted(changes) => scene.draw_uncommitted_row(&view, graph, changes),
+            }
         }
     });
 }
@@ -480,12 +672,30 @@ pub(crate) fn wt_color(position: usize) -> Color32 {
     return palette(&WT_COLORS, position);
 }
 
+/// The outline of a node.
+fn circle(center: Pos2) -> Vec<Pos2> {
+    const SIDES: u8 = 24;
+    return (0..=SIDES)
+        .map(|side| {
+            let angle = TAU * f32::from(side) / f32::from(SIDES);
+            return Pos2::new(
+                center.x + NODE_R * angle.cos(),
+                center.y + NODE_R * angle.sin(),
+            );
+        })
+        .collect();
+}
+
 /// The text of the counter label: the number of labels after the first one.
 fn count_text(refs: &[&RefLabel]) -> Option<String> {
     match refs {
         [] | [_] => return None,
         [_, others @ ..] => return Some(format!("+{}", others.len())),
     }
+}
+
+fn dashes(path: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
+    return egui::Shape::dashed_line(path, stroke, DASH, DASH_GAP);
 }
 
 /// The first selected item of a mask.
@@ -568,14 +778,31 @@ const fn row_alpha(mask: u64) -> f32 {
     return 1.0;
 }
 
-fn s_curve(painter: &egui::Painter, start: Pos2, end: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.6, color);
+/// What a row shows: the uncommitted changes are before the commits.
+fn row_kind<'view>(
+    snap: &'view RepoSnapshot,
+    uncommitted: &'view [UncommittedRow<'view>],
+    row: usize,
+) -> Option<RowKind<'view>> {
+    match row.checked_sub(uncommitted.len()) {
+        None => return uncommitted.get(row).map(RowKind::Uncommitted),
+        Some(position) => return snap.commits.get(position).map(RowKind::Commit),
+    }
+}
+
+fn s_curve(painter: &egui::Painter, segment: &Segment) {
+    let (start, end) = (segment.start, segment.end);
+    let stroke = Stroke::new(1.6, segment.color);
     if (start.x - end.x).abs() < 0.5 {
+        if segment.is_dashed {
+            painter.extend(dashes(&[start, end], stroke));
+            return;
+        }
         painter.line_segment([start, end], stroke);
         return;
     }
     let middle = start.y.midpoint(end.y);
-    painter.add(CubicBezierShape::from_points_stroke(
+    let curve = CubicBezierShape::from_points_stroke(
         [
             start,
             Pos2::new(start.x, middle),
@@ -585,7 +812,12 @@ fn s_curve(painter: &egui::Painter, start: Pos2, end: Pos2, color: Color32) {
         false,
         Color32::TRANSPARENT,
         stroke,
-    ));
+    );
+    if segment.is_dashed {
+        painter.extend(dashes(&curve.flatten(None), stroke));
+        return;
+    }
+    painter.add(curve);
 }
 
 /// The branches of a commit (local first, then remote), and its tags.
@@ -610,6 +842,10 @@ fn text_w(painter: &egui::Painter, text: &str) -> f32 {
         Color32::WHITE,
     );
     return galley.size().x + 2.0 * CHIP_PAD;
+}
+
+fn uncommitted_text(count: usize) -> String {
+    return format!("Uncommitted changes ({count})");
 }
 
 #[cfg(test)]

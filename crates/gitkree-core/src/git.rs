@@ -6,9 +6,10 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
-use git2::{Oid, Reference, Repository, Sort, StatusOptions, Worktree, WorktreeLockStatus};
+use git2::{Oid, Reference, Repository, Sort, Worktree, WorktreeLockStatus};
 use gitkree_exit::OrError as _;
 
+use crate::changes::{self, ChangedFile};
 use crate::graph::{self, Layout};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
@@ -91,7 +92,9 @@ pub struct RepoSnapshot {
     pub commits: Vec<CommitRow>,
     /// Common .git folder.
     pub git_dir: PathBuf,
+    /// The rows of `uncommitted`, then the rows of `commits`.
     pub graph: Layout,
+    /// The position of each commit in `commits`.
     pub index: HashMap<Oid, usize>,
     /// The branches and the worktrees, sorted by name.
     pub items: Vec<Item>,
@@ -100,14 +103,37 @@ pub struct RepoSnapshot {
     pub path: PathBuf,
     /// true if the history stops at `max_commits`.
     pub truncated: bool,
+    /// The worktrees with changes that are not committed.
+    pub uncommitted: Vec<Uncommitted>,
     /// Index 0 = main worktree.
     pub worktrees: Vec<WorktreeInfo>,
+}
+
+impl RepoSnapshot {
+    /// The row of a commit in the graph.
+    #[must_use]
+    pub fn graph_row(&self, oid: Oid) -> Option<usize> {
+        return self
+            .index
+            .get(&oid)
+            .map(|row| return row.saturating_add(self.uncommitted.len()));
+    }
+}
+
+/// A row of the graph for the changes of a worktree that are not committed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uncommitted {
+    /// The row where the line to the last commit of the worktree ends: see [`graph::line_end`].
+    pub line_end: usize,
+    /// The position of the worktree.
+    pub worktree: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct WorktreeInfo {
     pub branch: Option<String>,
-    pub dirty: bool,
+    /// The files that are not committed. Empty when the worktree cannot be read.
+    pub changes: Vec<ChangedFile>,
     pub head: Option<Oid>,
     pub locked: bool,
     /// "main" for the main worktree, or the git name of the worktree.
@@ -197,11 +223,24 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         }
     }
 
+    let changed = changed_worktrees(&worktrees);
+    let heads_of_changes: Vec<Oid> = changed.iter().map(|(_, head)| return *head).collect();
     let graph = graph::layout(
+        &heads_of_changes,
         commits
             .iter()
             .map(|commit| return (commit.oid, commit.parents.as_slice())),
     );
+    let uncommitted = changed
+        .iter()
+        .enumerate()
+        .map(|(row, (worktree, _))| {
+            return Uncommitted {
+                line_end: graph::line_end(&graph.rows, row),
+                worktree: *worktree,
+            };
+        })
+        .collect();
 
     return Ok(RepoSnapshot {
         commits,
@@ -212,6 +251,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         name,
         path: root,
         truncated,
+        uncommitted,
         worktrees,
     });
 }
@@ -223,6 +263,11 @@ pub fn mask_bit(position: usize) -> u64 {
         .ok()
         .and_then(|shift| return 1_u64.checked_shl(shift))
         .unwrap_or(0);
+}
+
+/// Opens the repository of a worktree: its HEAD and its index are the ones of the worktree.
+pub(crate) fn open(worktree: &Path) -> Result<Repository, OpenError> {
+    return Repository::open(worktree).map_err(OpenError);
 }
 
 /// Opens the main repository, also if `path` is a linked worktree.
@@ -280,6 +325,17 @@ where
 #[must_use]
 pub fn short_id(oid: Oid) -> String {
     return oid.to_string().chars().take(8).collect();
+}
+
+/// The worktrees that have changes, with their last commit. The changes before the first commit of a
+/// repository have no row: the graph has no commit to link them to.
+fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<(usize, Oid)> {
+    return worktrees
+        .iter()
+        .enumerate()
+        .filter(|(_, worktree)| return !worktree.changes.is_empty())
+        .filter_map(|(position, worktree)| return worktree.head.map(|head| return (position, head)))
+        .collect();
 }
 
 /// The kind and the short name of a ref. The stash, the notes and the remote HEAD have none.
@@ -390,10 +446,10 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
     let (main_head, main_branch) = head_info(main);
     let mut out = vec![WorktreeInfo {
         name: "main".into(),
+        changes: changes::uncommitted_files(&main_path).unwrap_or_default(),
         path: main_path,
         branch: main_branch,
         head: main_head,
-        dirty: is_dirty(main),
         locked: false,
         prunable: false,
     }];
@@ -429,20 +485,6 @@ fn head_name(head: &Reference<'_>) -> Option<String> {
         return head.shorthand().ok().map(str::to_owned);
     }
     return Some("detached HEAD".to_owned());
-}
-
-fn is_dirty(repo: &Repository) -> bool {
-    if repo.is_bare() {
-        return false;
-    }
-    let mut options = StatusOptions::new();
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(false)
-        .exclude_submodules(true);
-    return repo
-        .statuses(Some(&mut options))
-        .is_ok_and(|statuses| return !statuses.is_empty());
 }
 
 /// Reads the history from the tips, the children before the parents. The flag is true when the
@@ -492,8 +534,8 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
         name: name.to_owned(),
         path: worktree.path().to_path_buf(),
         branch: None,
+        changes: Vec::new(),
         head: None,
-        dirty: false,
         locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
         prunable,
     };
@@ -504,7 +546,7 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
                 let (head, branch) = head_info(&repo);
                 info.head = head;
                 info.branch = branch;
-                info.dirty = is_dirty(&repo);
+                info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
             }
         }
     }
@@ -513,7 +555,13 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use git2::Signature;
+    use tempfile::TempDir;
+
     use super::*;
+    use crate::changes::ChangeKind;
 
     fn branch(full: &str, tip: u8) -> Branch {
         let (kind, name) = classify_ref(full).expect("the test gives a branch");
@@ -523,6 +571,24 @@ mod tests {
             name: name.to_owned(),
             tip: oid(tip),
         };
+    }
+
+    #[test]
+    fn changed_worktrees_need_a_change_and_a_commit() {
+        let change = ChangedFile {
+            kind: ChangeKind::Added,
+            old_path: None,
+            path: PathBuf::from("new"),
+        };
+        let mut worktrees = [
+            worktree("clean", None, Some(1)),
+            worktree("changed", None, Some(2)),
+            worktree("empty", None, None),
+        ];
+        for changed in worktrees.iter_mut().skip(1) {
+            changed.changes.push(change.clone());
+        }
+        assert_eq!(changed_worktrees(&worktrees), [(1, oid(2))]);
     }
 
     #[test]
@@ -585,6 +651,38 @@ mod tests {
     }
 
     #[test]
+    fn load_puts_the_uncommitted_changes_before_the_commits() {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let head = repo
+            .commit(Some("HEAD"), &author, &author, "test", &tree, &[])
+            .unwrap();
+        let linked = dir.path().join(".git/linked");
+        repo.worktree("linked", &linked, None).unwrap();
+        let clean = load(dir.path(), 10).unwrap();
+        assert_eq!(
+            (clean.uncommitted.len(), clean.graph_row(head)),
+            (0, Some(0))
+        );
+        // The files of a linked worktree are not the ones of the main worktree
+        fs::write(linked.join("new"), "new").unwrap();
+        let changed = load(dir.path(), 10).unwrap();
+        assert_eq!(
+            changed.uncommitted,
+            [Uncommitted {
+                line_end: 1,
+                worktree: 1
+            }]
+        );
+        assert_eq!(changed.graph_row(head), Some(1));
+        assert_eq!(changed.graph.rows.len(), 2);
+    }
+
+    #[test]
     fn mask_bit_is_empty_after_64_positions() {
         assert_eq!(mask_bit(0), 1);
         assert_eq!(mask_bit(63), 1_u64 << 63_u32);
@@ -618,8 +716,8 @@ mod tests {
             name: name.to_owned(),
             path: PathBuf::from(format!("/wt/{name}")),
             branch: branch.map(str::to_owned),
+            changes: Vec::new(),
             head: head.map(oid),
-            dirty: false,
             locked: false,
             prunable: false,
         };

@@ -58,6 +58,9 @@ A ring around a commit marks the last commit of a selected item.
 A thin line with a text on its right, such as "1 day ago", shows the age of the commits below it. See
 [the ages](../design/feature/time-marks.md#ages).
 
+At the top, a row "Uncommitted changes (n)" shows each worktree with changes that are not committed.
+Its dashed line goes to the last commit of the worktree.
+
 ### Details
 Select a commit to see its full message, its short id, its author and its parents. Click the id to
 copy the full id, and hover it to see the full id. Click a parent to go to it. "Worktrees" lists the
@@ -69,6 +72,10 @@ deleted, `M` is modified, and `R` is renamed (`old → new`).
 Click a file to see its diff in place of the graph, and click another file to see the next one. The
 cross, `Esc` or a second click on the file closes the diff.
 
+Click "Uncommitted changes" to see the files of the worktree that are not committed, staged or not,
+and click a file to see its diff.
+
 ### Refresh
-The app refreshes when the refs, HEAD, the index or the list of the worktrees change. When a
+The app refreshes when the refs, HEAD, the index or the list of the worktrees change. It reads the
+files of the worktrees every 5 seconds, when the window has the focus. When a
 project shows an error, correct the cause, then click "Retry" below the error.

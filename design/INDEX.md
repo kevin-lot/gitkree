@@ -9,6 +9,7 @@
 - [feature/lane-colors.md](feature/lane-colors.md)
 - [feature/sidebar-items.md](feature/sidebar-items.md)
 - [feature/time-marks.md](feature/time-marks.md)
+- [feature/uncommitted-changes.md](feature/uncommitted-changes.md)
 - [limits.md](limits.md)
 - [release.md](release.md)
 - [roadmap.md](roadmap.md)
