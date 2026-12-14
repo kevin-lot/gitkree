@@ -8,6 +8,7 @@
 - [feature/file-diff.md](feature/file-diff.md)
 - [feature/lane-colors.md](feature/lane-colors.md)
 - [feature/sidebar-items.md](feature/sidebar-items.md)
+- [feature/time-marks.md](feature/time-marks.md)
 - [limits.md](limits.md)
 - [release.md](release.md)
 - [roadmap.md](roadmap.md)
