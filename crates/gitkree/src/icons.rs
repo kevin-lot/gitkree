@@ -3,6 +3,7 @@
 
 use eframe::egui;
 use egui_phosphor::{Variant, regular};
+use gitkree_core::changes::ChangeKind;
 use gitkree_core::git::ItemKind;
 
 pub(crate) const CLOSE: &str = regular::X;
@@ -14,6 +15,16 @@ pub(crate) const WORKTREE: &str = regular::FOLDER;
 
 /// The name that `egui_phosphor` gives to its font.
 const FONT: &str = "phosphor";
+
+/// The icon of a kind of change.
+pub(crate) const fn change_icon(kind: ChangeKind) -> &'static str {
+    match kind {
+        ChangeKind::Added => return regular::PLUS,
+        ChangeKind::Deleted => return regular::MINUS,
+        ChangeKind::Modified => return regular::PENCIL_SIMPLE,
+        ChangeKind::Renamed => return regular::ARROW_RIGHT,
+    }
+}
 
 /// The name of a kind of item.
 pub(crate) const fn item_hint(kind: ItemKind) -> &'static str {

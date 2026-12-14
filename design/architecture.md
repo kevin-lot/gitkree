@@ -17,6 +17,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
+| `gitkree-core/src/people.rs` | Gives the author, the committer and the co-authors of a commit. |
 | `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
 | `gitkree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
 | `gitkree/src/dump.rs` | Writes the model as a text, for `--dump`. |

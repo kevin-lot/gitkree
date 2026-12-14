@@ -3,7 +3,7 @@
 - Status: accepted
 
 ## Context
-Each row of the graph shows the date of its commit. The user had to compare these dates with the
+Each row of the graph showed the date of its commit. The user had to compare these dates with the
 current time to know how old the commits are.
 
 ## Feature
