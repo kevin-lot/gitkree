@@ -1,10 +1,14 @@
 //! Switches the main worktree to a branch, as `git switch` does. It is the only write of gitkree.
 //! The checkout is safe: it refuses to lose a change that is not committed.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use git2::build::CheckoutBuilder;
-use git2::{BranchType, CheckoutNotificationType, Commit, Repository};
+use git2::{
+    BranchType, CheckoutNotificationType, Commit, ObjectType, Repository, Tree, TreeWalkMode,
+    TreeWalkResult,
+};
 use gitkree_exit::{OrError as _, OrNone as _};
 
 use crate::git::{self, OpenError};
@@ -44,13 +48,17 @@ struct Target {
 /// branch with the same name, or creates it with the remote branch as its upstream.
 ///
 /// # Errors
-/// When `full` is not a branch, when another worktree has the branch, or when the switch would lose
-/// a change that is not committed. Nothing changes then.
+/// When `full` is not a branch, when another worktree has the branch, when the switch would lose a
+/// change that is not committed, or when the repository uses a sparse checkout or a filter of files.
+/// Nothing changes then.
 pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
     let repo = git::open_main(project).or_error()?;
-    match unsupported(&repo) {
-        None => {}
-        Some(feature) => return Err(SwitchError::Unsupported(feature)),
+    if repo
+        .config()
+        .and_then(|config| return config.get_bool("core.sparseCheckout"))
+        .unwrap_or(false)
+    {
+        return Err(SwitchError::Unsupported("a sparse checkout"));
     }
     let target = target(&repo, full).or_error()?;
     match checked_out_elsewhere(&repo, &target.local) {
@@ -68,6 +76,11 @@ pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
         .and_then(|reference| return reference.peel_to_commit())
         .map_err(SwitchError::Git)
         .or_error()?;
+    if uses_filter(&repo, &commit) {
+        return Err(SwitchError::Unsupported(
+            "a filter of files, such as Git LFS",
+        ));
+    }
     // Before the checkout: a branch that cannot be created changes no file
     let is_created = match &target.create {
         None => false,
@@ -91,16 +104,40 @@ pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
     return Ok(target.local);
 }
 
-/// The worktree, other than the main one, whose HEAD is the branch.
+/// True when a `.gitattributes` of the tree has a text that `matches`.
+fn attributes_have(repo: &Repository, tree: &Tree<'_>, matches: &dyn Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    let walk = tree.walk(TreeWalkMode::PreOrder, |_, entry| {
+        let is_attributes =
+            entry.name().ok() == Some(".gitattributes") && entry.kind() == Some(ObjectType::Blob);
+        let text = is_attributes
+            .then(|| return repo.find_blob(entry.id()).ok())
+            .flatten()
+            .map(|blob| return String::from_utf8_lossy(blob.content()).into_owned());
+        found = text.is_some_and(|attributes| return matches(&attributes));
+        if found {
+            return TreeWalkResult::Abort;
+        }
+        return TreeWalkResult::Ok;
+    });
+    return match walk {
+        Err(_) | Ok(()) => found,
+    };
+}
+
+/// The worktree, other than the main one, whose HEAD is the branch. As git, it reads the HEAD in the
+/// `.git` folder: a worktree whose folder is missing keeps its branch until `git worktree prune`.
 fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<PathBuf> {
-    let full = format!("{LOCAL_PREFIX}{local}");
+    let expected = format!("ref: {LOCAL_PREFIX}{local}");
     let names = repo.worktrees().ok().or_none()?;
     return names.iter().flatten().flatten().find_map(|name| {
+        let head_file = repo.path().join("worktrees").join(name).join("HEAD");
+        let head = fs::read_to_string(head_file).ok().or_none()?;
+        if head.trim() != expected {
+            return None;
+        }
         let worktree = repo.find_worktree(name).ok().or_none()?;
-        let opened = Repository::open_from_worktree(&worktree).ok().or_none()?;
-        let head = opened.find_reference("HEAD").ok().or_none()?;
-        return (head.symbolic_target().ok().flatten() == Some(full.as_str()))
-            .then(|| return worktree.path().to_path_buf());
+        return Some(worktree.path().to_path_buf());
     });
 }
 
@@ -155,6 +192,32 @@ fn delete_branch(repo: &Repository, local: &str) {
     }
 }
 
+/// The names of the filter drivers of the config, such as `lfs`: the ones with a command. A config
+/// that cannot be read gives no driver.
+fn filter_drivers(repo: &Repository) -> Vec<String> {
+    return read_filter_drivers(repo).unwrap_or_default();
+}
+
+fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
+    let mut config = repo.config().or_error()?;
+    let snapshot = config.snapshot().or_error()?;
+    let mut names = Vec::new();
+    snapshot
+        .entries(Some(r"^filter\..*\.(smudge|process)$"))
+        .or_error()?
+        .for_each(|entry| {
+            let driver = entry
+                .name()
+                .ok()
+                .and_then(|key| return key.strip_prefix("filter."))
+                .and_then(|rest| return rest.rsplit_once('.'))
+                .map(|(driver, _)| return driver.to_owned());
+            names.extend(driver);
+        })
+        .or_error()?;
+    return Ok(names);
+}
+
 /// The local branch of a full branch name. A remote branch gives the local branch with the same
 /// name, or the one to create.
 fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
@@ -195,27 +258,54 @@ fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
     });
 }
 
-/// What the repository uses that libgit2 does not know: a sparse checkout, or a filter such as Git
-/// LFS. libgit2 would write all the files, or the files without their filter.
-fn unsupported(repo: &Repository) -> Option<&'static str> {
-    let config = repo.config().ok().or_none()?;
-    if config.get_bool("core.sparseCheckout").unwrap_or(false) {
-        return Some("a sparse checkout");
+/// True when a `.gitattributes` of HEAD or of the commit, or `info/attributes`, gives a file a filter
+/// with a driver. libgit2 does not run the drivers: it would write the files without their filter.
+fn uses_filter(repo: &Repository, commit: &Commit<'_>) -> bool {
+    let drivers = filter_drivers(repo);
+    if drivers.is_empty() {
+        return false;
     }
-    let has_filter = config
-        .entries(Some(r"^filter\..*\.(smudge|process)$"))
-        .is_ok_and(|mut entries| return entries.next().is_some());
-    return has_filter.then_some("a filter of files, such as Git LFS");
+    let tokens: Vec<String> = drivers
+        .iter()
+        .map(|driver| return format!("filter={driver}"))
+        .collect();
+    let has_filter = |text: &str| {
+        return text
+            .split_whitespace()
+            .any(|token| return tokens.iter().any(|filter| return filter == token));
+    };
+    let info = fs::read_to_string(repo.path().join("info").join("attributes")).unwrap_or_default();
+    let head = repo.head().and_then(|head| return head.peel_to_tree()).ok();
+    let trees = [commit.tree().ok(), head];
+    return has_filter(&info)
+        || trees
+            .iter()
+            .flatten()
+            .any(|tree| return attributes_have(repo, tree, &has_filter));
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use git2::{Oid, Signature};
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn a_branch_of_a_worktree_without_its_folder_is_refused() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        let folder = dir.path().join("linked");
+        let reference = repo.find_reference("refs/heads/feature").unwrap();
+        let mut options = git2::WorktreeAddOptions::new();
+        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
+            .unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let error = switch(dir.path(), "refs/heads/feature").unwrap_err();
+        assert!(matches!(error, SwitchError::CheckedOut(..)), "{error}");
+        assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "main");
+    }
 
     #[test]
     fn a_branch_of_another_worktree_is_refused() {
@@ -266,6 +356,19 @@ mod tests {
         );
         assert_eq!(head(&repo), "refs/heads/main");
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_filter_driver_without_attributes_does_not_stop_the_switch() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        // As `git lfs install` writes it in the global config
+        let mut config = repo.config().unwrap();
+        config
+            .set_str("filter.lfs.process", "git-lfs filter-process")
+            .unwrap();
+        assert_eq!(switch(dir.path(), "refs/heads/feature").unwrap(), "feature");
     }
 
     #[test]
@@ -331,13 +434,18 @@ mod tests {
 
     #[test]
     fn a_sparse_checkout_or_a_filter_is_refused() {
-        for (key, value) in [
-            ("core.sparseCheckout", "true"),
-            ("filter.lfs.process", "git-lfs filter-process"),
+        for (key, value, attributes) in [
+            ("core.sparseCheckout", "true", ""),
+            (
+                "filter.lfs.process",
+                "git-lfs filter-process",
+                "*.bin filter=lfs -text",
+            ),
         ] {
             let (dir, repo) = repository();
             let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-            commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+            let files = [("a", "feature"), (".gitattributes", attributes)];
+            commit(&repo, "refs/heads/feature", &files, &[root]);
             repo.config().unwrap().set_str(key, value).unwrap();
             let error = switch(dir.path(), "refs/heads/feature").unwrap_err();
             assert!(

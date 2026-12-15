@@ -44,7 +44,8 @@ gitkree refuses the switch, and changes nothing, when:
 
 - another worktree has the branch: gitkree then selects this worktree;
 - the switch would lose a change that is not committed: the message names the files;
-- the repository has a sparse checkout or a filter of files, such as Git LFS: use git.
+- the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
+  `.gitattributes`: use git.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.

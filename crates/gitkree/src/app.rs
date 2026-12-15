@@ -1164,10 +1164,10 @@ fn item_colors(visuals: &egui::Visuals, color: Color32, is_selected: bool) -> (C
     return (visuals.weak_text_color(), visuals.text_color());
 }
 
-/// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
-/// it or not. `selected` is the list of the keys of the selected items.
-/// Shows the items of a project, and gives the full name of the branch that the user double-clicks.
-/// The branch of the main worktree and a worktree without a branch give none.
+/// Shows the branches and the worktrees of a repository, sorted by name, and gives the full name of
+/// the branch that the user double-clicks. A click on a row selects it or not. `selected` is the list
+/// of the keys of the selected items. The branch of the main worktree and a worktree without a branch
+/// give no switch.
 fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) -> Option<String> {
     let mut switch = None;
     // The rows almost touch: their backgrounds make the space between them

@@ -28,7 +28,8 @@ What the app does not do, and why.
 - When the system refuses to watch a `.git` folder (the limit of inotify, some network folders),
   the app writes it on the terminal only. Start the app again to see the changes.
 - The switch of a branch does not run the git hooks, and does not update the submodules. It is refused
-  in a repository with a sparse checkout or a filter of files (Git LFS): libgit2 does not know them
+  in a repository with a sparse checkout, or whose `.gitattributes` use a filter of files (Git LFS):
+  libgit2 does not know them
   ([0003](decision/0003-switch-the-main-worktree.md)).
 - The app loads 64 worktrees of a repository at most, with the main worktree, and 64 selected
   items at most have a color. A [reach mask](architecture.md#data-model) has one bit for each.

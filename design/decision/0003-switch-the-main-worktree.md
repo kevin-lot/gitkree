@@ -28,11 +28,14 @@ The worker does the switch, then loads the project again.
 ### The refusals
 Nothing changes when the switch is refused:
 
-- Another worktree has the branch: git allows a branch in one worktree only. The app selects this
-  worktree.
+- Another worktree has the branch: git allows a branch in one worktree only. As git, the app reads
+  the HEAD of the worktree in the `.git` folder: a worktree whose folder is missing keeps its branch
+  until `git worktree prune`. The app selects this worktree.
 - The switch would lose a change that is not committed.
-- The repository has a sparse checkout, or a filter of files such as Git LFS: libgit2 would write all
-  the files, or the files without their filter.
+- The repository has a sparse checkout, or a `.gitattributes` (of HEAD, of the branch, or
+  `info/attributes`) gives a file a filter whose driver is in the config, such as Git LFS: libgit2
+  would write all the files, or the files without their filter. A driver alone, as
+  `git lfs install` writes it in the global config, does not stop the switch.
 
 ## Other options
 - Run `git switch`: it needs git on the system, and the app must parse its messages.
