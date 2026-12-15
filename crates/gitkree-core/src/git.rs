@@ -743,6 +743,51 @@ mod tests {
     }
 
     #[test]
+    fn load_keeps_the_default_branch_of_origin_in_lane_0() {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let commit_at = |reference: &str, seconds: i64, parents: &[Oid]| {
+            let time = git2::Time::new(seconds, 0);
+            let author = Signature::new("Test", "test@example.com", &time).unwrap();
+            let parents: Vec<_> = parents
+                .iter()
+                .map(|&parent| return repo.find_commit(parent).unwrap())
+                .collect();
+            let parents: Vec<_> = parents.iter().collect();
+            return repo
+                .commit(Some(reference), &author, &author, "test", &tree, &parents)
+                .unwrap();
+        };
+        let root = commit_at("refs/heads/trunk", 100, &[]);
+        let trunk = commit_at("refs/heads/trunk", 200, &[root]);
+        // The branch is newer than the main branch: without the main lane, it takes lane 0
+        let feature = commit_at("refs/heads/feature", 300, &[root]);
+        repo.reference("refs/remotes/origin/trunk", trunk, false, "test")
+            .unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+            false,
+            "test",
+        )
+        .unwrap();
+        let snap = load(dir.path(), 10).unwrap();
+        let lane = |oid: Oid| {
+            return snap
+                .graph_row(oid)
+                .and_then(|row| return snap.graph.rows.get(row))
+                .map(|row| return row.lane);
+        };
+        assert_eq!(
+            [trunk, root, feature].map(lane),
+            [Some(0), Some(0), Some(1)]
+        );
+    }
+
+    #[test]
     fn load_puts_the_uncommitted_changes_before_the_commits() {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
