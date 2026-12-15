@@ -44,6 +44,7 @@ gitkree refuses the switch, and changes nothing, when:
 
 - another worktree has the branch: gitkree then selects this worktree;
 - the switch would lose a change that is not committed: the message names the files;
+- a merge, a rebase or another operation of git is not finished;
 - the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
   `.gitattributes`: use git.
 

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    BranchType, CheckoutNotificationType, Commit, ObjectType, Repository, Tree, TreeWalkMode,
-    TreeWalkResult,
+    BranchType, CheckoutNotificationType, Commit, ObjectType, Repository, RepositoryState, Tree,
+    TreeWalkMode, TreeWalkResult,
 };
 use gitkree_exit::{OrError as _, OrNone as _};
 
@@ -26,6 +26,9 @@ pub enum SwitchError {
     Conflicts(Vec<String>),
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
+    /// A merge, a rebase or another operation of git is not finished in the main worktree.
+    #[error("a {0} is in progress: finish it first")]
+    InProgress(&'static str),
     #[error("{0} is not a branch")]
     NotABranch(String),
     #[error(transparent)]
@@ -49,7 +52,8 @@ struct Target {
 ///
 /// # Errors
 /// When `full` is not a branch, when another worktree has the branch, when the switch would lose a
-/// change that is not committed, or when the repository uses a sparse checkout or a filter of files.
+/// change that is not committed, when a merge or a rebase is in progress, or when the repository uses
+/// a sparse checkout or a filter of files.
 /// Nothing changes then.
 pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
     let repo = git::open_main(project).or_error()?;
@@ -59,6 +63,10 @@ pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
         .unwrap_or(false)
     {
         return Err(SwitchError::Unsupported("a sparse checkout"));
+    }
+    match operation(repo.state()) {
+        None => {}
+        Some(name) => return Err(SwitchError::InProgress(name)),
     }
     let target = target(&repo, full).or_error()?;
     match checked_out_elsewhere(&repo, &target.local) {
@@ -82,13 +90,7 @@ pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
         ));
     }
     // Before the checkout: a branch that cannot be created changes no file
-    let is_created = match &target.create {
-        None => false,
-        Some(upstream) => {
-            create_branch(&repo, &target.local, &commit, upstream).or_error()?;
-            true
-        }
-    };
+    let is_created = create_target(&repo, &target, &commit).or_error()?;
     match checkout(&repo, &commit) {
         Err(error) => {
             if is_created {
@@ -181,6 +183,26 @@ fn create_branch(
         .map_err(SwitchError::Git);
 }
 
+/// Creates the local branch of a remote branch, when the switch needs one, and tells if it does. A
+/// branch that is half made is deleted.
+fn create_target(
+    repo: &Repository,
+    target: &Target,
+    commit: &Commit<'_>,
+) -> Result<bool, SwitchError> {
+    let upstream = match &target.create {
+        None => return Ok(false),
+        Some(upstream) => upstream,
+    };
+    match create_branch(repo, &target.local, commit, upstream) {
+        Err(error) => {
+            delete_branch(repo, &target.local);
+            return Err(error);
+        }
+        Ok(()) => return Ok(true),
+    }
+}
+
 /// Deletes a branch that the switch created. A branch that stays is not an error: the user can
 /// delete it.
 fn delete_branch(repo: &Repository, local: &str) {
@@ -196,6 +218,38 @@ fn delete_branch(repo: &Repository, local: &str) {
 /// that cannot be read gives no driver.
 fn filter_drivers(repo: &Repository) -> Vec<String> {
     return read_filter_drivers(repo).unwrap_or_default();
+}
+
+/// The global attributes file: `core.attributesFile`, or `git/attributes` in the XDG config folder.
+fn global_attributes(repo: &Repository) -> Option<PathBuf> {
+    let configured = repo
+        .config()
+        .and_then(|config| return config.get_path("core.attributesFile"))
+        .ok();
+    if configured.is_some() {
+        return configured;
+    }
+    let xdg = git2::Config::find_xdg().ok().or_none()?;
+    return xdg.parent().map(|folder| return folder.join("attributes"));
+}
+
+/// The operation of git that is not finished. git refuses a switch then.
+const fn operation(state: RepositoryState) -> Option<&'static str> {
+    match state {
+        RepositoryState::ApplyMailbox | RepositoryState::ApplyMailboxOrRebase => {
+            return Some("git am");
+        }
+        RepositoryState::Bisect => return Some("bisect"),
+        RepositoryState::CherryPick | RepositoryState::CherryPickSequence => {
+            return Some("cherry-pick");
+        }
+        RepositoryState::Clean => return None,
+        RepositoryState::Merge => return Some("merge"),
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => return Some("rebase"),
+        RepositoryState::Revert | RepositoryState::RevertSequence => return Some("revert"),
+    }
 }
 
 fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
@@ -275,9 +329,13 @@ fn uses_filter(repo: &Repository, commit: &Commit<'_>) -> bool {
             .any(|token| return tokens.iter().any(|filter| return filter == token));
     };
     let info = fs::read_to_string(repo.path().join("info").join("attributes")).unwrap_or_default();
+    let global = global_attributes(repo).map_or_default(|path| {
+        return fs::read_to_string(path).unwrap_or_default();
+    });
     let head = repo.head().and_then(|head| return head.peel_to_tree()).ok();
     let trees = [commit.tree().ok(), head];
     return has_filter(&info)
+        || has_filter(&global)
         || trees
             .iter()
             .flatten()
@@ -369,6 +427,17 @@ mod tests {
             .set_str("filter.lfs.process", "git-lfs filter-process")
             .unwrap();
         assert_eq!(switch(dir.path(), "refs/heads/feature").unwrap(), "feature");
+    }
+
+    #[test]
+    fn a_merge_in_progress_is_refused() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let feature = commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        fs::write(repo.path().join("MERGE_HEAD"), format!("{feature}\n")).unwrap();
+        let error = switch(dir.path(), "refs/heads/feature").unwrap_err();
+        assert!(matches!(error, SwitchError::InProgress("merge")), "{error}");
+        assert_eq!(head(&repo), "refs/heads/main");
     }
 
     #[test]

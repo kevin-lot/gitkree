@@ -32,8 +32,9 @@ Nothing changes when the switch is refused:
   the HEAD of the worktree in the `.git` folder: a worktree whose folder is missing keeps its branch
   until `git worktree prune`. The app selects this worktree.
 - The switch would lose a change that is not committed.
+- A merge, a rebase, a cherry-pick, a revert, a bisect or `git am` is not finished.
 - The repository has a sparse checkout, or a `.gitattributes` (of HEAD, of the branch, or
-  `info/attributes`) gives a file a filter whose driver is in the config, such as Git LFS: libgit2
+  `info/attributes`, or the global attributes file) gives a file a filter whose driver is in the config, such as Git LFS: libgit2
   would write all the files, or the files without their filter. A driver alone, as
   `git lfs install` writes it in the global config, does not stop the switch.
 

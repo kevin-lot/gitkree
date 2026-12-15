@@ -1808,6 +1808,38 @@ mod tests {
     }
 
     #[test]
+    fn receive_switch_selects_the_new_branch_or_the_worktree_that_has_it() {
+        let project = PathBuf::from("/project");
+        let mut snap = empty_snapshot(&project);
+        snap.worktrees = ["/project", "/linked"]
+            .map(|folder| {
+                return WorktreeInfo {
+                    branch: None,
+                    changes: Vec::new(),
+                    head: None,
+                    locked: false,
+                    name: folder.to_owned(),
+                    path: PathBuf::from(folder),
+                    prunable: false,
+                };
+            })
+            .to_vec();
+        let linked = item("refs/heads/feat-w", Some(1));
+        let tip = linked.tip;
+        snap.items = vec![linked];
+        let mut app = empty_app();
+        app.repos.insert(project.clone(), RepoState::Ready(snap));
+        app.receive_switch(project.clone(), &Ok("feature".to_owned()));
+        assert!(app.saved.selected[&project].contains(&"refs/heads/feature".to_owned()));
+        assert!(matches!(&app.notice, Some(notice) if notice.text == "Switched to feature"));
+        let refused = SwitchError::CheckedOut("feat-w".to_owned(), PathBuf::from("/linked"));
+        app.receive_switch(project.clone(), &Err(refused));
+        assert!(app.saved.selected[&project].contains(&"refs/heads/feat-w".to_owned()));
+        assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
+        assert!(matches!(&app.notice, Some(notice) if matches!(notice.kind, NoticeKind::Error)));
+    }
+
+    #[test]
     fn selected_items_start_with_the_main_worktree() {
         let items = [
             item("dev", None),
