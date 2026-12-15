@@ -18,14 +18,14 @@ where `n` is the number of files. A clean worktree has no row.
 - No line of the history joins the lane of a dashed line: its color goes to the last commit.
 
 ### Files
-A click on the row shows the worktree and its files on the right, with the letters of
+A click on the row shows the worktree and its files on the right, with the icons of
 [Commit files](commit-files.md). A click on a file shows its [diff](file-diff.md).
 
 - The comparison is between the last commit and the files on the disk. A staged file and a file that is
   not staged are in the same list.
-- A new file is `A`, also when git does not know it yet. The list does not have the ignored files.
+- A new file is added, also when git does not know it yet. The list does not have the ignored files.
 - As in `git status`, only a staged file can be renamed.
-- A file in conflict is `M`. Its diff shows the text on the disk, with the marks of the conflict.
+- A file in conflict is modified. Its diff shows the text on the disk, with the marks of the conflict.
 - The list has a new submodule, but not the changes of a submodule that the last commit has.
 - The list does not have the files that a sparse checkout leaves out of the disk.
 

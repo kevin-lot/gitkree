@@ -1,0 +1,41 @@
+# Commit details
+- Date: 2026-12-15
+- Status: accepted
+
+## Context
+The row of a commit had its author and its date, which left little space for the message. The details
+showed only the author, with the date of the committer, and the co-authors stayed in the message.
+
+## Feature
+### Row of the graph
+The row shows the tags, the summary, then the start of the description in gray, on one line. A text
+that is too long ends with "…". The row has no author and no date: the details have them, and the
+[time marks](time-marks.md) give the age.
+
+### Panel on the right
+From the top to the bottom:
+
+1. The short id, in the center. A click copies the full id.
+2. The summary.
+3. The description. The line below it changes its height, and the app keeps this height.
+   A small window makes it lower, and the height comes back when the window is larger again. A commit
+   without a description does not have this part.
+4. The people of the commit.
+5. The parents, the worktrees and the [files](commit-files.md).
+
+### People
+| Line | Content |
+|---|---|
+| Author | The name, then the time and the day when the author wrote the change. |
+| Committer | The name, then the time and the day of the commit. Always visible, also when it is the author. |
+| Co-author | The first co-author, then `+n` for the others. The line is absent when there is none. |
+
+- The emails are on the names, and the names of the other co-authors are on the `+n`, with the mouse.
+- Git has no field for the co-authors. They come from the trailers at the end of the message:
+  `Co-authored-by: Name <email>`, with small or capital letters.
+- The description does not show these trailers again, with their continuation lines. It keeps the other ones, such as `Reviewed-by`.
+
+## Examples
+Good: a message ends with three `Co-authored-by` lines. The panel shows the first name and `+2`.
+
+Bad: a message quotes `Co-authored-by: Ann` in the middle of its text, and Ann becomes a co-author.

@@ -10,6 +10,7 @@ use eframe::egui::{
     self, Color32, CursorIcon, Frame, Margin, RichText, collapsing_header::CollapsingState,
 };
 use git2::Oid;
+use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::console;
@@ -23,10 +24,23 @@ use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
 use gitkree_core::file_diff::{DiffError, FileDiff};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
+use gitkree_core::people::Person;
 use gitkree_exit::{OrError as _, OrNone as _};
 
+/// The space for the number of the other co-authors.
+const COUNTER_W: f32 = 40.0;
+/// The first height of the description of a commit.
+const DESCRIPTION_H: f32 = 140.0;
+/// The lowest height of the description of a commit.
+const DESCRIPTION_MIN_H: f32 = 40.0;
+/// The height that a high description leaves to the people and to the files.
+const DESCRIPTION_REST_H: f32 = 260.0;
+/// The width of the names of the details.
+const DETAIL_W: f32 = 80.0;
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
+/// The height of the line that changes the height of the description.
+const HANDLE_H: f32 = 8.0;
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
 const MAX_COMMITS: usize = 20_000;
@@ -119,36 +133,33 @@ impl GitkreeApp {
             None => return,
             Some(commit) => commit,
         };
+        ui.vertical_centered(|center| return commit_id(center, commit));
         ui.heading(&commit.summary);
-        ui.add_space(12.0);
-        egui::Grid::new("commit_meta")
-            .num_columns(2)
-            .spacing([16.0, 10.0])
-            .show(ui, |grid| {
-                grid.label(RichText::new("Commit").weak());
-                commit_id(grid, commit);
-                grid.end_row();
-                grid.label(RichText::new("Author").weak());
-                grid.label(format!("{} <{}>", commit.author, commit.email));
-                grid.end_row();
-                grid.label(RichText::new("Date").weak());
-                grid.label(graph_view::date(commit.time));
-                grid.end_row();
-                grid.label(RichText::new("Parents").weak());
-                grid.vertical(|cell| self.parent_links(cell, snap, commit));
-                grid.end_row();
-                grid.label(RichText::new("Worktrees").weak())
-                    .on_hover_text("The worktrees whose HEAD contains this commit");
-                grid.horizontal_wrapped(|cell| worktree_names(cell, snap, commit));
-                grid.end_row();
-            });
-        ui.separator();
-        // A long message leaves half of the height to the files
-        egui::ScrollArea::vertical()
-            .id_salt(("message", commit.oid))
-            .max_height(ui.available_height() / 2.0)
-            .auto_shrink([false, true])
-            .show(ui, |area| return area.label(commit.message.trim_end()));
+        if !commit.description.is_empty() {
+            description(ui, commit, &mut self.saved.description_h);
+        }
+        ui.add_space(4.0);
+        detail(ui, "Author", |line| {
+            person_and_date(line, &commit.author, commit.author_time);
+        });
+        detail(ui, "Committer", |line| {
+            person_and_date(line, &commit.committer, commit.time);
+        });
+        match commit.co_authors.as_slice() {
+            [] => {}
+            [first, others @ ..] => {
+                detail(ui, "Co-author", |line| {
+                    line.horizontal(|cell| co_author_names(cell, first, others));
+                });
+            }
+        }
+        detail(ui, "Parents", |line| {
+            line.horizontal_wrapped(|cell| self.parent_links(cell, snap, commit));
+        });
+        detail(ui, "Worktrees", |line| {
+            line.horizontal_wrapped(|cell| worktree_names(cell, snap, commit));
+        })
+        .on_hover_text("The worktrees whose HEAD contains this commit");
         ui.separator();
         self.request_files(&snap.path, commit.oid);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
@@ -653,7 +664,11 @@ impl eframe::App for GitkreeApp {
                     .default_size(380.0)
                     .min_size(280.0)
                     .resizable(true)
-                    .show(ui, |panel| self.details(panel, snap));
+                    .show(ui, |panel| {
+                        // The panel takes the width of its content: a short text must not change it
+                        panel.take_available_width();
+                        self.details(panel, snap);
+                    });
             }
         }
         self.close_old_diff(taken.as_deref());
@@ -724,6 +739,8 @@ struct OpenDiff {
 #[serde(default)]
 struct Persisted {
     active: Option<PathBuf>,
+    /// The height of the description of a commit that the user chose.
+    description_h: Option<f32>,
     diff_mode: DiffMode,
     projects: Vec<PathBuf>,
     /// project -> keys of the checked branches and worktrees.
@@ -752,14 +769,32 @@ enum RepoState {
     Ready(Box<RepoSnapshot>),
 }
 
-/// The letter, the name and the color of a kind of change.
+/// The icon, the name and the color of a kind of change.
 const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32) {
+    let icon = icons::change_icon(kind);
     match kind {
-        ChangeKind::Added => return ("A", "Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
-        ChangeKind::Deleted => return ("D", "Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
-        ChangeKind::Modified => return ("M", "Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
-        ChangeKind::Renamed => return ("R", "Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
+        ChangeKind::Added => return (icon, "Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
+        ChangeKind::Deleted => return (icon, "Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
+        ChangeKind::Modified => return (icon, "Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
+        ChangeKind::Renamed => return (icon, "Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
     }
+}
+
+/// The first co-author, and a counter of the others. Their names are on the counter.
+fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
+    let counter = format!("+{}", others.len());
+    if others.is_empty() {
+        person_name(ui, first);
+        return;
+    }
+    // The counter stays visible after a long name
+    ui.scope(|name| {
+        name.set_max_width((name.available_width() - COUNTER_W).max(0.0));
+        person_name(name, first);
+    });
+    let names: Vec<String> = others.iter().map(person_text).collect();
+    ui.label(RichText::new(counter).weak())
+        .on_hover_text(names.join("\n"));
 }
 
 /// Shows the files of a commit, and gives the one that the user clicks.
@@ -800,9 +835,70 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
     return response;
 }
 
+/// The time of a commit, then its day. Empty when the time is out of range.
+fn date_text(seconds: i64) -> String {
+    return Timestamp::from_second(seconds).map_or_default(|time| {
+        return time
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%H:%M, %Y-%m-%d")
+            .to_string();
+    });
+}
+
+/// The description of a commit. The user changes its height with the line below it. A small space
+/// makes it lower, but the height that the user chose stays for a larger space.
+fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
+    let max_height = (ui.available_height() - DESCRIPTION_REST_H).max(DESCRIPTION_MIN_H);
+    let height = description_height(*chosen, max_height);
+    egui::ScrollArea::vertical()
+        .id_salt(commit.oid)
+        .auto_shrink([false, false])
+        .min_scrolled_height(height)
+        .max_height(height)
+        .show(ui, |area| return area.label(&commit.description));
+    let size = egui::vec2(ui.available_width(), HANDLE_H);
+    let (rect, handle) = ui.allocate_exact_size(size, egui::Sense::drag());
+    let handle = handle.on_hover_cursor(CursorIcon::ResizeVertical);
+    if handle.dragged() {
+        *chosen = Some(description_height(
+            Some(height + handle.drag_delta().y),
+            max_height,
+        ));
+    }
+    let widgets = &ui.visuals().widgets;
+    let stroke = match (handle.dragged(), handle.hovered()) {
+        (false, false) => widgets.noninteractive.bg_stroke,
+        (true, _) | (_, true) => widgets.active.bg_stroke,
+    };
+    ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+}
+
+/// The height of the description: the one that the user chose, in the space.
+fn description_height(chosen: Option<f32>, max_height: f32) -> f32 {
+    return chosen
+        .unwrap_or(DESCRIPTION_H)
+        .clamp(DESCRIPTION_MIN_H, max_height.max(DESCRIPTION_MIN_H));
+}
+
+/// A line of the details: its name, then its content. Gives the name.
+fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    return ui
+        .horizontal_top(|line| {
+            let size = egui::vec2(DETAIL_W, line.spacing().interact_size.y);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            let label = line.allocate_ui_with_layout(size, layout, |cell| {
+                cell.set_min_width(DETAIL_W);
+                return cell.label(RichText::new(name).weak());
+            });
+            content(line);
+            return label.inner;
+        })
+        .inner;
+}
+
 /// Shows the diff of a file in the center, and tells if the user closes it.
 fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, mode: &mut DiffMode) -> bool {
-    let (letter, name, color) = change_label(diff.file.kind);
+    let (icon, name, color) = change_label(diff.file.kind);
     let is_closed = ui
         .horizontal(|line| {
             let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -815,7 +911,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, mode: &mut DiffMode) -> bool {
                 let left = egui::Layout::left_to_right(egui::Align::Center);
                 right.with_layout(left, |title| {
                     title
-                        .label(RichText::new(letter).monospace().color(color))
+                        .label(RichText::new(icon).color(color))
                         .on_hover_text(name);
                     let path = RichText::new(file_text(&diff.file)).strong();
                     title.add(egui::Label::new(path).truncate());
@@ -892,14 +988,14 @@ fn file_list(
 /// Draws one row of the file list. Its height must be [`FILE_ROW_H`]: the list calculates the
 /// visible rows with it.
 fn file_row(ui: &mut egui::Ui, file: &ChangedFile, is_open: bool) -> egui::Response {
-    let (letter, name, color) = change_label(file.kind);
+    let (icon, name, color) = change_label(file.kind);
     ui.spacing_mut().interact_size.y = FILE_ROW_H;
     let background = ui.painter().add(egui::Shape::Noop);
     let row = ui
         .horizontal(|line| {
             // A text that can be selected takes the clicks of the row
             for text in [
-                RichText::new(letter).monospace().color(color),
+                RichText::new(icon).color(color),
                 RichText::new(file_text(file)),
             ] {
                 line.add(egui::Label::new(text).extend().selectable(false));
@@ -1030,6 +1126,31 @@ fn open_folder(path: &Path) {
         }
         Ok(()) => {}
     }
+}
+
+/// The name of a person on the left, and the date on the right.
+fn person_and_date(ui: &mut egui::Ui, person: &Person, seconds: i64) {
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, layout, |right| {
+        right.label(RichText::new(date_text(seconds)).weak());
+        let left = egui::Layout::left_to_right(egui::Align::Center);
+        right.with_layout(left, |name| person_name(name, person));
+    });
+}
+
+/// The name of a person. Its email is on the name.
+fn person_name(ui: &mut egui::Ui, person: &Person) {
+    ui.add(egui::Label::new(&person.name).truncate())
+        .on_hover_text(person_text(person));
+}
+
+/// The name and the email of a person. A co-author can have no email.
+fn person_text(person: &Person) -> String {
+    if person.email.is_empty() {
+        return person.name.clone();
+    }
+    return format!("{} <{}>", person.name, person.email);
 }
 
 /// Shows the title of a project, and gives what the user asks for.
@@ -1170,6 +1291,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gitkree_core::git::{ItemKind, Uncommitted, WorktreeInfo};
+    use gitkree_core::people::Person;
 
     use super::*;
 
@@ -1308,10 +1430,12 @@ mod tests {
     fn commit_id_copies_the_full_id_on_a_click() {
         let oid = Oid::from_bytes(&[0xab; 20]).unwrap();
         let commit = CommitRow {
-            author: String::new(),
-            email: String::new(),
+            author: Person::default(),
+            author_time: 0,
+            co_authors: Vec::new(),
+            committer: Person::default(),
+            description: String::new(),
             heads_of: Vec::new(),
-            message: String::new(),
             oid,
             parents: Vec::new(),
             refs: Vec::new(),
@@ -1351,6 +1475,29 @@ mod tests {
             matches!(copied.as_slice(), [egui::OutputCommand::CopyText(text)] if *text == oid.to_string()),
             "{copied:?}"
         );
+    }
+
+    #[test]
+    fn date_text_has_the_time_then_the_day_and_is_empty_out_of_range() {
+        let text = date_text(0);
+        assert_eq!(text.len(), "01:00, 1970-01-01".len());
+        assert_eq!(text.find(", "), Some(5));
+        assert_eq!(date_text(i64::MAX), "");
+    }
+
+    #[test]
+    fn description_height_keeps_the_choice_of_the_user_in_the_space() {
+        let heights = [
+            (None, 500.0),
+            (Some(300.0), 200.0),
+            (Some(300.0), 500.0),
+            (Some(0.0), 0.0),
+        ]
+        .map(|(chosen, max_height)| return description_height(chosen, max_height));
+        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H];
+        for (height, wanted) in heights.into_iter().zip(expected) {
+            assert!((height - wanted).abs() < 0.1, "{height}");
+        }
     }
 
     fn empty_app() -> GitkreeApp {
@@ -1483,6 +1630,20 @@ mod tests {
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
             worktree,
         };
+    }
+
+    #[test]
+    fn person_text_has_the_email_only_when_there_is_one() {
+        let texts = [("ann@e.com", "Ann <ann@e.com>"), ("", "Ann")].map(|(email, expected)| {
+            let person = Person {
+                email: email.to_owned(),
+                name: "Ann".to_owned(),
+            };
+            return (person_text(&person), expected.to_owned());
+        });
+        for (text, expected) in texts {
+            assert_eq!(text, expected);
+        }
     }
 
     #[test]

@@ -4,14 +4,14 @@
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
     epaint::CubicBezierShape,
-    text::{LayoutJob, TextWrapping},
+    text::{LayoutJob, TextFormat, TextWrapping},
 };
 use std::collections::{BTreeMap, HashSet};
 use std::f32::consts::TAU;
 use std::path::Path;
 use std::time::Duration;
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
 use gitkree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
@@ -19,8 +19,6 @@ use gitkree_core::graph::Row;
 
 use crate::{icons, time_marks};
 
-/// The width of the author column.
-const AUTHOR_W: f32 = 170.0;
 /// The width of each branch label. A longer name ends with "…".
 const BRANCH_LABEL_W: f32 = 180.0;
 const CHIP_FONT: f32 = 12.0;
@@ -33,8 +31,8 @@ const COL_GAP: f32 = 16.0;
 /// the height of a row: the line continues in the next row.
 const DASH: f32 = 3.0;
 const DASH_GAP: f32 = 2.0;
-/// The width of the date column.
-const DATE_W: f32 = 150.0;
+/// The most words of a description that a row shows.
+const DESCRIPTION_WORDS: usize = 40;
 const LANE_W: f32 = 18.0;
 /// The size of the text of a time mark.
 const MARK_FONT: f32 = 11.0;
@@ -369,42 +367,35 @@ impl<'view> Scene<'view> {
         }
     }
 
-    /// Draws the tags and the message, then the author and the date of the commit.
+    /// Draws the tags, the summary, and the start of the description.
     fn draw_texts(&self, view: &RowView<'_>, commit: &CommitRow, tags: &[&RefLabel]) {
-        let date_x = view.rect.right() - MARK_W - DATE_W;
-        let author_x = date_x - AUTHOR_W;
+        let right = view.rect.right() - MARK_W - COL_GAP;
         let tags_x = view.rect.left() + self.branches_w + self.graph_w;
 
-        let message = view.painter.with_clip_rect(Rect::from_x_y_ranges(
-            tags_x..=author_x - COL_GAP,
-            view.rect.y_range(),
-        ));
+        let message = view
+            .painter
+            .with_clip_rect(Rect::from_x_y_ranges(tags_x..=right, view.rect.y_range()));
         self.draw_labels(view, &message, tags_x, tags);
         let tags_w = match tags {
             [] => 0.0,
             [..] => group_w(&message, tags) + COL_GAP,
         };
-        message.text(
-            Pos2::new(tags_x + tags_w, view.rect.center().y),
-            Align2::LEFT_CENTER,
-            &commit.summary,
-            self.font.clone(),
-            self.text_color.gamma_multiply(view.alpha),
+        let left = tags_x + tags_w;
+        let text_color = self.text_color.gamma_multiply(view.alpha);
+        let weak_color = self.weak_color.gamma_multiply(view.alpha);
+        let mut job = LayoutJob::single_section(
+            commit.summary.clone(),
+            TextFormat::simple(self.font.clone(), text_color),
         );
-
-        view.painter
-            .with_clip_rect(Rect::from_x_y_ranges(
-                author_x..=date_x - COL_GAP,
-                view.rect.y_range(),
-            ))
-            .text(
-                Pos2::new(author_x, view.rect.center().y),
-                Align2::LEFT_CENTER,
-                &commit.author,
-                self.font.clone(),
-                self.weak_color.gamma_multiply(view.alpha),
-            );
-        view.text(date_x, &date(commit.time), &self.font, self.weak_color);
+        job.append(
+            &first_words(&commit.description),
+            COL_GAP,
+            TextFormat::simple(self.font.clone(), weak_color),
+        );
+        job.wrap = TextWrapping::truncate_at_width((right - left).max(0.0));
+        let galley = message.layout_job(job);
+        let top = view.rect.center().y - galley.size().y / 2.0;
+        message.galley(Pos2::new(left, top), galley, text_color);
     }
 
     /// Draws the row of a worktree with changes that are not committed: its name, a hollow node and
@@ -587,16 +578,6 @@ struct Segment {
     start: Pos2,
 }
 
-/// The local date and time of a commit. Empty when the time is out of range.
-pub(crate) fn date(seconds: i64) -> String {
-    return Timestamp::from_second(seconds).map_or_default(|time| {
-        return time
-            .to_zoned_datetime(TimeZone::system())
-            .strftime("%Y-%m-%d %H:%M")
-            .to_string();
-    });
-}
-
 pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>) {
     if snap.commits.is_empty() {
         ui.centered_and_justified(|center| return center.label("No commits"));
@@ -705,6 +686,12 @@ fn first_item(items: &[SelectedItem], mask: u64) -> Option<&SelectedItem> {
         .enumerate()
         .find(|(position, _)| return mask & git::mask_bit(*position) != 0)
         .map(|(_, item)| return item);
+}
+
+/// The start of a text, on one line.
+fn first_words(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().take(DESCRIPTION_WORDS).collect();
+    return words.join(" ");
 }
 
 /// The width of a group: the first label, and the counter label if there are more.
@@ -863,12 +850,6 @@ mod tests {
     }
 
     #[test]
-    fn date_has_minutes_and_is_empty_out_of_range() {
-        assert_eq!(date(0).len(), "1970-01-01 00:00".len());
-        assert_eq!(date(i64::MAX), "");
-    }
-
-    #[test]
     fn first_item_is_the_first_one_that_has_the_bit() {
         let items = [Color32::RED, Color32::BLUE].map(|color| {
             return SelectedItem { color, head: None };
@@ -877,6 +858,12 @@ mod tests {
         assert_eq!(color(0b11), Some(Color32::RED));
         assert_eq!(color(0b10), Some(Color32::BLUE));
         assert_eq!(color(0), None);
+    }
+
+    #[test]
+    fn first_words_puts_the_start_of_a_text_on_one_line() {
+        assert_eq!(first_words("- a\n\n  - b\n"), "- a - b");
+        assert_eq!(first_words(&"a ".repeat(100)).len(), 79);
     }
 
     fn label(name: &str, kind: RefKind) -> RefLabel {

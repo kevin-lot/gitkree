@@ -61,13 +61,17 @@ A thin line with a text on its right, such as "1 day ago", shows the age of the 
 At the top, a row "Uncommitted changes (n)" shows each worktree with changes that are not committed.
 Its dashed line goes to the last commit of the worktree.
 
+The message of a commit is followed by the start of its description, in gray.
+
 ### Details
-Select a commit to see its full message, its short id, its author and its parents. Click the id to
-copy the full id, and hover it to see the full id. Click a parent to go to it. "Worktrees" lists the
+Select a commit to see its short id, its full message, its author, its committer, its co-authors and
+its parents. Click the id to copy the full id, and hover it to see the full id. Drag the line below
+the description to change its height. Hover a name to see its email, and `+n` to see the other
+co-authors. Click a parent to go to it. "Worktrees" lists the
 worktrees whose HEAD contains the commit. Hover a worktree to see its folder.
 
-"Files" lists the files that the commit changes, compared to its first parent: `A` is added, `D` is
-deleted, `M` is modified, and `R` is renamed (`old → new`).
+"Files" lists the files that the commit changes, compared to its first parent: a plus is
+added, a minus is deleted, a pencil is modified, and an arrow is renamed (`old → new`).
 
 Click a file to see its diff in place of the graph, and click another file to see the next one. The
 cross, `Esc` or a second click on the file closes the diff. "Split" puts the old text on the left and

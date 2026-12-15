@@ -11,22 +11,27 @@ use gitkree_exit::OrError as _;
 
 use crate::changes::{self, ChangedFile};
 use crate::graph::{self, Layout};
+use crate::people::{self, Person};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct CommitRow {
-    pub author: String,
-    pub email: String,
+    pub author: Person,
+    pub author_time: i64,
+    pub co_authors: Vec<Person>,
+    pub committer: Person,
+    /// The message without its summary and without the trailers of the co-authors.
+    pub description: String,
     /// Indices of the worktrees whose HEAD points to this commit.
     pub heads_of: Vec<usize>,
-    pub message: String,
     pub oid: Oid,
     pub parents: Vec<Oid>,
     pub refs: Vec<RefLabel>,
     pub short: String,
     pub summary: String,
+    /// The time of the committer.
     pub time: i64,
     /// bit i = commit is reachable from the HEAD of worktree i.
     pub wt_mask: u64,
@@ -511,13 +516,19 @@ fn walk(
         }
         let commit = repo.find_commit(oid).or_error()?;
         let author = commit.author();
+        let (co_authors, description) = people::split_co_authors(
+            commit.message().unwrap_or(""),
+            commit.body().ok().flatten().unwrap_or(""),
+        );
         commits.push(CommitRow {
             oid,
             short: short_id(oid),
             summary: commit.summary().ok().flatten().unwrap_or("").to_owned(),
-            message: commit.message().unwrap_or("").to_owned(),
-            author: author.name().unwrap_or("?").to_owned(),
-            email: author.email().unwrap_or("").to_owned(),
+            description,
+            author: Person::from_signature(&author),
+            author_time: author.when().seconds(),
+            co_authors,
+            committer: Person::from_signature(&commit.committer()),
             time: commit.time().seconds(),
             parents: commit.parent_ids().collect(),
             refs: labels.remove(&oid).unwrap_or_default(),
@@ -611,9 +622,11 @@ mod tests {
             oid: oid(id),
             short: String::new(),
             summary: String::new(),
-            message: String::new(),
-            author: String::new(),
-            email: String::new(),
+            description: String::new(),
+            author: Person::default(),
+            author_time: 0,
+            co_authors: Vec::new(),
+            committer: Person::default(),
             time: 0,
             parents: parents.iter().map(|&parent| return oid(parent)).collect(),
             refs: Vec::new(),

@@ -90,16 +90,19 @@ const fn node_symbol(commit: &CommitRow) -> char {
 #[cfg(test)]
 mod tests {
     use git2::Oid;
+    use gitkree_core::people::Person;
 
     use super::*;
 
     fn commit(parents: usize) -> CommitRow {
         let zero = Oid::from_bytes(&[0; 20]).unwrap();
         return CommitRow {
-            author: String::new(),
-            email: String::new(),
+            author: Person::default(),
+            author_time: 0,
+            co_authors: Vec::new(),
+            committer: Person::default(),
+            description: String::new(),
             heads_of: Vec::new(),
-            message: String::new(),
             oid: zero,
             parents: vec![zero; parents],
             refs: Vec::new(),
