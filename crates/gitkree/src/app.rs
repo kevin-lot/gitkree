@@ -60,7 +60,7 @@ pub(crate) struct GitkreeApp {
     files: Option<CommitFiles>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<PathBuf>,
-    /// The result of the last switch.
+    /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.

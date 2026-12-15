@@ -9,37 +9,16 @@ use eframe::egui::{self, Align2, Color32, Frame, Order, ProgressBar, RichText};
 const ERROR_SECONDS: f32 = 10.0;
 /// The seconds that an information stays on the screen.
 const INFO_SECONDS: f32 = 5.0;
-/// The longest time of a frame that counts: a slow frame does not make the card jump.
-const MAX_FRAME_SECONDS: f32 = 0.1;
 /// The space between the card and the corner of the window.
 const MARGIN: f32 = 12.0;
+/// The longest time of a frame that counts: a slow frame does not make the card jump.
+const MAX_FRAME_SECONDS: f32 = 0.1;
 /// The width of the card.
 const WIDTH: f32 = 320.0;
 
 pub(crate) enum Kind {
     Error,
     Info,
-}
-
-pub(crate) struct Notification {
-    kind: Kind,
-    /// The name of the project that the notification is about.
-    project: String,
-    text: String,
-}
-
-/// The notifications that wait, and the one on the screen.
-#[derive(Default)]
-pub(crate) struct Notifications {
-    queue: VecDeque<Notification>,
-    shown: Option<Shown>,
-}
-
-/// The notification on the screen.
-struct Shown {
-    /// The seconds on the screen, without the time under the pointer.
-    elapsed: f32,
-    notification: Notification,
 }
 
 impl Kind {
@@ -51,6 +30,13 @@ impl Kind {
     }
 }
 
+pub(crate) struct Notification {
+    kind: Kind,
+    /// The name of the project that the notification is about.
+    project: String,
+    text: String,
+}
+
 impl Notification {
     pub(crate) const fn new(kind: Kind, project: String, text: String) -> Self {
         return Self {
@@ -59,6 +45,15 @@ impl Notification {
             text,
         };
     }
+}
+
+/// The notifications that wait, and the one on the screen.
+#[derive(Default)]
+pub(crate) struct Notifications {
+    /// The number of the notifications that came on the screen.
+    count: u64,
+    queue: VecDeque<Notification>,
+    shown: Option<Shown>,
 }
 
 impl Notifications {
@@ -109,13 +104,24 @@ impl Notifications {
         }
         if self.shown.is_none() {
             self.shown = self.queue.pop_front().map(|notification| {
+                self.count = self.count.wrapping_add(1);
                 return Shown {
                     elapsed: 0.0,
+                    id: egui::Id::unique(("notification", self.count)),
                     notification,
                 };
             });
         }
     }
+}
+
+/// The notification on the screen.
+struct Shown {
+    /// The seconds on the screen, without the time under the pointer.
+    elapsed: f32,
+    /// Each card has its own area: egui measures a new card before it shows it.
+    id: egui::Id,
+    notification: Notification,
 }
 
 impl Shown {
@@ -128,7 +134,7 @@ impl Shown {
 
 /// Draws the card, and tells if the pointer is on it.
 fn card(ctx: &egui::Context, shown: &Shown) -> bool {
-    let area = egui::Area::new(egui::Id::unique("notification"))
+    let area = egui::Area::new(shown.id)
         .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN])
         .order(Order::Foreground)
         .show(ctx, |ui| {
@@ -157,10 +163,6 @@ fn card(ctx: &egui::Context, shown: &Shown) -> bool {
 mod tests {
     use super::*;
 
-    fn notification(kind: Kind, text: &str) -> Notification {
-        return Notification::new(kind, "demo".to_owned(), text.to_owned());
-    }
-
     #[test]
     fn an_error_stays_longer_than_an_information() {
         let mut notifications = Notifications::default();
@@ -173,6 +175,23 @@ mod tests {
         assert_eq!(notifications.texts(), ["info"]);
         notifications.tick(INFO_SECONDS, false);
         assert_eq!(notifications.texts(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn each_card_has_its_own_area() {
+        let mut notifications = Notifications::default();
+        let mut ids = Vec::new();
+        for text in ["first", "second"] {
+            notifications.push(notification(Kind::Info, text));
+            notifications.tick(INFO_SECONDS, false);
+            ids.extend(notifications.shown.as_ref().map(|shown| return shown.id));
+        }
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+    }
+
+    fn notification(kind: Kind, text: &str) -> Notification {
+        return Notification::new(kind, "demo".to_owned(), text.to_owned());
     }
 
     #[test]
