@@ -30,6 +30,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
+| `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon font, and the icon of each kind of item and label. |
 
 ## Git access

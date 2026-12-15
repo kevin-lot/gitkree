@@ -1,0 +1,221 @@
+//! The notifications: one card at a time at the bottom right of the window. A bar shows the time that
+//! is left. The pointer on the card stops the time. The next notification comes after it.
+
+use std::collections::VecDeque;
+
+use eframe::egui::{self, Align2, Color32, Frame, Order, ProgressBar, RichText};
+
+/// The seconds that an error stays on the screen.
+const ERROR_SECONDS: f32 = 10.0;
+/// The seconds that an information stays on the screen.
+const INFO_SECONDS: f32 = 5.0;
+/// The longest time of a frame that counts: a slow frame does not make the card jump.
+const MAX_FRAME_SECONDS: f32 = 0.1;
+/// The space between the card and the corner of the window.
+const MARGIN: f32 = 12.0;
+/// The width of the card.
+const WIDTH: f32 = 320.0;
+
+pub(crate) enum Kind {
+    Error,
+    Info,
+}
+
+pub(crate) struct Notification {
+    kind: Kind,
+    /// The name of the project that the notification is about.
+    project: String,
+    text: String,
+}
+
+/// The notifications that wait, and the one on the screen.
+#[derive(Default)]
+pub(crate) struct Notifications {
+    queue: VecDeque<Notification>,
+    shown: Option<Shown>,
+}
+
+/// The notification on the screen.
+struct Shown {
+    /// The seconds on the screen, without the time under the pointer.
+    elapsed: f32,
+    notification: Notification,
+}
+
+impl Kind {
+    const fn seconds(&self) -> f32 {
+        match self {
+            Self::Error => return ERROR_SECONDS,
+            Self::Info => return INFO_SECONDS,
+        }
+    }
+}
+
+impl Notification {
+    pub(crate) const fn new(kind: Kind, project: String, text: String) -> Self {
+        return Self {
+            kind,
+            project,
+            text,
+        };
+    }
+}
+
+impl Notifications {
+    /// Adds a notification after the others.
+    pub(crate) fn push(&mut self, notification: Notification) {
+        self.queue.push_back(notification);
+    }
+
+    /// Shows the notification of the moment at the bottom right, then counts the time of the frame.
+    pub(crate) fn show(&mut self, ctx: &egui::Context) {
+        let seconds = ctx.input(|input| return input.stable_dt.min(MAX_FRAME_SECONDS));
+        let is_hovered = match &self.shown {
+            None => false,
+            Some(shown) => card(ctx, shown),
+        };
+        self.tick(seconds, is_hovered);
+        if self.shown.is_some() {
+            // The bar moves, and the next notification comes without an input
+            ctx.request_repaint();
+        }
+    }
+
+    /// The texts of the notification on the screen, then of the ones that wait.
+    #[cfg(test)]
+    pub(crate) fn texts(&self) -> Vec<&str> {
+        return self
+            .shown
+            .iter()
+            .map(|shown| return &shown.notification)
+            .chain(&self.queue)
+            .map(|notification| return notification.text.as_str())
+            .collect();
+    }
+
+    /// Counts the `seconds` of a frame, when the pointer is not on the card. A notification whose
+    /// time ends leaves its place to the next one.
+    fn tick(&mut self, seconds: f32, is_hovered: bool) {
+        match self.shown.as_mut() {
+            None => {}
+            Some(shown) => {
+                if !is_hovered {
+                    shown.elapsed += seconds.max(0.0);
+                }
+                if shown.elapsed >= shown.notification.kind.seconds() {
+                    self.shown = None;
+                }
+            }
+        }
+        if self.shown.is_none() {
+            self.shown = self.queue.pop_front().map(|notification| {
+                return Shown {
+                    elapsed: 0.0,
+                    notification,
+                };
+            });
+        }
+    }
+}
+
+impl Shown {
+    /// The part of the time that is left, from 1 to 0.
+    fn left(&self) -> f32 {
+        let seconds = self.notification.kind.seconds();
+        return ((seconds - self.elapsed) / seconds).clamp(0.0, 1.0);
+    }
+}
+
+/// Draws the card, and tells if the pointer is on it.
+fn card(ctx: &egui::Context, shown: &Shown) -> bool {
+    let area = egui::Area::new(egui::Id::unique("notification"))
+        .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN])
+        .order(Order::Foreground)
+        .show(ctx, |ui| {
+            Frame::popup(ui.style()).show(ui, |inside| {
+                inside.set_width(WIDTH);
+                let notification = &shown.notification;
+                inside.label(RichText::new(&notification.project).small().weak());
+                let color = match notification.kind {
+                    Kind::Error => Color32::LIGHT_RED,
+                    Kind::Info => inside.visuals().text_color(),
+                };
+                inside.add(egui::Label::new(RichText::new(&notification.text).color(color)).wrap());
+                inside.add_space(4.0);
+                inside.add(
+                    ProgressBar::new(shown.left())
+                        .desired_height(3.0)
+                        .corner_radius(1.0)
+                        .fill(color),
+                );
+            });
+        });
+    return area.response.contains_pointer();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notification(kind: Kind, text: &str) -> Notification {
+        return Notification::new(kind, "demo".to_owned(), text.to_owned());
+    }
+
+    #[test]
+    fn an_error_stays_longer_than_an_information() {
+        let mut notifications = Notifications::default();
+        notifications.push(notification(Kind::Error, "error"));
+        notifications.push(notification(Kind::Info, "info"));
+        notifications.tick(0.0, false);
+        notifications.tick(INFO_SECONDS, false);
+        assert_eq!(notifications.texts(), ["error", "info"]);
+        notifications.tick(ERROR_SECONDS - INFO_SECONDS, false);
+        assert_eq!(notifications.texts(), ["info"]);
+        notifications.tick(INFO_SECONDS, false);
+        assert_eq!(notifications.texts(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_bar_shows_the_time_that_is_left() {
+        let mut notifications = Notifications::default();
+        notifications.push(notification(Kind::Info, "info"));
+        notifications.tick(0.0, false);
+        notifications.tick(INFO_SECONDS / 4.0, false);
+        let left = notifications.shown.as_ref().map(Shown::left);
+        assert!(
+            left.is_some_and(|part| return (part - 0.75).abs() < 1e-6),
+            "{left:?}"
+        );
+    }
+
+    #[test]
+    fn the_next_notification_comes_at_its_turn_and_the_same_text_stays() {
+        let mut notifications = Notifications::default();
+        for text in ["first", "first", "second"] {
+            notifications.push(notification(Kind::Info, text));
+        }
+        notifications.tick(0.0, false);
+        assert_eq!(notifications.texts(), ["first", "first", "second"]);
+        notifications.tick(INFO_SECONDS, false);
+        assert_eq!(notifications.texts(), ["first", "second"]);
+        // The second one starts when the first one ends: it has all its time
+        notifications.tick(INFO_SECONDS - 0.1, false);
+        assert_eq!(notifications.texts(), ["first", "second"]);
+    }
+
+    #[test]
+    fn the_pointer_on_the_card_stops_the_time() {
+        let mut notifications = Notifications::default();
+        notifications.push(notification(Kind::Info, "info"));
+        notifications.tick(0.0, false);
+        notifications.tick(1.0, false);
+        notifications.tick(60.0, true);
+        assert_eq!(
+            notifications.texts(),
+            ["info"],
+            "the time under the pointer does not count"
+        );
+        notifications.tick(INFO_SECONDS - 1.0, false);
+        assert_eq!(notifications.texts(), Vec::<&str>::new());
+    }
+}

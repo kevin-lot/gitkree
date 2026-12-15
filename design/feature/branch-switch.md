@@ -25,8 +25,8 @@ A double-click on a branch switches the main worktree to it: see
 | The branch of another worktree | Refused. The app selects this worktree and shows its last commit. |
 | A worktree without a branch | Nothing. |
 
-- The toolbar shows "Switching to …", then the result: "Switched to …", or the reason of a refusal in
-  red. The cross closes the message.
+- A [notification](notifications.md) gives the result: "Switched to …", or the reason of a refusal
+  in red.
 - A change that is not committed stays when the branch has the same version of its file. Otherwise
   the switch is refused, and the message names the files.
 - The new branch is selected in the sidebar. The other selected items stay selected.
