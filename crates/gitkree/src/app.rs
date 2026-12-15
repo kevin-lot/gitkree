@@ -18,6 +18,7 @@ use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, wt_color};
 use crate::icons;
+use crate::notifications::{Kind, Notification, Notifications};
 use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
@@ -59,8 +60,8 @@ pub(crate) struct GitkreeApp {
     files: Option<CommitFiles>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<PathBuf>,
-    /// The result of the last switch.
-    notice: Option<Notice>,
+    /// The notifications: the one on the screen, and the ones that wait.
+    notifications: Notifications,
     picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
@@ -96,7 +97,7 @@ impl GitkreeApp {
             diff: None,
             files: None,
             followed: None,
-            notice: None,
+            notifications: Notifications::default(),
             reach: HashMap::new(),
             touchpad: Touchpad::default(),
         };
@@ -322,7 +323,7 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
-            Response::Switched(project, result) => self.receive_switch(project, &result),
+            Response::Switched(project, result) => self.receive_switch(&project, &result),
         }
     }
 
@@ -406,11 +407,15 @@ impl GitkreeApp {
 
     /// Shows the result of a switch. A new branch is selected. A branch of another worktree selects
     /// this worktree, and shows its last commit.
-    fn receive_switch(&mut self, project: PathBuf, result: &Result<String, SwitchError>) {
-        let selected = self.saved.selected.entry(project.clone()).or_default();
+    fn receive_switch(&mut self, project: &Path, result: &Result<String, SwitchError>) {
+        let selected = self
+            .saved
+            .selected
+            .entry(project.to_path_buf())
+            .or_default();
         let (key, kind) = match result {
             Err(SwitchError::CheckedOut(_, worktree)) => {
-                let found = match self.repos.get(&project) {
+                let found = match self.repos.get(project) {
                     None | Some(RepoState::Error(_) | RepoState::Loading) => None,
                     Some(RepoState::Ready(snap)) => worktree_item(snap, worktree),
                 };
@@ -419,20 +424,21 @@ impl GitkreeApp {
                     self.scroll_to = row;
                     return item.key.clone();
                 });
-                (key, NoticeKind::Error)
+                (key, Kind::Error)
             }
-            Err(_) => (None, NoticeKind::Error),
-            Ok(local) => (Some(format!("{LOCAL_PREFIX}{local}")), NoticeKind::Info),
+            Err(_) => (None, Kind::Error),
+            Ok(local) => (Some(format!("{LOCAL_PREFIX}{local}")), Kind::Info),
         };
         match key {
             Some(found) if !selected.contains(&found) => selected.push(found),
             None | Some(_) => {}
         }
-        self.notice = Some(Notice {
-            kind,
-            project,
-            text: result_text(result),
-        });
+        let name = match self.repos.get(project) {
+            Some(RepoState::Ready(snap)) => snap.name.clone(),
+            None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
+        };
+        self.notifications
+            .push(Notification::new(kind, name, result_text(result)));
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
@@ -579,7 +585,7 @@ impl GitkreeApp {
 
     /// Asks the worker to switch the main worktree to a branch. The branch of the main worktree needs
     /// no switch.
-    fn switch_branch(&mut self, snap: &RepoSnapshot, full: String) {
+    fn switch_branch(&self, snap: &RepoSnapshot, full: String) {
         let main_branch = snap
             .worktrees
             .first()
@@ -588,11 +594,6 @@ impl GitkreeApp {
         {
             return;
         }
-        self.notice = Some(Notice {
-            kind: NoticeKind::Info,
-            project: snap.path.clone(),
-            text: format!("Switching to {}…", short_name(&full)),
-        });
         self.worker.send(Request::Switch(snap.path.clone(), full));
     }
 
@@ -662,28 +663,6 @@ impl GitkreeApp {
                 None | Some(RepoState::Error(_) | RepoState::Loading) => {}
                 Some(RepoState::Ready(snap)) => {
                     bar.label(RichText::new(summary(snap)).weak());
-                }
-            }
-            let notice = self
-                .notice
-                .as_ref()
-                .filter(|notice| return self.saved.active.as_ref() == Some(&notice.project));
-            match notice {
-                None => {}
-                Some(shown) => {
-                    bar.separator();
-                    let color = match shown.kind {
-                        NoticeKind::Error => Color32::LIGHT_RED,
-                        NoticeKind::Info => bar.visuals().text_color(),
-                    };
-                    bar.add(egui::Label::new(RichText::new(&shown.text).color(color)).truncate());
-                    if bar
-                        .small_button(icons::CLOSE)
-                        .on_hover_text("Close")
-                        .clicked()
-                    {
-                        self.notice = None;
-                    }
                 }
             }
         });
@@ -807,6 +786,7 @@ impl eframe::App for GitkreeApp {
                 self.repos.insert(project, RepoState::Ready(snap));
             }
         }
+        self.notifications.show(ui.ctx());
     }
 }
 
@@ -827,19 +807,6 @@ enum FilesState {
     Error(FilesError),
     Loading,
     Ready(Vec<ChangedFile>),
-}
-
-/// A message in the toolbar.
-struct Notice {
-    kind: NoticeKind,
-    /// The project that the message is about: the toolbar shows it only for this project.
-    project: PathBuf,
-    text: String,
-}
-
-enum NoticeKind {
-    Error,
-    Info,
 }
 
 /// The file whose diff is open.
@@ -1345,14 +1312,6 @@ const fn set_style(style: &mut egui::Style) {
     spacing.indent = 22.0;
 }
 
-/// The name of a branch without the start of its full name.
-fn short_name(full: &str) -> &str {
-    return full
-        .strip_prefix(LOCAL_PREFIX)
-        .or_else(|| return full.strip_prefix("refs/remotes/"))
-        .unwrap_or(full);
-}
-
 /// The name of a project and the number of its commits.
 fn summary(snap: &RepoSnapshot) -> String {
     let text = format!("{} — {} commits", snap.name, snap.commits.len());
@@ -1665,7 +1624,7 @@ mod tests {
             diff: None,
             files: None,
             followed: None,
-            notice: None,
+            notifications: Notifications::default(),
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             touchpad: Touchpad::default(),
@@ -1829,14 +1788,18 @@ mod tests {
         snap.items = vec![linked];
         let mut app = empty_app();
         app.repos.insert(project.clone(), RepoState::Ready(snap));
-        app.receive_switch(project.clone(), &Ok("feature".to_owned()));
+        app.receive_switch(&project, &Ok("feature".to_owned()));
         assert!(app.saved.selected[&project].contains(&"refs/heads/feature".to_owned()));
-        assert!(matches!(&app.notice, Some(notice) if notice.text == "Switched to feature"));
+        assert_eq!(app.notifications.texts(), ["Switched to feature"]);
         let refused = SwitchError::CheckedOut("feat-w".to_owned(), PathBuf::from("/linked"));
-        app.receive_switch(project.clone(), &Err(refused));
+        app.receive_switch(&project, &Err(refused));
         assert!(app.saved.selected[&project].contains(&"refs/heads/feat-w".to_owned()));
         assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
-        assert!(matches!(&app.notice, Some(notice) if matches!(notice.kind, NoticeKind::Error)));
+        assert_eq!(
+            app.notifications.texts().len(),
+            2,
+            "the refusal comes after the switch"
+        );
     }
 
     #[test]

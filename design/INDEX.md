@@ -11,6 +11,7 @@
 - [feature/file-diff.md](feature/file-diff.md)
 - [feature/lane-colors.md](feature/lane-colors.md)
 - [feature/main-lane.md](feature/main-lane.md)
+- [feature/notifications.md](feature/notifications.md)
 - [feature/sidebar-items.md](feature/sidebar-items.md)
 - [feature/time-marks.md](feature/time-marks.md)
 - [feature/touchpad-scroll.md](feature/touchpad-scroll.md)

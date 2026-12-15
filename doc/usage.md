@@ -38,7 +38,7 @@ has that color. Hover a worktree to see its folder. Right-click a project or a w
 ### Switch
 Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
 it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
-when it does not exist. The toolbar shows the result.
+when it does not exist. A notification gives the result.
 
 gitkree refuses the switch, and changes nothing, when:
 
@@ -95,6 +95,11 @@ the new one on the right.
 
 Click "Uncommitted changes" to see the files of the worktree that are not committed, staged or not,
 and click a file to see its diff.
+
+### Notifications
+A card at the bottom right gives the result of an action, such as a switch. It shows the name of the
+project, and an error in red. A bar shows the time that is left: 5 s, or 10 s for an error. Put the
+mouse on the card to stop the time. The next notification comes at the same place, at its turn.
 
 ### Refresh
 The app refreshes when the refs, HEAD, the index or the list of the worktrees change. It reads the
