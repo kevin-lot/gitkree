@@ -3,8 +3,11 @@
 //! Input: the last commits of the worktrees with uncommitted changes, then the commits in
 //! topological order (children before parents).
 //! Output: for each row, the lane of the commit and the segments to draw.
+//! The commits of the main branch (its tip and its first parents) stay in lane 0.
 //! Calculated one time for each load. The UI only reads it.
 
+use std::collections::HashSet;
+use std::hash::BuildHasher;
 use std::iter;
 use std::slice;
 
@@ -77,11 +80,17 @@ pub fn lane_masks(rows: &[Row], masks: &[u64]) -> Vec<Vec<u64>> {
 
 /// Gives a row for each of the `uncommitted` changes, then a row for each commit. `uncommitted` has the
 /// last commit of each worktree with changes: no edge of the history joins its lane.
-pub fn layout<'commit, I>(uncommitted: &[Oid], commits: I) -> Layout
+///
+/// `main` has the commits of the main branch: its tip and its first parents. They are in lane 0, and
+/// no other commit is. An empty `main` keeps no lane.
+pub fn layout<'commit, I, S>(uncommitted: &[Oid], main: &HashSet<Oid, S>, commits: I) -> Layout
 where
     I: Iterator<Item = (Oid, &'commit [Oid])>,
+    S: BuildHasher,
 {
-    let mut lanes: Vec<Option<Waiting>> = Vec::new();
+    // The first lane that a branch other than the main branch can take
+    let first_free = usize::from(!main.is_empty());
+    let mut lanes: Vec<Option<Waiting>> = vec![None; first_free];
     let mut rows = Vec::new();
     let mut max_lanes = 0;
 
@@ -93,11 +102,17 @@ where
         let matching = lanes_where(&lanes, |waiting| {
             return waiting.is_some_and(|found| return oid == Some(found.parent));
         });
-        let (lane, has_top) = match matching.first() {
-            None => (free_slot(&mut lanes), false),
-            Some(&first) => (first, true),
+        let is_main = oid.is_some_and(|found| return main.contains(&found));
+        let (lane, has_top) = match (is_main, matching.first()) {
+            (true, _) => (0, matching.contains(&0)),
+            (false, None) => (free_slot(&mut lanes, first_free), false),
+            (false, Some(&first)) => (first, true),
         };
-        let incoming: Vec<usize> = matching.iter().skip(1).copied().collect();
+        let incoming: Vec<usize> = matching
+            .iter()
+            .copied()
+            .filter(|&other| return other != lane)
+            .collect();
         set_lane(&mut lanes, lane, None);
         for &merged in &incoming {
             set_lane(&mut lanes, merged, None);
@@ -112,7 +127,12 @@ where
                     is_shared: oid.is_some(),
                     parent,
                 };
-                return parent_lane(&mut lanes, lane, rank == 0, waiting);
+                // The main branch goes straight down, also when another lane waits for its parent
+                if is_main && rank == 0 && main.contains(&parent) {
+                    set_lane(&mut lanes, 0, Some(waiting));
+                    return 0;
+                }
+                return parent_lane(&mut lanes, lane, rank == 0, waiting, first_free);
             })
             .collect();
 
@@ -132,7 +152,7 @@ where
             passing,
         });
 
-        while matches!(lanes.last(), Some(None)) {
+        while lanes.len() > first_free && matches!(lanes.last(), Some(None)) {
             lanes.pop();
         }
     }
@@ -156,8 +176,15 @@ pub fn line_end(rows: &[Row], start: usize) -> usize {
         .map_or(rows.len(), |(position, _)| return position);
 }
 
-fn free_slot(lanes: &mut Vec<Option<Waiting>>) -> usize {
-    match lanes.iter().position(Option::is_none) {
+/// The first empty lane from `first_free`, or a new lane.
+fn free_slot(lanes: &mut Vec<Option<Waiting>>, first_free: usize) -> usize {
+    let empty = lanes
+        .iter()
+        .enumerate()
+        .skip(first_free)
+        .find(|(_, waiting)| return waiting.is_none())
+        .map(|(slot, _)| return slot);
+    match empty {
         None => {
             let slot = lanes.len();
             lanes.push(None);
@@ -180,12 +207,14 @@ where
         .collect();
 }
 
-/// Gives the lane that goes down to a parent. `lane` is the lane of the commit.
+/// Gives the lane that goes down to a parent. `lane` is the lane of the commit. A new lane starts at
+/// `first_free` or after.
 fn parent_lane(
     lanes: &mut Vec<Option<Waiting>>,
     lane: usize,
     is_first: bool,
     next: Waiting,
+    first_free: usize,
 ) -> usize {
     // Another lane waits for the parent: join that lane
     match lanes.iter().position(|waiting| {
@@ -199,7 +228,7 @@ fn parent_lane(
         set_lane(lanes, lane, Some(next));
         return lane;
     }
-    let slot = free_slot(lanes);
+    let slot = free_slot(lanes, first_free);
     set_lane(lanes, slot, Some(next));
     return slot;
 }
@@ -229,6 +258,7 @@ mod tests {
         ];
         let graph = layout(
             &[],
+            &HashSet::new(),
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
@@ -265,6 +295,7 @@ mod tests {
         ];
         let graph = layout(
             &[],
+            &HashSet::new(),
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
@@ -281,6 +312,7 @@ mod tests {
         let data = [(branch, vec![head]), (head, vec![])];
         let graph = layout(
             &[head, head, oid(3)],
+            &HashSet::new(),
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
@@ -303,11 +335,69 @@ mod tests {
         ];
         let graph = layout(
             &[],
+            &HashSet::new(),
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
         assert_eq!(graph.max_lanes, 1);
         assert!(graph.rows.iter().all(|row| return row.lane == 0));
+    }
+
+    #[test]
+    fn main_branch_stays_in_lane_0() {
+        // A feature branch is newer than main, and main has a merge of another side
+        let (feature, tip, merge, side, base, root) =
+            (oid(1), oid(2), oid(3), oid(4), oid(5), oid(6));
+        let data = [
+            (feature, vec![tip]),
+            (tip, vec![merge]),
+            (merge, vec![base, side]),
+            (side, vec![base]),
+            (base, vec![root]),
+            (root, vec![]),
+        ];
+        let main = HashSet::from([tip, merge, base, root]);
+        let graph = layout(
+            &[feature],
+            &main,
+            data.iter()
+                .map(|(id, parents)| return (*id, parents.as_slice())),
+        );
+        let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
+        // The changes of the feature, the feature and the side are not in lane 0
+        assert_eq!(lanes, [1, 1, 0, 0, 1, 0, 0]);
+        assert_eq!(
+            graph.rows[2].incoming,
+            [1],
+            "the feature joins main at its tip"
+        );
+        assert!(!graph.rows[2].has_top, "nothing is above the tip of main");
+        assert!(graph.rows[3].has_top);
+        // As before, the side joins lane 0, which waits for the base
+        assert_eq!(graph.rows[4].outgoing, [0]);
+        assert_eq!(graph.max_lanes, 2);
+    }
+
+    #[test]
+    fn main_branch_stays_straight_when_a_branch_waits_for_its_parent() {
+        // The branch is newer than main and starts from the parent of the tip of main
+        let (branch, tip, parent) = (oid(1), oid(2), oid(3));
+        let data = [
+            (branch, vec![parent]),
+            (tip, vec![parent]),
+            (parent, vec![]),
+        ];
+        let main = HashSet::from([tip, parent]);
+        let graph = layout(
+            &[],
+            &main,
+            data.iter()
+                .map(|(id, parents)| return (*id, parents.as_slice())),
+        );
+        let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
+        assert_eq!(lanes, [1, 0, 0]);
+        assert_eq!(graph.rows[1].outgoing, [0]);
+        assert_eq!(graph.rows[2].incoming, [1]);
     }
 
     #[test]
@@ -322,6 +412,7 @@ mod tests {
         ];
         let graph = layout(
             &[],
+            &HashSet::new(),
             data.iter()
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );

@@ -3,7 +3,6 @@
 What the app does not do, and why.
 
 - The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitkree/src/app.rs`).
-- The simple layout does not keep the main branch on the left.
 - The sidebar has 12 colors: after 12 items, two items can have the same color.
 - The app does not find a file that a commit renames and changes when the added files × the deleted
   files of the commit are more than 1 000 000 (`MAX_COMPARED_PAIRS` in

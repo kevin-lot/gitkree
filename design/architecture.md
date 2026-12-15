@@ -91,6 +91,8 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
   a lane comes from it: a lane that crosses a row does not belong to the commit of the row.
 - The rows of the graph are the uncommitted changes, then the commits. `graph_row` gives the row of a
   commit. In the layout, each uncommitted row has its own lane, down to the last commit of its worktree.
+- The loader gives the layout the tip of the main branch and its first parents (`first_parents`).
+  They stay in lane 0: see [main lane](feature/main-lane.md).
 - An item of the sidebar has a [key](feature/sidebar-items.md#items) that stays the same between
   two loads.
 - The graph view draws only the visible rows (`show_rows`).
