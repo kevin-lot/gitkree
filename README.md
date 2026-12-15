@@ -11,10 +11,12 @@ gitkree shows the git history of more than one project in one window, with their
   changed files, and the worktrees that contain the commit.
 - **Uncommitted changes**: a row at the top of the graph for each worktree that has some.
 - **Diff**: a click on a changed file shows its diff in place of the graph.
+- **Switch**: a double-click on a branch switches the main worktree to it.
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.
 
-It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It only reads the
-local repositories: it does not fetch or push.
+It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local
+repositories, and switches the branch of the main worktree on a double-click: it does not fetch or
+push.
 
 ## Install
 

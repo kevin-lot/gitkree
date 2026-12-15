@@ -17,6 +17,8 @@ use gitkree_core::changes::ChangeSet;
 use gitkree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
 use gitkree_core::graph::Row;
 
+use gitkree_exit::OrNone as _;
+
 use crate::{icons, time_marks};
 
 /// The width of each branch label. A longer name ends with "…".
@@ -92,6 +94,8 @@ pub(crate) struct ViewState<'view> {
     pub masks: &'view [u64],
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
+    /// The full name of the branch that the user double-clicks.
+    pub switch: &'view mut Option<String>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
@@ -589,6 +593,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         masks,
         scroll_to,
         selected,
+        switch,
         uncommitted,
     } = state;
     let scene = Scene::new(ui, snap, items, uncommitted);
@@ -630,6 +635,14 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             if response.clicked() {
                 *selected = Some(kind.change_set());
             }
+            match (&kind, response.interact_pointer_pos()) {
+                (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
+                    let (branches, _) = split_refs(&commit.refs);
+                    *switch = branch_at(&branches, clicked_at.x - rect.left())
+                        .or_else(|| return switch.take());
+                }
+                (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
+            }
 
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
@@ -651,6 +664,20 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
 
 pub(crate) fn wt_color(position: usize) -> Color32 {
     return palette(&WT_COLORS, position);
+}
+
+/// The full name of the branch whose label is at this distance from the left of the row: the first
+/// label.
+fn branch_at(branches: &[&RefLabel], x: f32) -> Option<String> {
+    let first = branches.first().or_none()?;
+    if !(0.0..=label_w(first.kind)).contains(&x) {
+        return None;
+    }
+    match first.kind {
+        RefKind::LocalBranch => return Some(format!("refs/heads/{}", first.name)),
+        RefKind::RemoteBranch => return Some(format!("refs/remotes/{}", first.name)),
+        RefKind::Tag => return None,
+    }
 }
 
 /// The outline of a node.
@@ -838,6 +865,28 @@ fn uncommitted_text(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branch_at_gives_the_full_name_of_the_first_label() {
+        let (local, remote) = (
+            label("main", RefKind::LocalBranch),
+            label("origin/main", RefKind::RemoteBranch),
+        );
+        assert_eq!(
+            branch_at(&[&local, &remote], 10.0).as_deref(),
+            Some("refs/heads/main")
+        );
+        assert_eq!(
+            branch_at(&[&remote], 10.0).as_deref(),
+            Some("refs/remotes/origin/main")
+        );
+        assert_eq!(
+            branch_at(&[&local], BRANCH_LABEL_W + 1.0),
+            None,
+            "after the label"
+        );
+        assert_eq!(branch_at(&[], 10.0), None, "no branch");
+    }
 
     #[test]
     fn count_text_counts_the_labels_after_the_first_one() {

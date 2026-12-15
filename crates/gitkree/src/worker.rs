@@ -15,6 +15,7 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 
 use git2::Oid;
 use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError};
+use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_exit::OrError as _;
@@ -38,6 +39,8 @@ pub(crate) enum Request {
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
+    /// Switch the main worktree of this repository to a branch: its full name.
+    Switch(PathBuf, String),
 }
 
 pub(crate) enum Response {
@@ -50,6 +53,9 @@ pub(crate) enum Response {
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
+    /// The switch of the main worktree of this repository to a branch: the local branch, or the
+    /// error.
+    Switched(PathBuf, Result<String, SwitchError>),
 }
 
 /// The system refuses the thread of the worker.
@@ -194,11 +200,12 @@ impl State {
                 self.followed = followed;
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
-            Msg::Ui(Request::Load(project)) => {
-                self.pending.insert(project);
-                if self.load_by.is_none() {
-                    self.load_by = Instant::now().checked_add(DEBOUNCE);
-                }
+            Msg::Ui(Request::Load(project)) => self.request_load(project),
+            Msg::Ui(Request::Switch(project, full)) => {
+                let result = checkout::switch(&project, &full);
+                // Also without a watcher: the history shows the new HEAD
+                self.request_load(project.clone());
+                self.reply(Response::Switched(project, result));
             }
         }
     }
@@ -224,6 +231,14 @@ impl State {
     fn reply(&self, response: Response) {
         if self.tx.send(response).is_ok() {
             self.ctx.request_repaint();
+        }
+    }
+
+    /// Loads a project at the end of the debounce window.
+    fn request_load(&mut self, project: PathBuf) {
+        self.pending.insert(project);
+        if self.load_by.is_none() {
+            self.load_by = Instant::now().checked_add(DEBOUNCE);
         }
     }
 
@@ -409,7 +424,8 @@ mod tests {
                         Response::Checked(_)
                         | Response::Diff(..)
                         | Response::Files(..)
-                        | Response::Loaded(..),
+                        | Response::Loaded(..)
+                        | Response::Switched(..),
                     ) => {}
                 }
             }
@@ -467,7 +483,8 @@ mod tests {
                 Response::Checked(_)
                 | Response::Diff(..)
                 | Response::Failed(..)
-                | Response::Files(..) => {}
+                | Response::Files(..)
+                | Response::Switched(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
                 }
@@ -557,6 +574,21 @@ mod tests {
         project.wait_for(|snap| return !snap.worktrees[0].changes.is_empty());
     }
 
+    #[test]
+    fn a_switch_gives_its_result_and_loads_again() {
+        let project = Project::loaded();
+        let head = project.repo.head().unwrap().peel_to_commit().unwrap();
+        project.repo.branch("other", &head, false).unwrap();
+        project.wait_until_quiet();
+        project.worker.send(Request::Switch(
+            project.path(),
+            "refs/heads/other".to_owned(),
+        ));
+        let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(matches!(response, Response::Switched(_, Ok(local)) if local == "other"));
+        project.wait_for(|snap| return snap.worktrees[0].branch.as_deref() == Some("other"));
+    }
+
     fn commit(repo: &Repository, parents: &[Oid]) {
         let author = Signature::now("Test", "test@example.com").unwrap();
         let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
@@ -600,7 +632,8 @@ mod tests {
                     Response::Checked(_)
                     | Response::Failed(..)
                     | Response::Files(..)
-                    | Response::Loaded(..) => {}
+                    | Response::Loaded(..)
+                    | Response::Switched(..) => {}
                     Response::Diff(_, read, asked, result) => {
                         assert_eq!((read, asked), (change_set, file));
                         return result;

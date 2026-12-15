@@ -1,0 +1,396 @@
+//! Switches the main worktree to a branch, as `git switch` does. It is the only write of gitkree.
+//! The checkout is safe: it refuses to lose a change that is not committed.
+
+use std::path::{Path, PathBuf};
+
+use git2::build::CheckoutBuilder;
+use git2::{BranchType, CheckoutNotificationType, Commit, Repository};
+use gitkree_exit::{OrError as _, OrNone as _};
+
+use crate::git::{self, OpenError};
+
+const LOCAL_PREFIX: &str = "refs/heads/";
+const REMOTE_PREFIX: &str = "refs/remotes/";
+
+/// Why the switch is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum SwitchError {
+    /// The branch, and the folder of the worktree that has it.
+    #[error("{0} is checked out in the worktree {folder}", folder = .1.display())]
+    CheckedOut(String, PathBuf),
+    #[error("the switch would lose the changes of: {}", .0.join(", "))]
+    Conflicts(Vec<String>),
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    #[error("{0} is not a branch")]
+    NotABranch(String),
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    /// The repository uses something that libgit2 does not know: a switch would write wrong files.
+    #[error("the repository uses {0}: switch the branch with git")]
+    Unsupported(&'static str),
+}
+
+/// The local branch to check out.
+struct Target {
+    /// The name of the branch to create from a remote branch, and its upstream.
+    create: Option<String>,
+    local: String,
+}
+
+/// Switches the main worktree of `project` to a branch, and gives the name of the local branch.
+///
+/// `full` is the full name of a local branch, or of a remote branch: the switch then uses the local
+/// branch with the same name, or creates it with the remote branch as its upstream.
+///
+/// # Errors
+/// When `full` is not a branch, when another worktree has the branch, or when the switch would lose
+/// a change that is not committed. Nothing changes then.
+pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
+    let repo = git::open_main(project).or_error()?;
+    match unsupported(&repo) {
+        None => {}
+        Some(feature) => return Err(SwitchError::Unsupported(feature)),
+    }
+    let target = target(&repo, full).or_error()?;
+    match checked_out_elsewhere(&repo, &target.local) {
+        None => {}
+        Some(worktree) => {
+            return Err(SwitchError::CheckedOut(target.local, worktree));
+        }
+    }
+    let source = match &target.create {
+        None => format!("{LOCAL_PREFIX}{}", target.local),
+        Some(_) => full.to_owned(),
+    };
+    let commit = repo
+        .find_reference(&source)
+        .and_then(|reference| return reference.peel_to_commit())
+        .map_err(SwitchError::Git)
+        .or_error()?;
+    // Before the checkout: a branch that cannot be created changes no file
+    let is_created = match &target.create {
+        None => false,
+        Some(upstream) => {
+            create_branch(&repo, &target.local, &commit, upstream).or_error()?;
+            true
+        }
+    };
+    match checkout(&repo, &commit) {
+        Err(error) => {
+            if is_created {
+                delete_branch(&repo, &target.local);
+            }
+            return Err(error);
+        }
+        Ok(()) => {}
+    }
+    repo.set_head(&format!("{LOCAL_PREFIX}{}", target.local))
+        .map_err(SwitchError::Git)
+        .or_error()?;
+    return Ok(target.local);
+}
+
+/// The worktree, other than the main one, whose HEAD is the branch.
+fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<PathBuf> {
+    let full = format!("{LOCAL_PREFIX}{local}");
+    let names = repo.worktrees().ok().or_none()?;
+    return names.iter().flatten().flatten().find_map(|name| {
+        let worktree = repo.find_worktree(name).ok().or_none()?;
+        let opened = Repository::open_from_worktree(&worktree).ok().or_none()?;
+        let head = opened.find_reference("HEAD").ok().or_none()?;
+        return (head.symbolic_target().ok().flatten() == Some(full.as_str()))
+            .then(|| return worktree.path().to_path_buf());
+    });
+}
+
+/// Puts the files of the commit in the main worktree. It refuses to lose a change.
+fn checkout(repo: &Repository, commit: &Commit<'_>) -> Result<(), SwitchError> {
+    let mut conflicts: Vec<String> = Vec::new();
+    let result = {
+        let mut builder = CheckoutBuilder::new();
+        builder
+            .safe()
+            .notify_on(CheckoutNotificationType::CONFLICT)
+            .notify(|_, path, _, _, _| {
+                match path {
+                    None => {}
+                    Some(conflict) => conflicts.push(conflict.display().to_string()),
+                }
+                return true;
+            });
+        repo.checkout_tree(commit.as_object(), Some(&mut builder))
+    };
+    match (result, conflicts.is_empty()) {
+        (Err(_), false) => return Err(SwitchError::Conflicts(conflicts)),
+        (Err(error), true) => return Err(SwitchError::Git(error)),
+        (Ok(()), _) => return Ok(()),
+    }
+}
+
+/// Creates a local branch that follows a remote branch.
+fn create_branch(
+    repo: &Repository,
+    local: &str,
+    commit: &Commit<'_>,
+    upstream: &str,
+) -> Result<(), SwitchError> {
+    let mut branch = repo
+        .branch(local, commit, false)
+        .map_err(SwitchError::Git)
+        .or_error()?;
+    return branch
+        .set_upstream(Some(upstream))
+        .map_err(SwitchError::Git);
+}
+
+/// Deletes a branch that the switch created. A branch that stays is not an error: the user can
+/// delete it.
+fn delete_branch(repo: &Repository, local: &str) {
+    match repo.find_branch(local, BranchType::Local) {
+        Err(_) => {}
+        Ok(mut branch) => {
+            let _ignored = branch.delete();
+        }
+    }
+}
+
+/// The local branch of a full branch name. A remote branch gives the local branch with the same
+/// name, or the one to create.
+fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
+    match full.strip_prefix(LOCAL_PREFIX) {
+        None => {}
+        Some(local) => {
+            return Ok(Target {
+                create: None,
+                local: local.to_owned(),
+            });
+        }
+    }
+    let not_a_branch = || return SwitchError::NotABranch(full.to_owned());
+    let short = full
+        .strip_prefix(REMOTE_PREFIX)
+        .ok_or_else(not_a_branch)
+        .or_error()?;
+    let remote = repo
+        .branch_remote_name(full)
+        .map_err(SwitchError::Git)
+        .or_error()?;
+    let remote_name = remote
+        .as_str()
+        .map_err(|_not_utf8| return not_a_branch())
+        .or_error()?;
+    let local = short
+        .strip_prefix(remote_name)
+        .and_then(|rest| return rest.strip_prefix('/'))
+        .ok_or_else(not_a_branch)
+        .or_error()?;
+    let create = repo
+        .find_branch(local, BranchType::Local)
+        .is_err()
+        .then(|| return short.to_owned());
+    return Ok(Target {
+        create,
+        local: local.to_owned(),
+    });
+}
+
+/// What the repository uses that libgit2 does not know: a sparse checkout, or a filter such as Git
+/// LFS. libgit2 would write all the files, or the files without their filter.
+fn unsupported(repo: &Repository) -> Option<&'static str> {
+    let config = repo.config().ok().or_none()?;
+    if config.get_bool("core.sparseCheckout").unwrap_or(false) {
+        return Some("a sparse checkout");
+    }
+    let has_filter = config
+        .entries(Some(r"^filter\..*\.(smudge|process)$"))
+        .is_ok_and(|mut entries| return entries.next().is_some());
+    return has_filter.then_some("a filter of files, such as Git LFS");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use git2::{Oid, Signature};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn a_branch_of_another_worktree_is_refused() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        repo.branch("feature", &repo.find_commit(root).unwrap(), false)
+            .unwrap();
+        let folder = dir.path().join("linked");
+        let reference = repo.find_reference("refs/heads/feature").unwrap();
+        let mut options = git2::WorktreeAddOptions::new();
+        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
+            .unwrap();
+        let error = switch(dir.path(), "refs/heads/feature").unwrap_err();
+        assert!(
+            matches!(&error, SwitchError::CheckedOut(branch, worktree) if branch == "feature" && worktree.ends_with("linked")),
+            "{error}"
+        );
+        assert_eq!(head(&repo), "refs/heads/main");
+    }
+
+    #[test]
+    fn a_change_of_another_file_stays() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main"), ("b", "b")], &[]);
+        commit(
+            &repo,
+            "refs/heads/feature",
+            &[("a", "feature"), ("b", "b")],
+            &[root],
+        );
+        fs::write(dir.path().join("b"), "mine").unwrap();
+        assert_eq!(switch(dir.path(), "refs/heads/feature").unwrap(), "feature");
+        assert_eq!(head(&repo), "refs/heads/feature");
+        assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "feature");
+        assert_eq!(fs::read_to_string(dir.path().join("b")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_change_that_the_switch_would_lose_is_refused() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        fs::write(dir.path().join("a"), "mine").unwrap();
+        let error = switch(dir.path(), "refs/heads/feature").unwrap_err();
+        assert!(
+            matches!(&error, SwitchError::Conflicts(files) if files == &["a"]),
+            "{error}"
+        );
+        assert_eq!(head(&repo), "refs/heads/main");
+        assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_remote_branch_creates_a_local_branch_that_follows_it() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/remotes/origin/feat/x",
+            &[("a", "remote")],
+            &[root],
+        );
+        repo.remote("origin", "https://example.invalid/repo.git")
+            .unwrap();
+        assert_eq!(
+            switch(dir.path(), "refs/remotes/origin/feat/x").unwrap(),
+            "feat/x"
+        );
+        assert_eq!(head(&repo), "refs/heads/feat/x");
+        assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "remote");
+        let branch = repo.find_branch("feat/x", BranchType::Local).unwrap();
+        assert_eq!(
+            branch.upstream().unwrap().name().unwrap(),
+            Some("origin/feat/x")
+        );
+    }
+
+    #[test]
+    fn a_remote_branch_that_cannot_be_checked_out_creates_no_branch() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/remotes/origin/feature",
+            &[("a", "remote")],
+            &[root],
+        );
+        repo.remote("origin", "https://example.invalid/repo.git")
+            .unwrap();
+        fs::write(dir.path().join("a"), "mine").unwrap();
+        let error = switch(dir.path(), "refs/remotes/origin/feature").unwrap_err();
+        assert!(matches!(error, SwitchError::Conflicts(_)), "{error}");
+        assert!(repo.find_branch("feature", BranchType::Local).is_err());
+    }
+
+    #[test]
+    fn a_remote_branch_uses_the_local_branch_with_its_name() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        commit(&repo, "refs/heads/feature", &[("a", "local")], &[root]);
+        commit(
+            &repo,
+            "refs/remotes/origin/feature",
+            &[("a", "remote")],
+            &[root],
+        );
+        repo.remote("origin", "https://example.invalid/repo.git")
+            .unwrap();
+        switch(dir.path(), "refs/remotes/origin/feature").unwrap();
+        assert_eq!(head(&repo), "refs/heads/feature");
+        assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "local");
+    }
+
+    #[test]
+    fn a_sparse_checkout_or_a_filter_is_refused() {
+        for (key, value) in [
+            ("core.sparseCheckout", "true"),
+            ("filter.lfs.process", "git-lfs filter-process"),
+        ] {
+            let (dir, repo) = repository();
+            let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+            commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+            repo.config().unwrap().set_str(key, value).unwrap();
+            let error = switch(dir.path(), "refs/heads/feature").unwrap_err();
+            assert!(
+                matches!(error, SwitchError::Unsupported(_)),
+                "{key}: {error}"
+            );
+            assert_eq!(head(&repo), "refs/heads/main", "{key}");
+        }
+    }
+
+    #[test]
+    fn a_tag_is_not_a_branch() {
+        let (dir, repo) = repository();
+        commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let error = switch(dir.path(), "refs/tags/v1").unwrap_err();
+        assert!(matches!(error, SwitchError::NotABranch(_)), "{error}");
+    }
+
+    /// Writes a commit with these files on a ref, and gives its id. A commit on the ref of HEAD also
+    /// puts its files in the worktree.
+    fn commit(repo: &Repository, reference: &str, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for (name, text) in files {
+            let blob = repo.blob(text.as_bytes()).unwrap();
+            builder.insert(name, blob, 0o100_644_i32).unwrap();
+        }
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let commits: Vec<Commit<'_>> = parents
+            .iter()
+            .map(|parent| return repo.find_commit(*parent).unwrap())
+            .collect();
+        let links: Vec<&Commit<'_>> = commits.iter().collect();
+        let oid = repo
+            .commit(Some(reference), &author, &author, "test", &tree, &links)
+            .unwrap();
+        if head(repo) == reference {
+            repo.checkout_head(Some(CheckoutBuilder::new().force()))
+                .unwrap();
+        }
+        return oid;
+    }
+
+    fn head(repo: &Repository) -> String {
+        let head = repo.find_reference("HEAD").unwrap();
+        return head.symbolic_target().unwrap().unwrap().to_owned();
+    }
+
+    /// A repository whose HEAD is `main`.
+    fn repository() -> (TempDir, Repository) {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        return (dir, repo);
+    }
+}
