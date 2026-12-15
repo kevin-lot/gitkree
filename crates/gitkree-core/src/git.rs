@@ -516,12 +516,10 @@ fn walk(
         }
         let commit = repo.find_commit(oid).or_error()?;
         let author = commit.author();
-        let co_authors = people::co_authors(commit.message().unwrap_or(""));
-        let body = commit.body().ok().flatten().unwrap_or("");
-        let description = match co_authors.as_slice() {
-            [] => body.to_owned(),
-            [..] => people::without_co_authors(body),
-        };
+        let (co_authors, description) = people::split_co_authors(
+            commit.message().unwrap_or(""),
+            commit.body().ok().flatten().unwrap_or(""),
+        );
         commits.push(CommitRow {
             oid,
             short: short_id(oid),

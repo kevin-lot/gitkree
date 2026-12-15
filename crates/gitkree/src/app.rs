@@ -39,6 +39,8 @@ const DESCRIPTION_REST_H: f32 = 260.0;
 const DETAIL_W: f32 = 80.0;
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
+/// The height of the line that changes the height of the description.
+const HANDLE_H: f32 = 8.0;
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
 const MAX_COMMITS: usize = 20_000;
@@ -134,7 +136,7 @@ impl GitkreeApp {
         ui.vertical_centered(|center| return commit_id(center, commit));
         ui.heading(&commit.summary);
         if !commit.description.is_empty() {
-            description(ui, commit);
+            description(ui, commit, &mut self.saved.description_h);
         }
         ui.add_space(4.0);
         detail(ui, "Author", |line| {
@@ -737,6 +739,8 @@ struct OpenDiff {
 #[serde(default)]
 struct Persisted {
     active: Option<PathBuf>,
+    /// The height of the description of a commit that the user chose.
+    description_h: Option<f32>,
     diff_mode: DiffMode,
     projects: Vec<PathBuf>,
     /// project -> keys of the checked branches and worktrees.
@@ -841,20 +845,39 @@ fn date_text(seconds: i64) -> String {
     });
 }
 
-/// The description of a commit. The user changes its height with the line below it.
-fn description(ui: &mut egui::Ui, commit: &CommitRow) {
+/// The description of a commit. The user changes its height with the line below it. A small space
+/// makes it lower, but the height that the user chose stays for a larger space.
+fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
     let max_height = (ui.available_height() - DESCRIPTION_REST_H).max(DESCRIPTION_MIN_H);
-    egui::Panel::top("description")
-        .frame(Frame::NONE)
-        .resizable(true)
-        .default_size(DESCRIPTION_H)
-        .size_range(DESCRIPTION_MIN_H..=max_height)
-        .show(ui, |panel| {
-            egui::ScrollArea::vertical()
-                .id_salt(commit.oid)
-                .auto_shrink([false, false])
-                .show(panel, |area| return area.label(&commit.description));
-        });
+    let height = description_height(*chosen, max_height);
+    egui::ScrollArea::vertical()
+        .id_salt(commit.oid)
+        .auto_shrink([false, false])
+        .min_scrolled_height(height)
+        .max_height(height)
+        .show(ui, |area| return area.label(&commit.description));
+    let size = egui::vec2(ui.available_width(), HANDLE_H);
+    let (rect, handle) = ui.allocate_exact_size(size, egui::Sense::drag());
+    let handle = handle.on_hover_cursor(CursorIcon::ResizeVertical);
+    if handle.dragged() {
+        *chosen = Some(description_height(
+            Some(height + handle.drag_delta().y),
+            max_height,
+        ));
+    }
+    let widgets = &ui.visuals().widgets;
+    let stroke = match (handle.dragged(), handle.hovered()) {
+        (false, false) => widgets.noninteractive.bg_stroke,
+        (true, _) | (_, true) => widgets.active.bg_stroke,
+    };
+    ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+}
+
+/// The height of the description: the one that the user chose, in the space.
+fn description_height(chosen: Option<f32>, max_height: f32) -> f32 {
+    return chosen
+        .unwrap_or(DESCRIPTION_H)
+        .clamp(DESCRIPTION_MIN_H, max_height.max(DESCRIPTION_MIN_H));
 }
 
 /// A line of the details: its name, then its content. Gives the name.
@@ -1462,6 +1485,21 @@ mod tests {
         assert_eq!(date_text(i64::MAX), "");
     }
 
+    #[test]
+    fn description_height_keeps_the_choice_of_the_user_in_the_space() {
+        let heights = [
+            (None, 500.0),
+            (Some(300.0), 200.0),
+            (Some(300.0), 500.0),
+            (Some(0.0), 0.0),
+        ]
+        .map(|(chosen, max_height)| return description_height(chosen, max_height));
+        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H];
+        for (height, wanted) in heights.into_iter().zip(expected) {
+            assert!((height - wanted).abs() < 0.1, "{height}");
+        }
+    }
+
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             diff: None,
@@ -1592,6 +1630,20 @@ mod tests {
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
             worktree,
         };
+    }
+
+    #[test]
+    fn person_text_has_the_email_only_when_there_is_one() {
+        let texts = [("ann@e.com", "Ann <ann@e.com>"), ("", "Ann")].map(|(email, expected)| {
+            let person = Person {
+                email: email.to_owned(),
+                name: "Ann".to_owned(),
+            };
+            return (person_text(&person), expected.to_owned());
+        });
+        for (text, expected) in texts {
+            assert_eq!(text, expected);
+        }
     }
 
     #[test]

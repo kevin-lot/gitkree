@@ -30,37 +30,25 @@ impl Person {
     }
 }
 
-/// The co-authors of a message, each one time.
-pub(crate) fn co_authors(message: &str) -> Vec<Person> {
+/// The co-authors of a message, each one time, and its body without their trailers. libgit2 finds
+/// the trailers: before a `---` line, and with their continuation lines.
+pub(crate) fn split_co_authors(message: &str, body: &str) -> (Vec<Person>, String) {
     let trailers = match git2::message_trailers_bytes(message) {
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), body.to_owned()),
         Ok(trailers) => trailers,
     };
+    let values: Vec<String> = trailers
+        .iter()
+        .filter(|(key, _)| return key.eq_ignore_ascii_case(CO_AUTHOR_KEY.as_bytes()))
+        .map(|(_, value)| return String::from_utf8_lossy(value).into_owned())
+        .collect();
     let mut people: Vec<Person> = Vec::new();
-    for (key, value) in trailers.iter() {
-        let person = Person::parse(&String::from_utf8_lossy(value));
-        if key.eq_ignore_ascii_case(CO_AUTHOR_KEY.as_bytes()) && !people.contains(&person) {
+    for person in values.iter().map(|value| return Person::parse(value)) {
+        if !people.contains(&person) {
             people.push(person);
         }
     }
-    return people;
-}
-
-/// The body of a message without the trailers of its co-authors. Call it only for a message that has
-/// some: the trailers are then in its last paragraph.
-pub(crate) fn without_co_authors(body: &str) -> String {
-    let lines: Vec<&str> = body.lines().collect();
-    let start = lines
-        .iter()
-        .rposition(|line| return line.trim().is_empty())
-        .unwrap_or(0);
-    let kept: Vec<&str> = lines
-        .into_iter()
-        .enumerate()
-        .filter(|(position, line)| return *position < start || !is_co_author(line))
-        .map(|(_, line)| return line)
-        .collect();
-    return kept.join("\n").trim_end().to_owned();
+    return (people, without_trailers(body, values.len()));
 }
 
 fn is_co_author(line: &str) -> bool {
@@ -69,24 +57,69 @@ fn is_co_author(line: &str) -> bool {
         .is_some_and(|(key, _)| return key.trim().eq_ignore_ascii_case(CO_AUTHOR_KEY));
 }
 
+/// The body without its last `count` lines of co-authors, and their continuation lines.
+fn without_trailers(body: &str, count: usize) -> String {
+    if count == 0 {
+        return body.to_owned();
+    }
+    let lines: Vec<&str> = body.lines().collect();
+    let starts: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, line)| return is_co_author(line))
+        .take(count)
+        .map(|(position, _)| return position)
+        .collect();
+    let mut is_removed = vec![false; lines.len()];
+    for start in starts {
+        let continuation = lines
+            .iter()
+            .skip(start.saturating_add(1))
+            .take_while(|line| return line.starts_with([' ', '\t']) && !line.trim().is_empty())
+            .count();
+        for removed in is_removed
+            .iter_mut()
+            .skip(start)
+            .take(continuation.saturating_add(1))
+        {
+            *removed = true;
+        }
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    for (line, _) in lines
+        .into_iter()
+        .zip(is_removed)
+        .filter(|(_, removed)| return !removed)
+    {
+        // A removed paragraph leaves one blank line
+        let is_double_blank =
+            line.trim().is_empty() && kept.last().is_none_or(|last| return last.trim().is_empty());
+        if !is_double_blank {
+            kept.push(line);
+        }
+    }
+    return kept.join("\n").trim_end().to_owned();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_line_in_the_middle_of_a_message_is_not_a_co_author() {
-        let message = "title\n\nCo-authored-by: Ann <ann@e.com>\n\nThe end of the text.\n";
-        assert_eq!(co_authors(message), []);
+        let body = "Co-authored-by: Ann <ann@e.com>\n\nThe end of the text.";
+        let (people, description) = split(body);
+        assert_eq!(people, []);
+        assert_eq!(description, body);
     }
 
     #[test]
     fn a_message_gives_each_co_author_one_time() {
         let message = "title\n\ntext\n\nCo-Authored-By: Ann Lee <ann@e.com>\nReviewed-by: Bob <b@e.com>\n\
                        co-authored-by: Zoé\nCo-authored-by: Ann Lee <ann@e.com>\n";
-        assert_eq!(
-            co_authors(message),
-            [person("Ann Lee", "ann@e.com"), person("Zoé", "")]
-        );
+        let (people, _) = split_co_authors(message, "");
+        assert_eq!(people, [person("Ann Lee", "ann@e.com"), person("Zoé", "")]);
     }
 
     fn person(name: &str, email: &str) -> Person {
@@ -96,13 +129,35 @@ mod tests {
         };
     }
 
+    /// The co-authors and the description of a commit with this body.
+    fn split(body: &str) -> (Vec<Person>, String) {
+        return split_co_authors(&format!("title\n\n{body}\n"), body);
+    }
+
     #[test]
-    fn the_body_keeps_the_other_trailers() {
-        let body = "Co-authored-by: in the text\n\nReviewed-by: Bob\nCo-Authored-By: Ann <a@e.com>";
-        assert_eq!(
-            without_co_authors(body),
-            "Co-authored-by: in the text\n\nReviewed-by: Bob"
-        );
-        assert_eq!(without_co_authors("Co-Authored-By: Ann <a@e.com>"), "");
+    fn the_body_has_no_trailer_of_a_co_author() {
+        let cases = [
+            (
+                "text\n\nCo-authored-by: Ann\n  Lee <a@e.com>\nCo-authored-by: Bob",
+                "text",
+                "the continuation of a trailer",
+            ),
+            (
+                "text\n\nCo-authored-by: Ann <a@e.com>\n\n---\n\nnotes",
+                "text\n\n---\n\nnotes",
+                "the trailers before a patch line",
+            ),
+            (
+                "Co-authored-by: in the text\n\nReviewed-by: Bob\nCo-Authored-By: Ann <a@e.com>",
+                "Co-authored-by: in the text\n\nReviewed-by: Bob",
+                "the other trailers stay",
+            ),
+            ("Co-Authored-By: Ann <a@e.com>", "", "only the trailers"),
+        ];
+        for (body, expected, case) in cases {
+            let (people, description) = split(body);
+            assert!(!people.is_empty(), "{case}");
+            assert_eq!(description, expected, "{case}");
+        }
     }
 }
