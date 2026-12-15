@@ -41,37 +41,40 @@ struct Waiting {
     parent: Oid,
 }
 
-/// Gives, for each row, the masks of the lanes at its top: the union of the masks of the commits
-/// that the lane comes from.
+/// Gives, for each row, the masks of the lanes at its top: the mask of the first commit that the lane
+/// comes from.
 ///
-/// `masks` has one mask for each row. The lane of an edge to a parent has the mask of the child.
+/// `masks` has one mask for each row. The lane of an edge to a parent has the mask of the child. An
+/// edge that joins a lane takes the mask of this lane: the line of the main branch, whose mask is
+/// empty, keeps its color.
 #[must_use]
 pub fn lane_masks(rows: &[Row], masks: &[u64]) -> Vec<Vec<u64>> {
-    let mut lanes: Vec<u64> = Vec::new();
+    // None: no line is in the lane
+    let mut lanes: Vec<Option<u64>> = Vec::new();
     let mut tops = Vec::with_capacity(rows.len());
     for (position, row) in rows.iter().enumerate() {
-        tops.push(lanes.clone());
+        tops.push(lanes.iter().map(|lane| return lane.unwrap_or(0)).collect());
         for &ended in iter::once(&row.lane).chain(&row.incoming) {
             match lanes.get_mut(ended) {
                 None => {}
                 Some(lane) => {
-                    *lane = 0;
+                    *lane = None;
                 }
             }
         }
         let mask = masks.get(position).copied().unwrap_or(0);
         for &started in &row.outgoing {
             if lanes.len() <= started {
-                lanes.resize(started.saturating_add(1), 0);
+                lanes.resize(started.saturating_add(1), None);
             }
             match lanes.get_mut(started) {
                 None => {}
                 Some(lane) => {
-                    *lane |= mask;
+                    lane.get_or_insert(mask);
                 }
             }
         }
-        while matches!(lanes.last(), Some(0)) {
+        while matches!(lanes.last(), Some(None)) {
             lanes.pop();
         }
     }
@@ -247,7 +250,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lane_masks_follow_the_children_of_each_edge() {
+    fn lane_masks_keep_all_the_lanes() {
+        // The view cuts the lanes, but it draws a part of the curves that come from the last ones
+        let rows = [
+            Row {
+                outgoing: vec![0, 99],
+                ..Row::default()
+            },
+            Row {
+                incoming: vec![99],
+                ..Row::default()
+            },
+        ];
+        let tops = lane_masks(&rows, &[0b1, 0b1]);
+        assert_eq!(tops[1].get(99), Some(&0b1));
+    }
+
+    #[test]
+    fn lane_masks_keep_the_main_line_gray_when_a_branch_joins_it() {
+        // The branch has a commit on the parent of the tip of main
+        let (tip, branch, parent) = (oid(1), oid(2), oid(3));
+        let data = [
+            (tip, vec![parent]),
+            (branch, vec![parent]),
+            (parent, vec![]),
+        ];
+        let graph = layout(
+            &[],
+            &HashSet::from([tip, parent]),
+            data.iter()
+                .map(|(id, parents)| return (*id, parents.as_slice())),
+        );
+        assert_eq!(
+            graph.rows[1].outgoing,
+            [0],
+            "the branch joins the main lane"
+        );
+        let tops = lane_masks(&graph.rows, &[0, 0b1, 0]);
+        assert_eq!(tops[2], [0], "the main lane stays gray");
+    }
+
+    #[test]
+    fn lane_masks_keep_the_mask_of_the_first_edge_of_a_lane() {
         // 1 and 2 are two branches on 3, and 3 is on 4
         let (first, second, fork, root) = (oid(1), oid(2), oid(3), oid(4));
         let data = [
@@ -263,25 +307,9 @@ mod tests {
                 .map(|(id, parents)| return (*id, parents.as_slice())),
         );
         let tops = lane_masks(&graph.rows, &[0b01, 0b10, 0b11, 0b11]);
-        // The second branch joins lane 0 at its row: the lane has the two masks only below it
-        assert_eq!(tops, [vec![], vec![0b01], vec![0b11], vec![0b11]]);
-    }
-
-    #[test]
-    fn lane_masks_keep_all_the_lanes() {
-        // The view cuts the lanes, but it draws a part of the curves that come from the last ones
-        let rows = [
-            Row {
-                outgoing: vec![0, 99],
-                ..Row::default()
-            },
-            Row {
-                incoming: vec![99],
-                ..Row::default()
-            },
-        ];
-        let tops = lane_masks(&rows, &[0b1, 0b1]);
-        assert_eq!(tops[1].get(99), Some(&0b1));
+        // The second branch joins lane 0 at its row: the lane keeps the mask of the first branch, down
+        // to the fork, whose line has its own mask
+        assert_eq!(tops, [vec![], vec![0b01], vec![0b01], vec![0b11]]);
     }
 
     #[test]
@@ -301,8 +329,8 @@ mod tests {
         );
         let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0]);
         assert_eq!(graph.rows[1].passing, [0]);
-        // The lane of the second branch has no mask: it is not in the list
-        assert_eq!(tops, [vec![], vec![0b1], vec![0b1], vec![]]);
+        // The lane of the second branch has an empty mask: it is gray
+        assert_eq!(tops, [vec![], vec![0b1], vec![0b1, 0], vec![0, 0]]);
     }
 
     #[test]

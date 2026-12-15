@@ -25,7 +25,8 @@ shows its last commit.
   colors are less bright than the text. There are 12 colors: see the [limits](../limits.md).
 
 ### Lines and rings
-- A line goes from a commit to its parent, and it has the color of the commit.
+- A line goes from a commit to its parent, and it has the color of the commit. A line that joins the
+  lane of another line takes the color of this lane: the line of the main branch stays gray.
 - A ring marks the last commit of each worktree, in the color of this commit.
 - The uncommitted changes of a worktree have the color of its last commit.
 

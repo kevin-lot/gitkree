@@ -89,7 +89,8 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
   along the first parents (`owners`). The commits of the main branch have none. See
   [branch colors](feature/branch-colors.md).
 - The UI gives each row a mask with the bit of the color of its owner, one time for each load.
-- `lane_masks` gives the masks of the lanes at the top of each row, from these masks. The color of
+- `lane_masks` gives the masks of the lanes at the top of each row, from these masks: a lane keeps
+  the mask of its first line. The color of
   a lane comes from it: a lane that crosses a row does not belong to the commit of the row.
 - The rows of the graph are the uncommitted changes, then the commits. `graph_row` gives the row of a
   commit. In the layout, each uncommitted row has its own lane, down to the last commit of its worktree.
