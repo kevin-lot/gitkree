@@ -2,7 +2,7 @@
 //! each worktree contains. All of this runs in the worker thread, never
 //! in the render loop.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,12 @@ use crate::people::{self, Person};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
+
+/// The names of the main branch, after the default branch of `origin`.
+const MAIN_NAMES: [&str; 2] = ["main", "master"];
+
+/// The prefix of the branches of `origin`.
+const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
 
 #[derive(Clone, Debug)]
 pub struct CommitRow {
@@ -199,6 +205,11 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
     let (mut commits, truncated) = walk(&repo, &tips, refs.labels, max_commits)
         .map_err(LoadError::ReadHistory)
         .or_error()?;
+    let origin_head = repo
+        .find_reference("refs/remotes/origin/HEAD")
+        .ok()
+        .and_then(|head| return head.symbolic_target().ok().flatten().map(str::to_owned));
+    let main_tip = main_tip(&refs.branches, origin_head.as_deref());
     let items = collect_items(refs.branches, &worktrees);
 
     let index: HashMap<Oid, usize> = commits
@@ -230,8 +241,10 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
 
     let changed = changed_worktrees(&worktrees);
     let heads_of_changes: Vec<Oid> = changed.iter().map(|(_, head)| return *head).collect();
+    let main = first_parents(&commits, &index, main_tip);
     let graph = graph::layout(
         &heads_of_changes,
+        &main,
         commits
             .iter()
             .map(|commit| return (commit.oid, commit.parents.as_slice())),
@@ -473,6 +486,29 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
     return Ok(out);
 }
 
+/// The commit of `tip` and its first parents, in the loaded commits.
+fn first_parents<S>(
+    commits: &[CommitRow],
+    index: &HashMap<Oid, usize, S>,
+    tip: Option<Oid>,
+) -> HashSet<Oid>
+where
+    S: BuildHasher,
+{
+    let mut chain = HashSet::new();
+    let mut next = tip;
+    while let Some(commit) = next
+        .and_then(|oid| return index.get(&oid))
+        .and_then(|&row| return commits.get(row))
+    {
+        if !chain.insert(commit.oid) {
+            break;
+        }
+        next = commit.parents.first().copied();
+    }
+    return chain;
+}
+
 fn head_info(repo: &Repository) -> (Option<Oid>, Option<String>) {
     match repo.head() {
         // Empty repository or branch with no commit
@@ -490,6 +526,26 @@ fn head_name(head: &Reference<'_>) -> Option<String> {
         return head.shorthand().ok().map(str::to_owned);
     }
     return Some("detached HEAD".to_owned());
+}
+
+/// The tip of the main branch: the default branch of `origin` (`origin_head` is its full name), else
+/// `main`, else `master`. The local branch comes before the branch of `origin`.
+fn main_tip(branches: &[Branch], origin_head: Option<&str>) -> Option<Oid> {
+    let default = origin_head.and_then(|full| return full.strip_prefix(ORIGIN_PREFIX));
+    let names = default.into_iter().chain(MAIN_NAMES);
+    let fulls = names.flat_map(|name| {
+        return [
+            format!("refs/heads/{name}"),
+            format!("{ORIGIN_PREFIX}{name}"),
+        ];
+    });
+    let mut found = fulls.filter_map(|full| {
+        return branches
+            .iter()
+            .find(|branch| return branch.full == full)
+            .map(|branch| return branch.tip);
+    });
+    return found.next();
 }
 
 /// Reads the history from the tips, the children before the parents. The flag is true when the
@@ -636,6 +692,29 @@ mod tests {
     }
 
     #[test]
+    fn first_parents_follow_the_first_parent_of_the_tip() {
+        // 1 merges 3 into 2, and 2 and 3 come from 4
+        let commits = [
+            commit(1, &[2, 3]),
+            commit(2, &[4]),
+            commit(3, &[4]),
+            commit(4, &[]),
+        ];
+        let index: HashMap<Oid, usize> = commits
+            .iter()
+            .enumerate()
+            .map(|(row, row_commit)| return (row_commit.oid, row))
+            .collect();
+        let chain = first_parents(&commits, &index, Some(oid(1)));
+        assert_eq!(chain, HashSet::from([oid(1), oid(2), oid(4)]));
+        assert!(first_parents(&commits, &index, None).is_empty());
+        assert!(
+            first_parents(&commits, &index, Some(oid(9))).is_empty(),
+            "not loaded"
+        );
+    }
+
+    #[test]
     fn items_are_sorted_and_a_checked_out_branch_is_a_worktree() {
         let branches = vec![
             branch("refs/remotes/origin/main", 1),
@@ -693,6 +772,29 @@ mod tests {
         );
         assert_eq!(changed.graph_row(head), Some(1));
         assert_eq!(changed.graph.rows.len(), 2);
+    }
+
+    #[test]
+    fn main_tip_takes_the_default_branch_of_origin_then_main_then_master() {
+        let branches = [
+            branch("refs/heads/master", 1),
+            branch("refs/remotes/origin/main", 2),
+            branch("refs/heads/develop", 3),
+            branch("refs/remotes/origin/develop", 4),
+        ];
+        let origin_head = Some("refs/remotes/origin/develop");
+        assert_eq!(
+            main_tip(&branches, origin_head),
+            Some(oid(3)),
+            "local first"
+        );
+        assert_eq!(
+            main_tip(&branches, None),
+            Some(oid(2)),
+            "main before master"
+        );
+        assert_eq!(main_tip(&branches[..1], None), Some(oid(1)));
+        assert_eq!(main_tip(&branches[2..], None), None);
     }
 
     #[test]

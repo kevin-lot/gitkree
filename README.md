@@ -4,7 +4,7 @@ gitkree shows the git history of more than one project in one window, with their
 
 - **Sidebar**: each project and its local branches, remote branches and worktrees, sorted by
   name, each with an icon.
-- **Graph**: the history with its lanes, merges, branches, tags and time marks ("1 day ago").
+- **Graph**: the history with its lanes (the main branch on the left), merges, branches, tags and time marks ("1 day ago").
 - **Colors**: the lanes have the color of the selected branch or worktree that contains the
   commits. The other commits are gray.
 - **Details**: the full message, the author, the committer, the co-authors, the parents, the

@@ -51,6 +51,9 @@ gitkree refuses the switch, and changes nothing, when:
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 
+The main branch is always in the first lane on the left: the default branch of `origin`, else
+`main`, else `master`. Its first parents stay in this lane, and the other branches join it.
+
 On the left of the lanes, a label shows the branches of each commit: blue for a local branch,
 gray for a remote branch (`origin/…`). Each label starts with the icon of its kind, as in the
 sidebar, and a tag label with a tag icon. The branch labels are aligned on the left and have the same
