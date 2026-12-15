@@ -104,6 +104,7 @@ mod tests {
             description: String::new(),
             heads_of: Vec::new(),
             oid: zero,
+            owner: None,
             parents: vec![zero; parents],
             refs: Vec::new(),
             short: String::new(),

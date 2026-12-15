@@ -4,6 +4,7 @@
 - [decision/0001-rust-egui-libgit2.md](decision/0001-rust-egui-libgit2.md)
 - [decision/0002-release-for-each-commit.md](decision/0002-release-for-each-commit.md)
 - [decision/0003-switch-the-main-worktree.md](decision/0003-switch-the-main-worktree.md)
+- [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-switch.md](feature/branch-switch.md)
 - [feature/branch-tree.md](feature/branch-tree.md)
 - [feature/commit-details.md](feature/commit-details.md)

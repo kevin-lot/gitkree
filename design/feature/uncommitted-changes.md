@@ -13,7 +13,7 @@ where `n` is the number of files. A clean worktree has no row.
 ### Row
 - The label on the left has the name of the worktree, as in the sidebar.
 - The node is a dashed circle, and a dashed line goes to the last commit of the worktree. They have
-  the color of the worktree in the sidebar, also when the user did not select it.
+  the color of the last commit of the worktree, as in the sidebar.
 - The main worktree is the first one. The others keep the order of git.
 - No line of the history joins the lane of a dashed line: its color goes to the last commit.
 

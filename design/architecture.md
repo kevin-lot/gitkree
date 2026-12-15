@@ -85,9 +85,10 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 - `reach_masks` gives a `u64` for each commit: bit `k` is set when tip `k` can reach the commit.
   One pass in topological order propagates the bits from each tip to the parents.
 - The loader uses it for `wt_mask` (the worktrees that contain a commit, in the details).
-- The UI uses it for the selected items of the sidebar. It calculates the masks again only when
-  the selected items change, or when the repository loads again. This is not git I/O: it reads
-  the snapshot.
+- The loader gives each commit its `owner`: the item whose branch is the closest above the commit,
+  along the first parents (`owners`). The commits of the main branch have none. See
+  [branch colors](feature/branch-colors.md).
+- The UI gives each row a mask with the bit of the color of its owner, one time for each load.
 - `lane_masks` gives the masks of the lanes at the top of each row, from these masks. The color of
   a lane comes from it: a lane that crosses a row does not belong to the commit of the row.
 - The rows of the graph are the uncommitted changes, then the commits. `graph_row` gives the row of a
@@ -97,7 +98,8 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 - An item of the sidebar has a [key](feature/sidebar-items.md#items) that stays the same between
   two loads.
 - The graph view draws only the visible rows (`show_rows`).
-- eframe saves the projects and the selection, every 30 seconds and when the app stops.
+- eframe saves the projects, the active project and the sizes, every 30 seconds and when the app
+  stops.
 
 ## Packages
 

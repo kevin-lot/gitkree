@@ -3,7 +3,7 @@
 What the app does not do, and why.
 
 - The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitkree/src/app.rs`).
-- The sidebar has 12 colors: after 12 items, two items can have the same color.
+- The branches have 12 colors: two branches can have the same color.
 - The app does not find a file that a commit renames and changes when the added files × the deleted
   files of the commit are more than 1 000 000 (`MAX_COMPARED_PAIRS` in
   `crates/gitkree-core/src/changes.rs`). This search takes seconds. Git has the same limit.
@@ -30,5 +30,5 @@ What the app does not do, and why.
   in a repository with a sparse checkout, or whose `.gitattributes` use a filter of files (Git LFS):
   libgit2 does not know them
   ([0003](decision/0003-switch-the-main-worktree.md)).
-- The app loads 64 worktrees of a repository at most, with the main worktree, and 64 selected
-  items at most have a color. A [reach mask](architecture.md#data-model) has one bit for each.
+- The app loads 64 worktrees of a repository at most, with the main worktree. A
+  [reach mask](architecture.md#data-model) has one bit for each.

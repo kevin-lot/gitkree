@@ -33,6 +33,9 @@ pub struct CommitRow {
     /// Indices of the worktrees whose HEAD points to this commit.
     pub heads_of: Vec<usize>,
     pub oid: Oid,
+    /// The item whose branch the commit is in, in the items of the snapshot: the closest branch
+    /// above the commit. A commit of the main branch has none.
+    pub owner: Option<usize>,
     pub parents: Vec<Oid>,
     pub refs: Vec<RefLabel>,
     pub short: String,
@@ -242,6 +245,10 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
     let changed = changed_worktrees(&worktrees);
     let heads_of_changes: Vec<Oid> = changed.iter().map(|(_, head)| return *head).collect();
     let main = first_parents(&commits, &index, main_tip);
+    let owners = owners(&commits, &index, &items, &main);
+    for (commit, owner) in commits.iter_mut().zip(owners) {
+        commit.owner = owner;
+    }
     let graph = graph::layout(
         &heads_of_changes,
         &main,
@@ -548,6 +555,50 @@ fn main_tip(branches: &[Branch], origin_head: Option<&str>) -> Option<Oid> {
     return found.next();
 }
 
+/// For each commit, the item whose branch has the closest last commit above it, along the first
+/// parents. So the commits that two branches share have the color of the branch that stops lower,
+/// and the commits that one branch has in more have its color. The commits of `main` have none.
+/// When two items are at the same distance, the first one of `items` wins.
+fn owners<S>(
+    commits: &[CommitRow],
+    index: &HashMap<Oid, usize, S>,
+    items: &[Item],
+    main: &HashSet<Oid>,
+) -> Vec<Option<usize>>
+where
+    S: BuildHasher,
+{
+    let mut owners = vec![None; commits.len()];
+    let mut distances = vec![usize::MAX; commits.len()];
+    for (position, item) in items.iter().enumerate() {
+        let mut next = Some(item.tip);
+        let mut distance = 0_usize;
+        while let Some(row) = next
+            .filter(|oid| return !main.contains(oid))
+            .and_then(|oid| return index.get(&oid).copied())
+        {
+            let closer = distances
+                .get(row)
+                .is_some_and(|&known| return distance < known);
+            if !closer {
+                break;
+            }
+            match (owners.get_mut(row), distances.get_mut(row)) {
+                (Some(owner), Some(known)) => {
+                    *owner = Some(position);
+                    *known = distance;
+                }
+                (None, _) | (_, None) => {}
+            }
+            next = commits
+                .get(row)
+                .and_then(|commit| return commit.parents.first().copied());
+            distance = distance.saturating_add(1);
+        }
+    }
+    return owners;
+}
+
 /// Reads the history from the tips, the children before the parents. The flag is true when the
 /// history stops at `max_commits`.
 fn walk(
@@ -589,6 +640,7 @@ fn walk(
             parents: commit.parent_ids().collect(),
             refs: labels.remove(&oid).unwrap_or_default(),
             heads_of: Vec::new(),
+            owner: None,
             wt_mask: 0,
         });
     }
@@ -687,6 +739,7 @@ mod tests {
             parents: parents.iter().map(|&parent| return oid(parent)).collect(),
             refs: Vec::new(),
             heads_of: Vec::new(),
+            owner: None,
             wt_mask: 0,
         };
     }
@@ -851,6 +904,40 @@ mod tests {
 
     fn oid(byte: u8) -> Oid {
         return Oid::from_bytes(&[byte; 20]).expect("20 bytes make an oid");
+    }
+
+    #[test]
+    fn owners_give_the_shared_commits_to_the_branch_that_stops_lower() {
+        // feat-b has 2 commits more than feat-a, and feat-a has 1 commit on main
+        let commits = [
+            commit(1, &[2]),
+            commit(2, &[3]),
+            commit(3, &[4]),
+            commit(4, &[5]),
+            commit(5, &[]),
+        ];
+        let index: HashMap<Oid, usize> = commits
+            .iter()
+            .enumerate()
+            .map(|(row, row_commit)| return (row_commit.oid, row))
+            .collect();
+        let tip = |name: &str, id: u8| {
+            return Item {
+                key: format!("refs/heads/{name}"),
+                kind: ItemKind::LocalBranch,
+                name: name.to_owned(),
+                tip: oid(id),
+                worktree: None,
+            };
+        };
+        let items = [tip("feat-b", 1), tip("feat-a", 3), tip("main", 4)];
+        let main = HashSet::from([oid(4), oid(5)]);
+        let found = owners(&commits, &index, &items, &main);
+        assert_eq!(found, [Some(0), Some(0), Some(1), None, None]);
+        // The order of the items does not change the result
+        let reversed = [tip("feat-a", 3), tip("feat-b", 1), tip("main", 4)];
+        let reversed_owners = owners(&commits, &index, &reversed, &main);
+        assert_eq!(reversed_owners, [Some(1), Some(1), Some(0), None, None]);
     }
 
     #[test]

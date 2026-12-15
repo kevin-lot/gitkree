@@ -1,5 +1,5 @@
 //! Main view: virtualized history with a hand-drawn graph. The lanes have the colors of the
-//! selected branches and worktrees.
+//! branches: the commits of the main branch are gray.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -14,13 +14,31 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
-use gitkree_core::git::{self, CommitRow, RefKind, RefLabel, RepoSnapshot};
+use gitkree_core::git::{CommitRow, RefKind, RefLabel, RepoSnapshot};
 use gitkree_core::graph::Row;
 
 use gitkree_exit::OrNone as _;
 
 use crate::{icons, time_marks};
 
+/// The colors of the branches (sidebar, lanes, rings).
+const BRANCH_COLORS: [Color32; 12] = [
+    Color32::from_rgb(0xff, 0xd1, 0x66),
+    Color32::from_rgb(0x06, 0xd6, 0xa0),
+    Color32::from_rgb(0xef, 0x47, 0x6f),
+    Color32::from_rgb(0x11, 0x8a, 0xb2),
+    Color32::from_rgb(0xc7, 0x7d, 0xff),
+    Color32::from_rgb(0xff, 0x8c, 0x42),
+    Color32::from_rgb(0x8a, 0xc9, 0x26),
+    Color32::from_rgb(0x5c, 0x7c, 0xfa),
+    Color32::from_rgb(0xff, 0x8f, 0xc7),
+    Color32::from_rgb(0x4d, 0xd0, 0xe1),
+    Color32::from_rgb(0xb0, 0x7d, 0x4f),
+    Color32::from_rgb(0xd6, 0x3a, 0xc8),
+];
+
+/// The strength of the colors of the branches: 1 is the full color.
+const BRANCH_COLOR_STRENGTH: f32 = 0.75;
 /// The width of each branch label. A longer name ends with "…".
 const BRANCH_LABEL_W: f32 = 180.0;
 const CHIP_FONT: f32 = 12.0;
@@ -50,28 +68,6 @@ const POPUP_PAD: f32 = 6.0;
 const ROW_H: f32 = 30.0;
 /// The width of each tag label. A longer name ends with "…".
 const TAG_LABEL_W: f32 = 100.0;
-/// The colors of the items and of the worktrees (sidebar, lanes, rings).
-const WT_COLORS: [Color32; 12] = [
-    Color32::from_rgb(0xff, 0xd1, 0x66),
-    Color32::from_rgb(0x06, 0xd6, 0xa0),
-    Color32::from_rgb(0xef, 0x47, 0x6f),
-    Color32::from_rgb(0x11, 0x8a, 0xb2),
-    Color32::from_rgb(0xc7, 0x7d, 0xff),
-    Color32::from_rgb(0xff, 0x8c, 0x42),
-    Color32::from_rgb(0x8a, 0xc9, 0x26),
-    Color32::from_rgb(0x5c, 0x7c, 0xfa),
-    Color32::from_rgb(0xff, 0x8f, 0xc7),
-    Color32::from_rgb(0x4d, 0xd0, 0xe1),
-    Color32::from_rgb(0xb0, 0x7d, 0x4f),
-    Color32::from_rgb(0xd6, 0x3a, 0xc8),
-];
-
-/// A selected branch or worktree.
-pub(crate) struct SelectedItem {
-    pub color: Color32,
-    /// The row of the commit that the item points to.
-    pub head: Option<usize>,
-}
 
 /// The row of a worktree with changes that are not committed.
 pub(crate) struct UncommittedRow<'view> {
@@ -86,11 +82,12 @@ pub(crate) struct UncommittedRow<'view> {
 }
 
 pub(crate) struct ViewState<'view> {
-    /// The selected items. The first one that contains a commit gives its color.
-    pub items: &'view [SelectedItem],
+    /// The rows of the last commits of the worktrees: they get a ring.
+    pub heads: &'view [usize],
     /// For each row, the masks of the lanes at its top.
     pub lane_masks: &'view [Vec<u64>],
-    /// For each row, bit k is set when item k contains the commit.
+    /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
+    /// main branch have no bit: they are gray.
     pub masks: &'view [u64],
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
@@ -141,14 +138,6 @@ enum RowKind<'view> {
 }
 
 impl RowKind<'_> {
-    /// The opacity of the row: see [`row_alpha`].
-    const fn alpha(self, mask: u64) -> f32 {
-        match self {
-            Self::Commit(_) => return row_alpha(mask),
-            Self::Uncommitted(_) => return 1.0,
-        }
-    }
-
     fn change_set(self) -> ChangeSet {
         match self {
             Self::Commit(commit) => return ChangeSet::Commit(commit.oid),
@@ -171,12 +160,10 @@ impl RowKind<'_> {
 
 /// A row on the screen.
 struct RowView<'view> {
-    /// The opacity of the row: the commits that no selected item contains are gray.
-    alpha: f32,
     is_hovered: bool,
     /// The masks of the lanes at the top of the row.
     lanes: &'view [u64],
-    /// Bit k is set when item k contains the commit.
+    /// Bit k is set when the commit has the color k of the branches.
     mask: u64,
     painter: egui::Painter,
     rect: Rect,
@@ -196,7 +183,7 @@ impl RowView<'_> {
             Align2::LEFT_CENTER,
             text,
             font.clone(),
-            color.gamma_multiply(self.alpha),
+            color,
         );
     }
 }
@@ -208,8 +195,9 @@ struct Scene<'view> {
     font: FontId,
     /// The width of the graph column.
     graph_w: f32,
+    /// The rows of the last commits of the worktrees.
+    heads: &'view [usize],
     hover_fill: Color32,
-    items: &'view [SelectedItem],
     /// The line of a time mark.
     mark_stroke: Stroke,
     /// For each row below a time mark, the text of the mark.
@@ -230,7 +218,7 @@ struct Scene<'view> {
 }
 
 impl<'view> Scene<'view> {
-    /// Draws the node of a commit, with a ring when a selected item points to it.
+    /// Draws the node of a commit, with a ring when it is the last commit of a worktree.
     fn draw_commit_node(&self, view: &RowView<'_>, graph: &Row, commit: &CommitRow) {
         let (painter, node) = (self.graph_painter(view), self.node(view, graph));
         let color = self.mask_color(view.mask);
@@ -240,15 +228,8 @@ impl<'view> Scene<'view> {
             [..] => (self.panel_fill, Stroke::new(1.8, color)),
         };
         painter.circle(node, NODE_R, fill, stroke);
-        match self
-            .items
-            .iter()
-            .find(|item| return item.head == Some(view.row))
-        {
-            None => {}
-            Some(item) => {
-                painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, item.color));
-            }
+        if self.heads.contains(&view.row) {
+            painter.circle_stroke(node, NODE_R + 3.0, Stroke::new(1.5, color));
         }
     }
 
@@ -276,8 +257,8 @@ impl<'view> Scene<'view> {
         };
         let (fill, color) = ref_colors(painter, first.kind);
         let mut chip = Chip {
-            color: color.gamma_multiply(view.alpha),
-            fill: fill.gamma_multiply(view.alpha),
+            color,
+            fill,
             left: x,
             middle,
             width: label_w(first.kind),
@@ -385,8 +366,7 @@ impl<'view> Scene<'view> {
             [..] => group_w(&message, tags) + COL_GAP,
         };
         let left = tags_x + tags_w;
-        let text_color = self.text_color.gamma_multiply(view.alpha);
-        let weak_color = self.weak_color.gamma_multiply(view.alpha);
+        let (text_color, weak_color) = (self.text_color, self.weak_color);
         let mut job = LayoutJob::single_section(
             commit.summary.clone(),
             TextFormat::simple(self.font.clone(), text_color),
@@ -464,12 +444,12 @@ impl<'view> Scene<'view> {
         return view.rect.left() + self.branches_w + px(lane) * LANE_W + LANE_W / 2.0;
     }
 
-    /// The color of the first selected item of a mask, or gray when the mask is empty.
+    /// The first color of a mask, or gray when the mask is empty: the main branch.
     fn mask_color(&self, mask: u64) -> Color32 {
-        return first_item(self.items, mask).map_or_else(
-            || return self.weak_color.gamma_multiply(0.5),
-            |item| return item.color,
-        );
+        if mask == 0 {
+            return self.weak_color;
+        }
+        return branch_color(usize::try_from(mask.trailing_zeros()).unwrap_or(0));
     }
 
     fn mask_segment(&self, mask: u64, start: Pos2, end: Pos2) -> Segment {
@@ -485,7 +465,7 @@ impl<'view> Scene<'view> {
     fn new(
         ui: &egui::Ui,
         snap: &'view RepoSnapshot,
-        items: &'view [SelectedItem],
+        heads: &'view [usize],
         uncommitted: &'view [UncommittedRow<'view>],
     ) -> Self {
         let visuals = ui.visuals();
@@ -500,8 +480,8 @@ impl<'view> Scene<'view> {
             branches_w: widest + COL_GAP,
             font: FontId::proportional(14.0),
             graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
+            heads,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
-            items,
             mark_stroke: visuals.widgets.noninteractive.bg_stroke,
             marks: time_marks::marks(
                 snap.commits.iter().map(|commit| return commit.time),
@@ -582,13 +562,28 @@ struct Segment {
     start: Pos2,
 }
 
+/// The color k of the branches, less bright than the text: the graph stays calm.
+pub(crate) fn branch_color(slot: usize) -> Color32 {
+    return palette(&BRANCH_COLORS, slot).gamma_multiply(BRANCH_COLOR_STRENGTH);
+}
+
+/// The color of a branch, from its name: a branch keeps its color between two loads.
+pub(crate) fn color_slot(name: &str) -> usize {
+    // FNV-1a: the same name gives the same number on each computer
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        return (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    });
+    let count = u64::try_from(BRANCH_COLORS.len()).unwrap_or(1);
+    return usize::try_from(hash.checked_rem(count).unwrap_or(0)).unwrap_or(0);
+}
+
 pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>) {
     if snap.commits.is_empty() {
         ui.centered_and_justified(|center| return center.label("No commits"));
         return;
     }
     let ViewState {
-        items,
+        heads,
         lane_masks,
         masks,
         scroll_to,
@@ -596,7 +591,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         switch,
         uncommitted,
     } = state;
-    let scene = Scene::new(ui, snap, items, uncommitted);
+    let scene = Scene::new(ui, snap, heads, uncommitted);
     // The marks move when no event comes
     ui.ctx().request_repaint_after(MARK_UPDATE);
 
@@ -646,7 +641,6 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
 
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
-                alpha: kind.alpha(mask),
                 is_hovered: response.hovered(),
                 lanes: lane_masks.get(row).map_or_default(Vec::as_slice),
                 mask,
@@ -660,10 +654,6 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             }
         }
     });
-}
-
-pub(crate) fn wt_color(position: usize) -> Color32 {
-    return palette(&WT_COLORS, position);
 }
 
 /// The full name of the branch whose label is at this distance from the left of the row: the first
@@ -704,15 +694,6 @@ fn count_text(refs: &[&RefLabel]) -> Option<String> {
 
 fn dashes(path: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
     return egui::Shape::dashed_line(path, stroke, DASH, DASH_GAP);
-}
-
-/// The first selected item of a mask.
-fn first_item(items: &[SelectedItem], mask: u64) -> Option<&SelectedItem> {
-    return items
-        .iter()
-        .enumerate()
-        .find(|(position, _)| return mask & git::mask_bit(*position) != 0)
-        .map(|(_, item)| return item);
 }
 
 /// The start of a text, on one line.
@@ -782,14 +763,6 @@ fn ref_text(label: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
         RefKind::Tag => icons::TAG,
     };
     return format!("{icon} {}", label.name);
-}
-
-/// The opacity of a row. When no item is selected, all the commits are gray.
-const fn row_alpha(mask: u64) -> f32 {
-    if mask == 0 {
-        return 0.3;
-    }
-    return 1.0;
 }
 
 /// What a row shows: the uncommitted changes are before the commits.
@@ -889,6 +862,17 @@ mod tests {
     }
 
     #[test]
+    fn color_slot_is_the_same_for_the_same_name() {
+        assert_eq!(color_slot("feat/x"), color_slot("feat/x"));
+        assert!(color_slot("feat/x") < BRANCH_COLORS.len());
+        let slots: HashSet<usize> = ["a", "b", "c", "d", "e", "f"]
+            .iter()
+            .map(|name| return color_slot(name))
+            .collect();
+        assert!(slots.len() > 1, "the names do not all get the same color");
+    }
+
+    #[test]
     fn count_text_counts_the_labels_after_the_first_one() {
         let main = label("main", RefKind::LocalBranch);
         let remote = label("origin/main", RefKind::RemoteBranch);
@@ -896,17 +880,6 @@ mod tests {
         assert_eq!(count_text(&[]), None);
         assert_eq!(count_text(&[&main]), None);
         assert_eq!(count_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
-    }
-
-    #[test]
-    fn first_item_is_the_first_one_that_has_the_bit() {
-        let items = [Color32::RED, Color32::BLUE].map(|color| {
-            return SelectedItem { color, head: None };
-        });
-        let color = |mask| return first_item(&items, mask).map(|item| return item.color);
-        assert_eq!(color(0b11), Some(Color32::RED));
-        assert_eq!(color(0b10), Some(Color32::BLUE));
-        assert_eq!(color(0), None);
     }
 
     #[test]
