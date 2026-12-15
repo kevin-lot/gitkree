@@ -35,6 +35,19 @@ selected item has a background and a bar in the color of its commits in the grap
 has that color. Hover a worktree to see its folder. Right-click a project or a worktree, then
 "Open folder", to open its folder in the file manager.
 
+### Switch
+Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
+it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
+when it does not exist. The toolbar shows the result.
+
+gitkree refuses the switch, and changes nothing, when:
+
+- another worktree has the branch: gitkree then selects this worktree;
+- the switch would lose a change that is not committed: the message names the files;
+- a merge, a rebase or another operation of git is not finished;
+- the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
+  `.gitattributes`: use git.
+
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 

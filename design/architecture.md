@@ -6,7 +6,7 @@ How gitkree is built, and the rules for new code.
 
 | Crate | Function |
 |---|---|
-| `crates/gitkree-core` | The model: reads the repositories and calculates the graph. No UI. New git work goes here. |
+| `crates/gitkree-core` | The model: reads the repositories, calculates the graph, and switches the main worktree. No UI. New git work goes here. |
 | `crates/gitkree-exit` | The names of the early exits: `or_error()` on a `Result` and `or_none()` on an `Option`, before each `?`. The other crates use it. |
 | `crates/gitkree` | The app: the UI, the worker thread and the command line. |
 
@@ -16,6 +16,7 @@ How gitkree is built, and the rules for new code.
 |---|---|
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
+| `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch: the only write. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
 | `gitkree-core/src/people.rs` | Gives the author, the committer and the co-authors of a commit. |
 | `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
@@ -35,7 +36,8 @@ How gitkree is built, and the rules for new code.
 
 `git2` reads the repositories directly, without a `git` process. It compiles libgit2
 (`vendored-libgit2`) without https and ssh, so the binary needs no OpenSSL and no system libgit2.
-The app only reads the local repositories: it cannot fetch or push.
+The app reads the local repositories, and it writes only to switch the branch of the main worktree
+([0003](decision/0003-switch-the-main-worktree.md)). It cannot fetch or push.
 
 ## Threads
 
@@ -46,7 +48,8 @@ The dialog "Add repository…" is a future of `rfd`. The UI polls it at each fra
 asks for a frame when the user answers: no async runtime is necessary.
 
 The worker reads the files of a commit when the user selects it, and the diff of a file when the user
-clicks it, without the wait of a load.
+clicks it, without the wait of a load. It switches the branch when the user double-clicks it, then
+loads the project again.
 
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
@@ -65,6 +68,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `LoadError` (`git.rs`) | Why a repository cannot load. |
 | `FilesError` (`changes.rs`) | Why the changed files cannot be read. |
 | `DiffError` (`file_diff.rs`) | Why the diff of a file cannot be read. |
+| `SwitchError` (`checkout.rs`) | Why the switch of a branch is refused. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |
 | `CommandError` (`main.rs`) | Why the program stops with a failure. |
 

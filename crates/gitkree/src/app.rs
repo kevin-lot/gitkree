@@ -21,6 +21,7 @@ use crate::icons;
 use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
+use gitkree_core::checkout::SwitchError;
 use gitkree_core::file_diff::{DiffError, FileDiff};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
@@ -43,6 +44,8 @@ const FILE_ROW_H: f32 = 22.0;
 const HANDLE_H: f32 = 8.0;
 /// The height of a row of the item list.
 const ITEM_ROW_H: f32 = 28.0;
+/// The start of the full name of a local branch.
+const LOCAL_PREFIX: &str = "refs/heads/";
 const MAX_COMMITS: usize = 20_000;
 /// The most items that can have a color in the graph: a mask has one bit for each.
 const MAX_SELECTED: usize = 64;
@@ -56,6 +59,8 @@ pub(crate) struct GitkreeApp {
     files: Option<CommitFiles>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<PathBuf>,
+    /// The result of the last switch.
+    notice: Option<Notice>,
     picker: FolderPicker,
     /// project -> masks of the checked items, calculated again when the selection changes.
     reach: HashMap<PathBuf, Reach>,
@@ -91,6 +96,7 @@ impl GitkreeApp {
             diff: None,
             files: None,
             followed: None,
+            notice: None,
             reach: HashMap::new(),
             touchpad: Touchpad::default(),
         };
@@ -244,6 +250,7 @@ impl GitkreeApp {
             })
             .collect();
         let uncommitted = uncommitted_rows(snap);
+        let mut switch = None;
         graph_view::show(
             ui,
             snap,
@@ -253,9 +260,14 @@ impl GitkreeApp {
                 masks,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
+                switch: &mut switch,
                 uncommitted: &uncommitted,
             },
         );
+        match switch {
+            None => {}
+            Some(full) => self.switch_branch(snap, full),
+        }
     }
 
     fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
@@ -310,6 +322,7 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+            Response::Switched(project, result) => self.receive_switch(project, &result),
         }
     }
 
@@ -389,6 +402,37 @@ impl GitkreeApp {
         });
         self.reload_diff(&snap);
         self.repos.insert(root, RepoState::Ready(snap));
+    }
+
+    /// Shows the result of a switch. A new branch is selected. A branch of another worktree selects
+    /// this worktree, and shows its last commit.
+    fn receive_switch(&mut self, project: PathBuf, result: &Result<String, SwitchError>) {
+        let selected = self.saved.selected.entry(project.clone()).or_default();
+        let (key, kind) = match result {
+            Err(SwitchError::CheckedOut(_, worktree)) => {
+                let found = match self.repos.get(&project) {
+                    None | Some(RepoState::Error(_) | RepoState::Loading) => None,
+                    Some(RepoState::Ready(snap)) => worktree_item(snap, worktree),
+                };
+                let key = found.map(|(item, row)| {
+                    self.selected = Some(ChangeSet::Commit(item.tip));
+                    self.scroll_to = row;
+                    return item.key.clone();
+                });
+                (key, NoticeKind::Error)
+            }
+            Err(_) => (None, NoticeKind::Error),
+            Ok(local) => (Some(format!("{LOCAL_PREFIX}{local}")), NoticeKind::Info),
+        };
+        match key {
+            Some(found) if !selected.contains(&found) => selected.push(found),
+            None | Some(_) => {}
+        }
+        self.notice = Some(Notice {
+            kind,
+            project,
+            text: result_text(result),
+        });
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
@@ -509,7 +553,10 @@ impl GitkreeApp {
                         }
                         Some(RepoState::Ready(snap)) => {
                             let selected = self.saved.selected.entry(project.clone()).or_default();
-                            item_list(body, snap, selected);
+                            let switch = item_list(body, snap, selected);
+                            action = switch
+                                .map(|full| return ProjectAction::Switch(project.clone(), full))
+                                .or_else(|| return action.take());
                         }
                     });
                 list.add_space(12.0);
@@ -526,7 +573,41 @@ impl GitkreeApp {
             }
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
+            Some(ProjectAction::Switch(project, full)) => self.switch_in(project, full),
         }
+    }
+
+    /// Asks the worker to switch the main worktree to a branch. The branch of the main worktree needs
+    /// no switch.
+    fn switch_branch(&mut self, snap: &RepoSnapshot, full: String) {
+        let main_branch = snap
+            .worktrees
+            .first()
+            .and_then(|main| return main.branch.as_deref());
+        if main_branch.is_some_and(|branch| return full.strip_prefix(LOCAL_PREFIX) == Some(branch))
+        {
+            return;
+        }
+        self.notice = Some(Notice {
+            kind: NoticeKind::Info,
+            project: snap.path.clone(),
+            text: format!("Switching to {}…", short_name(&full)),
+        });
+        self.worker.send(Request::Switch(snap.path.clone(), full));
+    }
+
+    /// Switches the main worktree of a loaded project to a branch.
+    fn switch_in(&mut self, project: PathBuf, full: String) {
+        let snap = match self.repos.remove(&project) {
+            None => return,
+            Some(RepoState::Ready(snap)) => snap,
+            Some(other) => {
+                self.repos.insert(project, other);
+                return;
+            }
+        };
+        self.switch_branch(&snap, full);
+        self.repos.insert(project, RepoState::Ready(snap));
     }
 
     /// Takes the snapshot of the active project out of the list. A project without a snapshot stays in
@@ -581,6 +662,28 @@ impl GitkreeApp {
                 None | Some(RepoState::Error(_) | RepoState::Loading) => {}
                 Some(RepoState::Ready(snap)) => {
                     bar.label(RichText::new(summary(snap)).weak());
+                }
+            }
+            let notice = self
+                .notice
+                .as_ref()
+                .filter(|notice| return self.saved.active.as_ref() == Some(&notice.project));
+            match notice {
+                None => {}
+                Some(shown) => {
+                    bar.separator();
+                    let color = match shown.kind {
+                        NoticeKind::Error => Color32::LIGHT_RED,
+                        NoticeKind::Info => bar.visuals().text_color(),
+                    };
+                    bar.add(egui::Label::new(RichText::new(&shown.text).color(color)).truncate());
+                    if bar
+                        .small_button(icons::CLOSE)
+                        .on_hover_text("Close")
+                        .clicked()
+                    {
+                        self.notice = None;
+                    }
                 }
             }
         });
@@ -726,6 +829,19 @@ enum FilesState {
     Ready(Vec<ChangedFile>),
 }
 
+/// A message in the toolbar.
+struct Notice {
+    kind: NoticeKind,
+    /// The project that the message is about: the toolbar shows it only for this project.
+    project: PathBuf,
+    text: String,
+}
+
+enum NoticeKind {
+    Error,
+    Info,
+}
+
 /// The file whose diff is open.
 struct OpenDiff {
     change_set: ChangeSet,
@@ -753,6 +869,8 @@ enum ProjectAction {
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
+    /// Switch the main worktree of a project to a branch: its full name.
+    Switch(PathBuf, String),
 }
 
 /// The masks of the checked items for each commit, and the keys that they come from.
@@ -1046,9 +1164,12 @@ fn item_colors(visuals: &egui::Visuals, color: Color32, is_selected: bool) -> (C
     return (visuals.weak_text_color(), visuals.text_color());
 }
 
-/// Shows the branches and the worktrees of a repository, sorted by name. A click on a row selects
-/// it or not. `selected` is the list of the keys of the selected items.
-fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) {
+/// Shows the branches and the worktrees of a repository, sorted by name, and gives the full name of
+/// the branch that the user double-clicks. A click on a row selects it or not. `selected` is the list
+/// of the keys of the selected items. The branch of the main worktree and a worktree without a branch
+/// give no switch.
+fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) -> Option<String> {
+    let mut switch = None;
     // The rows almost touch: their backgrounds make the space between them
     ui.spacing_mut().item_spacing.y = 2.0;
     for (position, item) in snap.items.iter().enumerate() {
@@ -1065,8 +1186,12 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>)
         let response = item_row(ui, item, wt_color(position), is_selected)
             .on_hover_text(hint)
             .on_hover_cursor(CursorIcon::PointingHand);
+        // The two clicks of a double-click leave the selection as it was
         if response.clicked() {
             toggle(selected, &item.key);
+        }
+        if response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/") {
+            switch = Some(item.key.clone());
         }
         match folder {
             None => {}
@@ -1080,6 +1205,7 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>)
             }
         }
     }
+    return switch;
 }
 
 /// Draws one row of the item list, and gives its response. A selected row has a tint of the color
@@ -1185,6 +1311,14 @@ fn project_header(
     return action;
 }
 
+/// The text of the result of a switch.
+fn result_text(result: &Result<String, SwitchError>) -> String {
+    match result {
+        Err(error) => return format!("No switch: {error}"),
+        Ok(local) => return format!("Switched to {local}"),
+    }
+}
+
 /// The selected items and their positions in the list. The item of the main worktree is the first
 /// one, then the order of the list: the first item that contains a commit gives its color.
 fn selected_items<'item>(items: &'item [Item], keys: &[String]) -> Vec<(usize, &'item Item)> {
@@ -1209,6 +1343,14 @@ const fn set_style(style: &mut egui::Style) {
     spacing.button_padding = egui::vec2(12.0, 5.0);
     spacing.interact_size.y = 26.0;
     spacing.indent = 22.0;
+}
+
+/// The name of a branch without the start of its full name.
+fn short_name(full: &str) -> &str {
+    return full
+        .strip_prefix(LOCAL_PREFIX)
+        .or_else(|| return full.strip_prefix("refs/remotes/"))
+        .unwrap_or(full);
 }
 
 /// The name of a project and the number of its commits.
@@ -1271,6 +1413,24 @@ fn worktree_color(items: &[Item], worktree: usize) -> Option<Color32> {
         .iter()
         .position(|item| return item.worktree == Some(worktree))
         .map(wt_color);
+}
+
+/// The item of a worktree, and the row of its last commit.
+fn worktree_item<'snap>(
+    snap: &'snap RepoSnapshot,
+    folder: &Path,
+) -> Option<(&'snap Item, Option<usize>)> {
+    let position = snap
+        .worktrees
+        .iter()
+        .position(|worktree| return worktree.path == folder)
+        .or_none()?;
+    let item = snap
+        .items
+        .iter()
+        .find(|item| return item.worktree == Some(position))
+        .or_none()?;
+    return Some((item, snap.graph_row(item.tip)));
 }
 
 /// The names of the worktrees whose HEAD contains the commit.
@@ -1505,6 +1665,7 @@ mod tests {
             diff: None,
             files: None,
             followed: None,
+            notice: None,
             picker: FolderPicker::new(egui::Context::default()),
             reach: HashMap::new(),
             touchpad: Touchpad::default(),
@@ -1644,6 +1805,38 @@ mod tests {
         for (text, expected) in texts {
             assert_eq!(text, expected);
         }
+    }
+
+    #[test]
+    fn receive_switch_selects_the_new_branch_or_the_worktree_that_has_it() {
+        let project = PathBuf::from("/project");
+        let mut snap = empty_snapshot(&project);
+        snap.worktrees = ["/project", "/linked"]
+            .map(|folder| {
+                return WorktreeInfo {
+                    branch: None,
+                    changes: Vec::new(),
+                    head: None,
+                    locked: false,
+                    name: folder.to_owned(),
+                    path: PathBuf::from(folder),
+                    prunable: false,
+                };
+            })
+            .to_vec();
+        let linked = item("refs/heads/feat-w", Some(1));
+        let tip = linked.tip;
+        snap.items = vec![linked];
+        let mut app = empty_app();
+        app.repos.insert(project.clone(), RepoState::Ready(snap));
+        app.receive_switch(project.clone(), &Ok("feature".to_owned()));
+        assert!(app.saved.selected[&project].contains(&"refs/heads/feature".to_owned()));
+        assert!(matches!(&app.notice, Some(notice) if notice.text == "Switched to feature"));
+        let refused = SwitchError::CheckedOut("feat-w".to_owned(), PathBuf::from("/linked"));
+        app.receive_switch(project.clone(), &Err(refused));
+        assert!(app.saved.selected[&project].contains(&"refs/heads/feat-w".to_owned()));
+        assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
+        assert!(matches!(&app.notice, Some(notice) if matches!(notice.kind, NoticeKind::Error)));
     }
 
     #[test]
