@@ -1,6 +1,6 @@
 # Lane colors
 - Date: 2026-12-13
-- Status: accepted
+- Status: replaced by [branch-colors](branch-colors.md)
 
 ## Context
 Each selected item had a vertical bar on the left of the graph, and the lanes had other colors, from

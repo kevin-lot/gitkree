@@ -24,26 +24,19 @@ The tags are not items. A missing worktree is not an item.
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
-A row shows the icon and the name. It shows no path, no state and no check box. A click on
-the row selects the item, or clears it.
-
-- A selected row has a background tint and a bar on the left in its color, and its icon
-  has that color.
+A row shows the icon and the name. It shows no path, no state and no check box. The icon and the
+name have the color of the branch of the item: see [branch colors](branch-colors.md). A click on
+the row shows the last commit of the item.
 - The tooltip gives the kind of the item, and the folder of a worktree.
 - A right-click on a worktree gives "Open folder".
-
-### Selection
-- The app keeps the keys of the selected items for each project.
-- When a project loads for the first time, the item of the main worktree is selected.
-- The graph shows the selected items with their colors: see [Lane colors](lane-colors.md).
 
 ### Labels of the graph
 The branch and tag labels of the graph start with the same icons. A tag label has the Phosphor
 `tag` icon.
 
 ## Examples
-Good: `origin/main` is selected. The commits of `origin/main` have its color, and the local
-commits that are not pushed are gray.
+Good: the list shows `main`, then `origin/main`, with the same color when they are on the same
+commit.
 
 Bad: the list puts the remote branches in a different group from the local branches. The
 order is by name only: `main`, then `origin/main`.

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::console;
 use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
-use crate::graph_view::{self, wt_color};
+use crate::graph_view::{self, branch_color, color_slot};
 use crate::icons;
 use crate::notifications::{Kind, Notification, Notifications};
 use crate::touchpad::Touchpad;
@@ -48,12 +48,12 @@ const ITEM_ROW_H: f32 = 28.0;
 /// The start of the full name of a local branch.
 const LOCAL_PREFIX: &str = "refs/heads/";
 const MAX_COMMITS: usize = 20_000;
-/// The most items that can have a color in the graph: a mask has one bit for each.
-const MAX_SELECTED: usize = 64;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 
 pub(crate) struct GitkreeApp {
+    /// project -> the colors of the rows, calculated one time for each load.
+    colors: HashMap<PathBuf, Colors>,
     /// The file whose diff takes the place of the graph.
     diff: Option<OpenDiff>,
     /// The files of the last commit that the details showed.
@@ -63,8 +63,6 @@ pub(crate) struct GitkreeApp {
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
-    /// project -> masks of the checked items, calculated again when the selection changes.
-    reach: HashMap<PathBuf, Reach>,
     repos: BTreeMap<PathBuf, RepoState>,
     /// The data that stays after a restart.
     saved: Persisted,
@@ -88,6 +86,7 @@ impl GitkreeApp {
         icons::set_fonts(&cc.egui_ctx);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
         let mut app = Self {
+            colors: HashMap::new(),
             saved,
             repos: BTreeMap::new(),
             picker: FolderPicker::new(cc.egui_ctx.clone()),
@@ -98,7 +97,6 @@ impl GitkreeApp {
             files: None,
             followed: None,
             notifications: Notifications::default(),
-            reach: HashMap::new(),
             touchpad: Touchpad::default(),
         };
         for project in app.saved.projects.clone() {
@@ -205,60 +203,30 @@ impl GitkreeApp {
         self.worker.send(Request::Follow(followed));
     }
 
-    /// Shows the graph, with the colors of the selected items.
+    /// Shows the graph, with the colors of the branches.
     fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
-        let keys = self
-            .saved
-            .selected
-            .get(&snap.path)
-            .cloned()
-            .unwrap_or_default();
-        let selected = selected_items(&snap.items, &keys);
-        let selected_keys: Vec<String> = selected
-            .iter()
-            .map(|(_, item)| return item.key.clone())
-            .collect();
-        let is_stale = self
-            .reach
-            .get(&snap.path)
-            .is_none_or(|reach| return reach.keys != selected_keys);
-        if is_stale {
-            let tips: Vec<Option<Oid>> = selected
-                .iter()
-                .map(|(_, item)| return Some(item.tip))
-                .collect();
-            // The changes that are not committed are in no item
-            let masks: Vec<u64> = iter::repeat_n(0, snap.uncommitted.len())
-                .chain(git::reach_masks(&snap.commits, &snap.index, &tips))
-                .collect();
-            let reach = Reach {
-                keys: selected_keys,
+        let colors = self.colors.entry(snap.path.clone()).or_insert_with(|| {
+            let masks = row_masks(snap);
+            return Colors {
                 lane_masks: graph::lane_masks(&snap.graph.rows, &masks),
                 masks,
             };
-            self.reach.insert(snap.path.clone(), reach);
-        }
-        let (lane_masks, masks) = self.reach.get(&snap.path).map_or_default(|reach| {
-            return (reach.lane_masks.as_slice(), reach.masks.as_slice());
         });
-        let items: Vec<graph_view::SelectedItem> = selected
+        let heads: Vec<usize> = snap
+            .worktrees
             .iter()
-            .map(|(position, item)| {
-                return graph_view::SelectedItem {
-                    color: wt_color(*position),
-                    head: snap.graph_row(item.tip),
-                };
-            })
+            .filter_map(|worktree| return worktree.head)
+            .filter_map(|head| return snap.graph_row(head))
             .collect();
-        let uncommitted = uncommitted_rows(snap);
+        let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
         let mut switch = None;
         graph_view::show(
             ui,
             snap,
             graph_view::ViewState {
-                items: &items,
-                lane_masks,
-                masks,
+                heads: &heads,
+                lane_masks: &colors.lane_masks,
+                masks: &colors.masks,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
                 switch: &mut switch,
@@ -386,17 +354,7 @@ impl GitkreeApp {
             }
             self.worker.send(Request::Load(root.clone()));
         }
-        // Default: the item of the main worktree is checked
-        let main_key = snap
-            .items
-            .iter()
-            .find(|item| return item.worktree == Some(0))
-            .map(|item| return item.key.clone());
-        self.saved
-            .selected
-            .entry(root.clone())
-            .or_insert_with(|| return main_key.into_iter().collect());
-        self.reach.remove(&root);
+        self.colors.remove(&root);
         // The change can correct an error: the details then ask for the files again
         self.files = self.files.take().filter(|files| {
             return files.project != root || !matches!(files.state, FilesState::Error(_));
@@ -405,34 +363,27 @@ impl GitkreeApp {
         self.repos.insert(root, RepoState::Ready(snap));
     }
 
-    /// Shows the result of a switch. A new branch is selected. A branch of another worktree selects
-    /// this worktree, and shows its last commit.
+    /// Shows the result of a switch. A branch of another worktree shows the last commit of this
+    /// worktree.
     fn receive_switch(&mut self, project: &Path, result: &Result<String, SwitchError>) {
-        let selected = self
-            .saved
-            .selected
-            .entry(project.to_path_buf())
-            .or_default();
-        let (key, kind) = match result {
+        let kind = match result {
             Err(SwitchError::CheckedOut(_, worktree)) => {
                 let found = match self.repos.get(project) {
                     None | Some(RepoState::Error(_) | RepoState::Loading) => None,
                     Some(RepoState::Ready(snap)) => worktree_item(snap, worktree),
                 };
-                let key = found.map(|(item, row)| {
-                    self.selected = Some(ChangeSet::Commit(item.tip));
-                    self.scroll_to = row;
-                    return item.key.clone();
-                });
-                (key, Kind::Error)
+                match found {
+                    None => {}
+                    Some((item, row)) => {
+                        self.selected = Some(ChangeSet::Commit(item.tip));
+                        self.scroll_to = row;
+                    }
+                }
+                Kind::Error
             }
-            Err(_) => (None, Kind::Error),
-            Ok(local) => (Some(format!("{LOCAL_PREFIX}{local}")), Kind::Info),
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
         };
-        match key {
-            Some(found) if !selected.contains(&found) => selected.push(found),
-            None | Some(_) => {}
-        }
         let name = match self.repos.get(project) {
             Some(RepoState::Ready(snap)) => snap.name.clone(),
             None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
@@ -488,7 +439,7 @@ impl GitkreeApp {
 
     fn remove_project(&mut self, path: &Path) {
         self.saved.projects.retain(|project| return project != path);
-        self.saved.selected.remove(path);
+        self.colors.remove(path);
         self.repos.remove(path);
         self.worker.send(Request::Forget(path.to_path_buf()));
         if self.saved.active.as_deref() == Some(path) {
@@ -522,6 +473,19 @@ impl GitkreeApp {
     fn retry(&mut self, path: PathBuf) {
         self.repos.remove(&path);
         self.request_load(path);
+    }
+
+    /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
+    /// it.
+    fn show_tip(&mut self, project: PathBuf, tip: Oid) {
+        let row = match self.repos.get(&project) {
+            Some(RepoState::Ready(snap)) => snap.graph_row(tip),
+            None | Some(RepoState::Error(_) | RepoState::Loading) => None,
+        };
+        self.diff = None;
+        self.saved.active = Some(project);
+        self.selected = Some(ChangeSet::Commit(tip));
+        self.scroll_to = row;
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -558,11 +522,17 @@ impl GitkreeApp {
                             }
                         }
                         Some(RepoState::Ready(snap)) => {
-                            let selected = self.saved.selected.entry(project.clone()).or_default();
-                            let switch = item_list(body, snap, selected);
-                            action = switch
-                                .map(|full| return ProjectAction::Switch(project.clone(), full))
-                                .or_else(|| return action.take());
+                            let asked = item_list(body, snap).map(|item_action| {
+                                return match item_action {
+                                    ItemAction::Show(tip) => {
+                                        ProjectAction::Show(project.clone(), tip)
+                                    }
+                                    ItemAction::Switch(full) => {
+                                        ProjectAction::Switch(project.clone(), full)
+                                    }
+                                };
+                            });
+                            action = asked.or_else(|| return action.take());
                         }
                     });
                 list.add_space(12.0);
@@ -579,6 +549,7 @@ impl GitkreeApp {
             }
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
+            Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
             Some(ProjectAction::Switch(project, full)) => self.switch_in(project, full),
         }
     }
@@ -674,7 +645,7 @@ impl GitkreeApp {
         ui.add_space(12.0);
         ui.horizontal_wrapped(|line| {
             line.label(RichText::new("Worktree").weak());
-            match uncommitted_rows(snap)
+            match uncommitted_rows(snap, line.visuals().weak_text_color())
                 .iter()
                 .find(|row| return row.folder == folder)
             {
@@ -790,6 +761,13 @@ impl eframe::App for GitkreeApp {
     }
 }
 
+/// The colors of the rows of a project: bit k of a mask is the color k of the branches.
+struct Colors {
+    /// For each row, the masks of the lanes at its top.
+    lane_masks: Vec<Vec<u64>>,
+    masks: Vec<u64>,
+}
+
 /// The files of a commit.
 struct CommitFiles {
     oid: Oid,
@@ -809,6 +787,14 @@ enum FilesState {
     Ready(Vec<ChangedFile>),
 }
 
+/// What the user asks for with a branch or a worktree of the sidebar.
+enum ItemAction {
+    /// Show its last commit.
+    Show(Oid),
+    /// Switch the main worktree to the branch: its full name.
+    Switch(String),
+}
+
 /// The file whose diff is open.
 struct OpenDiff {
     change_set: ChangeSet,
@@ -826,8 +812,6 @@ struct Persisted {
     description_h: Option<f32>,
     diff_mode: DiffMode,
     projects: Vec<PathBuf>,
-    /// project -> keys of the checked branches and worktrees.
-    selected: HashMap<PathBuf, Vec<String>>,
 }
 
 /// What the user asks for with the title of a project.
@@ -836,16 +820,10 @@ enum ProjectAction {
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
+    /// Show the last commit of a branch or of a worktree of a project.
+    Show(PathBuf, Oid),
     /// Switch the main worktree of a project to a branch: its full name.
     Switch(PathBuf, String),
-}
-
-/// The masks of the checked items for each commit, and the keys that they come from.
-struct Reach {
-    keys: Vec<String>,
-    /// For each row, the masks of the lanes at its top.
-    lane_masks: Vec<Vec<u64>>,
-    masks: Vec<u64>,
 }
 
 enum RepoState {
@@ -1123,24 +1101,30 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     }
 }
 
-/// The colors of the icon and of the name of an item.
-fn item_colors(visuals: &egui::Visuals, color: Color32, is_selected: bool) -> (Color32, Color32) {
-    if is_selected {
-        return (color, visuals.strong_text_color());
-    }
-    return (visuals.weak_text_color(), visuals.text_color());
+/// The color of an item: the color of the branch of its last commit. An item on the main branch
+/// has none.
+fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
+    let commit = snap
+        .index
+        .get(&item.tip)
+        .and_then(|&position| return snap.commits.get(position))
+        .or_none()?;
+    let owner = commit
+        .owner
+        .and_then(|owner| return snap.items.get(owner))
+        .or_none()?;
+    return Some(branch_color(color_slot(&owner.name)));
 }
 
-/// Shows the branches and the worktrees of a repository, sorted by name, and gives the full name of
-/// the branch that the user double-clicks. A click on a row selects it or not. `selected` is the list
-/// of the keys of the selected items. The branch of the main worktree and a worktree without a branch
-/// give no switch.
-fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>) -> Option<String> {
-    let mut switch = None;
+/// Shows the branches and the worktrees of a repository, sorted by name, each one in the color of
+/// its branch in the graph. A click asks to show the last commit of the item. A double-click on a
+/// branch asks for a switch: the branch of the main worktree and a worktree without a branch give
+/// none.
+fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
+    let mut action = None;
     // The rows almost touch: their backgrounds make the space between them
     ui.spacing_mut().item_spacing.y = 2.0;
-    for (position, item) in snap.items.iter().enumerate() {
-        let is_selected = selected.contains(&item.key);
+    for item in &snap.items {
         let folder = item
             .worktree
             .and_then(|worktree| return snap.worktrees.get(worktree))
@@ -1150,15 +1134,14 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>)
             || return kind.to_owned(),
             |path| format!("{kind}: {}", path.display()),
         );
-        let response = item_row(ui, item, wt_color(position), is_selected)
+        let response = item_row(ui, item, item_color(snap, item))
             .on_hover_text(hint)
             .on_hover_cursor(CursorIcon::PointingHand);
-        // The two clicks of a double-click leave the selection as it was
         if response.clicked() {
-            toggle(selected, &item.key);
+            action = Some(ItemAction::Show(item.tip));
         }
         if response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/") {
-            switch = Some(item.key.clone());
+            action = Some(ItemAction::Switch(item.key.clone()));
         }
         match folder {
             None => {}
@@ -1172,27 +1155,27 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot, selected: &mut Vec<String>)
             }
         }
     }
-    return switch;
+    return action;
 }
 
-/// Draws one row of the item list, and gives its response. A selected row has a tint of the color
-/// of its commits in the graph, a bar of that color on the left, and an icon of that color.
-fn item_row(ui: &mut egui::Ui, item: &Item, color: Color32, is_selected: bool) -> egui::Response {
+/// Draws one row of the item list, and gives its response. The icon and the name have the color of
+/// the branch of the item; an item on the main branch has the colors of the text.
+fn item_row(ui: &mut egui::Ui, item: &Item, color: Option<Color32>) -> egui::Response {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    let background = match (is_selected, response.hovered()) {
-        (true, _) => color.gamma_multiply(0.16),
-        (false, true) => visuals.widgets.hovered.weak_bg_fill,
-        (false, false) => Color32::TRANSPARENT,
-    };
-    painter.rect_filled(rect, egui::CornerRadius::same(6), background);
-    if is_selected {
-        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-        painter.rect_filled(bar, egui::CornerRadius::same(2), color);
+    if response.hovered() {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            visuals.widgets.hovered.weak_bg_fill,
+        );
     }
-    let (icon_color, text_color) = item_colors(visuals, color, is_selected);
+    let (icon_color, text_color) = color.map_or_else(
+        || return (visuals.weak_text_color(), visuals.text_color()),
+        |branch| return (branch, branch),
+    );
     let middle = rect.center().y;
     painter.text(
         egui::pos2(rect.left() + 12.0, middle),
@@ -1286,17 +1269,18 @@ fn result_text(result: &Result<String, SwitchError>) -> String {
     }
 }
 
-/// The selected items and their positions in the list. The item of the main worktree is the first
-/// one, then the order of the list: the first item that contains a commit gives its color.
-fn selected_items<'item>(items: &'item [Item], keys: &[String]) -> Vec<(usize, &'item Item)> {
-    let mut selected: Vec<(usize, &Item)> = items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| return keys.contains(&item.key))
+/// For each row, the mask of the color of its branch. The uncommitted changes and the commits of the
+/// main branch have none.
+fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
+    let commits = snap.commits.iter().map(|commit| {
+        return commit
+            .owner
+            .and_then(|owner| return snap.items.get(owner))
+            .map_or(0, |owner| return git::mask_bit(color_slot(&owner.name)));
+    });
+    return iter::repeat_n(0, snap.uncommitted.len())
+        .chain(commits)
         .collect();
-    selected.sort_by_key(|(_, item)| return item.worktree != Some(0));
-    selected.truncate(MAX_SELECTED);
-    return selected;
 }
 
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
@@ -1321,33 +1305,21 @@ fn summary(snap: &RepoSnapshot) -> String {
     return text;
 }
 
-/// Adds the key, or removes it when the list has it.
-fn toggle(keys: &mut Vec<String>, key: &str) {
-    match keys.iter().position(|selected| return selected == key) {
-        None => {}
-        Some(position) => {
-            keys.remove(position);
-            return;
-        }
-    }
-    keys.push(key.to_owned());
-}
-
-/// The rows of the worktrees with changes, with the name and the color of their items.
-fn uncommitted_rows(snap: &RepoSnapshot) -> Vec<graph_view::UncommittedRow<'_>> {
+/// The rows of the worktrees with changes, with the name of their items and the color of their last
+/// commit. `gray` is the color of the main branch.
+fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::UncommittedRow<'_>> {
     return snap
         .uncommitted
         .iter()
         .filter_map(|uncommitted| {
             let worktree = snap.worktrees.get(uncommitted.worktree).or_none()?;
-            let (position, item) = snap
+            let item = snap
                 .items
                 .iter()
-                .enumerate()
-                .find(|(_, item)| return item.worktree == Some(uncommitted.worktree))
+                .find(|item| return item.worktree == Some(uncommitted.worktree))
                 .or_none()?;
             return Some(graph_view::UncommittedRow {
-                color: wt_color(position),
+                color: item_color(snap, item).unwrap_or(gray),
                 count: worktree.changes.len(),
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
@@ -1364,14 +1336,6 @@ fn worktree_changes<'snap>(snap: &'snap RepoSnapshot, folder: &Path) -> &'snap [
         .iter()
         .find(|worktree| return worktree.path == folder)
         .map_or_default(|worktree| return worktree.changes.as_slice());
-}
-
-/// The color of a worktree: the color of its item in the list.
-fn worktree_color(items: &[Item], worktree: usize) -> Option<Color32> {
-    return items
-        .iter()
-        .position(|item| return item.worktree == Some(worktree))
-        .map(wt_color);
 }
 
 /// The item of a worktree, and the row of its last commit.
@@ -1396,7 +1360,11 @@ fn worktree_item<'snap>(
 fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         if commit.wt_mask & git::mask_bit(position) != 0 {
-            let color = worktree_color(&snap.items, position)
+            let color = snap
+                .items
+                .iter()
+                .find(|item| return item.worktree == Some(position))
+                .and_then(|item| return item_color(snap, item))
                 .unwrap_or_else(|| return ui.visuals().text_color());
             ui.label(RichText::new(&worktree.name).color(color))
                 .on_hover_text(worktree.path.display().to_string());
@@ -1556,6 +1524,7 @@ mod tests {
             description: String::new(),
             heads_of: Vec::new(),
             oid,
+            owner: None,
             parents: Vec::new(),
             refs: Vec::new(),
             short: git::short_id(oid),
@@ -1621,12 +1590,12 @@ mod tests {
 
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
+            colors: HashMap::new(),
             diff: None,
             files: None,
             followed: None,
             notifications: Notifications::default(),
             picker: FolderPicker::new(egui::Context::default()),
-            reach: HashMap::new(),
             touchpad: Touchpad::default(),
             repos: BTreeMap::new(),
             saved: Persisted::default(),
@@ -1742,6 +1711,25 @@ mod tests {
         assert_eq!(app.followed, None);
     }
 
+    fn git_commit(oid: Oid) -> CommitRow {
+        return CommitRow {
+            author: Person::default(),
+            author_time: 0,
+            co_authors: Vec::new(),
+            committer: Person::default(),
+            description: String::new(),
+            heads_of: Vec::new(),
+            oid,
+            owner: None,
+            parents: Vec::new(),
+            refs: Vec::new(),
+            short: git::short_id(oid),
+            summary: String::new(),
+            time: 0,
+            wt_mask: 0,
+        };
+    }
+
     fn item(name: &str, worktree: Option<usize>) -> Item {
         return Item {
             key: name.to_owned(),
@@ -1750,6 +1738,42 @@ mod tests {
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
             worktree,
         };
+    }
+
+    #[test]
+    fn item_color_is_the_color_of_the_branch_of_its_last_commit() {
+        let mut snap = empty_snapshot(Path::new("/project"));
+        let (feature, main) = (
+            Oid::from_bytes(&[1; 20]).unwrap(),
+            Oid::from_bytes(&[2; 20]).unwrap(),
+        );
+        let row = |oid: Oid, owner: Option<usize>| {
+            let mut found = git_commit(oid);
+            found.owner = owner;
+            return found;
+        };
+        snap.commits = vec![row(feature, Some(0)), row(main, None)];
+        snap.index = HashMap::from([(feature, 0), (main, 1)]);
+        let tip = |name: &str, oid: Oid| {
+            let mut found = item(name, None);
+            found.tip = oid;
+            return found;
+        };
+        snap.items = vec![
+            tip("feature", feature),
+            tip("main", main),
+            tip("origin/feature", feature),
+        ];
+        let color = Some(branch_color(color_slot("feature")));
+        let colors: Vec<_> = snap
+            .items
+            .iter()
+            .map(|found| return item_color(&snap, found))
+            .collect();
+        // A remote branch on the same commit has the same color
+        assert_eq!(colors, [color, None, color]);
+        let mask = git::mask_bit(color_slot("feature"));
+        assert_eq!(row_masks(&snap), [mask, 0]);
     }
 
     #[test]
@@ -1767,7 +1791,7 @@ mod tests {
     }
 
     #[test]
-    fn receive_switch_selects_the_new_branch_or_the_worktree_that_has_it() {
+    fn receive_switch_shows_the_worktree_that_has_the_branch() {
         let project = PathBuf::from("/project");
         let mut snap = empty_snapshot(&project);
         snap.worktrees = ["/project", "/linked"]
@@ -1789,33 +1813,15 @@ mod tests {
         let mut app = empty_app();
         app.repos.insert(project.clone(), RepoState::Ready(snap));
         app.receive_switch(&project, &Ok("feature".to_owned()));
-        assert!(app.saved.selected[&project].contains(&"refs/heads/feature".to_owned()));
         assert_eq!(app.notifications.texts(), ["Switched to feature"]);
         let refused = SwitchError::CheckedOut("feat-w".to_owned(), PathBuf::from("/linked"));
         app.receive_switch(&project, &Err(refused));
-        assert!(app.saved.selected[&project].contains(&"refs/heads/feat-w".to_owned()));
         assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
         assert_eq!(
             app.notifications.texts().len(),
             2,
             "the refusal comes after the switch"
         );
-    }
-
-    #[test]
-    fn selected_items_start_with_the_main_worktree() {
-        let items = [
-            item("dev", None),
-            item("feat", Some(1)),
-            item("main", Some(0)),
-            item("old", None),
-        ];
-        let keys = ["feat", "main", "old"].map(str::to_owned);
-        let positions: Vec<usize> = selected_items(&items, &keys)
-            .iter()
-            .map(|(position, _)| return *position)
-            .collect();
-        assert_eq!(positions, [2, 1, 3]);
     }
 
     #[test]
@@ -1854,29 +1860,14 @@ mod tests {
     }
 
     #[test]
-    fn toggle_adds_a_key_then_removes_it() {
-        let mut keys = vec!["main".to_owned()];
-        toggle(&mut keys, "dev");
-        assert_eq!(keys, ["main", "dev"]);
-        toggle(&mut keys, "main");
-        assert_eq!(keys, ["dev"]);
-    }
-
-    #[test]
-    fn uncommitted_rows_have_the_name_and_the_color_of_the_item() {
+    fn uncommitted_rows_have_the_name_of_the_item_and_the_color_of_its_branch() {
         let mut snap = changed_snapshot(Path::new("/project"), vec![changed_file("a")]);
         snap.items.insert(0, item("dev", None));
-        let rows: Vec<_> = uncommitted_rows(&snap)
+        let rows: Vec<_> = uncommitted_rows(&snap, Color32::GRAY)
             .iter()
             .map(|row| return (row.name.to_owned(), row.color, row.count))
             .collect();
-        assert_eq!(rows, [("main".to_owned(), wt_color(1), 1)]);
-    }
-
-    #[test]
-    fn worktree_color_is_the_color_of_its_item() {
-        let items = [item("dev", None), item("main", Some(0))];
-        assert_eq!(worktree_color(&items, 0), Some(wt_color(1)));
-        assert_eq!(worktree_color(&items, 1), None);
+        // The last commit of the worktree is not in a branch: gray
+        assert_eq!(rows, [("main".to_owned(), Color32::GRAY, 1)]);
     }
 }

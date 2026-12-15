@@ -29,8 +29,7 @@ A double-click on a branch switches the main worktree to it: see
   in red.
 - A change that is not committed stays when the branch has the same version of its file. Otherwise
   the switch is refused, and the message names the files.
-- The new branch is selected in the sidebar. The other selected items stay selected.
-- The two clicks of a double-click on an item leave its selection as it was.
+- The first click of a double-click shows the last commit of the branch, as a click does.
 
 ## Examples
 Good: the main worktree is on `main`, and `notes.md` has a change. A double-click on `origin/fix-a`,

@@ -16,7 +16,7 @@ To start it from the sources without an install, use `cargo run --` in place of 
 To add a repository, click "Add repository…", or drag a folder into the window. If the
 folder is a linked worktree, gitkree finds its main repository.
 
-The app saves the projects and the selection every 30 seconds, and when it stops.
+The app saves the projects every 30 seconds, and when it stops.
 
 ## The window
 
@@ -30,9 +30,8 @@ icon tells what each item is:
 | cloud (Phosphor `cloud`) | A remote branch, such as `origin/main`. |
 | folder (Phosphor `folder`) | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
 
-Click an item to select it and see its commits in the graph, and click it again to clear it. A
-selected item has a background and a bar in the color of its commits in the graph, and its icon
-has that color. Hover a worktree to see its folder. Right-click a project or a worktree, then
+An item has the color of its branch in the graph. Click an item to see its last commit: the graph
+scrolls to it, and the details show it. Hover a worktree to see its folder. Right-click a project or a worktree, then
 "Open folder", to open its folder in the file manager.
 
 ### Switch
@@ -64,12 +63,12 @@ the row to see all the branches in a column.
 On the right of the lanes, discreet gray-beige labels show the tags, before the message, in the same way:
 the first tag and a label `+N`. The tag labels are narrower (100 px). Put the mouse on the row to see all the tags in a column.
 
-The lanes and the commits have the color of the selected item that contains them, the same color as in
-the sidebar. When more than one selected item contains a commit, the branch of the main worktree
-gives the color, then the first item of the sidebar. So a branch has its color only on the commits
-that these items do not have. The commits that no selected item contains are gray.
+The main branch is gray. The other commits have the color of their closest branch: the first branch
+above them in their lane. So the commits that two branches share have the color of the branch that
+stops lower, and the commits that a branch has in more have its color. A branch has the same color
+in the sidebar.
 
-A ring around a commit marks the last commit of a selected item.
+A ring around a commit marks the last commit of a worktree.
 
 A thin line with a text on its right, such as "1 day ago", shows the age of the commits below it. See
 [the ages](../design/feature/time-marks.md#ages).
