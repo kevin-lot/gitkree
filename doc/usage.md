@@ -31,8 +31,7 @@ icon tells what each item is:
 | folder (Phosphor `folder`) | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
 
 An item has the color of its branch in the graph. Click an item to see its last commit: the graph
-scrolls to it, and the details show it. Hover a worktree to see its folder. Right-click a project or a worktree, then
-"Open folder", to open its folder in the file manager.
+scrolls to it, and the details show it. Hover a worktree to see its folder.
 
 ### Switch
 Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
@@ -102,7 +101,8 @@ the two lists.
 
 ### Footer
 The line at the bottom of the window shows the active project, the branch of its main worktree
-("detached HEAD" without a branch) and the number of its commits. Its folder is on the right.
+("detached HEAD" without a branch) and the number of its commits. Its folder is on the right: click
+it to open it in the file manager, or right-click it, then "Copy path".
 
 ### Notifications
 A card at the bottom right gives the result of an action, such as a switch. It shows the name of the
