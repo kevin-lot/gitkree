@@ -751,9 +751,12 @@ impl eframe::App for GitkreeApp {
             .frame(panel_frame)
             .show(ui, |panel| self.toolbar(panel));
         // The footer takes the full width of the window
-        egui::Panel::bottom("footer")
+        let footer_h = egui::Panel::bottom("footer")
             .frame(Frame::side_top_panel(ui.style()).inner_margin(FOOTER_MARGIN))
-            .show(ui, |panel| self.footer(panel));
+            .show(ui, |panel| self.footer(panel))
+            .response
+            .rect
+            .height();
 
         egui::Panel::left("projects")
             .frame(panel_frame)
@@ -815,7 +818,7 @@ impl eframe::App for GitkreeApp {
                 self.repos.insert(project, RepoState::Ready(snap));
             }
         }
-        self.notifications.show(ui.ctx());
+        self.notifications.show(ui.ctx(), footer_h);
     }
 }
 

@@ -21,6 +21,7 @@ A thin line at the bottom of the window, over its full width, shows the active p
 - The text is small and gray.
 - Without a project that is ready, the line is empty and keeps its height.
 - The toolbar keeps only the button "Add repository…".
+- A [notification](notifications.md) card stays above the footer.
 - The footer can get more information later, such as the state of the worker.
 
 ## Examples

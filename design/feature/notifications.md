@@ -8,7 +8,8 @@ the summary of the project, it stayed until the next action, and a second messag
 first one. The message "Switching to …" told the user what they had just done.
 
 ## Feature
-A notification is a card at the bottom right of the window, above the panels.
+A notification is a card at the bottom right of the window, above the panels and above the
+footer.
 
 ### The card
 - The name of the project, small and gray.
