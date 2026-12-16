@@ -9,8 +9,16 @@ use gitkree_core::git::ItemKind;
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const COPY: &str = regular::COPY;
 pub(crate) const LOCAL_BRANCH: &str = regular::GIT_BRANCH;
+/// The mark of a parent: the history goes back to it.
+pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
+/// The split mode of a diff: the old text on the left, the new text on the right.
+pub(crate) const SPLIT: &str = regular::COLUMNS;
 pub(crate) const TAG: &str = regular::TAG;
+/// The unified mode of a diff: the old and the new lines in one column.
+pub(crate) const UNIFIED: &str = regular::ROWS;
+/// The whitespace of a diff: a pilcrow.
+pub(crate) const WHITESPACE: &str = regular::PARAGRAPH;
 pub(crate) const WORKTREE: &str = regular::FOLDER;
 
 /// The name that `egui_phosphor` gives to its font.

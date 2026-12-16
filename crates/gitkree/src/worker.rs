@@ -16,7 +16,7 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 use git2::Oid;
 use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError};
 use gitkree_core::checkout::{self, SwitchError};
-use gitkree_core::file_diff::{self, DiffError, FileDiff};
+use gitkree_core::file_diff::{self, DiffError, FileDiff, Whitespace};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_exit::OrError as _;
 
@@ -29,7 +29,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
     /// Read the diff of a file of a change set of this repository.
-    Diff(PathBuf, ChangeSet, ChangedFile),
+    Diff(PathBuf, ChangeSet, ChangedFile, Whitespace),
     /// Read the files that a commit of this repository changes.
     Files(PathBuf, Oid),
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
@@ -47,7 +47,13 @@ pub(crate) enum Response {
     /// The worktrees of the followed repository are read: the text of their files can be different.
     Checked(PathBuf),
     /// The diff of a file of a change set of this repository, or the error.
-    Diff(PathBuf, ChangeSet, ChangedFile, Result<FileDiff, DiffError>),
+    Diff(
+        PathBuf,
+        ChangeSet,
+        ChangedFile,
+        Whitespace,
+        Result<FileDiff, DiffError>,
+    ),
     Failed(PathBuf, LoadError),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
@@ -187,9 +193,9 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
-            Msg::Ui(Request::Diff(project, change_set, file)) => {
-                let diff = file_diff::read(&project, &change_set, &file);
-                self.reply(Response::Diff(project, change_set, file, diff));
+            Msg::Ui(Request::Diff(project, change_set, file, whitespace)) => {
+                let diff = file_diff::read(&project, &change_set, &file, whitespace);
+                self.reply(Response::Diff(project, change_set, file, whitespace, diff));
             }
             Msg::Ui(Request::Files(project, oid)) => {
                 let changed = changes::changed_files(&project, oid);
@@ -625,6 +631,7 @@ mod tests {
                 project.path(),
                 change_set.clone(),
                 file.clone(),
+                Whitespace::Shown,
             ));
             // The new objects can also cause a load
             loop {
@@ -634,7 +641,7 @@ mod tests {
                     | Response::Files(..)
                     | Response::Loaded(..)
                     | Response::Switched(..) => {}
-                    Response::Diff(_, read, asked, result) => {
+                    Response::Diff(_, read, asked, _, result) => {
                         assert_eq!((read, asked), (change_set, file));
                         return result;
                     }
