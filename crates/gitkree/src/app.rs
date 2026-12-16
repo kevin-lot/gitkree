@@ -138,7 +138,12 @@ impl GitkreeApp {
             None => return,
             Some(commit) => commit,
         };
-        ui.vertical_centered(|center| return commit_id(center, commit));
+        // The id on the left, and the ids of the parents on the right
+        ui.horizontal(|line| {
+            commit_id(line, commit);
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            line.with_layout(right, |parents| self.parent_links(parents, snap, commit));
+        });
         ui.heading(&commit.summary);
         if !commit.description.is_empty() {
             description(ui, commit, &mut self.saved.description_h);
@@ -158,9 +163,6 @@ impl GitkreeApp {
                 });
             }
         }
-        detail(ui, "Parents", |line| {
-            line.horizontal_wrapped(|cell| self.parent_links(cell, snap, commit));
-        });
         detail(ui, "Worktrees", |line| {
             line.horizontal_wrapped(|cell| worktree_names(cell, snap, commit));
         })
@@ -254,16 +256,19 @@ impl GitkreeApp {
         }
     }
 
-    /// The parents of a commit. A click on a parent selects it, when the history has it.
+    /// The ids of the parents of a commit, in a layout from right to left: the first parent stays on
+    /// the left. A click on a parent selects it, when the history has it.
     fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
-        for parent in &commit.parents {
-            let short = git::short_id(*parent);
+        for (rank, parent) in commit.parents.iter().enumerate().rev() {
+            let short = RichText::new(git::short_id(*parent)).monospace();
+            let hint = parent_hint(rank, commit.parents.len());
             match snap.graph_row(*parent) {
                 None => {
-                    ui.monospace(short);
+                    ui.label(short.weak())
+                        .on_hover_text(format!("{hint}, not loaded"));
                 }
                 Some(row) => {
-                    if ui.link(RichText::new(short).monospace()).clicked() {
+                    if ui.link(short).on_hover_text(hint).clicked() {
                         self.selected = Some(ChangeSet::Commit(*parent));
                         self.scroll_to = Some(row);
                     }
@@ -1204,6 +1209,15 @@ fn open_folder(path: &Path) {
     }
 }
 
+/// The tooltip of a parent: the first parent of a merge is the branch that it goes on.
+fn parent_hint(rank: usize, count: usize) -> String {
+    match (count, rank) {
+        (0 | 1, _) => return "Parent".to_owned(),
+        (_, 0) => return "First parent".to_owned(),
+        (_, _) => return format!("Parent {}", rank.saturating_add(1)),
+    }
+}
+
 /// The name of a person on the left, and the date on the right.
 fn person_and_date(ui: &mut egui::Ui, person: &Person, seconds: i64) {
     let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -1774,6 +1788,13 @@ mod tests {
         assert_eq!(colors, [color, None, color]);
         let mask = git::mask_bit(color_slot("feature"));
         assert_eq!(row_masks(&snap), [mask, 0]);
+    }
+
+    #[test]
+    fn parent_hint_names_the_first_parent_of_a_merge() {
+        assert_eq!(parent_hint(0, 1), "Parent");
+        assert_eq!(parent_hint(0, 2), "First parent");
+        assert_eq!(parent_hint(1, 2), "Parent 2");
     }
 
     #[test]
