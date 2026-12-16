@@ -23,7 +23,8 @@ A thin line at the bottom of the window, over its full width, shows the active p
 - The toolbar keeps only the button "Add repository…".
 
 ### Folder
-The folder on the right is a link: the pointer is a hand on it, and a line is under it.
+The folder on the right is a link: when the pointer is on it, the pointer is a hand and a line is
+under the path.
 
 | Action | Result |
 |---|---|
