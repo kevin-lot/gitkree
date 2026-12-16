@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Reference, Repository, Sort, Worktree, WorktreeLockStatus};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, ChangedFile};
+use crate::changes::{self, WorktreeStatus};
 use crate::graph::{self, Layout};
 use crate::people::{self, Person};
 
@@ -147,7 +147,7 @@ pub struct Uncommitted {
 pub struct WorktreeInfo {
     pub branch: Option<String>,
     /// The files that are not committed. Empty when the worktree cannot be read.
-    pub changes: Vec<ChangedFile>,
+    pub changes: WorktreeStatus,
     pub head: Option<Oid>,
     pub locked: bool,
     /// "main" for the main worktree, or the git name of the worktree.
@@ -653,7 +653,7 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
         name: name.to_owned(),
         path: worktree.path().to_path_buf(),
         branch: None,
-        changes: Vec::new(),
+        changes: WorktreeStatus::default(),
         head: None,
         locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
         prunable,
@@ -680,7 +680,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::ChangeKind;
+    use crate::changes::{ChangeKind, ChangedFile};
 
     fn branch(full: &str, tip: u8) -> Branch {
         let (kind, name) = classify_ref(full).expect("the test gives a branch");
@@ -705,7 +705,7 @@ mod tests {
             worktree("empty", None, None),
         ];
         for changed in worktrees.iter_mut().skip(1) {
-            changed.changes.push(change.clone());
+            changed.changes.unstaged.push(change.clone());
         }
         assert_eq!(changed_worktrees(&worktrees), [(1, oid(2))]);
     }
@@ -963,7 +963,7 @@ mod tests {
             name: name.to_owned(),
             path: PathBuf::from(format!("/wt/{name}")),
             branch: branch.map(str::to_owned),
-            changes: Vec::new(),
+            changes: WorktreeStatus::default(),
             head: head.map(oid),
             locked: false,
             prunable: false,
