@@ -11,7 +11,7 @@ mise run local:install        # install the package built last (sudo)
 mise run local:test-install   # in a container: install the package as root and examine it
 ```
 
-`mise run local:package` needs podman or docker. A volume keeps the Cargo downloads and the compiled
+`mise run local:package` needs podman. A volume keeps the Cargo downloads and the compiled
 crates. These variables change the build:
 
 | Variable | Effect |
