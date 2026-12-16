@@ -80,9 +80,10 @@ The message of a commit is followed by the start of its description, in gray.
 
 ### Details
 Select a commit to see its short id, its full message, its author, its committer, its co-authors and
-its parents. Click the id to copy the full id, and hover it to see the full id. Drag the line below
-the description to change its height. Hover a name to see its email, and `+n` to see the other
-co-authors. Click a parent to go to it. "Worktrees" lists the
+its parents. The id of the commit is on the left of the first line, and the ids of its parents are on
+the right. Click the id to copy the full id, and hover it to see the full id. Click a parent to go to
+it. Drag the line below the description to change its height. Hover a name to see its email, and
+`+n` to see the other co-authors. "Worktrees" lists the
 worktrees whose HEAD contains the commit. Hover a worktree to see its folder.
 
 "Files" lists the files that the commit changes, compared to its first parent: a plus is
