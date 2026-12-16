@@ -1,6 +1,7 @@
 //! The files that a commit changes, and the ones that are not committed. It reads the repository:
 //! it runs in the worker thread.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -93,15 +94,16 @@ impl WorktreeStatus {
     /// The number of files with a change: a file in the two lists counts one time.
     #[must_use]
     pub fn count(&self) -> usize {
+        // The UI counts on each frame: a set keeps the count linear
+        let unstaged: HashSet<&Path> = self
+            .unstaged
+            .iter()
+            .map(|file| return file.path.as_path())
+            .collect();
         let staged_only = self
             .staged
             .iter()
-            .filter(|staged| {
-                return !self
-                    .unstaged
-                    .iter()
-                    .any(|unstaged| return unstaged.path == staged.path);
-            })
+            .filter(|staged| return !unstaged.contains(staged.path.as_path()))
             .count();
         return staged_only.saturating_add(self.unstaged.len());
     }

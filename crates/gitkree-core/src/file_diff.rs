@@ -10,8 +10,9 @@ use gitkree_exit::OrError as _;
 use crate::changes::{self, ChangeSet, ChangedFile, FilesError};
 use crate::git;
 
-/// The lines of context that show all the file: libgit2 keeps the value in an `int`.
-const FILE_CONTEXT: u32 = 0x7FFF_FFFF;
+/// The lines of context that show all the file: more than the lines of a file of `MAX_BYTES`, and
+/// small enough for the sums of xdiff in a 32-bit `long`.
+const FILE_CONTEXT: u32 = 0x0040_0000;
 /// The most bytes of a file to compare. The worst comparison at this size stops the worker for 2 s.
 const MAX_BYTES: usize = 2_000_000;
 const MAX_LINES: usize = 50_000;
