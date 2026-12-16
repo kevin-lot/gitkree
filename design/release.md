@@ -11,9 +11,8 @@ mise run local:install        # install the package built last (sudo)
 mise run local:test-install   # in a container: install the package as root and examine it
 ```
 
-`mise run local:package` needs podman. On macOS: `brew install podman`, then `podman machine init`
-and `podman machine start`. A volume keeps the Cargo downloads and the compiled crates. These
-variables change the build:
+`mise run local:package` needs podman. A volume keeps the Cargo downloads and the compiled
+crates. These variables change the build:
 
 | Variable | Effect |
 |---|---|
