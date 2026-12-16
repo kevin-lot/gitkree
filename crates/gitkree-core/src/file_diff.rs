@@ -149,6 +149,18 @@ fn diff_of_file(
     }
 }
 
+/// Removes the group of lines that starts at `hunk_start` when it has no added or deleted line.
+fn drop_hunk_without_change(lines: &mut Vec<Line>, hunk_start: usize) {
+    let has_change = lines.get(hunk_start..).is_some_and(|hunk_lines| {
+        return hunk_lines
+            .iter()
+            .any(|line| return matches!(line.kind, LineKind::Added | LineKind::Deleted));
+    });
+    if !has_change {
+        lines.truncate(hunk_start);
+    }
+}
+
 /// The options that compare only this file.
 fn file_options(file: &ChangedFile, whitespace: Whitespace) -> DiffOptions {
     let mut options = DiffOptions::new();
@@ -254,14 +266,19 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
     let mut crlf_positions = Vec::new();
     let mut has_lf = false;
     let mut is_cut = false;
+    // The first line of the last group of lines
+    let mut hunk_start = 0;
     'hunks: for hunk_position in 0..patch.num_hunks() {
+        if whitespace == Whitespace::Hidden {
+            drop_hunk_without_change(&mut lines, hunk_start);
+        }
         let (hunk, count) = patch.hunk(hunk_position).or_error()?;
         // A title needs a line below it
         if lines.len().saturating_add(1) >= MAX_LINES {
             is_cut = true;
             break;
         }
-        let hunk_start = lines.len();
+        hunk_start = lines.len();
         lines.push(Line {
             has_crlf_mark: false,
             kind: LineKind::Hunk,
@@ -313,14 +330,10 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
                 text: line_text(line.content()),
             });
         }
-        let has_change = lines.get(hunk_start..).is_some_and(|hunk_lines| {
-            return hunk_lines
-                .iter()
-                .any(|line| return matches!(line.kind, LineKind::Added | LineKind::Deleted));
-        });
-        if whitespace == Whitespace::Hidden && !has_change {
-            lines.truncate(hunk_start);
-        }
+    }
+    // A cut leaves the loop before the check of its group
+    if whitespace == Whitespace::Hidden {
+        drop_hunk_without_change(&mut lines, hunk_start);
     }
     if lines.is_empty() {
         return Ok(FileDiff::SameText);
@@ -485,6 +498,27 @@ mod tests {
         );
         let note = lines(&diff).last().unwrap();
         assert_eq!((note.old_number, note.new_number), (None, None));
+    }
+
+    #[test]
+    fn a_hidden_whitespace_ends_a_cut_diff_with_a_change() {
+        // The second group has a blank line after each line: the cut falls before its change
+        let before = format!("a\n{}{}b\n", "y\n".repeat(10), "x\n".repeat(MAX_LINES));
+        let after = format!("A\n{}{}B\n", "y\n".repeat(10), "x\n\n".repeat(MAX_LINES));
+        let diff = diff_with(
+            Some((before.as_bytes(), FILE)),
+            Some((after.as_bytes(), FILE)),
+            Whitespace::Hidden,
+        );
+        assert!(
+            matches!(&diff, FileDiff::Text(text) if text.is_cut),
+            "{diff:?}"
+        );
+        let hunks = lines(&diff)
+            .iter()
+            .filter(|line| return line.kind == LineKind::Hunk)
+            .count();
+        assert_eq!(hunks, 1, "the cut group without a change goes away");
     }
 
     #[test]
