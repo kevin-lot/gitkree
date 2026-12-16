@@ -22,7 +22,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             "  wt{position} {:<12} {:<20} changes={} {}",
             worktree.name,
             worktree.branch.as_deref().unwrap_or("-"),
-            worktree.changes.len(),
+            worktree.changes.count(),
             worktree.path.display()
         )
         .or_error()?;

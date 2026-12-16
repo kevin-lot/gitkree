@@ -18,16 +18,26 @@ where `n` is the number of files. A clean worktree has no row.
 - No line of the history joins the lane of a dashed line: its color goes to the last commit.
 
 ### Files
-A click on the row shows the worktree and its files on the right, with the icons of
-[Commit files](commit-files.md). A click on a file shows its [diff](file-diff.md).
+A click on the row shows the worktree and its files on the right, in two lists, as `git status`, with
+the icons of [Commit files](commit-files.md). A click on a file shows its [diff](file-diff.md).
 
-- The comparison is between the last commit and the files on the disk. A staged file and a file that is
-  not staged are in the same list.
-- A new file is added, also when git does not know it yet. The list does not have the ignored files.
+| List | Comparison | Diff of a file |
+|---|---|---|
+| Staged (n) | The index and the last commit. | The last commit to the index. |
+| Not staged (n) | The files on the disk and the index. | The index to the disk. |
+
+- A list without a file is not shown. When the two lists have files, the first one takes half of the
+  height at most.
+- A file that is staged, then changed again, is in the two lists, with a different diff in each one.
+  The `n` of the row counts it one time.
+- A new file that git does not know yet is added, in "Not staged". The lists do not have the ignored
+  files.
 - As in `git status`, only a staged file can be renamed.
-- A file in conflict is modified. Its diff shows the text on the disk, with the marks of the conflict.
-- The list has a new submodule, but not the changes of a submodule that the last commit has.
-- The list does not have the files that a sparse checkout leaves out of the disk.
+- A file in conflict is modified, in "Not staged" only. Its diff shows the text on the disk, with the
+  marks of the conflict.
+- The lists have a new submodule, but not the changes of a submodule that the last commit has.
+- The lists do not have the files that a sparse checkout leaves out of the disk.
+- The app shows the lists, and does not change them: it has no action to stage or to unstage a file.
 
 ### Refresh
 Nothing watches the files of the worktrees: each folder takes a watch of inotify, and the system has a
@@ -36,7 +46,7 @@ limit. The worker reads the worktrees of the active project again:
 - each 5 seconds, when the window has the focus;
 - at once, when the window gets the focus or when the user opens another project.
 
-The project loads again only when a list of files is different. The open diff is read again each time.
+The project loads again only when one of the two lists of files is different. The open diff is read again each time.
 It closes when its file has no change any more.
 
 ## Examples

@@ -92,10 +92,13 @@ added, a minus is deleted, a pencil is modified, and an arrow is renamed (`old â
 Click a file to see its diff in place of the graph, and click another file to see the next one. The
 cross, `Esc` or a second click on the file closes the diff. The rows icon shows the unified diff, and
 the columns icon puts the old text on the left and the new one on the right. The pilcrow (Â¶) hides
-the whitespace changes and the blank lines; click it again to show them.
+the whitespace changes and the blank lines; click it again to show them. The icon with two arrows
+shows all the lines of the file; click it again to see only the lines near the changes.
 
-Click "Uncommitted changes" to see the files of the worktree that are not committed, staged or not,
-and click a file to see its diff.
+Click "Uncommitted changes" to see the files of the worktree that are not committed, in two lists:
+"Staged" (the index compared to the last commit) and "Not staged" (the disk compared to the index,
+with the new files). Click a file to see its diff. A file that is staged, then changed again, is in
+the two lists.
 
 ### Footer
 The line at the bottom of the window shows the active project, the branch of its main worktree

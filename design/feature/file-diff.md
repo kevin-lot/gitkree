@@ -62,6 +62,18 @@ When it hides the whitespace:
 The worker reads the diff again with the libgit2 options `ignore_whitespace` and
 `ignore_blank_lines`, then removes the blank lines that libgit2 keeps near another change.
 
+### All the file
+A button with two arrows that go up and down, on the right of the pilcrow, shows all the lines of the
+file or only the lines near the changes. It is a toggle, as the pilcrow, and the app keeps it for the
+other files and after a restart.
+
+- When it is on, the diff is one group of lines: the full file, with the added and the deleted lines
+  in their colors.
+- It works in the two modes and with the pilcrow.
+- The limit of the lines stays: a longer file is cut, with the warning.
+
+The worker reads the diff again with the largest number of lines of context that libgit2 accepts.
+
 ## Examples
 Good: the user selects a commit, clicks `app.rs`, reads its diff, then clicks `worker.rs`: the center
 shows the diff of `worker.rs`.

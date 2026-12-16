@@ -8,6 +8,8 @@ use gitkree_core::git::ItemKind;
 
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const COPY: &str = regular::COPY;
+/// The view of all the lines of a file in a diff.
+pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 pub(crate) const LOCAL_BRANCH: &str = regular::GIT_BRANCH;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;

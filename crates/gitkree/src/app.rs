@@ -21,9 +21,9 @@ use crate::icons;
 use crate::notifications::{Kind, Notification, Notifications};
 use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
-use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
+use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::SwitchError;
-use gitkree_core::file_diff::{DiffError, FileDiff, Whitespace};
+use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
@@ -131,7 +131,7 @@ impl GitkreeApp {
     fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
         let selected = self.selected.as_ref();
         self.diff = self.diff.take().filter(|diff| {
-            return selected == Some(&diff.change_set)
+            return shows_diff(selected, &diff.change_set)
                 && snap.is_some_and(|shown| {
                     return shown.path == diff.project && has_changes(shown, &diff.change_set);
                 });
@@ -206,7 +206,11 @@ impl GitkreeApp {
                 ui.label(RichText::new("Select a commit").weak());
             }
             Some(ChangeSet::Commit(oid)) => self.commit_details(ui, snap, oid),
-            Some(ChangeSet::Worktree(folder)) => self.worktree_details(ui, snap, &folder),
+            Some(
+                ChangeSet::Staged(folder)
+                | ChangeSet::Unstaged(folder)
+                | ChangeSet::Worktree(folder),
+            ) => self.worktree_details(ui, snap, &folder),
         }
     }
 
@@ -220,12 +224,12 @@ impl GitkreeApp {
         self.worker.send(Request::Follow(followed));
     }
 
-    /// Reads the open diff again when the user changes its whitespace.
-    fn follow_whitespace(&mut self) {
-        let wanted = whitespace(self.saved.hides_whitespace);
+    /// Reads the open diff again when the user changes its view: the whitespace or the context.
+    fn follow_view(&mut self) {
+        let wanted = view(&self.saved);
         match &mut self.diff {
-            Some(diff) if diff.whitespace != wanted => {
-                diff.whitespace = wanted;
+            Some(diff) if diff.view != wanted => {
+                diff.view = wanted;
                 diff.state = DiffState::Loading;
                 self.worker.send(diff.request());
             }
@@ -347,8 +351,8 @@ impl GitkreeApp {
     fn receive(&mut self, response: Response) {
         match response {
             Response::Checked(project) => self.refresh_diff(&project),
-            Response::Diff(project, change_set, file, whitespace, result) => {
-                self.receive_diff(&project, &change_set, (&file, whitespace), result);
+            Response::Diff(project, change_set, file, shown_view, result) => {
+                self.receive_diff(&project, &change_set, (&file, shown_view), result);
             }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
@@ -370,7 +374,7 @@ impl GitkreeApp {
         &mut self,
         project: &Path,
         change_set: &ChangeSet,
-        (file, whitespace): (&ChangedFile, Whitespace),
+        (file, shown_view): (&ChangedFile, View),
         result: Result<FileDiff, DiffError>,
     ) {
         match &mut self.diff {
@@ -378,7 +382,7 @@ impl GitkreeApp {
                 if diff.change_set == *change_set
                     && diff.project == project
                     && diff.file == *file
-                    && diff.whitespace == whitespace =>
+                    && diff.view == shown_view =>
             {
                 diff.state = match result {
                     Err(error) => DiffState::Error(error),
@@ -466,9 +470,7 @@ impl GitkreeApp {
     /// Reads the open diff again when its file is not committed: its text can be different.
     fn refresh_diff(&self, project: &Path) {
         match &self.diff {
-            Some(diff)
-                if diff.project == project && matches!(diff.change_set, ChangeSet::Worktree(_)) =>
-            {
+            Some(diff) if diff.project == project && diff.change_set.worktree().is_some() => {
                 self.worker.send(diff.request());
             }
             None | Some(_) => {}
@@ -489,9 +491,15 @@ impl GitkreeApp {
                 return;
             }
             ChangeSet::Commit(_) => Some(diff.file.clone()),
-            ChangeSet::Worktree(folder) => worktree_changes(snap, folder)
-                .iter()
-                .find(|file| return file.path == diff.file.path)
+            ChangeSet::Staged(folder)
+            | ChangeSet::Unstaged(folder)
+            | ChangeSet::Worktree(folder) => worktree_changes(snap, folder)
+                .and_then(|changes| {
+                    return changes
+                        .of(&diff.change_set)
+                        .iter()
+                        .find(|file| return file.path == diff.file.path);
+                })
                 .cloned(),
         };
         match file {
@@ -677,7 +685,7 @@ impl GitkreeApp {
             file,
             project: project.to_path_buf(),
             state: DiffState::Loading,
-            whitespace: whitespace(self.saved.hides_whitespace),
+            view: view(&self.saved),
         };
         self.worker.send(diff.request());
         self.diff = Some(diff);
@@ -710,12 +718,45 @@ impl GitkreeApp {
             }
         });
         ui.separator();
-        let change_set = ChangeSet::Worktree(folder.to_path_buf());
-        let open = self.diff.as_ref().map(|diff| return &diff.file);
-        let clicked = file_list(ui, &change_set, worktree_changes(snap, folder), open);
+        let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
+        // Two lists share the height: the first one takes half of it at most
+        let has_two = !changes.staged.is_empty() && !changes.unstaged.is_empty();
+        let lists = [
+            (
+                ChangeSet::Staged(folder.to_path_buf()),
+                "Staged",
+                first_list_height(has_two, ui.available_height(), changes.staged.len()),
+            ),
+            (
+                ChangeSet::Unstaged(folder.to_path_buf()),
+                "Not staged",
+                f32::INFINITY,
+            ),
+        ];
+        let mut clicked = None;
+        for (change_set, title, max_height) in lists {
+            let files = changes.of(&change_set);
+            if files.is_empty() {
+                continue;
+            }
+            let open = self
+                .diff
+                .as_ref()
+                .filter(|diff| return diff.change_set == change_set)
+                .map(|diff| return &diff.file);
+            let list = FileList {
+                change_set: &change_set,
+                files,
+                max_height,
+                title,
+            };
+            let found = file_list(ui, &list, open);
+            clicked =
+                clicked.or_else(|| return found.map(|file| return (change_set.clone(), file)));
+        }
         match clicked {
             None => {}
-            Some(file) => self.toggle_diff(&snap.path, change_set, file),
+            Some((change_set, file)) => self.toggle_diff(&snap.path, change_set, file),
         }
     }
 }
@@ -795,7 +836,7 @@ impl eframe::App for GitkreeApp {
                         if diff_panel(panel, diff, &mut self.saved) {
                             self.diff = None;
                         }
-                        self.follow_whitespace();
+                        self.follow_view();
                         return;
                     }
                 }
@@ -842,6 +883,14 @@ enum DiffState {
     Ready(DiffText),
 }
 
+/// A list of files of a change set, with its title and the most height that it takes.
+struct FileList<'files> {
+    change_set: &'files ChangeSet,
+    files: &'files [ChangedFile],
+    max_height: f32,
+    title: &'static str,
+}
+
 enum FilesState {
     Error(FilesError),
     Loading,
@@ -862,8 +911,8 @@ struct OpenDiff {
     file: ChangedFile,
     project: PathBuf,
     state: DiffState,
-    /// The whitespace of the diff that the worker reads.
-    whitespace: Whitespace,
+    /// The whitespace and the context of the diff that the worker reads.
+    view: View,
 }
 
 impl OpenDiff {
@@ -873,7 +922,7 @@ impl OpenDiff {
             self.project.clone(),
             self.change_set.clone(),
             self.file.clone(),
-            self.whitespace,
+            self.view,
         );
     }
 }
@@ -888,6 +937,8 @@ struct Persisted {
     diff_mode: DiffMode,
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
+    /// The diffs show all the lines of the file.
+    shows_file: bool,
     projects: Vec<PathBuf>,
 }
 
@@ -953,7 +1004,13 @@ fn commit_files(
             return None;
         }
         FilesState::Ready(files) => {
-            return file_list(ui, &ChangeSet::Commit(commit.oid), files, open);
+            let list = FileList {
+                change_set: &ChangeSet::Commit(commit.oid),
+                files,
+                max_height: f32::INFINITY,
+                title: "Files",
+            };
+            return file_list(ui, &list, open);
         }
     }
 }
@@ -981,6 +1038,22 @@ fn commit_limit(is_truncated: bool) -> String {
         return format!(" (limited to {MAX_COMMITS})");
     }
     return String::new();
+}
+
+/// What the diffs show around the changes.
+const fn context(shows_file: bool) -> Context {
+    if shows_file {
+        return Context::File;
+    }
+    return Context::Changes;
+}
+
+/// The tooltip of the button that shows all the file.
+const fn context_hint(shows_file: bool) -> &'static str {
+    if shows_file {
+        return "Show only the lines near the changes";
+    }
+    return "Show all the lines of the file";
 }
 
 /// The time of a commit, then its day. Empty when the time is out of range.
@@ -1062,8 +1135,12 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool
             let layout = egui::Layout::right_to_left(egui::Align::Center);
             return line.with_layout(layout, |right| {
                 let close = right.button(icons::CLOSE).on_hover_text("Close (Esc)");
-                // From the right
+                // From the right: the whitespace, then all the file
                 tool_group(right, |group| {
+                    let file = tool_button(group, icons::FULL_FILE, saved.shows_file);
+                    if file.on_hover_text(context_hint(saved.shows_file)).clicked() {
+                        saved.shows_file = !saved.shows_file;
+                    }
                     let toggle = tool_button(group, icons::WHITESPACE, saved.hides_whitespace);
                     if toggle
                         .on_hover_text(whitespace_hint(saved.hides_whitespace))
@@ -1146,23 +1223,26 @@ fn escapes_diff(ctx: &egui::Context) -> bool {
 /// drawn: a commit can change thousands of files.
 fn file_list(
     ui: &mut egui::Ui,
-    change_set: &ChangeSet,
-    files: &[ChangedFile],
+    list: &FileList<'_>,
     open: Option<&ChangedFile>,
 ) -> Option<ChangedFile> {
-    ui.label(RichText::new(format!("Files ({})", files.len())).strong());
-    ui.spacing_mut().item_spacing.y = 0.0;
+    let files = list.files;
+    ui.label(RichText::new(format!("{} ({})", list.title, files.len())).strong());
     let mut clicked = None;
-    egui::ScrollArea::both()
-        .id_salt(("files", change_set))
-        .auto_shrink([false, false])
-        .show_rows(ui, FILE_ROW_H, files.len(), |list, range| {
-            for file in files.get(range).unwrap_or_default() {
-                if file_row(list, file, open == Some(file)).clicked() {
-                    clicked = Some(file.clone());
+    ui.scope(|block| {
+        block.spacing_mut().item_spacing.y = 0.0;
+        egui::ScrollArea::both()
+            .id_salt(("files", list.change_set))
+            .auto_shrink([false, false])
+            .max_height(list.max_height)
+            .show_rows(block, FILE_ROW_H, files.len(), |rows, range| {
+                for file in files.get(range).unwrap_or_default() {
+                    if file_row(rows, file, open == Some(file)).clicked() {
+                        clicked = Some(file.clone());
+                    }
                 }
-            }
-        });
+            });
+    });
     return clicked;
 }
 
@@ -1211,6 +1291,16 @@ fn file_text(file: &ChangedFile) -> String {
     );
 }
 
+/// The most height of the first of the lists of a worktree: the height of its `rows`, and half of the
+/// space at most when there are two lists.
+fn first_list_height(has_two: bool, available: f32, rows: usize) -> f32 {
+    if has_two {
+        let rows_h = f32::from(u16::try_from(rows).unwrap_or(u16::MAX)) * FILE_ROW_H;
+        return rows_h.min(available / 2.0);
+    }
+    return f32::INFINITY;
+}
+
 /// The text on the left of the footer: the name of the project, the branch of its main worktree
 /// and the number of its commits.
 fn footer_text(snap: &RepoSnapshot) -> String {
@@ -1234,7 +1324,16 @@ fn footer_text(snap: &RepoSnapshot) -> String {
 fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     match change_set {
         ChangeSet::Commit(oid) => return snap.index.contains_key(oid),
-        ChangeSet::Worktree(folder) => return !worktree_changes(snap, folder).is_empty(),
+        ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
+            return worktree_changes(snap, folder).is_some_and(|changes| {
+                return match change_set {
+                    ChangeSet::Commit(_) | ChangeSet::Worktree(_) => !changes.is_empty(),
+                    ChangeSet::Staged(_) | ChangeSet::Unstaged(_) => {
+                        !changes.of(change_set).is_empty()
+                    }
+                };
+            });
+        }
     }
 }
 
@@ -1442,6 +1541,18 @@ const fn set_style(style: &mut egui::Style) {
     spacing.indent = 22.0;
 }
 
+/// Tells if the details of the selection show the file list of a diff: a diff of a staged or an
+/// unstaged file belongs to the changes of its worktree.
+fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
+    match (selected, change_set) {
+        (Some(ChangeSet::Worktree(folder)), ChangeSet::Staged(_) | ChangeSet::Unstaged(_)) => {
+            return change_set.worktree() == Some(folder.as_path());
+        }
+        (None, _) => return false,
+        (Some(shown), _) => return shown == change_set,
+    }
+}
+
 /// A tool button with an icon. A button that is on has the background of a selection.
 fn tool_button(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(icon).size(TOOL_ICON_SIZE))
@@ -1480,13 +1591,21 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
                 .or_none()?;
             return Some(graph_view::UncommittedRow {
                 color: item_color(snap, item).unwrap_or(gray),
-                count: worktree.changes.len(),
+                count: worktree.changes.count(),
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
                 name: &item.name,
             });
         })
         .collect();
+}
+
+/// How the diffs show a file: the choice of the user.
+const fn view(saved: &Persisted) -> View {
+    return View {
+        context: context(saved.shows_file),
+        whitespace: whitespace(saved.hides_whitespace),
+    };
 }
 
 /// What the diffs do with the whitespace.
@@ -1506,12 +1625,15 @@ const fn whitespace_hint(hides: bool) -> &'static str {
 }
 
 /// The files of a worktree that are not committed.
-fn worktree_changes<'snap>(snap: &'snap RepoSnapshot, folder: &Path) -> &'snap [ChangedFile] {
+fn worktree_changes<'snap>(
+    snap: &'snap RepoSnapshot,
+    folder: &Path,
+) -> Option<&'snap WorktreeStatus> {
     return snap
         .worktrees
         .iter()
         .find(|worktree| return worktree.path == folder)
-        .map_or_default(|worktree| return worktree.changes.as_slice());
+        .map(|worktree| return &worktree.changes);
 }
 
 /// The item of a worktree, and the row of its last commit.
@@ -1594,7 +1716,7 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&changed_file("b"), Whitespace::Shown),
+            (&changed_file("b"), View::default()),
             Ok(FileDiff::Binary),
         );
         let is_loading = |shown_app: &GitkreeApp| {
@@ -1607,7 +1729,7 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, Whitespace::Shown),
+            (&file, View::default()),
             Err(DiffError::NoChange),
         );
         assert!(!is_loading(&app), "the error");
@@ -1616,7 +1738,11 @@ mod tests {
     }
 
     #[test]
-    fn a_diff_is_read_again_without_the_whitespace() {
+    fn a_diff_is_read_again_with_a_new_view() {
+        const NEW_VIEW: View = View {
+            context: Context::File,
+            whitespace: Whitespace::Hidden,
+        };
         let project = PathBuf::from("/project");
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
@@ -1625,36 +1751,37 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, Whitespace::Shown),
+            (&file, View::default()),
             Ok(FileDiff::Binary),
         );
         app.saved.hides_whitespace = true;
-        app.follow_whitespace();
+        app.saved.shows_file = true;
+        app.follow_view();
         let state = |shown_app: &GitkreeApp| {
             return shown_app
                 .diff
                 .as_ref()
-                .map(|diff| return (diff.whitespace, matches!(diff.state, DiffState::Loading)));
+                .map(|diff| return (diff.view, matches!(diff.state, DiffState::Loading)));
         };
-        assert_eq!(state(&app), Some((Whitespace::Hidden, true)), "asked again");
+        assert_eq!(state(&app), Some((NEW_VIEW, true)), "asked again");
         app.receive_diff(
             &project,
             &change_set,
-            (&file, Whitespace::Shown),
+            (&file, View::default()),
             Ok(FileDiff::Binary),
         );
         assert_eq!(
             state(&app),
-            Some((Whitespace::Hidden, true)),
+            Some((NEW_VIEW, true)),
             "the old diff is ignored"
         );
         app.receive_diff(
             &project,
             &change_set,
-            (&file, Whitespace::Hidden),
+            (&file, NEW_VIEW),
             Ok(FileDiff::Whitespace),
         );
-        assert_eq!(state(&app), Some((Whitespace::Hidden, false)));
+        assert_eq!(state(&app), Some((NEW_VIEW, false)));
     }
 
     #[test]
@@ -1717,7 +1844,7 @@ mod tests {
     }
 
     /// A snapshot whose main worktree has one commit and these changes.
-    fn changed_snapshot(path: &Path, changes: Vec<ChangedFile>) -> Box<RepoSnapshot> {
+    fn changed_snapshot(path: &Path, unstaged: Vec<ChangedFile>) -> Box<RepoSnapshot> {
         let mut snap = empty_snapshot(path);
         snap.items = vec![item("main", Some(0))];
         snap.uncommitted = vec![Uncommitted {
@@ -1726,7 +1853,10 @@ mod tests {
         }];
         snap.worktrees = vec![WorktreeInfo {
             branch: None,
-            changes,
+            changes: WorktreeStatus {
+                staged: Vec::new(),
+                unstaged,
+            },
             head: None,
             locked: false,
             name: "main".to_owned(),
@@ -1925,6 +2055,13 @@ mod tests {
     }
 
     #[test]
+    fn first_list_height_is_its_rows_and_half_of_the_space_at_most() {
+        assert!(first_list_height(false, 600.0, 2).is_infinite(), "one list");
+        assert!((first_list_height(true, 600.0, 2) - 2.0 * FILE_ROW_H).abs() < 0.01);
+        assert!((first_list_height(true, 600.0, 1000) - 300.0).abs() < 0.01);
+    }
+
+    #[test]
     fn follow_active_stops_without_the_focus() {
         let mut app = empty_app();
         app.saved.active = Some(PathBuf::from("/project"));
@@ -1941,7 +2078,7 @@ mod tests {
         snap.name = "gitkree".to_owned();
         let main = WorktreeInfo {
             branch: Some("main".to_owned()),
-            changes: Vec::new(),
+            changes: WorktreeStatus::default(),
             head: None,
             locked: false,
             name: "main".to_owned(),
@@ -2052,7 +2189,7 @@ mod tests {
             .map(|folder| {
                 return WorktreeInfo {
                     branch: None,
-                    changes: Vec::new(),
+                    changes: WorktreeStatus::default(),
                     head: None,
                     locked: false,
                     name: folder.to_owned(),
@@ -2079,6 +2216,24 @@ mod tests {
     }
 
     #[test]
+    fn shows_diff_ties_the_diff_of_a_file_to_its_worktree() {
+        let (here, other) = (PathBuf::from("/here"), PathBuf::from("/other"));
+        let worktree = Some(ChangeSet::Worktree(here.clone()));
+        assert!(shows_diff(
+            worktree.as_ref(),
+            &ChangeSet::Staged(here.clone())
+        ));
+        assert!(shows_diff(
+            worktree.as_ref(),
+            &ChangeSet::Unstaged(here.clone())
+        ));
+        assert!(!shows_diff(worktree.as_ref(), &ChangeSet::Unstaged(other)));
+        let commit = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
+        assert!(shows_diff(Some(&commit), &commit));
+        assert!(!shows_diff(None, &ChangeSet::Staged(here)));
+    }
+
+    #[test]
     fn take_active_snapshot_takes_only_a_loaded_project() {
         let project = PathBuf::from("/project");
         let mut app = empty_app();
@@ -2097,9 +2252,9 @@ mod tests {
     #[test]
     fn the_diff_of_an_uncommitted_file_follows_the_worktree() {
         let project = PathBuf::from("/project");
-        let change_set = ChangeSet::Worktree(project.clone());
         let mut app = empty_app();
-        app.selected = Some(change_set.clone());
+        app.selected = Some(ChangeSet::Worktree(project.clone()));
+        let change_set = ChangeSet::Unstaged(project.clone());
         app.toggle_diff(&project, change_set, changed_file("a"));
         let mut deleted = changed_file("a");
         deleted.kind = ChangeKind::Deleted;

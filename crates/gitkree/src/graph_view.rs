@@ -151,9 +151,16 @@ impl RowKind<'_> {
             (Self::Uncommitted(changes), Some(ChangeSet::Worktree(folder))) => {
                 return changes.folder == folder;
             }
+            // A file of a worktree has a diff, but the selection is the worktree
             (_, None)
-            | (Self::Commit(_), Some(ChangeSet::Worktree(_)))
-            | (Self::Uncommitted(_), Some(ChangeSet::Commit(_))) => return false,
+            | (
+                Self::Commit(_),
+                Some(ChangeSet::Staged(_) | ChangeSet::Unstaged(_) | ChangeSet::Worktree(_)),
+            )
+            | (
+                Self::Uncommitted(_),
+                Some(ChangeSet::Commit(_) | ChangeSet::Staged(_) | ChangeSet::Unstaged(_)),
+            ) => return false,
         }
     }
 }

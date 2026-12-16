@@ -10,11 +10,29 @@ use gitkree_exit::OrError as _;
 use crate::changes::{self, ChangeSet, ChangedFile, FilesError};
 use crate::git;
 
+/// The lines of context that show all the file: more than the lines of a file of `MAX_BYTES`, and
+/// small enough for the sums of xdiff in a 32-bit `long`.
+const FILE_CONTEXT: u32 = 0x0040_0000;
 /// The most bytes of a file to compare. The worst comparison at this size stops the worker for 2 s.
 const MAX_BYTES: usize = 2_000_000;
 const MAX_LINES: usize = 50_000;
 /// The most characters of a line: a generated file can have all its text on one line.
 const MAX_LINE_CHARS: usize = 2000;
+
+/// A comparison of the files of a worktree: [`changes::staged_diff`], [`changes::unstaged_diff`] or
+/// [`changes::worktree_diff`].
+type WorktreeCompare =
+    for<'repo> fn(&'repo Repository, &mut DiffOptions) -> Result<Diff<'repo>, FilesError>;
+
+/// The lines around the changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Context {
+    /// A few lines around each change, as `git diff`.
+    #[default]
+    Changes,
+    /// All the lines of the file.
+    File,
+}
 
 /// Why the diff of a file cannot be read.
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +91,13 @@ pub struct TextDiff {
     pub lines: Vec<Line>,
 }
 
+/// How a diff shows a file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct View {
+    pub context: Context,
+    pub whitespace: Whitespace,
+}
+
 /// What the diff does with the whitespace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Whitespace {
@@ -92,14 +117,22 @@ pub fn read(
     path: &Path,
     change_set: &ChangeSet,
     file: &ChangedFile,
-    whitespace: Whitespace,
+    view: View,
 ) -> Result<FileDiff, DiffError> {
     let found = match change_set {
-        ChangeSet::Commit(oid) => read_commit(path, *oid, file, whitespace).or_error()?,
-        ChangeSet::Worktree(folder) => read_worktree(folder, file, whitespace).or_error()?,
+        ChangeSet::Commit(oid) => read_commit(path, *oid, file, view).or_error()?,
+        ChangeSet::Staged(folder) => {
+            read_worktree(folder, file, view, changes::staged_diff).or_error()?
+        }
+        ChangeSet::Unstaged(folder) => {
+            read_worktree(folder, file, view, changes::unstaged_diff).or_error()?
+        }
+        ChangeSet::Worktree(folder) => {
+            read_worktree(folder, file, view, changes::worktree_diff).or_error()?
+        }
     };
     // Without the whitespace, the diff of a file whose whitespace changes has no line
-    match (found, whitespace) {
+    match (found, view.whitespace) {
         (FileDiff::SameText, Whitespace::Hidden) => return Ok(FileDiff::Whitespace),
         (other, _) => return Ok(other),
     }
@@ -162,9 +195,15 @@ fn drop_hunk_without_change(lines: &mut Vec<Line>, hunk_start: usize) {
 }
 
 /// The options that compare only this file.
-fn file_options(file: &ChangedFile, whitespace: Whitespace) -> DiffOptions {
+fn file_options(file: &ChangedFile, view: View) -> DiffOptions {
     let mut options = DiffOptions::new();
-    match whitespace {
+    match view.context {
+        Context::Changes => {}
+        Context::File => {
+            options.context_lines(FILE_CONTEXT);
+        }
+    }
+    match view.whitespace {
         Whitespace::Hidden => {
             options.ignore_whitespace(true).ignore_blank_lines(true);
         }
@@ -232,29 +271,31 @@ fn read_commit(
     path: &Path,
     oid: Oid,
     file: &ChangedFile,
-    whitespace: Whitespace,
+    view: View,
 ) -> Result<FileDiff, DiffError> {
     let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
-    let mut options = file_options(file, whitespace);
+    let mut options = file_options(file, view);
     let mut diff = changes::parent_diff(&repo, oid, &mut options).or_error()?;
-    return diff_of_file(&repo, &mut diff, file, whitespace);
+    return diff_of_file(&repo, &mut diff, file, view.whitespace);
 }
 
+/// Reads the diff of a file of a worktree, from the comparison that `compare` makes.
 fn read_worktree(
     folder: &Path,
     file: &ChangedFile,
-    whitespace: Whitespace,
+    view: View,
+    compare: WorktreeCompare,
 ) -> Result<FileDiff, DiffError> {
     let repo = git::open(folder).map_err(FilesError::from).or_error()?;
-    let mut options = file_options(file, whitespace);
-    let mut diff = changes::worktree_diff(&repo, &mut options).or_error()?;
+    let mut options = file_options(file, view);
+    let mut diff = compare(&repo, &mut options).or_error()?;
     let has_conflict = diff
         .deltas()
         .any(|delta| return delta.status() == Delta::Conflicted);
     if has_conflict {
         diff = changes::conflict_diff(&repo, &mut options).or_error()?;
     }
-    return diff_of_file(&repo, &mut diff, file, whitespace);
+    return diff_of_file(&repo, &mut diff, file, view.whitespace);
 }
 
 /// The lines of the diff. A hidden whitespace also hides the blank lines that are added or removed,
@@ -364,6 +405,12 @@ mod tests {
     /// The mode of a normal file.
     const FILE: i32 = 0o100_644;
 
+    /// The view that hides the whitespace.
+    const HIDDEN: View = View {
+        context: Context::Changes,
+        whitespace: Whitespace::Hidden,
+    };
+
     #[test]
     fn a_binary_file_has_no_text() {
         let diff = diff_of(Some((b"a\0b", FILE)), Some((b"a\0c", FILE)));
@@ -382,13 +429,9 @@ mod tests {
     fn a_change_of_the_whitespace_only_is_hidden() {
         let before: &[u8] = b"fn main() {\n    run();\n}\n";
         let after: &[u8] = b"fn main() {\n\trun();  \n\n}\n";
-        let shown = diff_with(Some((before, FILE)), Some((after, FILE)), Whitespace::Shown);
+        let shown = diff_with(Some((before, FILE)), Some((after, FILE)), View::default());
         assert!(matches!(shown, FileDiff::Text(_)));
-        let hidden = diff_with(
-            Some((before, FILE)),
-            Some((after, FILE)),
-            Whitespace::Hidden,
-        );
+        let hidden = diff_with(Some((before, FILE)), Some((after, FILE)), HIDDEN);
         assert_eq!(hidden, FileDiff::Whitespace);
     }
 
@@ -400,7 +443,7 @@ mod tests {
             dir.path(),
             &ChangeSet::Commit(root),
             &file(None, "b"),
-            Whitespace::Shown,
+            View::default(),
         )
         .unwrap_err();
         assert!(matches!(error, DiffError::NoChange), "{error}");
@@ -458,15 +501,85 @@ mod tests {
         assert!(index.has_conflicts());
         index.write().unwrap();
         fs::write(dir.path().join("a"), "2\nboth\n").unwrap();
-        let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
-        let diff = read(dir.path(), &change_set, &file(None, "a"), Whitespace::Shown).unwrap();
+        let found = changes::uncommitted_files(dir.path()).unwrap();
+        assert_eq!(
+            (found.staged.len(), found.unstaged.len()),
+            (0, 1),
+            "{found:?}"
+        );
+        let change_set = ChangeSet::Unstaged(dir.path().to_path_buf());
+        let diff = read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap();
         assert_eq!(texts(&diff), ["@@ -1 +1,2 @@", " 2", "+both"]);
+    }
+
+    #[test]
+    fn a_file_staged_then_changed_has_a_diff_for_each_list() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("a", b"1\n", FILE)], None);
+        repo.reset(
+            &repo.find_object(root, None).unwrap(),
+            ResetType::Hard,
+            None,
+        )
+        .unwrap();
+        fs::write(dir.path().join("a"), "2\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("a")).unwrap();
+        index.write().unwrap();
+        fs::write(dir.path().join("a"), "3\n").unwrap();
+        let folder = dir.path().to_path_buf();
+        let read_in = |change_set: ChangeSet| {
+            return texts(
+                &read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap(),
+            );
+        };
+        assert_eq!(
+            read_in(ChangeSet::Staged(folder.clone())),
+            ["@@ -1 +1 @@", "-1", "+2"]
+        );
+        assert_eq!(
+            read_in(ChangeSet::Unstaged(folder.clone())),
+            ["@@ -1 +1 @@", "-2", "+3"]
+        );
+        assert_eq!(
+            read_in(ChangeSet::Worktree(folder)),
+            ["@@ -1 +1 @@", "-1", "+3"]
+        );
     }
 
     #[test]
     fn a_file_that_becomes_a_link_has_a_new_type() {
         let diff = diff_of(Some((b"a\n", FILE)), Some((b"b", 0o120_000_i32)));
         assert_eq!(diff, FileDiff::NewType);
+    }
+
+    #[test]
+    fn a_file_view_gives_all_the_lines() {
+        let before = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
+        let after = "a\nb\nc\nd\ne\nf\ng\nh\ni\nJ\n";
+        let changes_only = diff_of(
+            Some((before.as_bytes(), FILE)),
+            Some((after.as_bytes(), FILE)),
+        );
+        assert_eq!(
+            lines(&changes_only).len(),
+            6,
+            "a title, 3 lines of context, - and +"
+        );
+        let view = View {
+            context: Context::File,
+            whitespace: Whitespace::Shown,
+        };
+        let all = diff_with(
+            Some((before.as_bytes(), FILE)),
+            Some((after.as_bytes(), FILE)),
+            view,
+        );
+        assert_eq!(
+            lines(&all).len(),
+            12,
+            "a title, 9 lines of context, - and +"
+        );
     }
 
     #[test]
@@ -478,7 +591,7 @@ mod tests {
             dir.path(),
             &ChangeSet::Commit(root),
             &file(None, "*"),
-            Whitespace::Shown,
+            View::default(),
         )
         .unwrap();
         assert_eq!(texts(&diff), ["@@ -0,0 +1 @@", "+star"]);
@@ -508,7 +621,7 @@ mod tests {
         let diff = diff_with(
             Some((before.as_bytes(), FILE)),
             Some((after.as_bytes(), FILE)),
-            Whitespace::Hidden,
+            HIDDEN,
         );
         assert!(
             matches!(&diff, FileDiff::Text(text) if text.is_cut),
@@ -525,11 +638,7 @@ mod tests {
     fn a_hidden_whitespace_keeps_the_other_changes() {
         let before: &[u8] = b"a\nb\n";
         let after: &[u8] = b"a\n\n  b\nc\n";
-        let diff = diff_with(
-            Some((before, FILE)),
-            Some((after, FILE)),
-            Whitespace::Hidden,
-        );
+        let diff = diff_with(Some((before, FILE)), Some((after, FILE)), HIDDEN);
         let changed: Vec<String> = texts(&diff)
             .into_iter()
             .filter(|text| return text.starts_with(['+', '-']))
@@ -541,11 +650,7 @@ mod tests {
     fn a_hidden_whitespace_removes_a_group_of_blank_lines_only() {
         let before: &[u8] = b"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
         let after: &[u8] = b"a\n\nb\nc\nd\ne\nf\ng\nh\ni\nJ\n";
-        let diff = diff_with(
-            Some((before, FILE)),
-            Some((after, FILE)),
-            Whitespace::Hidden,
-        );
+        let diff = diff_with(Some((before, FILE)), Some((after, FILE)), HIDDEN);
         let hunks = lines(&diff)
             .iter()
             .filter(|line| return line.kind == LineKind::Hunk)
@@ -619,10 +724,11 @@ mod tests {
         Repository::init(dir.path().join("nested")).unwrap();
         fs::write(dir.path().join("nested/a"), "a").unwrap();
         let files = changes::uncommitted_files(dir.path()).unwrap();
-        let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
+        let change_set = ChangeSet::Unstaged(dir.path().to_path_buf());
         let diffs: Vec<FileDiff> = files
+            .unstaged
             .iter()
-            .map(|nested| return read(dir.path(), &change_set, nested, Whitespace::Shown).unwrap())
+            .map(|nested| return read(dir.path(), &change_set, nested, View::default()).unwrap())
             .collect();
         assert_eq!(diffs, [FileDiff::Repository]);
     }
@@ -645,7 +751,7 @@ mod tests {
             dir.path(),
             &ChangeSet::Commit(next),
             &file(Some("old"), "new"),
-            Whitespace::Shown,
+            View::default(),
         )
         .unwrap();
         assert_eq!(texts(&diff).last().unwrap(), "+end");
@@ -665,12 +771,7 @@ mod tests {
         fs::remove_file(dir.path().join("gone")).unwrap();
         let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
         let read_file = |path| {
-            return read(
-                dir.path(),
-                &change_set,
-                &file(None, path),
-                Whitespace::Shown,
-            );
+            return read(dir.path(), &change_set, &file(None, path), View::default());
         };
         assert_eq!(texts(&read_file("a").unwrap()), ["@@ -1 +1 @@", "-1", "+2"]);
         assert_eq!(read_file("empty").unwrap(), FileDiff::SameText);
@@ -702,14 +803,14 @@ mod tests {
 
     /// The diff of the file `a` between two versions: its content and its mode.
     fn diff_of(before: Option<(&[u8], i32)>, after: Option<(&[u8], i32)>) -> FileDiff {
-        return diff_with(before, after, Whitespace::Shown);
+        return diff_with(before, after, View::default());
     }
 
     /// The diff of the file `a` from its version `before` to its version `after`.
     fn diff_with(
         before: Option<(&[u8], i32)>,
         after: Option<(&[u8], i32)>,
-        whitespace: Whitespace,
+        view: View,
     ) -> FileDiff {
         let (dir, repo) = repository();
         let [old, new] = [before, after].map(|version| {
@@ -720,13 +821,7 @@ mod tests {
         });
         let root = commit(&repo, &old, None);
         let next = commit(&repo, &new, Some(root));
-        return read(
-            dir.path(),
-            &ChangeSet::Commit(next),
-            &file(None, "a"),
-            whitespace,
-        )
-        .unwrap();
+        return read(dir.path(), &ChangeSet::Commit(next), &file(None, "a"), view).unwrap();
     }
 
     fn file(old_path: Option<&str>, path: &str) -> ChangedFile {

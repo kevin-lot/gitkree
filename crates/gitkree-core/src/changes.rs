@@ -1,6 +1,7 @@
 //! The files that a commit changes, and the ones that are not committed. It reads the repository:
 //! it runs in the worker thread.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -28,8 +29,27 @@ pub enum ChangeKind {
 pub enum ChangeSet {
     /// The changes of a commit, compared to its first parent.
     Commit(Oid),
-    /// The changes of the worktree in this folder that are not committed.
+    /// The staged changes of the worktree in this folder: its index compared to its last commit.
+    Staged(PathBuf),
+    /// The changes of the worktree in this folder that are not staged: its files compared to its
+    /// index.
+    Unstaged(PathBuf),
+    /// All the changes of the worktree in this folder that are not committed: its files compared to
+    /// its last commit.
     Worktree(PathBuf),
+}
+
+impl ChangeSet {
+    /// The folder of the worktree of a change set that is not committed.
+    #[must_use]
+    pub fn worktree(&self) -> Option<&Path> {
+        match self {
+            Self::Commit(_) => return None,
+            Self::Staged(folder) | Self::Unstaged(folder) | Self::Worktree(folder) => {
+                return Some(folder);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,8 +73,55 @@ pub enum FilesError {
     ReadCommit(#[source] git2::Error),
     #[error("cannot read the last commit of the worktree: {}", .0.message())]
     ReadHead(#[source] git2::Error),
+    #[error("cannot read the index of the worktree: {}", .0.message())]
+    ReadIndex(#[source] git2::Error),
     #[error("cannot read the parent of the commit: {}", .0.message())]
     ReadParent(#[source] git2::Error),
+}
+
+/// The files of a worktree that are not committed, as `git status` gives them. A file that is
+/// staged, then changed again, is in the two lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeStatus {
+    /// The files whose index is different from the last commit.
+    pub staged: Vec<ChangedFile>,
+    /// The files whose text on the disk is different from the index, the new files, and the files
+    /// in conflict.
+    pub unstaged: Vec<ChangedFile>,
+}
+
+impl WorktreeStatus {
+    /// The number of files with a change: a file in the two lists counts one time.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        // The UI counts on each frame: a set keeps the count linear
+        let unstaged: HashSet<&Path> = self
+            .unstaged
+            .iter()
+            .map(|file| return file.path.as_path())
+            .collect();
+        let staged_only = self
+            .staged
+            .iter()
+            .filter(|staged| return !unstaged.contains(staged.path.as_path()))
+            .count();
+        return staged_only.saturating_add(self.unstaged.len());
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        return self.staged.is_empty() && self.unstaged.is_empty();
+    }
+
+    /// The list of the files of a change set: the staged or the unstaged files.
+    #[must_use]
+    pub fn of(&self, change_set: &ChangeSet) -> &[ChangedFile] {
+        match change_set {
+            ChangeSet::Commit(_) | ChangeSet::Worktree(_) => return &[],
+            ChangeSet::Staged(_) => return &self.staged,
+            ChangeSet::Unstaged(_) => return &self.unstaged,
+        }
+    }
 }
 
 /// Gives the files that a commit changes, compared to its first parent. The first commit of a
@@ -109,30 +176,65 @@ pub(crate) fn parent_diff<'repo>(
         .map_err(FilesError::Compare);
 }
 
-/// Gives the files of a worktree that are not committed: the staged, the changed and the new ones.
-/// `worktree` is the folder of the worktree.
+/// Compares the index of a worktree to its last commit: the staged changes. The renamed files are
+/// still an added and a deleted file.
+pub(crate) fn staged_diff<'repo>(
+    repo: &'repo Repository,
+    options: &mut DiffOptions,
+) -> Result<Diff<'repo>, FilesError> {
+    let tree = head_tree(repo).map_err(FilesError::ReadHead).or_error()?;
+    let index = repo.index().map_err(FilesError::ReadIndex).or_error()?;
+    options.ignore_submodules(true).include_typechange(true);
+    return repo
+        .diff_tree_to_index(tree.as_ref(), Some(&index), Some(options))
+        .map_err(FilesError::CompareWorktree);
+}
+
+/// Gives the files of a worktree that are not committed: the staged ones, and the changed and the
+/// new ones that are not staged. `worktree` is the folder of the worktree.
 ///
 /// # Errors
 /// When `worktree` is not a worktree, or when the repository cannot be read.
-pub fn uncommitted_files(worktree: &Path) -> Result<Vec<ChangedFile>, FilesError> {
+pub fn uncommitted_files(worktree: &Path) -> Result<WorktreeStatus, FilesError> {
     let repo = git::open(worktree).or_error()?;
-    let mut diff = worktree_diff(&repo, &mut DiffOptions::new()).or_error()?;
+    let mut staged = staged_diff(&repo, &mut DiffOptions::new()).or_error()?;
     // As `git status`: only a staged file can have a new name
     let mut search = DiffFindOptions::new();
     search
         .renames(true)
-        .exact_match_only(has_too_many_pairs(&diff));
-    diff.find_similar(Some(&mut search))
+        .exact_match_only(has_too_many_pairs(&staged));
+    staged
+        .find_similar(Some(&mut search))
         .map_err(FilesError::CompareWorktree)
         .or_error()?;
-    let index = repo
-        .index()
-        .map_err(FilesError::CompareWorktree)
-        .or_error()?;
-    return Ok(files_of(&diff)
-        .into_iter()
-        .filter(|file| return file.kind != ChangeKind::Deleted || !is_skipped(&index, &file.path))
-        .collect());
+    let unstaged = unstaged_diff(&repo, &mut DiffOptions::new()).or_error()?;
+    let index = repo.index().map_err(FilesError::ReadIndex).or_error()?;
+    return Ok(WorktreeStatus {
+        // A file in conflict is not staged yet
+        staged: files_of(&staged)
+            .into_iter()
+            .filter(|file| return !is_in_conflict(&unstaged, &file.path))
+            .collect(),
+        unstaged: files_of(&unstaged)
+            .into_iter()
+            .filter(|file| {
+                return file.kind != ChangeKind::Deleted || !is_skipped(&index, &file.path);
+            })
+            .collect(),
+    });
+}
+
+/// Compares the files of a worktree to its index: the changes that are not staged, and the new
+/// files.
+pub(crate) fn unstaged_diff<'repo>(
+    repo: &'repo Repository,
+    options: &mut DiffOptions,
+) -> Result<Diff<'repo>, FilesError> {
+    let index = repo.index().map_err(FilesError::ReadIndex).or_error()?;
+    set_worktree_options(options);
+    return repo
+        .diff_index_to_workdir(Some(&index), Some(options))
+        .map_err(FilesError::CompareWorktree);
 }
 
 /// Compares the files of a worktree to its last commit. The index is between the two: a file can be
@@ -216,6 +318,13 @@ fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, git2::Error> {
         Err(error) => return Err(error),
         Ok(head) => return head.peel_to_tree().map(Some),
     }
+}
+
+/// Tells if the file is in conflict in a diff of the files of the worktree.
+fn is_in_conflict(diff: &Diff<'_>, path: &Path) -> bool {
+    return diff.deltas().any(|delta| {
+        return delta.status() == Delta::Conflicted && delta.new_file().path() == Some(path);
+    });
 }
 
 /// Tells if a sparse checkout leaves the file out of the disk. libgit2 gives it as a deleted file.
@@ -353,13 +462,13 @@ mod tests {
             fs::remove_file(dir.path().join(name)).unwrap();
         }
         assert_eq!(
-            uncommitted_files(dir.path()).unwrap(),
+            uncommitted_files(dir.path()).unwrap().unstaged,
             [file(ChangeKind::Deleted, None, "gone")]
         );
     }
 
     #[test]
-    fn a_worktree_gives_the_staged_the_changed_and_the_new_files() {
+    fn a_worktree_gives_the_staged_files_then_the_changed_and_the_new_files() {
         let (dir, repo) = repository();
         let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
         let root = commit(
@@ -368,7 +477,11 @@ mod tests {
             &[],
         );
         checkout(&repo, root);
-        assert_eq!(uncommitted_files(dir.path()).unwrap(), [], "no change");
+        assert_eq!(
+            uncommitted_files(dir.path()).unwrap(),
+            WorktreeStatus::default(),
+            "no change"
+        );
         fs::remove_file(dir.path().join("gone")).unwrap();
         fs::write(dir.path().join("kept"), "changed").unwrap();
         fs::rename(dir.path().join("old"), dir.path().join("renamed")).unwrap();
@@ -376,7 +489,7 @@ mod tests {
         fs::write(dir.path().join("ignored"), "ignored").unwrap();
         fs::create_dir_all(dir.path().join("folder")).unwrap();
         fs::write(dir.path().join("folder/new"), "new").unwrap();
-        // A staged file that is deleted before its commit has no change
+        // As `git status`: a staged file that is deleted before its commit is in the two lists
         fs::write(dir.path().join("short"), "short").unwrap();
         let mut index = repo.index().unwrap();
         index.remove_path(Path::new("old")).unwrap();
@@ -384,16 +497,25 @@ mod tests {
         index.add_path(Path::new("short")).unwrap();
         index.write().unwrap();
         fs::remove_file(dir.path().join("short")).unwrap();
+        let found = uncommitted_files(dir.path()).unwrap();
         assert_eq!(
-            uncommitted_files(dir.path()).unwrap(),
+            found.staged,
+            [
+                file(ChangeKind::Renamed, Some("old"), "renamed"),
+                file(ChangeKind::Added, None, "short"),
+            ]
+        );
+        assert_eq!(
+            found.unstaged,
             [
                 file(ChangeKind::Added, None, ".gitignore"),
                 file(ChangeKind::Added, None, "folder/new"),
                 file(ChangeKind::Deleted, None, "gone"),
                 file(ChangeKind::Modified, None, "kept"),
-                file(ChangeKind::Renamed, Some("old"), "renamed"),
+                file(ChangeKind::Deleted, None, "short"),
             ]
         );
+        assert_eq!(found.count(), 6, "short counts one time");
     }
 
     #[test]
@@ -401,7 +523,7 @@ mod tests {
         let (dir, _repo) = repository();
         fs::write(dir.path().join("new"), "new").unwrap();
         assert_eq!(
-            uncommitted_files(dir.path()).unwrap(),
+            uncommitted_files(dir.path()).unwrap().unstaged,
             [file(ChangeKind::Added, None, "new")]
         );
     }

@@ -14,9 +14,9 @@ use eframe::egui;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use git2::Oid;
-use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError};
+use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::{self, SwitchError};
-use gitkree_core::file_diff::{self, DiffError, FileDiff, Whitespace};
+use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_exit::OrError as _;
 
@@ -29,7 +29,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
     /// Read the diff of a file of a change set of this repository.
-    Diff(PathBuf, ChangeSet, ChangedFile, Whitespace),
+    Diff(PathBuf, ChangeSet, ChangedFile, View),
     /// Read the files that a commit of this repository changes.
     Files(PathBuf, Oid),
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
@@ -51,7 +51,7 @@ pub(crate) enum Response {
         PathBuf,
         ChangeSet,
         ChangedFile,
-        Whitespace,
+        View,
         Result<FileDiff, DiffError>,
     ),
     Failed(PathBuf, LoadError),
@@ -120,7 +120,7 @@ enum Msg {
 /// What the worker thread keeps between two messages.
 struct State {
     /// project -> the folders of its worktrees and their changes, at the last load.
-    changes: BTreeMap<PathBuf, Vec<(PathBuf, Vec<ChangedFile>)>>,
+    changes: BTreeMap<PathBuf, Vec<(PathBuf, WorktreeStatus)>>,
     /// The time of the next read of the worktrees of the followed project.
     check_at: Option<Instant>,
     ctx: egui::Context,
@@ -193,9 +193,9 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
-            Msg::Ui(Request::Diff(project, change_set, file, whitespace)) => {
-                let diff = file_diff::read(&project, &change_set, &file, whitespace);
-                self.reply(Response::Diff(project, change_set, file, whitespace, diff));
+            Msg::Ui(Request::Diff(project, change_set, file, view)) => {
+                let diff = file_diff::read(&project, &change_set, &file, view);
+                self.reply(Response::Diff(project, change_set, file, view, diff));
             }
             Msg::Ui(Request::Files(project, oid)) => {
                 let changed = changes::changed_files(&project, oid);
@@ -451,10 +451,10 @@ mod tests {
             "not followed"
         );
         project.worker.send(Request::Follow(Some(project.path())));
-        project.wait_for(|snap| return snap.worktrees[0].changes.len() == 1);
+        project.wait_for(|snap| return snap.worktrees[0].changes.count() == 1);
         // The next read is at the end of the interval
         fs::write(project.path().join("next.txt"), "next").unwrap();
-        project.wait_for(|snap| return snap.worktrees[0].changes.len() == 2);
+        project.wait_for(|snap| return snap.worktrees[0].changes.count() == 2);
         project.worker.send(Request::Follow(None));
         project.wait_until_quiet();
         fs::write(project.path().join("last.txt"), "last").unwrap();
@@ -631,7 +631,7 @@ mod tests {
                 project.path(),
                 change_set.clone(),
                 file.clone(),
-                Whitespace::Shown,
+                View::default(),
             ));
             // The new objects can also cause a load
             loop {
