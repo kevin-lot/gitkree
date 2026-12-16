@@ -23,7 +23,7 @@ use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError};
 use gitkree_core::checkout::SwitchError;
-use gitkree_core::file_diff::{DiffError, FileDiff};
+use gitkree_core::file_diff::{DiffError, FileDiff, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
@@ -32,15 +32,21 @@ use gitkree_exit::{OrError as _, OrNone as _};
 /// The space for the number of the other co-authors.
 const COUNTER_W: f32 = 40.0;
 /// The first height of the description of a commit.
-const DESCRIPTION_H: f32 = 140.0;
+const DESCRIPTION_H: f32 = 180.0;
 /// The lowest height of the description of a commit.
 const DESCRIPTION_MIN_H: f32 = 40.0;
 /// The height that a high description leaves to the people and to the files.
 const DESCRIPTION_REST_H: f32 = 260.0;
+/// The space between two lines of the people and of the worktrees.
+const DETAIL_GAP: f32 = 2.0;
+/// The height of a line of the people and of the worktrees.
+const DETAIL_ROW_H: f32 = 20.0;
 /// The width of the names of the details.
 const DETAIL_W: f32 = 80.0;
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
+/// The inner margin of the footer: it is a thin line.
+const FOOTER_MARGIN: Margin = Margin::symmetric(16, 4);
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = 8.0;
 /// The height of a row of the item list.
@@ -50,6 +56,9 @@ const LOCAL_PREFIX: &str = "refs/heads/";
 const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
+/// The width of a tool button: an icon with a margin.
+const TOOL_BUTTON_W: f32 = 30.0;
+const TOOL_ICON_SIZE: f32 = 16.0;
 
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
@@ -149,24 +158,30 @@ impl GitkreeApp {
             description(ui, commit, &mut self.saved.description_h);
         }
         ui.add_space(4.0);
-        detail(ui, "Author", |line| {
-            person_and_date(line, &commit.author, commit.author_time);
-        });
-        detail(ui, "Committer", |line| {
-            person_and_date(line, &commit.committer, commit.time);
-        });
-        match commit.co_authors.as_slice() {
-            [] => {}
-            [first, others @ ..] => {
-                detail(ui, "Co-author", |line| {
-                    line.horizontal(|cell| co_author_names(cell, first, others));
-                });
+        // The lines of the people and of the worktrees are close: they make one block
+        ui.scope(|block| {
+            let spacing = block.spacing_mut();
+            spacing.item_spacing.y = DETAIL_GAP;
+            spacing.interact_size.y = DETAIL_ROW_H;
+            detail(block, "Author", |line| {
+                person_and_date(line, &commit.author, commit.author_time);
+            });
+            detail(block, "Committer", |line| {
+                person_and_date(line, &commit.committer, commit.time);
+            });
+            match commit.co_authors.as_slice() {
+                [] => {}
+                [first, others @ ..] => {
+                    detail(block, "Co-author", |line| {
+                        line.horizontal(|cell| co_author_names(cell, first, others));
+                    });
+                }
             }
-        }
-        detail(ui, "Worktrees", |line| {
-            line.horizontal_wrapped(|cell| worktree_names(cell, snap, commit));
-        })
-        .on_hover_text("The worktrees whose HEAD contains this commit");
+            detail(block, "Worktrees", |line| {
+                line.horizontal_wrapped(|cell| worktree_names(cell, snap, commit));
+            })
+            .on_hover_text("The worktrees whose HEAD contains this commit");
+        });
         ui.separator();
         self.request_files(&snap.path, commit.oid);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
@@ -203,6 +218,47 @@ impl GitkreeApp {
         }
         self.followed.clone_from(&followed);
         self.worker.send(Request::Follow(followed));
+    }
+
+    /// Reads the open diff again when the user changes its whitespace.
+    fn follow_whitespace(&mut self) {
+        let wanted = whitespace(self.saved.hides_whitespace);
+        match &mut self.diff {
+            Some(diff) if diff.whitespace != wanted => {
+                diff.whitespace = wanted;
+                diff.state = DiffState::Loading;
+                self.worker.send(diff.request());
+            }
+            None | Some(_) => {}
+        }
+    }
+
+    /// The line at the bottom of the window: the active project, the branch of its main worktree and
+    /// the number of commits on the left, its folder on the right.
+    fn footer(&self, ui: &mut egui::Ui) {
+        let snap = match self
+            .saved
+            .active
+            .as_ref()
+            .and_then(|active| return self.repos.get(active))
+        {
+            None | Some(RepoState::Error(_) | RepoState::Loading) => {
+                // The footer keeps its height without a project
+                ui.label(RichText::new(" ").small());
+                return;
+            }
+            Some(RepoState::Ready(snap)) => snap,
+        };
+        ui.horizontal(|line| {
+            line.label(RichText::new(footer_text(snap)).small().weak());
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            line.with_layout(right, |folder| {
+                let path = RichText::new(snap.path.display().to_string())
+                    .small()
+                    .weak();
+                folder.add(egui::Label::new(path).truncate());
+            });
+        });
     }
 
     /// Shows the graph, with the colors of the branches.
@@ -257,18 +313,27 @@ impl GitkreeApp {
     }
 
     /// The ids of the parents of a commit, in a layout from right to left: the first parent stays on
-    /// the left. A click on a parent selects it, when the history has it.
+    /// the left. Each id has the color of the text and an arrow on its right. A click on a parent
+    /// selects it, when the history has it.
     fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
         for (rank, parent) in commit.parents.iter().enumerate().rev() {
-            let short = RichText::new(git::short_id(*parent)).monospace();
+            let text = format!("{} {}", git::short_id(*parent), icons::PARENT);
             let hint = parent_hint(rank, commit.parents.len());
             match snap.graph_row(*parent) {
                 None => {
-                    ui.label(short.weak())
+                    ui.label(RichText::new(text).monospace().weak())
                         .on_hover_text(format!("{hint}, not loaded"));
                 }
                 Some(row) => {
-                    if ui.link(short).on_hover_text(hint).clicked() {
+                    let color = ui.visuals().strong_text_color();
+                    let label = egui::Label::new(RichText::new(text).monospace().color(color))
+                        .selectable(false)
+                        .sense(egui::Sense::click());
+                    let response = ui
+                        .add(label)
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(format!("{hint}: click to show it"));
+                    if response.clicked() {
                         self.selected = Some(ChangeSet::Commit(*parent));
                         self.scroll_to = Some(row);
                     }
@@ -282,8 +347,8 @@ impl GitkreeApp {
     fn receive(&mut self, response: Response) {
         match response {
             Response::Checked(project) => self.refresh_diff(&project),
-            Response::Diff(project, change_set, file, result) => {
-                self.receive_diff(&project, &change_set, &file, result);
+            Response::Diff(project, change_set, file, whitespace, result) => {
+                self.receive_diff(&project, &change_set, (&file, whitespace), result);
             }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
@@ -300,19 +365,20 @@ impl GitkreeApp {
         }
     }
 
-    /// Keeps the diff of a file, if the center still shows it.
+    /// Keeps the diff of a file, if the center still shows it with this whitespace.
     fn receive_diff(
         &mut self,
         project: &Path,
         change_set: &ChangeSet,
-        file: &ChangedFile,
+        (file, whitespace): (&ChangedFile, Whitespace),
         result: Result<FileDiff, DiffError>,
     ) {
         match &mut self.diff {
             Some(diff)
                 if diff.change_set == *change_set
                     && diff.project == project
-                    && diff.file == *file =>
+                    && diff.file == *file
+                    && diff.whitespace == whitespace =>
             {
                 diff.state = match result {
                     Err(error) => DiffState::Error(error),
@@ -403,11 +469,7 @@ impl GitkreeApp {
             Some(diff)
                 if diff.project == project && matches!(diff.change_set, ChangeSet::Worktree(_)) =>
             {
-                self.worker.send(Request::Diff(
-                    diff.project.clone(),
-                    diff.change_set.clone(),
-                    diff.file.clone(),
-                ));
+                self.worker.send(diff.request());
             }
             None | Some(_) => {}
         }
@@ -610,17 +672,15 @@ impl GitkreeApp {
         {
             return;
         }
-        self.worker.send(Request::Diff(
-            project.to_path_buf(),
-            change_set.clone(),
-            file.clone(),
-        ));
-        self.diff = Some(OpenDiff {
+        let diff = OpenDiff {
             change_set,
             file,
             project: project.to_path_buf(),
             state: DiffState::Loading,
-        });
+            whitespace: whitespace(self.saved.hides_whitespace),
+        };
+        self.worker.send(diff.request());
+        self.diff = Some(diff);
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -628,18 +688,6 @@ impl GitkreeApp {
             let add = egui::Button::new("➕ Add repository…");
             if bar.add_enabled(!self.picker.is_open(), add).clicked() {
                 self.picker.open();
-            }
-            bar.separator();
-            match self
-                .saved
-                .active
-                .as_ref()
-                .and_then(|active| return self.repos.get(active))
-            {
-                None | Some(RepoState::Error(_) | RepoState::Loading) => {}
-                Some(RepoState::Ready(snap)) => {
-                    bar.label(RichText::new(summary(snap)).weak());
-                }
             }
         });
     }
@@ -702,6 +750,13 @@ impl eframe::App for GitkreeApp {
         egui::Panel::top("toolbar")
             .frame(panel_frame)
             .show(ui, |panel| self.toolbar(panel));
+        // The footer takes the full width of the window
+        let footer_h = egui::Panel::bottom("footer")
+            .frame(Frame::side_top_panel(ui.style()).inner_margin(FOOTER_MARGIN))
+            .show(ui, |panel| self.footer(panel))
+            .response
+            .rect
+            .height();
 
         egui::Panel::left("projects")
             .frame(panel_frame)
@@ -737,9 +792,10 @@ impl eframe::App for GitkreeApp {
                 match &self.diff {
                     None => {}
                     Some(diff) => {
-                        if diff_panel(panel, diff, &mut self.saved.diff_mode) {
+                        if diff_panel(panel, diff, &mut self.saved) {
                             self.diff = None;
                         }
+                        self.follow_whitespace();
                         return;
                     }
                 }
@@ -762,7 +818,7 @@ impl eframe::App for GitkreeApp {
                 self.repos.insert(project, RepoState::Ready(snap));
             }
         }
-        self.notifications.show(ui.ctx());
+        self.notifications.show(ui.ctx(), footer_h);
     }
 }
 
@@ -806,6 +862,20 @@ struct OpenDiff {
     file: ChangedFile,
     project: PathBuf,
     state: DiffState,
+    /// The whitespace of the diff that the worker reads.
+    whitespace: Whitespace,
+}
+
+impl OpenDiff {
+    /// The request that reads this diff.
+    fn request(&self) -> Request {
+        return Request::Diff(
+            self.project.clone(),
+            self.change_set.clone(),
+            self.file.clone(),
+            self.whitespace,
+        );
+    }
 }
 
 /// The data that stays after a restart (eframe saves it).
@@ -816,6 +886,8 @@ struct Persisted {
     /// The height of the description of a commit that the user chose.
     description_h: Option<f32>,
     diff_mode: DiffMode,
+    /// The diffs hide the changes of the whitespace and the blank lines.
+    hides_whitespace: bool,
     projects: Vec<PathBuf>,
 }
 
@@ -903,6 +975,14 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
     return response;
 }
 
+/// The text after a number of commits that is cut.
+fn commit_limit(is_truncated: bool) -> String {
+    if is_truncated {
+        return format!(" (limited to {MAX_COMMITS})");
+    }
+    return String::new();
+}
+
 /// The time of a commit, then its day. Empty when the time is out of range.
 fn date_text(seconds: i64) -> String {
     return Timestamp::from_second(seconds).map_or_default(|time| {
@@ -918,12 +998,21 @@ fn date_text(seconds: i64) -> String {
 fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
     let max_height = (ui.available_height() - DESCRIPTION_REST_H).max(DESCRIPTION_MIN_H);
     let height = description_height(*chosen, max_height);
-    egui::ScrollArea::vertical()
-        .id_salt(commit.oid)
-        .auto_shrink([false, false])
-        .min_scrolled_height(height)
-        .max_height(height)
-        .show(ui, |area| return area.label(&commit.description));
+    // A background shows where the description starts and stops
+    let visuals = ui.visuals();
+    Frame::new()
+        .fill(visuals.extreme_bg_color)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |frame| {
+            egui::ScrollArea::vertical()
+                .id_salt(commit.oid)
+                .auto_shrink([false, false])
+                .min_scrolled_height(height)
+                .max_height(height)
+                .show(frame, |area| return area.label(&commit.description));
+        });
     let size = egui::vec2(ui.available_width(), HANDLE_H);
     let (rect, handle) = ui.allocate_exact_size(size, egui::Sense::drag());
     let handle = handle.on_hover_cursor(CursorIcon::ResizeVertical);
@@ -964,8 +1053,9 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
         .inner;
 }
 
-/// Shows the diff of a file in the center, and tells if the user closes it.
-fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, mode: &mut DiffMode) -> bool {
+/// Shows the diff of a file in the center, and tells if the user closes it. The buttons change the
+/// mode and the whitespace of the diffs in `saved`.
+fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool {
     let (icon, name, color) = change_label(diff.file.kind);
     let is_closed = ui
         .horizontal(|line| {
@@ -973,8 +1063,31 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, mode: &mut DiffMode) -> bool {
             return line.with_layout(layout, |right| {
                 let close = right.button(icons::CLOSE).on_hover_text("Close (Esc)");
                 // From the right
-                right.selectable_value(mode, DiffMode::Split, "Split");
-                right.selectable_value(mode, DiffMode::Unified, "Unified");
+                tool_group(right, |group| {
+                    let toggle = tool_button(group, icons::WHITESPACE, saved.hides_whitespace);
+                    if toggle
+                        .on_hover_text(whitespace_hint(saved.hides_whitespace))
+                        .clicked()
+                    {
+                        saved.hides_whitespace = !saved.hides_whitespace;
+                    }
+                });
+                tool_group(right, |group| {
+                    let modes = [
+                        (
+                            DiffMode::Split,
+                            icons::SPLIT,
+                            "Split: the old text on the left",
+                        ),
+                        (DiffMode::Unified, icons::UNIFIED, "Unified: one column"),
+                    ];
+                    for (mode, mode_icon, hint) in modes {
+                        let button = tool_button(group, mode_icon, saved.diff_mode == mode);
+                        if button.on_hover_text(hint).clicked() {
+                            saved.diff_mode = mode;
+                        }
+                    }
+                });
                 // The path takes the space that is left
                 let left = egui::Layout::left_to_right(egui::Align::Center);
                 right.with_layout(left, |title| {
@@ -1000,7 +1113,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, mode: &mut DiffMode) -> bool {
         // Each file has its own scroll position
         DiffState::Ready(text) => {
             ui.push_id((&diff.change_set, &diff.file.path), |body| {
-                text.show(body, diff.file.kind, *mode);
+                text.show(body, diff.file.kind, saved.diff_mode);
             });
         }
     }
@@ -1095,6 +1208,25 @@ fn file_text(file: &ChangedFile) -> String {
     return file.old_path.as_ref().map_or_else(
         || return path.to_string(),
         |old_path| return format!("{} → {path}", old_path.display()),
+    );
+}
+
+/// The text on the left of the footer: the name of the project, the branch of its main worktree
+/// and the number of its commits.
+fn footer_text(snap: &RepoSnapshot) -> String {
+    // The branch is "detached HEAD" without a branch, and none in a repository without a commit
+    let branch = snap
+        .worktrees
+        .first()
+        .and_then(|main| return main.branch.as_deref())
+        .unwrap_or("no commit");
+    let count = snap.commits.len();
+    let limit = commit_limit(snap.truncated);
+    return format!(
+        "{} {}   ·   {} {branch}   ·   {count} commits{limit}",
+        icons::WORKTREE,
+        snap.name,
+        icons::LOCAL_BRANCH,
     );
 }
 
@@ -1310,13 +1442,27 @@ const fn set_style(style: &mut egui::Style) {
     spacing.indent = 22.0;
 }
 
-/// The name of a project and the number of its commits.
-fn summary(snap: &RepoSnapshot) -> String {
-    let text = format!("{} — {} commits", snap.name, snap.commits.len());
-    if snap.truncated {
-        return format!("{text} (limited to {MAX_COMMITS})");
-    }
-    return text;
+/// A tool button with an icon. A button that is on has the background of a selection.
+fn tool_button(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
+    let button = egui::Button::new(RichText::new(icon).size(TOOL_ICON_SIZE))
+        .selected(is_on)
+        .frame_when_inactive(is_on)
+        .min_size(egui::vec2(TOOL_BUTTON_W, 0.0));
+    return ui.add(button);
+}
+
+/// Draws a group of tool buttons on a background, so that the user sees them as one control.
+fn tool_group(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let visuals = ui.visuals();
+    Frame::new()
+        .fill(visuals.extreme_bg_color)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(6)
+        .inner_margin(2)
+        .show(ui, |group| {
+            group.spacing_mut().item_spacing.x = 2.0;
+            group.horizontal(content);
+        });
 }
 
 /// The rows of the worktrees with changes, with the name of their items and the color of their last
@@ -1341,6 +1487,22 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
             });
         })
         .collect();
+}
+
+/// What the diffs do with the whitespace.
+const fn whitespace(hides: bool) -> Whitespace {
+    if hides {
+        return Whitespace::Hidden;
+    }
+    return Whitespace::Shown;
+}
+
+/// The tooltip of the whitespace button.
+const fn whitespace_hint(hides: bool) -> &'static str {
+    if hides {
+        return "Show the whitespace changes and the blank lines";
+    }
+    return "Hide the whitespace changes and the blank lines";
 }
 
 /// The files of a worktree that are not committed.
@@ -1432,7 +1594,7 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            &changed_file("b"),
+            (&changed_file("b"), Whitespace::Shown),
             Ok(FileDiff::Binary),
         );
         let is_loading = |shown_app: &GitkreeApp| {
@@ -1442,10 +1604,57 @@ mod tests {
                 .is_some_and(|diff| return matches!(diff.state, DiffState::Loading));
         };
         assert!(is_loading(&app), "the diff of another file is ignored");
-        app.receive_diff(&project, &change_set, &file, Err(DiffError::NoChange));
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, Whitespace::Shown),
+            Err(DiffError::NoChange),
+        );
         assert!(!is_loading(&app), "the error");
         app.receive_snapshot(&project, empty_snapshot(&project));
         assert!(is_loading(&app), "asked again");
+    }
+
+    #[test]
+    fn a_diff_is_read_again_without_the_whitespace() {
+        let project = PathBuf::from("/project");
+        let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
+        let mut app = empty_app();
+        let file = changed_file("a");
+        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, Whitespace::Shown),
+            Ok(FileDiff::Binary),
+        );
+        app.saved.hides_whitespace = true;
+        app.follow_whitespace();
+        let state = |shown_app: &GitkreeApp| {
+            return shown_app
+                .diff
+                .as_ref()
+                .map(|diff| return (diff.whitespace, matches!(diff.state, DiffState::Loading)));
+        };
+        assert_eq!(state(&app), Some((Whitespace::Hidden, true)), "asked again");
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, Whitespace::Shown),
+            Ok(FileDiff::Binary),
+        );
+        assert_eq!(
+            state(&app),
+            Some((Whitespace::Hidden, true)),
+            "the old diff is ignored"
+        );
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, Whitespace::Hidden),
+            Ok(FileDiff::Whitespace),
+        );
+        assert_eq!(state(&app), Some((Whitespace::Hidden, false)));
     }
 
     #[test]
@@ -1723,6 +1932,30 @@ mod tests {
         assert_eq!(app.followed, app.saved.active);
         app.follow_active(false);
         assert_eq!(app.followed, None);
+    }
+
+    #[test]
+    fn footer_text_has_the_name_the_branch_and_the_count() {
+        let project = PathBuf::from("/project");
+        let mut snap = empty_snapshot(&project);
+        snap.name = "gitkree".to_owned();
+        let main = WorktreeInfo {
+            branch: Some("main".to_owned()),
+            changes: Vec::new(),
+            head: None,
+            locked: false,
+            name: "main".to_owned(),
+            path: project,
+            prunable: false,
+        };
+        snap.worktrees = vec![main];
+        let text = footer_text(&snap);
+        assert!(text.contains("gitkree"), "{text}");
+        assert!(text.contains("main   ·   0 commits"), "{text}");
+        snap.truncated = true;
+        assert!(footer_text(&snap).ends_with(&format!("(limited to {MAX_COMMITS})")));
+        snap.worktrees.clear();
+        assert!(footer_text(&snap).contains("no commit"));
     }
 
     fn git_commit(oid: Oid) -> CommitRow {

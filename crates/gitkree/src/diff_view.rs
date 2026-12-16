@@ -50,7 +50,8 @@ impl DiffText {
             | FileDiff::NewType
             | FileDiff::Repository
             | FileDiff::SameText
-            | FileDiff::TooLarge => &[],
+            | FileDiff::TooLarge
+            | FileDiff::Whitespace => &[],
             FileDiff::Text(text) => text.lines.as_slice(),
         };
         let (titles, texts): (Vec<&Line>, Vec<&Line>) = lines
@@ -89,6 +90,11 @@ impl DiffText {
             FileDiff::Text(text) => text,
             FileDiff::TooLarge => {
                 ui.label(RichText::new("The file is too large to show its diff.").weak());
+                return;
+            }
+            FileDiff::Whitespace => {
+                let reason = "Only the whitespace changes. Show the whitespace to see the diff.";
+                ui.label(RichText::new(reason).weak());
                 return;
             }
         };

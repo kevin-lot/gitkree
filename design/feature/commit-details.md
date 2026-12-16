@@ -16,13 +16,15 @@ that is too long ends with "…". The row has no author and no date: the details
 From the top to the bottom:
 
 1. The short id on the left: a click copies the full id. On the same line, the ids of the parents
-   on the right: a click on a parent goes to it.
+   on the right, in the color of the text, each with an arrow that goes up on its right: a click on
+   a parent goes to it. A parent that is not loaded is gray.
 2. The summary.
-3. The description. The line below it changes its height, and the app keeps this height.
+3. The description, on a background with a border. The line below it changes its height, and the
+   app keeps this height.
    A small window makes it lower, and the height comes back when the window is larger again. A commit
    without a description does not have this part.
-4. The people of the commit.
-5. The worktrees and the [files](commit-files.md).
+4. The people of the commit and the worktrees, in one block of close lines.
+5. The [files](commit-files.md).
 
 ### People
 | Line | Content |

@@ -10,6 +10,7 @@
 - [feature/commit-details.md](feature/commit-details.md)
 - [feature/commit-files.md](feature/commit-files.md)
 - [feature/file-diff.md](feature/file-diff.md)
+- [feature/footer.md](feature/footer.md)
 - [feature/lane-colors.md](feature/lane-colors.md)
 - [feature/main-lane.md](feature/main-lane.md)
 - [feature/notifications.md](feature/notifications.md)

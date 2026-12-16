@@ -32,11 +32,13 @@ A message takes the place of the text in these cases:
 | A folder that is a different repository | The folder is a different git repository. |
 | A renamed file with the same text | The file has a new name, and the same text. |
 | A file that is too large: see [Limits](../limits.md) | The file is too large. |
+| Only the whitespace changes, and the whitespace is hidden | Only the whitespace changes. |
 | An error of the repository | The error. |
 
 ### Modes
-"Unified" and "Split", at the top on the right, change the mode. The app keeps the mode for the other
-files and after a restart.
+Two icon buttons, at the top on the right, change the mode: rows for "Unified" and columns for
+"Split". They are in one group on a background, and the button of the mode has the background of a
+selection. The app keeps the mode for the other files and after a restart.
 
 - Unified, the default: the deleted lines are above the added ones.
 - Split: the old text is on the left, and the new one on the right. The added lines are on the right of
@@ -44,6 +46,21 @@ files and after a restart.
 - In the split mode, the two sides scroll together, and a selection of the text stays in its side.
 
 There are no syntax colors.
+
+### Whitespace
+A pilcrow button (¶), on the right of the modes, hides the whitespace or shows it again. It is a
+toggle, not a mode: it has the background of a selection when it hides the whitespace. The app keeps
+it for the other files and after a restart.
+
+When it hides the whitespace:
+
+- A line whose change is only whitespace (indentation, spaces at the end) is not a change.
+- An added or a deleted line that is blank is not in the diff, also near another change.
+- A group of lines with no change left is not in the diff.
+- A file whose change is only whitespace shows "Only the whitespace changes".
+
+The worker reads the diff again with the libgit2 options `ignore_whitespace` and
+`ignore_blank_lines`, then removes the blank lines that libgit2 keeps near another change.
 
 ## Examples
 Good: the user selects a commit, clicks `app.rs`, reads its diff, then clicks `worker.rs`: the center

@@ -62,12 +62,13 @@ impl Notifications {
         self.queue.push_back(notification);
     }
 
-    /// Shows the notification of the moment at the bottom right, then counts the time of the frame.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) {
+    /// Shows the notification of the moment at the bottom right, above the `bottom` pixels of the
+    /// footer, then counts the time of the frame.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, bottom: f32) {
         let seconds = ctx.input(|input| return input.stable_dt.min(MAX_FRAME_SECONDS));
         let is_hovered = match &self.shown {
             None => false,
-            Some(shown) => card(ctx, shown),
+            Some(shown) => card(ctx, shown, bottom),
         };
         self.tick(seconds, is_hovered);
         if self.shown.is_some() {
@@ -132,10 +133,10 @@ impl Shown {
     }
 }
 
-/// Draws the card, and tells if the pointer is on it.
-fn card(ctx: &egui::Context, shown: &Shown) -> bool {
+/// Draws the card above the `bottom` pixels of the window, and tells if the pointer is on it.
+fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> bool {
     let area = egui::Area::new(shown.id)
-        .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN])
+        .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN - bottom])
         .order(Order::Foreground)
         .show(ctx, |ui| {
             Frame::popup(ui.style()).show(ui, |inside| {
@@ -205,6 +206,31 @@ mod tests {
             left.is_some_and(|part| return (part - 0.75).abs() < 1e-6),
             "{left:?}"
         );
+    }
+
+    #[test]
+    fn the_card_stays_above_the_footer() {
+        let ctx = egui::Context::default();
+        let mut notifications = Notifications::default();
+        notifications.push(notification(Kind::Info, "info"));
+        notifications.tick(0.0, false);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        // The first frame measures the card, the second one places it
+        for _ in 0..2_u8 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| notifications.show(ui.ctx(), 30.0));
+            output.textures_delta.clear();
+        }
+        let id = notifications
+            .shown
+            .as_ref()
+            .map(|shown| return shown.id)
+            .unwrap();
+        let rect = ctx.memory(|memory| return memory.area_rect(id)).unwrap();
+        assert!(rect.bottom() <= 600.0 - 30.0 - MARGIN + 0.5, "{rect:?}");
     }
 
     #[test]
