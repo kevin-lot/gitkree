@@ -239,7 +239,7 @@ impl GitkreeApp {
 
     /// The line at the bottom of the window: the active project, the branch of its main worktree and
     /// the number of commits on the left, its folder on the right.
-    fn footer(&self, ui: &mut egui::Ui) {
+    fn footer(&mut self, ui: &mut egui::Ui) {
         let snap = match self
             .saved
             .active
@@ -253,16 +253,29 @@ impl GitkreeApp {
             }
             Some(RepoState::Ready(snap)) => snap,
         };
+        let mut action = None;
         ui.horizontal(|line| {
             line.label(RichText::new(footer_text(snap)).small().weak());
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |folder| {
-                let path = RichText::new(snap.path.display().to_string())
-                    .small()
-                    .weak();
-                folder.add(egui::Label::new(path).truncate());
+                action = folder_link(folder, &snap.path);
             });
         });
+        let result = match action {
+            None => return,
+            Some(FolderAction::Copy) => {
+                ui.ctx().copy_text(snap.path.display().to_string());
+                Some((Kind::Info, "Copied the path of the folder".to_owned()))
+            }
+            Some(FolderAction::Open) => open_folder(&snap.path),
+        };
+        match result {
+            None => {}
+            Some((kind, text)) => {
+                let name = snap.name.clone();
+                self.notifications.push(Notification::new(kind, name, text));
+            }
+        }
     }
 
     /// Shows the graph, with the colors of the branches.
@@ -897,6 +910,13 @@ enum FilesState {
     Ready(Vec<ChangedFile>),
 }
 
+/// What the user asks with the folder in the footer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderAction {
+    Copy,
+    Open,
+}
+
 /// What the user asks for with a branch or a worktree of the sidebar.
 enum ItemAction {
     /// Show its last commit.
@@ -1301,6 +1321,34 @@ fn first_list_height(has_two: bool, available: f32, rows: usize) -> f32 {
     return f32::INFINITY;
 }
 
+/// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
+/// in the file manager, and the menu of a right-click copies its path.
+fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
+    let text = RichText::new(path.display().to_string()).small().weak();
+    let response = ui
+        .add(
+            egui::Label::new(text)
+                .truncate()
+                .sense(egui::Sense::click()),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Open the folder. Right-click to copy its path.");
+    if response.hovered() {
+        // The line under the text tells that it is a link
+        let rect = response.rect;
+        let stroke = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+        ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
+    }
+    let mut action = response.clicked().then_some(FolderAction::Open);
+    response.context_menu(|menu| {
+        if menu.button("Copy path").clicked() {
+            action = Some(FolderAction::Copy);
+            menu.close();
+        }
+    });
+    return action;
+}
+
 /// The text on the left of the footer: the name of the project, the branch of its main worktree
 /// and the number of its commits.
 fn footer_text(snap: &RepoSnapshot) -> String {
@@ -1379,17 +1427,6 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
         if response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/") {
             action = Some(ItemAction::Switch(item.key.clone()));
         }
-        match folder {
-            None => {}
-            Some(path) => {
-                response.context_menu(|menu| {
-                    if menu.button("Open folder").clicked() {
-                        open_folder(path);
-                        menu.close();
-                    }
-                });
-            }
-        }
     }
     return action;
 }
@@ -1430,13 +1467,16 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Option<Color32>) -> egui::Res
     return response;
 }
 
-/// Opens the folder in the file manager of the system, without waiting for it.
-fn open_folder(path: &Path) {
+/// Opens the folder in the file manager of the system, without waiting for it. Gives the
+/// notification of an error.
+fn open_folder(path: &Path) -> Option<(Kind, String)> {
     match open::that_detached(path) {
         Err(error) => {
-            console::error(&format!("cannot open {}: {error}", path.display()));
+            let text = format!("Cannot open the folder: {error}");
+            console::error(&format!("{text} ({})", path.display()));
+            return Some((Kind::Error, text));
         }
-        Ok(()) => {}
+        Ok(()) => return None,
     }
 }
 
@@ -1494,10 +1534,6 @@ fn project_header(
     response
         .on_hover_text(project.display().to_string())
         .context_menu(|menu| {
-            if menu.button("Open folder").clicked() {
-                open_folder(project);
-                menu.close();
-            }
             if menu.button("Remove from the list").clicked() {
                 action = Some(ProjectAction::Remove(project.to_path_buf()));
                 menu.close();
@@ -2059,6 +2095,41 @@ mod tests {
         assert!(first_list_height(false, 600.0, 2).is_infinite(), "one list");
         assert!((first_list_height(true, 600.0, 2) - 2.0 * FILE_ROW_H).abs() < 0.01);
         assert!((first_list_height(true, 600.0, 1000) - 300.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn folder_link_opens_with_a_click() {
+        let ctx = egui::Context::default();
+        let path = Path::new("/project");
+        let frame = |events: Vec<egui::Event>| {
+            let mut found = (None, egui::Rect::NOTHING);
+            let input = egui::RawInput {
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let top = ui.cursor().min;
+                found.0 = folder_link(ui, path);
+                found.1 = egui::Rect::from_min_max(top, ui.min_rect().max);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return found;
+        };
+        let (nothing, rect) = frame(Vec::new());
+        assert_eq!(nothing, None);
+        let pos = rect.center();
+        let button = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        let (clicked, _) = frame(vec![button(false)]);
+        assert_eq!(clicked, Some(FolderAction::Open));
     }
 
     #[test]
