@@ -15,13 +15,18 @@ release_version=${RELEASE_VERSION:-}
 # Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit
 # sorts after an earlier one for rpm and dpkg.
 build_release() {
-  echo "1.$(git rev-list --count HEAD).g$(git rev-parse --short HEAD)"
+  local commit commits
+  # main runs this function in $(…), where errexit does not stop a failed git.
+  commits=$(git rev-list --count HEAD) || return
+  commit=$(git rev-parse --short HEAD) || return
+  echo "1.$commits.g$commit"
 }
 
 # Stops if a build of the CI has uncommitted changes. Prints the changes.
 uncommitted_changes() {
   local changes
-  changes=$(git status --porcelain)
+  # main runs this function in $(…), where errexit does not stop a failed git.
+  changes=$(git status --porcelain) || return
   if [[ -n "$changes" && -n "${CI:-}" ]]; then
     echo "Uncommitted changes in the CI: a build there must come from a commit." >&2
     echo "$changes" >&2

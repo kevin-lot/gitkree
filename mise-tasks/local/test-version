@@ -17,6 +17,20 @@ commit() {
     --quiet
 }
 
+# The arguments after the name are the environment of local:version. The task must stop with an
+# error of git: a version without the commit is false.
+expect_git_failure() {
+  local errors="" name="$1" repository_path="$PWD"
+  shift
+  if ! errors=$(env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
+    "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path" 2>&1 >/dev/null) \
+    && [[ "$errors" == *"fatal: "* ]]; then
+    return
+  fi
+  echo "FAIL $name: expected an error of git, got '$errors'" >&2
+  failures=$((failures + 1))
+}
+
 # The arguments after the name are the environment of local:version. The task must stop with the
 # error of a bad RELEASE_VERSION: a failure for another cause does not count.
 expect_invalid_version() {
@@ -59,12 +73,17 @@ isolate_git() {
   trap remove_work_folder EXIT
 }
 
-new_repository() {
+# A repository without a commit: git rev-list fails.
+new_empty_repository() {
   local repository_path
   # cd "" succeeds: a failure of mktemp in the argument of cd puts the test in the project.
   repository_path=$(mktemp --directory --tmpdir="$work_path")
   cd "$repository_path"
   git init --quiet
+}
+
+new_repository() {
+  new_empty_repository
   commit one
 }
 
@@ -100,6 +119,13 @@ test_empty_release_version() {
   expect_version "empty RELEASE_VERSION" "0.0.0-1.1.g$(git rev-parse --short HEAD)" RELEASE_VERSION=
 }
 
+test_git_failure() {
+  new_empty_repository
+  expect_git_failure "no commit"
+  # git status fails too, in a release: no repository at all.
+  expect_git_failure "no repository" "GIT_DIR=$work_path/none" RELEASE_VERSION=1.2.3
+}
+
 test_invalid_release_version() {
   local value
   new_repository
@@ -131,6 +157,7 @@ main() {
   isolate_git
   test_docs_ref
   test_empty_release_version
+  test_git_failure
   test_invalid_release_version
   test_no_release_version
   test_release_tag_ignored
