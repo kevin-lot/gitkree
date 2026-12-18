@@ -17,15 +17,17 @@ commit() {
     --quiet
 }
 
-# The arguments after the name are the environment of local:version, which must fail.
-expect_failure() {
-  local name="$1" repository_path="$PWD"
+# The arguments after the name are the environment of local:version. The task must stop with the
+# error of a bad RELEASE_VERSION: a failure for another cause does not count.
+expect_invalid_version() {
+  local errors="" name="$1" repository_path="$PWD"
   shift
-  if ! env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
-    "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path" >/dev/null 2>&1; then
+  if ! errors=$(env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
+    "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path" 2>&1 >/dev/null) \
+    && [[ "$errors" == *"is not the output version of create-tag."* ]]; then
     return
   fi
-  echo "FAIL $name: expected a failure" >&2
+  echo "FAIL $name: expected the error of a bad RELEASE_VERSION, got '$errors'" >&2
   failures=$((failures + 1))
 }
 
@@ -97,7 +99,7 @@ test_invalid_release_version() {
   local value
   new_repository
   for value in v1.2.3 1.0.0-rc1 1.2 01.2.3 $'1.2.3\nfoo'; do
-    expect_failure "invalid RELEASE_VERSION '$value'" "RELEASE_VERSION=$value"
+    expect_invalid_version "invalid RELEASE_VERSION '$value'" "RELEASE_VERSION=$value"
   done
 }
 
