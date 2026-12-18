@@ -37,7 +37,8 @@ forgets.
 Only `generated:hardening:create-tag` chooses the version of a release. `release.yml` gives it to
 `ci.yml` in the input `version`, and `ci.yml` gives it to the tasks in `RELEASE_VERSION`. No task of
 the project looks for a git tag, and no file contains the version. `mise run local:version` shows
-the version of a build, and only this task calculates it. `mise run local:test-version` tests it.
+the version of a build, and only this task calculates it. `mise run local:test-version` tests it,
+and the docs ref of the website.
 
 - In a release, `RELEASE_VERSION=0.1.0` gives the version `0.1.0-1`.
 - Without `RELEASE_VERSION`, in a pull request or on a computer, the version is `0.0.0`. The release

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Test local:version: RELEASE_VERSION of the form of create-tag, else 0.0.0, and never a git tag"
+#MISE description="Test local:version (RELEASE_VERSION of the form of create-tag, else 0.0.0, never a git tag) and the docs ref"
 set -o errexit -o nounset -o pipefail
 
-version_task_path="$(realpath "$(dirname "$0")")/version"
+tasks_path="$(realpath "$(dirname "$0")")"
+version_task_path="$tasks_path/version"
+# shellcheck source=mise-tasks/local/lib/docs-ref.sh
+source "$tasks_path/lib/docs-ref.sh"
 
 # Global: each test adds 1 when it fails, and report reads it.
 failures=0
@@ -26,17 +29,14 @@ expect_failure() {
   failures=$((failures + 1))
 }
 
-# The expected version can hold a glob: the hash of a commit. The arguments after the expected
-# version are the environment of local:version.
+# The arguments after the expected version are the environment of local:version.
 expect_version() {
   local actual="" expected="$2" name="$1" repository_path="$PWD"
   shift 2
   # The task goes to the project folder: GIT_DIR and GIT_WORK_TREE keep git on the test repository.
-  # The glob of the expected version.
-  # shellcheck disable=SC2053
   if actual=$(env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
     "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path") \
-    && [[ $actual == ${expected} ]]; then
+    && [[ "$actual" == "$expected" ]]; then
     return
   fi
   echo "FAIL $name: expected '$expected', got '$actual'" >&2
@@ -78,16 +78,19 @@ report() {
   echo "local:test-version: all the tests pass."
 }
 
+test_docs_ref() {
+  local actual
+  actual="$(docs_ref "") $(docs_ref 1.2.3)"
+  if [[ "$actual" != "main v1.2.3" ]]; then
+    echo "FAIL docs ref: expected 'main v1.2.3', got '$actual'" >&2
+    failures=$((failures + 1))
+  fi
+}
+
 test_empty_release_version() {
   new_repository
   # A pull request gives the input version of ci.yml, which is empty.
-  expect_version "empty RELEASE_VERSION" "0.0.0-1.1.g*" RELEASE_VERSION=
-}
-
-test_no_release_version() {
-  new_repository
-  commit two
-  expect_version "no RELEASE_VERSION" "0.0.0-1.2.g*"
+  expect_version "empty RELEASE_VERSION" "0.0.0-1.1.g$(git rev-parse --short HEAD)" RELEASE_VERSION=
 }
 
 test_invalid_release_version() {
@@ -98,11 +101,17 @@ test_invalid_release_version() {
   done
 }
 
+test_no_release_version() {
+  new_repository
+  commit two
+  expect_version "no RELEASE_VERSION" "0.0.0-1.2.g$(git rev-parse --short HEAD)"
+}
+
 test_release_tag_ignored() {
   new_repository
   git tag v1.2.3
   commit two
-  expect_version "release tag ignored" "0.0.0-1.2.g*"
+  expect_version "release tag ignored" "0.0.0-1.2.g$(git rev-parse --short HEAD)"
   expect_version "release tag ignored, RELEASE_VERSION" "2.0.0-1" RELEASE_VERSION=2.0.0
 }
 
@@ -113,6 +122,7 @@ test_release_version() {
 
 main() {
   isolate_git
+  test_docs_ref
   test_empty_release_version
   test_invalid_release_version
   test_no_release_version

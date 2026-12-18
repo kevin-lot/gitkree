@@ -7,15 +7,13 @@ set -o errexit -o nounset -o pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=packaging/container/build-image.sh
 source packaging/container/build-image.sh
+# shellcheck source=mise-tasks/local/lib/docs-ref.sh
+source mise-tasks/local/lib/docs-ref.sh
 
 url=${REPO_URL:-https://kevin-lot.github.io/gitkree}
-# The website links the docs of its release tag, else main: a later move of the docs breaks no
-# link. RELEASE_VERSION is the version of the release, from create-tag through ci.yml: no task
-# looks for the tag again.
-ref=main
-if [[ -n "${RELEASE_VERSION:-}" ]]; then
-  ref="v$RELEASE_VERSION"
-fi
+# RELEASE_VERSION is the version of the release, from create-tag through ci.yml: no task looks for
+# the tag again.
+ref=$(docs_ref "${RELEASE_VERSION:-}")
 echo "The website links the docs of $ref" >&2
 if [[ -z "${REPO_SIGNING_KEY:-}" && -z "${TEST_KEY:-}" ]]; then
   echo "No signing key: set REPO_SIGNING_KEY (or TEST_KEY=1 for a throwaway one)" >&2
