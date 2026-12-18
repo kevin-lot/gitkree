@@ -52,8 +52,9 @@ isolate_git() {
   while read -r name; do
     unset "$name"
   done <<<"$names"
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  # No option of mktemp is the same on Linux and macOS. mkdir fails on a folder that exists.
+  # The tests read the English messages of git: other languages change "fatal: ".
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 LC_ALL=C
+  # macOS has no long option for mktemp: mkdir needs none, and it fails on a folder that exists.
   work_path="${TMPDIR:-/tmp}/gitkree-test-version.$$.$RANDOM"
   mkdir "$work_path"
   trap remove_work_folder EXIT
@@ -72,7 +73,7 @@ new_repository() {
   commit one
 }
 
-# rm of macOS has no long options: find needs none.
+# macOS has no long option for rm: find needs none.
 remove_work_folder() {
   find "$work_path" -delete
 }
@@ -128,7 +129,7 @@ test_git_failure() {
 test_invalid_release_version() {
   local value
   new_repository
-  for value in v1.2.3 1.0.0-rc1 1.2 01.2.3 $'1.2.3\nfoo'; do
+  for value in 01.2.3 1.0.0-rc1 1.2 $'1.2.3\nfoo' v1.2.3; do
     expect_error "invalid RELEASE_VERSION '$value'" "is not the output version of create-tag." \
       "RELEASE_VERSION=$value"
   done
