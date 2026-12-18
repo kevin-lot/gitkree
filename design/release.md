@@ -46,7 +46,7 @@ and the docs ref of the website.
 - In a release, `RELEASE_VERSION=0.1.0` gives the version `0.1.0-1`.
 - Without `RELEASE_VERSION`, in a pull request or on a computer, the version is `0.0.0`. The release
   field has the number of commits and the commit: `0.0.0-1.42.gabc1234`. On a full clone, a later
-  build sorts after an earlier one. The CI clones only the commit: each package of a pull request
+  commit of one branch sorts after an earlier one. Two branches can sort in any order. The CI clones only the commit: each package of a pull request
   has the release field `1.1.g<commit>`, and their order is not the order of the commits.
 - A local build with uncommitted changes also gets the time of the build:
   `0.0.0-1.42.gabc1234.dirty.202612131430`.

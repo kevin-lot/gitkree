@@ -2,9 +2,8 @@
 #MISE description="Print this build's version: RELEASE_VERSION in a release, else 0.0.0 (the packages)"
 set -o errexit -o nounset -o pipefail
 
-# Prints the version of this build: <version>-<release>.
-# Only this script calculates it. It looks for no git tag: only generated:hardening:create-tag
-# chooses the version of a release.
+# Prints the version of this build: <version>-<release>. Only this script calculates it, and it
+# looks for no git tag: only generated:hardening:create-tag chooses the version of a release.
 cd "$(dirname "$0")/../.."
 # Gives `require_release_version_form`.
 # shellcheck source=mise-tasks/local/lib/release-version.sh
@@ -13,8 +12,8 @@ source mise-tasks/local/lib/release-version.sh
 # computer.
 release_version=${RELEASE_VERSION:-}
 
-# Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit
-# sorts after an earlier one for rpm and dpkg.
+# Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit of
+# one branch sorts after an earlier one for rpm and dpkg.
 build_release() {
   local commit commits
   # main runs this function in $(…), where errexit does not stop a failed git.
