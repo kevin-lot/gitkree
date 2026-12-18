@@ -1,6 +1,6 @@
 # 0002. Each commit of `main` is a release
 - Date: 2026-12-13
-- Status: accepted
+- Status: accepted; the task names of "The release" and the last consequence replaced by [0004](0004-copies-of-hardening.md)
 
 ## Context
 gitkree had no version and no release. `mise run install` compiled the app on the computer, and
