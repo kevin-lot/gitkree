@@ -54,8 +54,9 @@ installs the package from them. Only the real key and the publication come after
   use the type that the change has.
 - A tag can have no release, when a check fails. Run the failed jobs again, or merge a fix: the next
   commit gets a new tag.
-- Only `local:package` reads `RELEASE_VERSION`. A package without it has the version `0.0.0`: a
-  pull request, and a package built on a computer. A build from the sources with Cargo always
-  gives `0.0.0`.
+- The CI gives `RELEASE_VERSION` to `local:package`, through `local:version`, and to
+  `local:sign-package-repos`, for the docs ref of the website. A package without it has the
+  version `0.0.0`: a pull request, and a package built on a computer. A build from the sources
+  with Cargo always gives `0.0.0`.
 - The tasks of the project are in `mise-tasks/local/`. The tasks in `mise-tasks/generated/` are
   copies that Hardening writes: change them in Hardening.
