@@ -356,6 +356,24 @@ impl GitkreeApp {
         }
     }
 
+    /// Moves the selection of the active project with a key. The keys act on the selection of this
+    /// frame, without the diff of an old selection.
+    fn navigate_active(&mut self, key: Option<Navigation>) {
+        let active = self.saved.active.clone();
+        let taken = self.take_active_snapshot();
+        self.close_old_diff(taken.as_deref());
+        match (active, taken, key) {
+            (Some(project), Some(snap), pressed) => {
+                match pressed {
+                    None => {}
+                    Some(navigation) => self.navigate(&snap, navigation),
+                }
+                self.repos.insert(project, RepoState::Ready(snap));
+            }
+            (None, _, _) | (_, None, _) => {}
+        }
+    }
+
     /// Selects the file before or after the selected file. A shown diff follows the selection.
     fn navigate_file(&mut self, snap: &RepoSnapshot, step: Step) {
         let files = self.selection_files(snap);
@@ -827,7 +845,8 @@ impl GitkreeApp {
             None => {}
             Some(diff) => {
                 diff.shown = !diff.shown;
-                if diff.view != wanted {
+                // The file of a worktree can change while its diff is hidden
+                if diff.view != wanted || diff.change_set.worktree().is_some() {
                     diff.view = wanted;
                     diff.state = DiffState::Loading;
                 }
@@ -936,7 +955,7 @@ impl eframe::App for GitkreeApp {
         if escapes_diff(ui.ctx()) {
             self.hide_diff();
         }
-        let key = navigation_key(ui.ctx());
+        self.navigate_active(navigation_key(ui.ctx()));
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
         egui::Panel::top("toolbar")
             .frame(panel_frame)
@@ -959,10 +978,6 @@ impl eframe::App for GitkreeApp {
         // can borrow `self` as mutable.
         let active = self.saved.active.clone();
         let taken = self.take_active_snapshot();
-        match (&taken, key) {
-            (Some(snap), Some(pressed)) => self.navigate(snap, pressed),
-            (None, _) | (_, None) => {}
-        }
 
         match &taken {
             None => {}
@@ -1440,10 +1455,10 @@ fn file_list(
             .auto_shrink([false, false])
             .max_height(list.max_height)
             .show_rows(block, FILE_ROW_H, files.len(), |rows, range| {
-                let position = open.and_then(|shown| {
+                let position = open.filter(|_| return list.reveals_open).and_then(|shown| {
                     return files.iter().position(|file| return file == shown);
                 });
-                match position.filter(|_| return list.reveals_open) {
+                match position {
                     None => {}
                     Some(row) => graph_view::reveal_row(rows, (range.start, row), FILE_ROW_H),
                 }
@@ -1660,7 +1675,8 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Option<Color32>) -> egui::Res
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
 fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
-    if egui::Popup::is_any_open(ctx) || ctx.egui_wants_keyboard_input() {
+    let has_modifier = ctx.input(|input| return !input.modifiers.is_none());
+    if has_modifier || egui::Popup::is_any_open(ctx) || ctx.egui_wants_keyboard_input() {
         return None;
     }
     let keys = [
@@ -2145,6 +2161,28 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_worktree_diff_is_read_again_when_it_is_shown() {
+        let project = PathBuf::from("/project");
+        let change_set = ChangeSet::Unstaged(project.clone());
+        let mut app = empty_app();
+        let file = changed_file("a");
+        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, View::default()),
+            Ok(FileDiff::Binary),
+        );
+        app.hide_diff();
+        app.navigate(&changed_snapshot(&project, vec![file]), Navigation::Toggle);
+        let state = app
+            .diff
+            .as_ref()
+            .map(|diff| return (diff.shown, matches!(diff.state, DiffState::Loading)));
+        assert_eq!(state, Some((true, true)), "the file can change on the disk");
+    }
+
+    #[test]
     fn a_project_is_loading_after_a_retry() {
         let folder = PathBuf::from("/project");
         let mut app = empty_app();
@@ -2533,6 +2571,40 @@ mod tests {
         assert_eq!(colors, [color, None, color]);
         let mask = git::mask_bit(color_slot("feature"));
         assert_eq!(row_masks(&snap), [mask, 0]);
+    }
+
+    #[test]
+    fn navigation_key_takes_an_arrow_without_a_modifier() {
+        let ctx = egui::Context::default();
+        let key = |modifiers: egui::Modifiers| {
+            let input = egui::RawInput {
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key: egui::Key::ArrowDown,
+                        modifiers,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                    },
+                ],
+                ..egui::RawInput::default()
+            };
+            let mut found = None;
+            let mut output = ctx.run_ui(input, |ui| found = navigation_key(ui.ctx()));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return found;
+        };
+        assert_eq!(
+            key(egui::Modifiers::NONE),
+            Some(Navigation::Row(Step::Forward))
+        );
+        assert_eq!(
+            key(egui::Modifiers::SHIFT),
+            None,
+            "Shift extends a text selection"
+        );
     }
 
     #[test]

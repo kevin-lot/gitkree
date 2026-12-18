@@ -589,9 +589,9 @@ pub(crate) fn color_slot(name: &str) -> usize {
 /// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
 /// before the first row that it draws: `rows.0` is this first row, and `rows.1` the row to show.
 pub(crate) fn reveal_row(ui: &egui::Ui, (first, row): (usize, usize), row_h: f32) {
-    let cursor = ui.cursor();
-    let top = cursor.top() - px(first) * row_h + px(row) * row_h;
-    let rect = Rect::from_min_size(Pos2::new(cursor.left(), top), Vec2::new(1.0, row_h));
+    // The left of the visible part: the horizontal scroll stays
+    let top = ui.cursor().top() - px(first) * row_h + px(row) * row_h;
+    let rect = Rect::from_min_size(Pos2::new(ui.clip_rect().left(), top), Vec2::new(1.0, row_h));
     ui.scroll_to_rect(rect, None);
 }
 
