@@ -89,7 +89,7 @@ worktrees whose HEAD contains the commit. Hover a worktree to see its folder.
 added, a minus is deleted, a pencil is modified, and an arrow is renamed (`old → new`).
 
 Click a file to see its diff in place of the graph, and click another file to see the next one. The
-cross, `Esc` or a second click on the file closes the diff. The rows icon shows the unified diff, and
+cross, `Esc` or a second click on the file hides the diff, and the file stays selected. The rows icon shows the unified diff, and
 the columns icon puts the old text on the left and the new one on the right. The pilcrow (¶) hides
 the whitespace changes and the blank lines; click it again to show them. The icon with two arrows
 shows all the lines of the file; click it again to see only the lines near the changes.
@@ -98,6 +98,18 @@ Click "Uncommitted changes" to see the files of the worktree that are not commit
 "Staged" (the index compared to the last commit) and "Not staged" (the disk compared to the index,
 with the new files). Click a file to see its diff. A file that is staged, then changed again, is in
 the two lists.
+
+### Keyboard
+
+| Key | Action |
+|---|---|
+| ↑ / ↓ | Select the row before or after in the graph. |
+| ← / → | Select the file before or after in the details. A shown diff follows the file. |
+| Enter | Show the diff of the selected file, or hide it. |
+| Esc | Hide the diff. The file stays selected. |
+
+In the uncommitted changes, → goes from the last staged file to the first file that is not staged.
+The keys do nothing when a menu is open.
 
 ### Footer
 The line at the bottom of the window shows the active project, the branch of its main worktree

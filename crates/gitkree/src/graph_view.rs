@@ -89,6 +89,8 @@ pub(crate) struct ViewState<'view> {
     /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
     /// main branch have no bit: they are gray.
     pub masks: &'view [u64],
+    /// The row to bring into the view with the least scroll: the keyboard moves the selection.
+    pub reveal: &'view mut Option<usize>,
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
     /// The full name of the branch that the user double-clicks.
@@ -584,6 +586,15 @@ pub(crate) fn color_slot(name: &str) -> usize {
     return usize::try_from(hash.checked_rem(count).unwrap_or(0)).unwrap_or(0);
 }
 
+/// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
+/// before the first row that it draws: `rows.0` is this first row, and `rows.1` the row to show.
+pub(crate) fn reveal_row(ui: &egui::Ui, (first, row): (usize, usize), row_h: f32) {
+    let cursor = ui.cursor();
+    let top = cursor.top() - px(first) * row_h + px(row) * row_h;
+    let rect = Rect::from_min_size(Pos2::new(cursor.left(), top), Vec2::new(1.0, row_h));
+    ui.scroll_to_rect(rect, None);
+}
+
 pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>) {
     if snap.commits.is_empty() {
         ui.centered_and_justified(|center| return center.label("No commits"));
@@ -593,6 +604,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         heads,
         lane_masks,
         masks,
+        reveal,
         scroll_to,
         selected,
         switch,
@@ -615,6 +627,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     // (and show_rows uses this spacing to calculate the visible rows)
     ui.spacing_mut().item_spacing.y = 0.0;
     area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
+        match reveal.take() {
+            None => {}
+            Some(row) => reveal_row(list, (range.start, row), ROW_H),
+        }
         let width = list.available_width().max(800.0);
         for row in range {
             let (kind, graph) = match (row_kind(snap, uncommitted, row), snap.graph.rows.get(row)) {
