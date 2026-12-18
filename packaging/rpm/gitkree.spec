@@ -1,7 +1,7 @@
 Name:           gitkree
 # Packages only: the tests are a step of their own (`mise run local:check`), and no debug packages.
 %global debug_package %{nil}
-# The version of the last release tag, given by `mise run local:package`.
+# The version of the release, or 0.0.0 outside a release, given by `mise run local:package`.
 Version:        %{gitkree_version}
 # 1 for a release; 1.<commits>.g<commit> for a later build, which sorts after the release it
 # follows, so `dnf install` upgrades to it.

@@ -32,8 +32,8 @@ const DUMP_COMMITS: usize = 50;
 /// The icon of the window. Wayland ignores it: the desktop takes the icon of the menu entry.
 const ICON: &[u8] = include_bytes!("../icons/gitkree-256.png");
 
-/// The version of the package: `<version>-<release>`. `mise run local:package` reads it from the git
-/// tag. A build from the sources without it gives `0.0.0`.
+/// The version of the package: `<version>-<release>`, from `mise run local:package`. A build from
+/// the sources without it gives `0.0.0`.
 const VERSION: &str = match option_env!("GITKREE_BUILD") {
     None => env!("CARGO_PKG_VERSION"),
     Some(version) => version,

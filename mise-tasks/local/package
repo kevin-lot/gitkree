@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=packaging/container/build-image.sh
 source packaging/container/build-image.sh
 
-# The version of this build, from the last git tag: <version>-<release>.
+# The version of this build: <version>-<release>. RELEASE_VERSION gives the version of a release.
 build=$(mise-tasks/local/version)
 # FEDORA=<release>: build the RPM of this Fedora release only.
 fedora=${FEDORA:-}

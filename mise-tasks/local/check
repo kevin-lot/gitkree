@@ -5,3 +5,4 @@ set -o errexit -o nounset -o pipefail
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- --deny warnings
 cargo test --locked --workspace
+mise run local:test-version
