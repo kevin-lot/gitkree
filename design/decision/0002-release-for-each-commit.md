@@ -14,12 +14,13 @@ wrote its menu entry in the home folder.
 ### The release
 `.github/workflows/release.yml` runs on a push to `main`. Its jobs run in this sequence:
 
-1. `create-tag` runs `mise run hardening:create-tag`. The version comes from the Conventional Commits
-   since the last release tag: `feat` gives a minor version, a breaking change (`!`) a major version,
-   all the others a patch.
+1. `create-tag` runs `mise run generated:hardening:create-tag`. The version comes from the
+   Conventional Commits since the last release tag: `feat` gives a minor version, a breaking change
+   (`!`) a major version, all the others a patch.
 2. `ci` runs the full CI on this commit, with the input `release`. The packages use no cache, and the
    real key signs the repositories.
-3. `create-release` runs `mise run hardening:create-release`: one GitHub release, with the packages.
+3. `create-release` runs `mise run generated:hardening:create-release`: one GitHub release, with
+   the packages.
 4. `publish-package-repos` publishes the repositories of this run on GitHub Pages, unless a newer
    release exists: a run that starts again must not bring old packages back.
 
@@ -53,5 +54,5 @@ installs the package from them. Only the real key and the publication come after
 - A tag can have no release, when a check fails. Run the failed jobs again, or merge a fix: the next
   commit gets a new tag.
 - A build from the sources with Cargo has the version `0.0.0`.
-- The tasks of the project are in `mise-tasks/local/`. Hardening brings the audit, `actionlint`,
-  `shellcheck`, `shfmt` and `zizmor`.
+- The tasks of the project are in `mise-tasks/local/`. The tasks in `mise-tasks/generated/` are
+  copies that Hardening writes: change them in Hardening.
