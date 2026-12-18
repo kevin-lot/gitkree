@@ -10,7 +10,9 @@ source "$tasks_path/lib/release-version.sh"
 
 # Global: each test adds 1 when it fails, and report reads it.
 failures=0
-# Global: isolate_git makes this folder, and new_repository puts the test repositories in it.
+# Global: new_empty_repository adds 1 and names the new repository with it.
+repositories=0
+# Global: isolate_git makes this folder, and new_empty_repository puts the test repositories in it.
 work_path=""
 
 commit() {
@@ -18,42 +20,23 @@ commit() {
     --quiet
 }
 
-# The arguments after the name are the environment of local:version. The task must stop with an
-# error of git: a version without the commit is false.
-expect_git_failure() {
-  local errors="" name="$1" repository_path="$PWD"
-  shift
-  if ! errors=$(env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
-    "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path" 2>&1 >/dev/null) \
-    && [[ "$errors" == *"fatal: "* ]]; then
+# The arguments after the message are the environment of local:version. The task must stop with
+# this error: a failure for another cause does not count.
+expect_error() {
+  local errors="" message="$2" name="$1"
+  shift 2
+  if ! errors=$(run_version "$@" 2>&1 >/dev/null) && [[ "$errors" == *"$message"* ]]; then
     return
   fi
-  echo "FAIL $name: expected an error of git, got '$errors'" >&2
-  failures=$((failures + 1))
-}
-
-# The arguments after the name are the environment of local:version. The task must stop with the
-# error of a bad RELEASE_VERSION: a failure for another cause does not count.
-expect_invalid_version() {
-  local errors="" name="$1" repository_path="$PWD"
-  shift
-  if ! errors=$(env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
-    "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path" 2>&1 >/dev/null) \
-    && [[ "$errors" == *"is not the output version of create-tag."* ]]; then
-    return
-  fi
-  echo "FAIL $name: expected the error of a bad RELEASE_VERSION, got '$errors'" >&2
+  echo "FAIL $name: expected the error '$message', got '$errors'" >&2
   failures=$((failures + 1))
 }
 
 # The arguments after the expected version are the environment of local:version.
 expect_version() {
-  local actual="" expected="$2" name="$1" repository_path="$PWD"
+  local actual="" expected="$2" name="$1"
   shift 2
-  # The task goes to the project folder: GIT_DIR and GIT_WORK_TREE keep git on the test repository.
-  if actual=$(env --unset=RELEASE_VERSION "GIT_DIR=$repository_path/.git" \
-    "GIT_WORK_TREE=$repository_path" "$@" "$version_task_path") \
-    && [[ "$actual" == "$expected" ]]; then
+  if actual=$(run_version "$@") && [[ "$actual" == "$expected" ]]; then
     return
   fi
   echo "FAIL $name: expected '$expected', got '$actual'" >&2
@@ -63,23 +46,24 @@ expect_version() {
 # A hook exports GIT_DIR and the like: without unset, the tests write in the project. Without the
 # configuration of the computer, no hook and no signature run.
 isolate_git() {
-  local -a local_variables
-  local names
+  local name names
   # errexit does not see a failure in a process substitution: thus a variable first.
   names=$(git rev-parse --local-env-vars)
-  mapfile -t local_variables <<<"$names"
-  unset "${local_variables[@]}"
+  while read -r name; do
+    unset "$name"
+  done <<<"$names"
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  work_path=$(mktemp --directory)
+  # No option of mktemp is the same on Linux and macOS. mkdir fails on a folder that exists.
+  work_path="${TMPDIR:-/tmp}/gitkree-test-version.$$.$RANDOM"
+  mkdir "$work_path"
   trap remove_work_folder EXIT
 }
 
 # A repository without a commit: git rev-list fails.
 new_empty_repository() {
-  local repository_path
-  # cd "" succeeds: a failure of mktemp in the argument of cd puts the test in the project.
-  repository_path=$(mktemp --directory --tmpdir="$work_path")
-  cd "$repository_path"
+  repositories=$((repositories + 1))
+  mkdir "$work_path/$repositories"
+  cd "$work_path/$repositories"
   git init --quiet
 }
 
@@ -88,8 +72,9 @@ new_repository() {
   commit one
 }
 
+# rm of macOS has no long options: find needs none.
 remove_work_folder() {
-  rm --force --recursive "$work_path"
+  find "$work_path" -delete
 }
 
 report() {
@@ -98,6 +83,19 @@ report() {
     exit 1
   fi
   echo "local:test-version: all the tests pass."
+}
+
+# Runs local:version on the test repository, with the environment of the arguments (NAME=value).
+# The task goes to the project folder: GIT_DIR and GIT_WORK_TREE keep git on the test repository.
+run_version() {
+  local repository_path="$PWD"
+  (
+    unset RELEASE_VERSION
+    # The arguments are NAME=value: export takes them as they are.
+    # shellcheck disable=SC2163
+    export "GIT_DIR=$repository_path/.git" "GIT_WORK_TREE=$repository_path" "$@"
+    "$version_task_path"
+  )
 }
 
 test_docs_ref() {
@@ -122,16 +120,17 @@ test_empty_release_version() {
 
 test_git_failure() {
   new_empty_repository
-  expect_git_failure "no commit"
+  expect_error "no commit" "fatal: "
   # git status fails too, in a release: no repository at all.
-  expect_git_failure "no repository" "GIT_DIR=$work_path/none" RELEASE_VERSION=1.2.3
+  expect_error "no repository" "fatal: " "GIT_DIR=$work_path/none" RELEASE_VERSION=1.2.3
 }
 
 test_invalid_release_version() {
   local value
   new_repository
   for value in v1.2.3 1.0.0-rc1 1.2 01.2.3 $'1.2.3\nfoo'; do
-    expect_invalid_version "invalid RELEASE_VERSION '$value'" "RELEASE_VERSION=$value"
+    expect_error "invalid RELEASE_VERSION '$value'" "is not the output version of create-tag." \
+      "RELEASE_VERSION=$value"
   done
 }
 
