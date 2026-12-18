@@ -17,10 +17,10 @@ wrote its menu entry in the home folder.
 1. `create-tag` runs `mise run generated:hardening:create-tag`. The version comes from the
    Conventional Commits since the last release tag: `feat` gives a minor version, a breaking change
    (`!`) a major version, all the others a patch.
-2. `ci` runs the full CI on this commit, with the input `release`. The packages use no cache, and the
-   real key signs the repositories.
-3. `create-release` runs `mise run generated:hardening:create-release`: one GitHub release, with
-   the packages.
+2. `ci` runs the full CI on this commit, with the inputs `release` and `version`. The packages use
+   no cache, and the real key signs the repositories.
+3. `create-release` runs `mise run generated:hardening:create-release` with the tag of `create-tag`:
+   one GitHub release, with the packages.
 4. `publish-package-repos` publishes the repositories of this run on GitHub Pages, unless a newer
    release exists: a run that starts again must not bring old packages back.
 
@@ -33,7 +33,8 @@ repositories, so the system upgrades gitkree with the other programs. The packag
 `mise run install`.
 
 ### The version
-The version comes only from the tag, and no file holds it. `gitkree --version` shows it.
+Only `create-tag` chooses the version. The CI gives it to the tasks in `RELEASE_VERSION`: no task
+looks for the tag again, and no file holds the version. `gitkree --version` shows it.
 
 ### A pull request tests the release
 The CI of a pull request makes the same packages and the same repositories, with a temporary key, and
@@ -53,6 +54,7 @@ installs the package from them. Only the real key and the publication come after
   use the type that the change has.
 - A tag can have no release, when a check fails. Run the failed jobs again, or merge a fix: the next
   commit gets a new tag.
-- A build from the sources with Cargo has the version `0.0.0`.
+- A build without `RELEASE_VERSION` has the version `0.0.0`: a pull request, a package built on a
+  computer, and a build from the sources with Cargo.
 - The tasks of the project are in `mise-tasks/local/`. The tasks in `mise-tasks/generated/` are
   copies that Hardening writes: change them in Hardening.

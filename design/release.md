@@ -34,15 +34,20 @@ forgets.
 
 ## Version
 
-The version is the highest release tag `v<major>.<minor>.<patch>` in the history. No file contains
-it. `mise run local:version` shows it, and only this task calculates it.
+Only `generated:hardening:create-tag` chooses the version of a release. `release.yml` gives it to
+`ci.yml` in the input `version`, and `ci.yml` gives it to the tasks in `RELEASE_VERSION`. No task of
+the project looks for a git tag, and no file contains the version. `mise run local:version` shows
+the version of a build, and only this task calculates it. `mise run local:test-version` tests it.
 
-- On the tag `v0.1.0`, a build has the version `0.1.0-1`.
-- Three commits after the tag, a build has the version `0.1.0-1.3.gabc1234`.
+- In a release, `RELEASE_VERSION=0.1.0` gives the version `0.1.0-1`.
+- Without `RELEASE_VERSION`, in a pull request or on a computer, the version is `0.0.0`. The release
+  field has the number of commits and the commit: `0.0.0-1.42.gabc1234`. On a full clone, a later
+  build sorts after an earlier one.
 - A local build with uncommitted changes also gets the time of the build:
-  `0.1.0-1.3.gabc1234.dirty.202612131430`.
+  `0.0.0-1.42.gabc1234.dirty.202612131430`.
 - The package build gives it to the compiler in `GITKREE_BUILD`, for `gitkree --version`.
   `local:test-install` makes sure that the program has the version of its package.
+- The website of the repositories links the docs of the tag `v<RELEASE_VERSION>`, else of `main`.
 
 ## CI and release
 
