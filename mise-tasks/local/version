@@ -12,6 +12,16 @@ source mise-tasks/local/lib/release-version.sh
 # computer.
 release_version=${RELEASE_VERSION:-}
 
+# Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit of
+# one branch sorts after an earlier one for rpm and dpkg.
+build_release() {
+  local commit commits
+  # clean_build runs this function in $(…), where errexit does not stop a failed git.
+  commits=$(git rev-list --count HEAD) || return
+  commit=$(git rev-parse --short HEAD) || return
+  echo "1.$commits.g$commit"
+}
+
 # Prints <version>-<release> of this build, without the mark of uncommitted changes.
 clean_build() {
   local release
@@ -31,16 +41,6 @@ dirty_mark() {
   fi
   # One number, starting with the year: never a leading zero (valid for SemVer too).
   echo ".dirty.$(date +%Y%m%d%H%M)"
-}
-
-# Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit of
-# one branch sorts after an earlier one for rpm and dpkg.
-build_release() {
-  local commit commits
-  # clean_build runs this function in $(…), where errexit does not stop a failed git.
-  commits=$(git rev-list --count HEAD) || return
-  commit=$(git rev-parse --short HEAD) || return
-  echo "1.$commits.g$commit"
 }
 
 # Stops if a build of the CI has uncommitted changes. Prints the changes.

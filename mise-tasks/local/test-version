@@ -54,9 +54,8 @@ isolate_git() {
   done <<<"$names"
   # The tests read the English messages of git: other languages change "fatal: ".
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 LC_ALL=C
-  # macOS has no long option for mktemp: mkdir needs none. The folder of the user first, so that
-  # another user cannot take the name; mkdir fails on a folder that exists.
-  work_path="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/gitkree-test-version.$$.$RANDOM"
+  # macOS has no long option for mktemp: mkdir needs none, and it fails on a folder that exists.
+  work_path="$(temporary_folder)/gitkree-test-version.$$.$RANDOM"
   mkdir "$work_path"
   trap remove_work_folder EXIT
 }
@@ -98,6 +97,16 @@ run_version() {
     export "GIT_DIR=$repository_path/.git" "GIT_WORK_TREE=$repository_path" "$@"
     "$version_task_path"
   )
+}
+
+# Prints the folder of the user if it exists, else the shared one: in the folder of the user,
+# another user cannot take the name first. A container can get XDG_RUNTIME_DIR without its folder.
+temporary_folder() {
+  if [[ -d "${XDG_RUNTIME_DIR:-}" && -w "${XDG_RUNTIME_DIR:-}" ]]; then
+    echo "$XDG_RUNTIME_DIR"
+    return
+  fi
+  echo "${TMPDIR:-/tmp}"
 }
 
 test_docs_ref() {
