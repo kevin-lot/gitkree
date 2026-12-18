@@ -7,8 +7,8 @@ set -o errexit -o nounset -o pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=packaging/container/build-image.sh
 source packaging/container/build-image.sh
-# shellcheck source=mise-tasks/local/lib/docs-ref.sh
-source mise-tasks/local/lib/docs-ref.sh
+# shellcheck source=mise-tasks/local/lib/release-version.sh
+source mise-tasks/local/lib/release-version.sh
 
 url=${REPO_URL:-https://kevin-lot.github.io/gitkree}
 # RELEASE_VERSION is the version of the release, from create-tag through ci.yml: no task looks for

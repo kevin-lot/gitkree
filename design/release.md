@@ -11,6 +11,9 @@ mise run local:install        # install the package built last (sudo)
 mise run local:test-install   # in a container: install the package as root and examine it
 ```
 
+A local package has the version `0.0.0`. Thus `mise run local:install` downgrades an installed
+release, and the next `dnf upgrade` or `apt upgrade` puts the release back.
+
 `mise run local:package` needs podman. A volume keeps the Cargo downloads and the compiled
 crates. These variables change the build:
 

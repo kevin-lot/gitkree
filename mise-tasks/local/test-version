@@ -4,8 +4,8 @@ set -o errexit -o nounset -o pipefail
 
 tasks_path="$(realpath "$(dirname "$0")")"
 version_task_path="$tasks_path/version"
-# shellcheck source=mise-tasks/local/lib/docs-ref.sh
-source "$tasks_path/lib/docs-ref.sh"
+# shellcheck source=mise-tasks/local/lib/release-version.sh
+source "$tasks_path/lib/release-version.sh"
 
 # Global: each test adds 1 when it fails, and report reads it.
 failures=0
@@ -85,6 +85,11 @@ test_docs_ref() {
   actual="$(docs_ref "") $(docs_ref 1.2.3)"
   if [[ "$actual" != "main v1.2.3" ]]; then
     echo "FAIL docs ref: expected 'main v1.2.3', got '$actual'" >&2
+    failures=$((failures + 1))
+  fi
+  # A bad RELEASE_VERSION gives no link to a tag that does not exist (vv1.2.3).
+  if (docs_ref v1.2.3 >/dev/null 2>&1); then
+    echo "FAIL docs ref: expected a failure for 'v1.2.3'" >&2
     failures=$((failures + 1))
   fi
 }
