@@ -57,7 +57,8 @@ You can also drag a folder into the window.
 mise run local:check
 ```
 
-It checks the format, the coding rules, clippy, the tests, the shell scripts and the workflows.
+It checks the format, clippy and the tests. Hardening checks the coding rules, the shell scripts
+and the workflows.
 
 ## Documentation
 
