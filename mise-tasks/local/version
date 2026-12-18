@@ -6,6 +6,7 @@ set -o errexit -o nounset -o pipefail
 # Only this script calculates it. It looks for no git tag: only generated:hardening:create-tag
 # chooses the version of a release.
 cd "$(dirname "$0")/../.."
+# Gives `require_release_version_form`.
 # shellcheck source=mise-tasks/local/lib/release-version.sh
 source mise-tasks/local/lib/release-version.sh
 # The version of the release, from create-tag through ci.yml. Empty in a pull request and on a

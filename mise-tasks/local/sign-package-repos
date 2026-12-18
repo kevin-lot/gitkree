@@ -5,8 +5,10 @@
 set -o errexit -o nounset -o pipefail
 
 cd "$(dirname "$0")/../.."
+# Gives `build_image` and `$debian_image`.
 # shellcheck source=packaging/container/build-image.sh
 source packaging/container/build-image.sh
+# Gives `docs_ref`.
 # shellcheck source=mise-tasks/local/lib/release-version.sh
 source mise-tasks/local/lib/release-version.sh
 

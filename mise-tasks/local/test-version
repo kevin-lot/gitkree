@@ -4,6 +4,7 @@ set -o errexit -o nounset -o pipefail
 
 tasks_path="$(realpath "$(dirname "$0")")"
 version_task_path="$tasks_path/version"
+# Gives `docs_ref`.
 # shellcheck source=mise-tasks/local/lib/release-version.sh
 source "$tasks_path/lib/release-version.sh"
 
