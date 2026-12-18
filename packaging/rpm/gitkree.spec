@@ -3,8 +3,8 @@ Name:           gitkree
 %global debug_package %{nil}
 # The version of the release, or 0.0.0 outside a release, given by `mise run local:package`.
 Version:        %{gitkree_version}
-# 1 for a release; 1.<commits>.g<commit> for a later build, which sorts after the release it
-# follows, so `dnf install` upgrades to it.
+# 1 for a release; 1.<commits>.g<commit> for a build outside a release. Its version 0.0.0 sorts
+# before each release: `mise run local:install` downgrades an installed release.
 Release:        %{?gitkree_release}%{!?gitkree_release:1}%{?dist}
 Summary:        Git history viewer for many projects, with a focus on worktrees
 License:        MIT

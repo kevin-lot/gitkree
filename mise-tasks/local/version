@@ -9,6 +9,8 @@ cd "$(dirname "$0")/../.."
 # The version of the release, from create-tag through ci.yml. Empty in a pull request and on a
 # computer.
 release_version=${RELEASE_VERSION:-}
+# The form of create-tag, without the v: the packages split the build on its first '-'.
+version_form='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
 # Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit
 # sorts after an earlier one for rpm and dpkg.
@@ -33,6 +35,9 @@ main() {
   if [[ -z "$version" ]]; then
     version=0.0.0
     release=$(build_release)
+  elif [[ ! "$version" =~ $version_form ]]; then
+    echo "RELEASE_VERSION '$version' is not the output version of create-tag." >&2
+    exit 1
   fi
   changes=$(uncommitted_changes)
   # One number, starting with the year: never a leading zero (valid for SemVer too).
