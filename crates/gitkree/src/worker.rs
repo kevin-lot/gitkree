@@ -18,6 +18,7 @@ use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeSt
 use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
+use gitkree_core::rebase::{self, Plan, Refusal};
 use gitkree_core::settings::{self, Change, WriteError};
 use gitkree_exit::OrError as _;
 
@@ -40,6 +41,11 @@ pub(crate) enum Request {
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
+    /// Tell what the rebase of a local branch of this repository does: its short name, and the full
+    /// name of the other branch.
+    PlanRebase(PathBuf, String, String),
+    /// Do the rebase that the user confirmed.
+    Rebase(PathBuf, Plan),
     /// Write a setting of this repository.
     Set(PathBuf, Change),
     /// Switch the main worktree of this repository to a branch: its full name.
@@ -62,6 +68,10 @@ pub(crate) enum Response {
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
+    /// The plan of a rebase: the repository, the branch and the other branch of the request.
+    Planned(PathBuf, String, String, Result<Plan, Refusal>),
+    /// The rebase of a plan, and the number of its new commits.
+    Rebased(PathBuf, Plan, Result<usize, Refusal>),
     /// The change of a setting of this repository, and its result.
     Set(PathBuf, Change, Result<(), WriteError>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
@@ -212,6 +222,16 @@ impl State {
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
             Msg::Ui(Request::Load(project)) => self.request_load(project),
+            Msg::Ui(Request::PlanRebase(project, branch, onto)) => {
+                let plan = rebase::plan(&project, &branch, &onto);
+                self.reply(Response::Planned(project, branch, onto, plan));
+            }
+            Msg::Ui(Request::Rebase(project, plan)) => {
+                let result = rebase::apply(&project, &plan);
+                // Also without a watcher: the graph shows the new commits
+                self.request_load(project.clone());
+                self.reply(Response::Rebased(project, plan, result));
+            }
             Msg::Ui(Request::Set(project, change)) => {
                 let result = settings::apply(&project, &change);
                 // Also without a watcher: the sidebar shows the new name
@@ -442,6 +462,8 @@ mod tests {
                         | Response::Diff(..)
                         | Response::Files(..)
                         | Response::Loaded(..)
+                        | Response::Planned(..)
+                        | Response::Rebased(..)
                         | Response::Set(..)
                         | Response::Switched(..),
                     ) => {}
@@ -502,6 +524,8 @@ mod tests {
                 | Response::Diff(..)
                 | Response::Failed(..)
                 | Response::Files(..)
+                | Response::Planned(..)
+                | Response::Rebased(..)
                 | Response::Set(..)
                 | Response::Switched(..) => {}
                 Response::Loaded(changed, _) => {
@@ -548,6 +572,46 @@ mod tests {
         ));
         fs::rename(&hidden, &object).unwrap();
         project.wait_for(|snap| return snap.commits.len() == 2);
+    }
+
+    #[test]
+    fn a_rebase_gives_its_plan_then_loads_again() {
+        let project = Project::loaded();
+        let mut config = project.repo.config().unwrap();
+        config.set_str("user.name", "Test").unwrap();
+        config
+            .set_str("user.email", "test@example.invalid")
+            .unwrap();
+        config.set_bool("commit.gpgsign", false).unwrap();
+        let root = project.repo.head().unwrap().peel_to_commit().unwrap();
+        project.repo.branch("late", &root, false).unwrap();
+        commit(&project.repo, &[root.id()]);
+        let main = project.repo.head().unwrap().name().unwrap().to_owned();
+        project.wait_until_quiet();
+        let request = Request::PlanRebase(project.path(), "late".to_owned(), main.clone());
+        project.worker.send(request);
+        let plan = match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
+            Response::Planned(_, branch, onto, Ok(plan)) => {
+                assert_eq!((branch.as_str(), onto), ("late", main));
+                plan
+            }
+            Response::Checked(_)
+            | Response::Diff(..)
+            | Response::Failed(..)
+            | Response::Files(..)
+            | Response::Loaded(..)
+            | Response::Planned(..)
+            | Response::Rebased(..)
+            | Response::Set(..)
+            | Response::Switched(..) => panic!("no plan"),
+        };
+        project.worker.send(Request::Rebase(project.path(), plan));
+        project.wait_for(|snap| {
+            return snap
+                .items
+                .iter()
+                .any(|item| return item.name == "late" && item.tip != root.id());
+        });
     }
 
     #[test]
@@ -676,6 +740,8 @@ mod tests {
                     | Response::Failed(..)
                     | Response::Files(..)
                     | Response::Loaded(..)
+                    | Response::Planned(..)
+                    | Response::Rebased(..)
                     | Response::Set(..)
                     | Response::Switched(..) => {}
                     Response::Diff(_, read, asked, _, result) => {

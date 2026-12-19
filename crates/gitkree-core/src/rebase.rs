@@ -1,0 +1,605 @@
+//! Rebases a local branch onto a different branch, as `git rebase` does.
+//!
+//! The new commits are made in memory: the branch and its files change only when all the commits
+//! apply. A conflict changes nothing.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use git2::{Commit, ErrorCode, Index, Oid, Repository, Signature, Sort};
+use gitkree_exit::OrError as _;
+
+use crate::changes::{self, FilesError};
+use crate::checkout::{self, SwitchError};
+use crate::git::{self, OpenError};
+use crate::settings;
+
+const LOCAL_PREFIX: &str = "refs/heads/";
+
+/// What a rebase does. The user confirms it, then [`apply`] refuses to do something different.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The short name of the branch.
+    pub branch: String,
+    /// The number of the commits to write again. 0 when the branch only moves forward.
+    pub commits: usize,
+    /// The full name of the branch that gets the commits.
+    pub onto: String,
+    pub onto_tip: Oid,
+    /// The number of these commits that a remote branch has.
+    pub pushed: usize,
+    /// The last commit of the branch before the rebase.
+    pub tip: Oid,
+}
+
+/// Why a rebase is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("cannot write the files: {0}")]
+    Checkout(#[source] SwitchError),
+    #[error("{commit} has a conflict in: {}", .files.join(", "))]
+    Conflict { commit: String, files: Vec<String> },
+    #[error(transparent)]
+    Files(#[from] FilesError),
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    /// The operation of git that is not finished in the worktree of the branch.
+    #[error("a {0} is in progress: finish it first")]
+    InProgress(&'static str),
+    #[error("the branch has merge commits: rebase it with git")]
+    Merges,
+    #[error("a branch moved after the confirmation: start again")]
+    Moved,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    /// libgit2 does not sign: the new commits would lose their signature.
+    #[error("commit.gpgsign is on, and gitkree does not sign: rebase the branch with git")]
+    Signed,
+    #[error("the worktree {} has changes that are not committed", .0.display())]
+    Uncommitted(PathBuf),
+    #[error("the two branches have no common commit")]
+    Unrelated,
+    /// libgit2 does not know this: the rebase would write wrong files.
+    #[error("the repository uses {0}: rebase the branch with git")]
+    Unsupported(&'static str),
+    #[error("the branch already has all the commits of the other one")]
+    UpToDate,
+}
+
+/// Does the rebase that the user confirmed, and gives the number of the new commits. A commit whose
+/// changes are already there is dropped.
+///
+/// # Errors
+/// When a commit has a conflict, when a branch moved after the plan, or for a reason of [`plan`].
+/// Nothing changes then. An error of the disk can stop the write of the files halfway.
+pub fn apply(project: &Path, confirmed: &Plan) -> Result<usize, Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    let current = make_plan(&repo, &confirmed.branch, &confirmed.onto).or_error()?;
+    if current != *confirmed {
+        return Err(Refusal::Moved);
+    }
+    let (new_tip, count) = replay(&repo, confirmed).or_error()?;
+    finish(&repo, confirmed, new_tip).or_error()?;
+    return Ok(count);
+}
+
+/// Tells what the rebase of a local branch does: `branch` is its short name, and `onto` the full name
+/// of a local or of a remote branch.
+///
+/// # Errors
+/// When the rebase is not possible, or not safe: see [`Refusal`].
+pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    return make_plan(&repo, branch, onto);
+}
+
+/// Refuses a worktree that the rebase cannot write without a loss.
+fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
+    let repo = git::open(folder).or_error()?;
+    match checkout::operation(repo.state()) {
+        None => {}
+        Some(name) => return Err(Refusal::InProgress(name)),
+    }
+    if checkout::is_sparse(&repo) {
+        return Err(Refusal::Unsupported("a sparse checkout"));
+    }
+    let commit = repo.find_commit(onto).map_err(Refusal::Git).or_error()?;
+    if checkout::uses_filter(&repo, &commit) {
+        return Err(Refusal::Unsupported("a filter of files, such as Git LFS"));
+    }
+    if !changes::uncommitted_files(folder).or_error()?.is_empty() {
+        return Err(Refusal::Uncommitted(folder.to_path_buf()));
+    }
+    return Ok(());
+}
+
+/// The files in conflict of an index.
+fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
+    let mut files = BTreeSet::new();
+    for conflict in index.conflicts().or_error()? {
+        let sides = conflict.or_error()?;
+        let entry = sides.our.or(sides.their).or(sides.ancestor);
+        files.extend(entry.map(|side| return String::from_utf8_lossy(&side.path).into_owned()));
+    }
+    return Ok(files.into_iter().collect());
+}
+
+/// Puts the new files in the worktree of the branch, when it has one, then moves the branch.
+fn finish(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), Refusal> {
+    let folder = match worktree_of(repo, &plan.branch) {
+        None => return move_branch(repo, plan, new_tip).map_err(Refusal::Git),
+        Some(folder) => folder,
+    };
+    let linked = git::open(&folder).or_error()?;
+    let commit = linked
+        .find_commit(new_tip)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    checkout::checkout(&linked, &commit)
+        .map_err(Refusal::Checkout)
+        .or_error()?;
+    let moved = move_branch(&linked, plan, new_tip);
+    if moved.is_err() {
+        // The files go back to the commit that the branch still has
+        restore_files(&linked, plan.tip)
+            .map_err(Refusal::Checkout)
+            .or_error()?;
+    }
+    return moved.map_err(Refusal::Git);
+}
+
+fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusal> {
+    if signs(repo) {
+        return Err(Refusal::Signed);
+    }
+    if settings::is_in_progress(repo, branch) {
+        return Err(Refusal::InProgress("rebase or a bisect"));
+    }
+    let [tip, onto_tip] = tips(repo, branch, onto).map_err(Refusal::Git).or_error()?;
+    match repo.merge_base(tip, onto_tip) {
+        Err(error) if error.code() == ErrorCode::NotFound => return Err(Refusal::Unrelated),
+        Err(error) => return Err(Refusal::Git(error)),
+        Ok(base) if base == onto_tip => return Err(Refusal::UpToDate),
+        Ok(_) => {}
+    }
+    match worktree_of(repo, branch) {
+        None => {}
+        Some(folder) => check_worktree(&folder, onto_tip).or_error()?,
+    }
+    let commits = own_commits(repo, tip, onto_tip, false)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    if has_merge(repo, &commits).map_err(Refusal::Git).or_error()? {
+        return Err(Refusal::Merges);
+    }
+    let local = own_commits(repo, tip, onto_tip, true)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    return Ok(Plan {
+        branch: branch.to_owned(),
+        commits: commits.len(),
+        onto: onto.to_owned(),
+        onto_tip,
+        pushed: commits.len().saturating_sub(local.len()),
+        tip,
+    });
+}
+
+fn has_merge(repo: &Repository, commits: &[Oid]) -> Result<bool, git2::Error> {
+    for oid in commits {
+        if repo.find_commit(*oid).or_error()?.parent_count() > 1 {
+            return Ok(true);
+        }
+    }
+    return Ok(false);
+}
+
+/// Moves the branch, only if it still has the commit of the plan.
+fn move_branch(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), git2::Error> {
+    return repo
+        .reference_matching(
+            &format!("{LOCAL_PREFIX}{}", plan.branch),
+            new_tip,
+            true,
+            plan.tip,
+            &format!("rebase: onto {} ({})", plan.onto, plan.onto_tip),
+        )
+        .map(drop);
+}
+
+/// The commits that the branch has and that `onto` does not have, the oldest first. `is_local` leaves
+/// out the ones that a remote branch has.
+fn own_commits(
+    repo: &Repository,
+    tip: Oid,
+    onto: Oid,
+    is_local: bool,
+) -> Result<Vec<Oid>, git2::Error> {
+    let mut walk = repo.revwalk().or_error()?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .or_error()?;
+    walk.push(tip).or_error()?;
+    walk.hide(onto).or_error()?;
+    if is_local {
+        walk.hide_glob("refs/remotes/*").or_error()?;
+    }
+    return walk.collect();
+}
+
+/// Writes a commit again after `parent`. It gives none when its changes are already there.
+fn pick<'repo>(
+    repo: &'repo Repository,
+    commit: &Commit<'_>,
+    parent: &Commit<'_>,
+    committer: &Signature<'_>,
+) -> Result<Option<Commit<'repo>>, Refusal> {
+    let mut index = repo
+        .cherrypick_commit(commit, parent, 0, None)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    if index.has_conflicts() {
+        return Err(Refusal::Conflict {
+            commit: title(commit),
+            files: conflicts(&index).map_err(Refusal::Git).or_error()?,
+        });
+    }
+    return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
+}
+
+/// Writes all the commits of the plan again. It gives the last new commit, and their number.
+fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
+    let committer = repo.signature().map_err(Refusal::Git).or_error()?;
+    let commits = own_commits(repo, plan.tip, plan.onto_tip, false)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    let mut last = repo
+        .find_commit(plan.onto_tip)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    let mut count = 0_usize;
+    for oid in commits {
+        let commit = repo.find_commit(oid).map_err(Refusal::Git).or_error()?;
+        match pick(repo, &commit, &last, &committer).or_error()? {
+            None => {}
+            Some(new) => {
+                last = new;
+                count = count.saturating_add(1);
+            }
+        }
+    }
+    return Ok((last.id(), count));
+}
+
+fn restore_files(repo: &Repository, tip: Oid) -> Result<(), SwitchError> {
+    let commit = repo.find_commit(tip).map_err(SwitchError::Git).or_error()?;
+    return checkout::checkout(repo, &commit);
+}
+
+/// True when git signs the commits of this repository.
+fn signs(repo: &Repository) -> bool {
+    return repo
+        .config()
+        .and_then(|config| return config.get_bool("commit.gpgsign"))
+        .unwrap_or(false);
+}
+
+/// The last commits of the two branches.
+fn tips(repo: &Repository, branch: &str, onto: &str) -> Result<[Oid; 2], git2::Error> {
+    let local = repo
+        .find_reference(&format!("{LOCAL_PREFIX}{branch}"))
+        .or_error()?;
+    let other = repo.find_reference(onto).or_error()?;
+    return Ok([
+        local.peel_to_commit().or_error()?.id(),
+        other.peel_to_commit().or_error()?.id(),
+    ]);
+}
+
+/// The short id and the summary of a commit.
+fn title(commit: &Commit<'_>) -> String {
+    let summary = commit.summary().ok().flatten().unwrap_or("");
+    return format!("{} \"{summary}\"", git::short_id(commit.id()));
+}
+
+/// The folder of the worktree that has the branch.
+fn worktree_of(repo: &Repository, branch: &str) -> Option<PathBuf> {
+    let full = format!("{LOCAL_PREFIX}{branch}");
+    let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
+        return head.symbolic_target().ok().flatten() == Some(full.as_str());
+    });
+    if is_main {
+        return repo.workdir().map(Path::to_path_buf);
+    }
+    return checkout::checked_out_elsewhere(repo, branch);
+}
+
+/// Writes the new commit: it keeps the author and the message. A commit that was empty stays.
+fn write<'repo>(
+    repo: &'repo Repository,
+    commit: &Commit<'_>,
+    parent: &Commit<'_>,
+    committer: &Signature<'_>,
+    index: &mut Index,
+) -> Result<Option<Commit<'repo>>, git2::Error> {
+    let tree = repo
+        .find_tree(index.write_tree_to(repo).or_error()?)
+        .or_error()?;
+    let was_empty = commit.parent(0).or_error()?.tree_id() == commit.tree_id();
+    if tree.id() == parent.tree_id() && !was_empty {
+        return Ok(None);
+    }
+    let oid = repo
+        .commit(
+            None,
+            &commit.author(),
+            committer,
+            commit.message_raw().or_error()?,
+            &tree,
+            &[parent],
+        )
+        .or_error()?;
+    return repo.find_commit(oid).map(Some);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use git2::build::CheckoutBuilder;
+    use git2::{BranchType, Time};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const FEATURE: &str = "refs/heads/feature";
+    const MAIN: &str = "refs/heads/main";
+
+    #[test]
+    fn a_branch_without_a_commit_of_its_own_moves_forward() {
+        let (dir, repo) = repository();
+        let old = commit(
+            &repo,
+            MAIN,
+            "two",
+            &[("a", "1"), ("b", "2")],
+            &[tip(&repo, MAIN)],
+        );
+        repo.branch("late", &repo.find_commit(old).unwrap(), false)
+            .unwrap();
+        let new = commit(&repo, MAIN, "three", &[("a", "3")], &[old]);
+        assert_eq!(rebase(&dir, "late", MAIN).unwrap(), 0);
+        assert_eq!(tip(&repo, "refs/heads/late"), new);
+    }
+
+    #[test]
+    fn a_commit_that_is_already_there_is_dropped_and_an_empty_one_stays() {
+        let (dir, repo) = repository();
+        let root = tip(&repo, MAIN);
+        let same = commit(&repo, FEATURE, "same", &[("a", "2")], &[root]);
+        commit(&repo, FEATURE, "empty", &[("a", "2")], &[same]);
+        commit(&repo, MAIN, "main", &[("a", "2"), ("b", "b")], &[root]);
+        assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 1);
+        assert_eq!(messages(&repo, FEATURE), ["empty", "main", "root"]);
+    }
+
+    #[test]
+    fn a_conflict_changes_nothing() {
+        let (dir, repo) = diverged();
+        let root = repo
+            .find_commit(tip(&repo, MAIN))
+            .unwrap()
+            .parent_id(0)
+            .unwrap();
+        commit(
+            &repo,
+            "refs/heads/other",
+            "other",
+            &[("a", "other")],
+            &[root],
+        );
+        let next = tip(&repo, "refs/heads/other");
+        commit(
+            &repo,
+            "refs/heads/rival",
+            "rival",
+            &[("a", "rival")],
+            &[root],
+        );
+        repo.set_head("refs/heads/other").unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+        let error = rebase(&dir, "other", "refs/heads/rival").unwrap_err();
+        assert!(
+            matches!(&error, Refusal::Conflict { commit: title, files } if title.ends_with("\"other\"") && files == &["a"]),
+            "{error}"
+        );
+        assert_eq!(tip(&repo, "refs/heads/other"), next);
+        assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "other");
+        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_plan_counts_the_commits_that_a_remote_branch_has() {
+        let (dir, repo) = diverged();
+        let found = plan(dir.path(), "feature", MAIN).unwrap();
+        assert_eq!((found.commits, found.pushed), (2, 0));
+        let first = repo.find_commit(found.tip).unwrap().parent_id(0).unwrap();
+        repo.reference("refs/remotes/origin/feat/x", first, false, "test")
+            .unwrap();
+        let pushed = plan(dir.path(), "feature", MAIN).unwrap();
+        assert_eq!((pushed.commits, pushed.pushed), (2, 1));
+    }
+
+    #[test]
+    fn a_plan_that_is_old_is_refused() {
+        let (dir, repo) = diverged();
+        let old = plan(dir.path(), "feature", MAIN).unwrap();
+        let files = [("a", "1"), ("f", "3")];
+        let next = commit(&repo, FEATURE, "next", &files, &[old.tip]);
+        let error = apply(dir.path(), &old).unwrap_err();
+        assert!(matches!(error, Refusal::Moved), "{error}");
+        assert_eq!(tip(&repo, FEATURE), next);
+    }
+
+    #[test]
+    fn a_rebase_keeps_the_authors_and_updates_the_worktree() {
+        let (dir, repo) = diverged();
+        repo.set_head(FEATURE).unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+        let before = repo.find_commit(tip(&repo, FEATURE)).unwrap();
+        assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 2);
+        assert_eq!(messages(&repo, FEATURE), ["f2", "f1", "main", "root"]);
+        let after = repo.find_commit(tip(&repo, FEATURE)).unwrap();
+        assert_eq!(after.author().when(), before.author().when());
+        assert_eq!(after.author().name().unwrap(), "Ann");
+        assert_eq!(after.committer().name().unwrap(), "Test");
+        let text = |name: &str| return fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!([text("f"), text("m")], ["2", "main"]);
+        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+        let log = repo.reflog(FEATURE).unwrap();
+        assert_eq!(log.get(0).unwrap().id_old(), before.id(), "to undo it");
+    }
+
+    #[test]
+    fn a_rebase_updates_the_worktree_that_has_the_branch() {
+        let (dir, repo) = diverged();
+        let folder = dir.path().join(".git/linked");
+        let reference = repo.find_reference(FEATURE).unwrap();
+        let mut options = git2::WorktreeAddOptions::new();
+        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
+            .unwrap();
+        fs::write(folder.join("new"), "mine").unwrap();
+        let error = rebase(&dir, "feature", MAIN).unwrap_err();
+        assert!(matches!(error, Refusal::Uncommitted(_)), "{error}");
+        fs::remove_file(folder.join("new")).unwrap();
+        assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 2);
+        assert_eq!(fs::read_to_string(folder.join("m")).unwrap(), "main");
+        assert!(changes::uncommitted_files(&folder).unwrap().is_empty());
+        assert!(!dir.path().join("f").exists(), "the main worktree stays");
+        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_impossible_rebase_is_refused() {
+        let (dir, repo) = diverged();
+        let refused = |branch: &str, onto: &str| return plan(dir.path(), branch, onto).unwrap_err();
+        let [main, feature] = [MAIN, FEATURE].map(|name| return tip(&repo, name));
+        let root = repo.find_commit(main).unwrap().parent_id(0).unwrap();
+        repo.branch("root", &repo.find_commit(root).unwrap(), false)
+            .unwrap();
+        let error = refused("feature", "refs/heads/root");
+        assert!(matches!(error, Refusal::UpToDate), "{error}");
+        commit(&repo, "refs/heads/alone", "alone", &[("z", "z")], &[]);
+        let unrelated = refused("feature", "refs/heads/alone");
+        assert!(matches!(unrelated, Refusal::Unrelated), "{unrelated}");
+        commit(
+            &repo,
+            "refs/heads/merge",
+            "merge",
+            &[("a", "1")],
+            &[feature, root],
+        );
+        let merge = refused("merge", MAIN);
+        assert!(matches!(merge, Refusal::Merges), "{merge}");
+        repo.config()
+            .unwrap()
+            .set_bool("commit.gpgsign", true)
+            .unwrap();
+        let signed = refused("feature", MAIN);
+        assert!(matches!(signed, Refusal::Signed), "{signed}");
+    }
+
+    #[test]
+    fn an_operation_in_progress_is_refused() {
+        let (dir, repo) = diverged();
+        fs::write(
+            repo.path().join("MERGE_HEAD"),
+            format!("{}\n", tip(&repo, FEATURE)),
+        )
+        .unwrap();
+        let error = plan(dir.path(), "main", FEATURE).unwrap_err();
+        assert!(matches!(error, Refusal::InProgress("merge")), "{error}");
+        plan(dir.path(), "feature", MAIN).unwrap();
+    }
+
+    fn commit(
+        repo: &Repository,
+        reference: &str,
+        message: &str,
+        files: &[(&str, &str)],
+        parents: &[Oid],
+    ) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for (name, text) in files {
+            let blob = repo.blob(text.as_bytes()).unwrap();
+            builder.insert(name, blob, 0o100_644_i32).unwrap();
+        }
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let author = Signature::new("Ann", "ann@example.invalid", &Time::new(1000, 60)).unwrap();
+        let commits: Vec<Commit<'_>> = parents
+            .iter()
+            .map(|parent| return repo.find_commit(*parent).unwrap())
+            .collect();
+        let links: Vec<&Commit<'_>> = commits.iter().collect();
+        let oid = repo
+            .commit(Some(reference), &author, &author, message, &tree, &links)
+            .unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+        return oid;
+    }
+
+    /// `main` has one commit after the root, and `feature` has two.
+    fn diverged() -> (TempDir, Repository) {
+        let (dir, repo) = repository();
+        let root = tip(&repo, MAIN);
+        let first = commit(&repo, FEATURE, "f1", &[("a", "1"), ("f", "1")], &[root]);
+        commit(&repo, FEATURE, "f2", &[("a", "1"), ("f", "2")], &[first]);
+        commit(&repo, MAIN, "main", &[("a", "1"), ("m", "main")], &[root]);
+        return (dir, repo);
+    }
+
+    /// The messages of a branch, the last commit first.
+    fn messages(repo: &Repository, reference: &str) -> Vec<String> {
+        let mut walk = repo.revwalk().unwrap();
+        walk.set_sorting(Sort::TOPOLOGICAL).unwrap();
+        walk.push_ref(reference).unwrap();
+        return walk
+            .map(|oid| {
+                let found = repo.find_commit(oid.unwrap()).unwrap();
+                return found.message().unwrap().to_owned();
+            })
+            .collect();
+    }
+
+    fn rebase(dir: &TempDir, branch: &str, onto: &str) -> Result<usize, Refusal> {
+        let confirmed = plan(dir.path(), branch, onto).or_error()?;
+        return apply(dir.path(), &confirmed);
+    }
+
+    /// A repository with a commit, on `main`.
+    fn repository() -> (TempDir, Repository) {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        repo.set_head(MAIN).unwrap();
+        let mut config = repo.config().unwrap();
+        for (key, value) in [
+            ("commit.gpgsign", "false"),
+            ("user.email", "test@example.invalid"),
+            ("user.name", "Test"),
+        ] {
+            config.set_str(key, value).unwrap();
+        }
+        commit(&repo, MAIN, "root", &[("a", "1")], &[]);
+        assert!(
+            repo.find_branch("main", BranchType::Local)
+                .is_ok_and(|main| return main.is_head())
+        );
+        return (dir, repo);
+    }
+
+    fn tip(repo: &Repository, reference: &str) -> Oid {
+        return repo.refname_to_id(reference).unwrap();
+    }
+}

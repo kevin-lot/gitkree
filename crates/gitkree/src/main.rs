@@ -2,12 +2,14 @@
 
 mod app;
 mod console;
+mod dialog;
 mod diff_view;
 mod dump;
 mod folder_picker;
 mod graph_view;
 mod icons;
 mod notifications;
+mod rebase_dialog;
 mod settings_dialog;
 mod time_marks;
 mod touchpad;

@@ -76,19 +76,8 @@ pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
     }
 }
 
-/// Reads the settings. A config that cannot be read gives none.
-pub(crate) fn read(repo: &Repository) -> Settings {
-    return read_config(repo).unwrap_or_default();
-}
-
-fn find_local<'repo>(repo: &'repo Repository, name: &str) -> Result<Branch<'repo>, WriteError> {
-    return repo
-        .find_branch(name, BranchType::Local)
-        .map_err(WriteError::Git);
-}
-
 /// True when a rebase or a bisect of the branch is not finished, in one of the worktrees.
-fn is_in_progress(repo: &Repository, branch: &str) -> bool {
+pub(crate) fn is_in_progress(repo: &Repository, branch: &str) -> bool {
     let full = format!("{LOCAL_PREFIX}{branch}");
     let mut folders = linked_folders(repo)
         .into_iter()
@@ -103,6 +92,17 @@ fn is_in_progress(repo: &Repository, branch: &str) -> bool {
         .filter_map(|file| return fs::read_to_string(folder.join(file)).ok())
         .any(|text| return text.trim() == full || text.trim() == branch);
     });
+}
+
+/// Reads the settings. A config that cannot be read gives none.
+pub(crate) fn read(repo: &Repository) -> Settings {
+    return read_config(repo).unwrap_or_default();
+}
+
+fn find_local<'repo>(repo: &'repo Repository, name: &str) -> Result<Branch<'repo>, WriteError> {
+    return repo
+        .find_branch(name, BranchType::Local)
+        .map_err(WriteError::Git);
 }
 
 /// The git folders of the linked worktrees, also of the ones whose own folder is missing.

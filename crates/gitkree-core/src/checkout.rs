@@ -45,6 +45,73 @@ struct Target {
     local: String,
 }
 
+/// The worktree, other than the main one, whose HEAD is the branch. As git, it reads the HEAD in the
+/// `.git` folder: a worktree whose folder is missing keeps its branch until `git worktree prune`.
+pub(crate) fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<PathBuf> {
+    let expected = format!("ref: {LOCAL_PREFIX}{local}");
+    let names = repo.worktrees().ok().or_none()?;
+    return names.iter().flatten().flatten().find_map(|name| {
+        let head_file = repo.path().join("worktrees").join(name).join("HEAD");
+        let head = fs::read_to_string(head_file).ok().or_none()?;
+        if head.trim() != expected {
+            return None;
+        }
+        let worktree = repo.find_worktree(name).ok().or_none()?;
+        return Some(worktree.path().to_path_buf());
+    });
+}
+
+/// Puts the files of the commit in the worktree of `repo`. It refuses to lose a change.
+pub(crate) fn checkout(repo: &Repository, commit: &Commit<'_>) -> Result<(), SwitchError> {
+    let mut conflicts: Vec<String> = Vec::new();
+    let result = {
+        let mut builder = CheckoutBuilder::new();
+        builder
+            .safe()
+            .notify_on(CheckoutNotificationType::CONFLICT)
+            .notify(|_, path, _, _, _| {
+                match path {
+                    None => {}
+                    Some(conflict) => conflicts.push(conflict.display().to_string()),
+                }
+                return true;
+            });
+        repo.checkout_tree(commit.as_object(), Some(&mut builder))
+    };
+    match (result, conflicts.is_empty()) {
+        (Err(_), false) => return Err(SwitchError::Conflicts(conflicts)),
+        (Err(error), true) => return Err(SwitchError::Git(error)),
+        (Ok(()), _) => return Ok(()),
+    }
+}
+
+/// True when the worktree of `repo` has only a part of the files.
+pub(crate) fn is_sparse(repo: &Repository) -> bool {
+    return repo
+        .config()
+        .and_then(|config| return config.get_bool("core.sparseCheckout"))
+        .unwrap_or(false);
+}
+
+/// The operation of git that is not finished. git refuses a switch then.
+pub(crate) const fn operation(state: RepositoryState) -> Option<&'static str> {
+    match state {
+        RepositoryState::ApplyMailbox | RepositoryState::ApplyMailboxOrRebase => {
+            return Some("git am");
+        }
+        RepositoryState::Bisect => return Some("bisect"),
+        RepositoryState::CherryPick | RepositoryState::CherryPickSequence => {
+            return Some("cherry-pick");
+        }
+        RepositoryState::Clean => return None,
+        RepositoryState::Merge => return Some("merge"),
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => return Some("rebase"),
+        RepositoryState::Revert | RepositoryState::RevertSequence => return Some("revert"),
+    }
+}
+
 /// Switches the main worktree of `project` to a branch, and gives the name of the local branch.
 ///
 /// `full` is the full name of a local branch, or of a remote branch: the switch then uses the local
@@ -57,11 +124,7 @@ struct Target {
 /// Nothing changes then.
 pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
     let repo = git::open_main(project).or_error()?;
-    if repo
-        .config()
-        .and_then(|config| return config.get_bool("core.sparseCheckout"))
-        .unwrap_or(false)
-    {
+    if is_sparse(&repo) {
         return Err(SwitchError::Unsupported("a sparse checkout"));
     }
     match operation(repo.state()) {
@@ -106,6 +169,37 @@ pub fn switch(project: &Path, full: &str) -> Result<String, SwitchError> {
     return Ok(target.local);
 }
 
+/// True when a `.gitattributes` of HEAD or of the commit, or `info/attributes`, gives a file a filter
+/// with a driver. libgit2 does not run the drivers: it would write the files without their filter.
+pub(crate) fn uses_filter(repo: &Repository, commit: &Commit<'_>) -> bool {
+    let drivers = filter_drivers(repo);
+    if drivers.is_empty() {
+        return false;
+    }
+    let tokens: Vec<String> = drivers
+        .iter()
+        .map(|driver| return format!("filter={driver}"))
+        .collect();
+    let has_filter = |text: &str| {
+        return text
+            .split_whitespace()
+            .any(|token| return tokens.iter().any(|filter| return filter == token));
+    };
+    let info =
+        fs::read_to_string(repo.commondir().join("info").join("attributes")).unwrap_or_default();
+    let global = global_attributes(repo).map_or_default(|path| {
+        return fs::read_to_string(path).unwrap_or_default();
+    });
+    let head = repo.head().and_then(|head| return head.peel_to_tree()).ok();
+    let trees = [commit.tree().ok(), head];
+    return has_filter(&info)
+        || has_filter(&global)
+        || trees
+            .iter()
+            .flatten()
+            .any(|tree| return attributes_have(repo, tree, &has_filter));
+}
+
 /// True when a `.gitattributes` of the tree has a text that `matches`.
 fn attributes_have(repo: &Repository, tree: &Tree<'_>, matches: &dyn Fn(&str) -> bool) -> bool {
     let mut found = false;
@@ -125,46 +219,6 @@ fn attributes_have(repo: &Repository, tree: &Tree<'_>, matches: &dyn Fn(&str) ->
     return match walk {
         Err(_) | Ok(()) => found,
     };
-}
-
-/// The worktree, other than the main one, whose HEAD is the branch. As git, it reads the HEAD in the
-/// `.git` folder: a worktree whose folder is missing keeps its branch until `git worktree prune`.
-fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<PathBuf> {
-    let expected = format!("ref: {LOCAL_PREFIX}{local}");
-    let names = repo.worktrees().ok().or_none()?;
-    return names.iter().flatten().flatten().find_map(|name| {
-        let head_file = repo.path().join("worktrees").join(name).join("HEAD");
-        let head = fs::read_to_string(head_file).ok().or_none()?;
-        if head.trim() != expected {
-            return None;
-        }
-        let worktree = repo.find_worktree(name).ok().or_none()?;
-        return Some(worktree.path().to_path_buf());
-    });
-}
-
-/// Puts the files of the commit in the main worktree. It refuses to lose a change.
-fn checkout(repo: &Repository, commit: &Commit<'_>) -> Result<(), SwitchError> {
-    let mut conflicts: Vec<String> = Vec::new();
-    let result = {
-        let mut builder = CheckoutBuilder::new();
-        builder
-            .safe()
-            .notify_on(CheckoutNotificationType::CONFLICT)
-            .notify(|_, path, _, _, _| {
-                match path {
-                    None => {}
-                    Some(conflict) => conflicts.push(conflict.display().to_string()),
-                }
-                return true;
-            });
-        repo.checkout_tree(commit.as_object(), Some(&mut builder))
-    };
-    match (result, conflicts.is_empty()) {
-        (Err(_), false) => return Err(SwitchError::Conflicts(conflicts)),
-        (Err(error), true) => return Err(SwitchError::Git(error)),
-        (Ok(()), _) => return Ok(()),
-    }
 }
 
 /// Creates a local branch that follows a remote branch.
@@ -233,25 +287,6 @@ fn global_attributes(repo: &Repository) -> Option<PathBuf> {
     return xdg.parent().map(|folder| return folder.join("attributes"));
 }
 
-/// The operation of git that is not finished. git refuses a switch then.
-const fn operation(state: RepositoryState) -> Option<&'static str> {
-    match state {
-        RepositoryState::ApplyMailbox | RepositoryState::ApplyMailboxOrRebase => {
-            return Some("git am");
-        }
-        RepositoryState::Bisect => return Some("bisect"),
-        RepositoryState::CherryPick | RepositoryState::CherryPickSequence => {
-            return Some("cherry-pick");
-        }
-        RepositoryState::Clean => return None,
-        RepositoryState::Merge => return Some("merge"),
-        RepositoryState::Rebase
-        | RepositoryState::RebaseInteractive
-        | RepositoryState::RebaseMerge => return Some("rebase"),
-        RepositoryState::Revert | RepositoryState::RevertSequence => return Some("revert"),
-    }
-}
-
 fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
     let mut config = repo.config().or_error()?;
     let snapshot = config.snapshot().or_error()?;
@@ -310,36 +345,6 @@ fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
         create,
         local: local.to_owned(),
     });
-}
-
-/// True when a `.gitattributes` of HEAD or of the commit, or `info/attributes`, gives a file a filter
-/// with a driver. libgit2 does not run the drivers: it would write the files without their filter.
-fn uses_filter(repo: &Repository, commit: &Commit<'_>) -> bool {
-    let drivers = filter_drivers(repo);
-    if drivers.is_empty() {
-        return false;
-    }
-    let tokens: Vec<String> = drivers
-        .iter()
-        .map(|driver| return format!("filter={driver}"))
-        .collect();
-    let has_filter = |text: &str| {
-        return text
-            .split_whitespace()
-            .any(|token| return tokens.iter().any(|filter| return filter == token));
-    };
-    let info = fs::read_to_string(repo.path().join("info").join("attributes")).unwrap_or_default();
-    let global = global_attributes(repo).map_or_default(|path| {
-        return fs::read_to_string(path).unwrap_or_default();
-    });
-    let head = repo.head().and_then(|head| return head.peel_to_tree()).ok();
-    let trees = [commit.tree().ok(), head];
-    return has_filter(&info)
-        || has_filter(&global)
-        || trees
-            .iter()
-            .flatten()
-            .any(|tree| return attributes_have(repo, tree, &has_filter));
 }
 
 #[cfg(test)]

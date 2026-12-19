@@ -19,7 +19,7 @@ use gitkree_core::graph::Row;
 
 use gitkree_exit::OrNone as _;
 
-use crate::settings_dialog::{self, Field};
+use crate::dialog::{self, Topic};
 use crate::{icons, time_marks};
 
 /// The colors of the branches (sidebar, lanes, rings).
@@ -96,10 +96,10 @@ pub(crate) struct ViewState<'view> {
     pub reveal: &'view mut Option<usize>,
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
-    /// The setting that the user chooses in the menu of a branch.
-    pub setting: &'view mut Option<Field>,
     /// The full name of the branch that the user double-clicks.
     pub switch: &'view mut Option<String>,
+    /// The dialog that the user chooses in the menu of a branch.
+    pub topic: &'view mut Option<Topic>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
@@ -613,8 +613,8 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         reveal,
         scroll_to,
         selected,
-        setting,
         switch,
+        topic,
         uncommitted,
     } = state;
     let scene = Scene::new(ui, snap, heads, uncommitted);
@@ -678,8 +678,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 None => {}
                 Some(branch) => {
                     response.context_menu(|menu| {
-                        *setting = settings_dialog::branch_menu(menu, branch)
-                            .or_else(|| return setting.take());
+                        *topic = dialog::branch_menu(menu, branch).or_else(|| return topic.take());
                     });
                 }
             }
