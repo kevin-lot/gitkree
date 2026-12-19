@@ -46,6 +46,16 @@ gitkree refuses the switch, and changes nothing, when:
 - the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
   `.gitattributes`: use git.
 
+### Settings
+Right-click a local branch, in the sidebar or on its label in the graph:
+
+- "Rename…" changes its name. Its upstream and the remote branch stay the same.
+- "Set upstream…" chooses the remote branch that `git pull` and `git push` use. It can be a branch
+  that does not exist yet, such as `origin/feat-x`. An empty field removes the upstream.
+
+Right-click a project, then "Remote origin…", to change the URL of `origin` or to create it. gitkree
+does not test the URL. Run `git fetch` then, to get the branches of the new repository.
+
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 
@@ -109,7 +119,7 @@ the two lists.
 | Esc | Hide the diff. The file stays selected. |
 
 In the uncommitted changes, → goes from the last staged file to the first file that is not staged.
-The keys do nothing when a menu is open.
+The keys do nothing when a menu or a dialog is open.
 
 ### Footer
 The line at the bottom of the window shows the active project, the branch of its main worktree

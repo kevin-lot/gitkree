@@ -19,6 +19,7 @@ use gitkree_core::graph::Row;
 
 use gitkree_exit::OrNone as _;
 
+use crate::settings_dialog::{self, Field};
 use crate::{icons, time_marks};
 
 /// The colors of the branches (sidebar, lanes, rings).
@@ -89,10 +90,14 @@ pub(crate) struct ViewState<'view> {
     /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
     /// main branch have no bit: they are gray.
     pub masks: &'view [u64],
+    /// The local branch whose label has the menu.
+    pub menu_branch: &'view mut Option<String>,
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
     pub reveal: &'view mut Option<usize>,
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
+    /// The setting that the user chooses in the menu of a branch.
+    pub setting: &'view mut Option<Field>,
     /// The full name of the branch that the user double-clicks.
     pub switch: &'view mut Option<String>,
     /// The first rows of the graph.
@@ -604,9 +609,11 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         heads,
         lane_masks,
         masks,
+        menu_branch,
         reveal,
         scroll_to,
         selected,
+        setting,
         switch,
         uncommitted,
     } = state;
@@ -660,6 +667,21 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                         .or_else(|| return switch.take());
                 }
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
+            }
+
+            if response.secondary_clicked() {
+                *menu_branch = response
+                    .interact_pointer_pos()
+                    .and_then(|clicked_at| return local_at(kind, clicked_at.x - rect.left()));
+            }
+            match menu_branch.as_deref() {
+                None => {}
+                Some(branch) => {
+                    response.context_menu(|menu| {
+                        *setting = settings_dialog::branch_menu(menu, branch)
+                            .or_else(|| return setting.take());
+                    });
+                }
             }
 
             let mask = masks.get(row).copied().unwrap_or(0);
@@ -736,6 +758,18 @@ const fn label_w(kind: RefKind) -> f32 {
     match kind {
         RefKind::LocalBranch | RefKind::RemoteBranch => return BRANCH_LABEL_W,
         RefKind::Tag => return TAG_LABEL_W,
+    }
+}
+
+/// The short name of the local branch whose label is at `x` in a row.
+fn local_at(kind: RowKind<'_>, x: f32) -> Option<String> {
+    match kind {
+        RowKind::Commit(commit) => {
+            let (branches, _) = split_refs(&commit.refs);
+            let full = branch_at(&branches, x).or_none()?;
+            return full.strip_prefix("refs/heads/").map(str::to_owned);
+        }
+        RowKind::Uncommitted(_) => return None,
     }
 }
 

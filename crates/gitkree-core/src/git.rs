@@ -12,6 +12,7 @@ use gitkree_exit::OrError as _;
 use crate::changes::{self, WorktreeStatus};
 use crate::graph::{self, Layout};
 use crate::people::{self, Person};
+use crate::settings::{self, Settings};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
@@ -115,6 +116,8 @@ pub struct RepoSnapshot {
     pub name: String,
     /// Root of the main worktree.
     pub path: PathBuf,
+    /// The URL of `origin` and the upstreams of the branches.
+    pub settings: Settings,
     /// true if the history stops at `max_commits`.
     pub truncated: bool,
     /// The worktrees with changes that are not committed.
@@ -275,6 +278,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         items,
         name,
         path: root,
+        settings: settings::read(&repo),
         truncated,
         uncommitted,
         worktrees,

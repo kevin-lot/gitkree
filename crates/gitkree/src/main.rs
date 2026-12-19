@@ -8,6 +8,7 @@ mod folder_picker;
 mod graph_view;
 mod icons;
 mod notifications;
+mod settings_dialog;
 mod time_marks;
 mod touchpad;
 mod worker;

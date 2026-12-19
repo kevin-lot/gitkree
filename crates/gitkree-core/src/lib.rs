@@ -1,5 +1,5 @@
-//! The model of gitkree: it reads the repositories, calculates the graph, and switches the branch of
-//! the main worktree. It has no UI.
+//! The model of gitkree: it reads the repositories, calculates the graph, switches the branch of the
+//! main worktree, and writes the settings of the branches and of `origin`. It has no UI.
 
 pub mod changes;
 pub mod checkout;
@@ -7,3 +7,4 @@ pub mod file_diff;
 pub mod git;
 pub mod graph;
 pub mod people;
+pub mod settings;

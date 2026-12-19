@@ -36,7 +36,7 @@ thing: the diff is the view of the selected file, shown or hidden.
 - A click on the selected file shows its diff or hides it.
 
 ### Keys that the app does not take
-- A text field with the focus, or an open menu, keeps the keys.
+- A text field with the focus, an open menu or an open dialog keeps the keys.
 - A key with a modifier (Shift, Ctrl) does nothing.
 
 ### Diff of a hidden file

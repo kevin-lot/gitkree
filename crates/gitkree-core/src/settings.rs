@@ -1,0 +1,395 @@
+//! Reads and writes the settings of the branches and of the remote `origin`.
+//!
+//! They are the name of a branch, its upstream, and the URL of `origin`. A change of a setting
+//! changes no commit and no file of a worktree, and it never uses the network.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use git2::{Branch, BranchType, ConfigLevel, ErrorCode, Repository};
+use gitkree_exit::{OrError as _, OrNone as _};
+
+use crate::git::{self, OpenError};
+
+const LOCAL_PREFIX: &str = "refs/heads/";
+/// The remote whose URL the user can change.
+const ORIGIN: &str = "origin";
+/// The key of the URL of `origin` in the config.
+const ORIGIN_URL: &str = "remote.origin.url";
+
+/// A setting to write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// The new URL of `origin`. The remote is created when it does not exist.
+    Origin(String),
+    /// The new name of a local branch.
+    Rename { from: String, to: String },
+    /// The new upstream of a local branch, such as `origin/main`, or none.
+    Upstream {
+        branch: String,
+        upstream: Option<String>,
+    },
+}
+
+/// The settings that the UI shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// The URL of `origin`, as it is in the config.
+    pub origin: Option<String>,
+    /// local branch -> its upstream, such as `origin/main`. The upstream can be missing.
+    pub upstreams: HashMap<String, String>,
+}
+
+/// Why a setting is not written.
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    /// A rebase or a bisect writes the branch when it ends: the old name would come back.
+    #[error("a rebase or a bisect of {0} is in progress: finish it first")]
+    InProgress(String),
+    #[error("\"{0}\" is not a valid branch name")]
+    InvalidName(String),
+    #[error("the URL is empty, or has a character that is not valid")]
+    InvalidUrl,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error("no remote has the branch {0}: write it as origin/<branch>, and add the remote first")]
+    UnknownRemote(String),
+}
+
+/// Writes a setting of the repository of `project`.
+///
+/// # Errors
+/// When the name or the URL is not valid, when the branch does not exist, when the new name exists,
+/// when no remote has the upstream, or when a rebase or a bisect of the branch is in progress.
+/// Nothing changes then.
+pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
+    let repo = git::open_main(project).or_error()?;
+    match change {
+        Change::Origin(url) => return set_origin(&repo, url),
+        Change::Rename { from, to } => return rename(&repo, from, to),
+        Change::Upstream { branch, upstream } => {
+            return set_upstream(&repo, branch, upstream.as_deref());
+        }
+    }
+}
+
+/// Reads the settings. A config that cannot be read gives none.
+pub(crate) fn read(repo: &Repository) -> Settings {
+    return read_config(repo).unwrap_or_default();
+}
+
+fn find_local<'repo>(repo: &'repo Repository, name: &str) -> Result<Branch<'repo>, WriteError> {
+    return repo
+        .find_branch(name, BranchType::Local)
+        .map_err(WriteError::Git);
+}
+
+/// True when a rebase or a bisect of the branch is not finished, in one of the worktrees.
+fn is_in_progress(repo: &Repository, branch: &str) -> bool {
+    let full = format!("{LOCAL_PREFIX}{branch}");
+    let linked = fs::read_dir(repo.commondir().join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| return entry.path());
+    let mut folders = linked.chain([repo.commondir().to_path_buf()]);
+    return folders.any(|folder: PathBuf| {
+        return [
+            "rebase-merge/head-name",
+            "rebase-apply/head-name",
+            "BISECT_START",
+        ]
+        .iter()
+        .filter_map(|file| return fs::read_to_string(folder.join(file)).ok())
+        .any(|text| return text.trim() == full || text.trim() == branch);
+    });
+}
+
+/// The remote and the branch of a name such as `origin/feat/x`. The name of a remote can have a `/`:
+/// the longest one wins.
+fn parse_upstream<'name>(repo: &Repository, name: &'name str) -> Option<(String, &'name str)> {
+    let remotes = repo.remotes().ok().or_none()?;
+    return remotes
+        .iter()
+        .flatten()
+        .flatten()
+        .filter_map(|remote| {
+            let branch = name
+                .strip_prefix(remote)
+                .and_then(|rest| return rest.strip_prefix('/'))
+                .or_none()?;
+            return Some((remote.to_owned(), branch));
+        })
+        .max_by_key(|(remote, _)| return remote.len());
+}
+
+fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
+    let config = repo
+        .config()
+        .and_then(|mut config| return config.snapshot())
+        .or_error()?;
+    let mut remotes: HashMap<String, String> = HashMap::new();
+    let mut merges: HashMap<String, String> = HashMap::new();
+    config
+        .entries(Some(r"^branch\..*\.(remote|merge)$"))
+        .or_error()?
+        .for_each(|entry| {
+            let found = entry
+                .name()
+                .ok()
+                .and_then(|key| return key.strip_prefix("branch."))
+                .and_then(|rest| return rest.rsplit_once('.'))
+                .zip(entry.value().ok());
+            match found {
+                None => {}
+                Some(((branch, "merge"), value)) => {
+                    merges.insert(branch.to_owned(), value.to_owned());
+                }
+                Some(((branch, _), value)) => {
+                    remotes.insert(branch.to_owned(), value.to_owned());
+                }
+            }
+        })
+        .or_error()?;
+    let upstreams = merges
+        .into_iter()
+        .filter_map(|(branch, merge)| {
+            let name = merge.strip_prefix(LOCAL_PREFIX).or_none()?;
+            let upstream = match remotes.get(&branch).or_none()?.as_str() {
+                // The upstream is another local branch
+                "." => name.to_owned(),
+                remote => format!("{remote}/{name}"),
+            };
+            return Some((branch, upstream));
+        })
+        .collect();
+    return Ok(Settings {
+        origin: config.get_string(ORIGIN_URL).ok(),
+        upstreams,
+    });
+}
+
+/// Renames a local branch, as `git branch -m` does: the worktrees that have it and its upstream
+/// follow.
+fn rename(repo: &Repository, from: &str, to: &str) -> Result<(), WriteError> {
+    if !Branch::name_is_valid(to).unwrap_or(false) {
+        return Err(WriteError::InvalidName(to.to_owned()));
+    }
+    let mut branch = find_local(repo, from).or_error()?;
+    if is_in_progress(repo, from) {
+        return Err(WriteError::InProgress(from.to_owned()));
+    }
+    return branch.rename(to, false).map(drop).map_err(WriteError::Git);
+}
+
+/// Changes the URL of `origin`, or creates this remote.
+fn set_origin(repo: &Repository, url: &str) -> Result<(), WriteError> {
+    // A URL that starts with "-" is an option for the programs that git runs
+    if url.is_empty() || url.starts_with('-') || url.contains(char::is_control) {
+        return Err(WriteError::InvalidUrl);
+    }
+    match repo.find_remote(ORIGIN) {
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return repo.remote(ORIGIN, url).map(drop).map_err(WriteError::Git);
+        }
+        Err(error) => return Err(WriteError::Git(error)),
+        Ok(_) => return write_local(repo, &[(ORIGIN_URL, url)]),
+    }
+}
+
+/// Sets the upstream of a local branch, or removes it. The upstream can be a remote branch that does
+/// not exist yet: the first `git push` creates it.
+fn set_upstream(repo: &Repository, name: &str, upstream: Option<&str>) -> Result<(), WriteError> {
+    let mut branch = find_local(repo, name).or_error()?;
+    let wanted = match upstream {
+        // libgit2 refuses to remove an upstream that is not there
+        None if !read(repo).upstreams.contains_key(name) => return Ok(()),
+        None => return branch.set_upstream(None).map_err(WriteError::Git),
+        Some(wanted) => wanted,
+    };
+    let exists = [BranchType::Local, BranchType::Remote]
+        .into_iter()
+        .any(|kind| return repo.find_branch(wanted, kind).is_ok());
+    if exists && wanted != name {
+        return branch.set_upstream(Some(wanted)).map_err(WriteError::Git);
+    }
+    let (remote, remote_branch) = parse_upstream(repo, wanted)
+        .ok_or_else(|| return WriteError::UnknownRemote(wanted.to_owned()))
+        .or_error()?;
+    if !Branch::name_is_valid(remote_branch).unwrap_or(false) {
+        return Err(WriteError::InvalidName(remote_branch.to_owned()));
+    }
+    return write_local(
+        repo,
+        &[
+            (&format!("branch.{name}.remote"), &remote),
+            (
+                &format!("branch.{name}.merge"),
+                &format!("{LOCAL_PREFIX}{remote_branch}"),
+            ),
+        ],
+    );
+}
+
+/// Writes keys in the config of the repository, not in the one of the user or of a worktree.
+fn write_local(repo: &Repository, entries: &[(&str, &str)]) -> Result<(), WriteError> {
+    let mut config = repo
+        .config()
+        .and_then(|config| return config.open_level(ConfigLevel::Local))
+        .map_err(WriteError::Git)
+        .or_error()?;
+    for (key, value) in entries {
+        config
+            .set_str(key, value)
+            .map_err(WriteError::Git)
+            .or_error()?;
+    }
+    return Ok(());
+}
+
+#[cfg(test)]
+mod tests {
+    use git2::Signature;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const URL: &str = "git@example.invalid:me/repo.git";
+
+    #[test]
+    fn a_branch_in_a_rebase_is_not_renamed() {
+        let (dir, repo) = repository();
+        let folder = repo.path().join("rebase-merge");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("head-name"), "refs/heads/feature\n").unwrap();
+        let error = apply(dir.path(), &to_name("feature", "new")).unwrap_err();
+        assert!(matches!(error, WriteError::InProgress(_)), "{error}");
+        apply(dir.path(), &to_name("main", "trunk")).unwrap();
+    }
+
+    #[test]
+    fn a_name_that_exists_or_is_not_valid_is_refused() {
+        let (dir, repo) = repository();
+        for name in ["", "a b", "-x", "a..b", "HEAD"] {
+            let error = apply(dir.path(), &to_name("feature", name)).unwrap_err();
+            assert!(matches!(error, WriteError::InvalidName(_)), "{name}");
+        }
+        let error = apply(dir.path(), &to_name("feature", "main")).unwrap_err();
+        assert!(matches!(error, WriteError::Git(_)), "{error}");
+        repo.find_branch("feature", BranchType::Local).unwrap();
+    }
+
+    #[test]
+    fn a_rename_keeps_the_upstream_and_the_worktrees() {
+        let (dir, repo) = repository();
+        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        for branch in ["main", "feature"] {
+            let upstream = format!("origin/{branch}");
+            apply(dir.path(), &to_upstream(branch, Some(&upstream))).unwrap();
+        }
+        let folder = dir.path().join("linked");
+        let reference = repo.find_reference("refs/heads/feature").unwrap();
+        let mut options = git2::WorktreeAddOptions::new();
+        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
+            .unwrap();
+        apply(dir.path(), &to_name("main", "trunk")).unwrap();
+        apply(dir.path(), &to_name("feature", "feat/new")).unwrap();
+        assert_eq!(head(&repo), "refs/heads/trunk");
+        let linked = Repository::open(&folder).unwrap();
+        assert_eq!(head(&linked), "refs/heads/feat/new");
+        let expected = [("trunk", "origin/main"), ("feat/new", "origin/feature")]
+            .map(|(branch, upstream)| return (branch.to_owned(), upstream.to_owned()));
+        assert_eq!(read(&repo).upstreams, HashMap::from(expected));
+    }
+
+    #[test]
+    fn an_upstream_can_be_missing_and_can_be_removed() {
+        let (dir, repo) = repository();
+        let missing = to_upstream("feature", Some("origin/feat/x"));
+        let error = apply(dir.path(), &missing).unwrap_err();
+        assert!(matches!(error, WriteError::UnknownRemote(_)), "{error}");
+        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        apply(dir.path(), &missing).unwrap();
+        let config = repo.config().unwrap();
+        let value = |key: &str| return config.get_string(key).unwrap();
+        assert_eq!(value("branch.feature.remote"), "origin");
+        assert_eq!(value("branch.feature.merge"), "refs/heads/feat/x");
+        for _ in 0..2_u8 {
+            apply(dir.path(), &to_upstream("feature", None)).unwrap();
+            assert_eq!(read(&repo).upstreams, HashMap::new());
+        }
+        let own = to_upstream("feature", Some("feature"));
+        let itself = apply(dir.path(), &own).unwrap_err();
+        assert!(matches!(itself, WriteError::UnknownRemote(_)), "{itself}");
+    }
+
+    #[test]
+    fn an_upstream_that_exists_is_read_with_its_name() {
+        let (dir, repo) = repository();
+        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        let tip = repo.head().unwrap().target().unwrap();
+        repo.reference("refs/remotes/origin/feature", tip, false, "test")
+            .unwrap();
+        for upstream in ["origin/feature", "main"] {
+            apply(dir.path(), &to_upstream("feature", Some(upstream))).unwrap();
+            let found = read(&repo).upstreams.remove("feature");
+            assert_eq!(found.as_deref(), Some(upstream));
+        }
+    }
+
+    fn head(repo: &Repository) -> String {
+        return repo.head().unwrap().name().unwrap().to_owned();
+    }
+
+    #[test]
+    fn origin_is_created_then_changed() {
+        let (dir, repo) = repository();
+        assert_eq!(read(&repo).origin, None);
+        for url in [URL, "https://example.invalid/new.git"] {
+            apply(dir.path(), &Change::Origin(url.to_owned())).unwrap();
+            assert_eq!(read(&repo).origin.as_deref(), Some(url));
+        }
+        let remote = repo.find_remote(ORIGIN).unwrap();
+        assert_eq!(remote.refspecs().count(), 1, "git fetch needs it");
+        for url in ["", "-x", "a\nb"] {
+            let error = apply(dir.path(), &Change::Origin(url.to_owned())).unwrap_err();
+            assert!(matches!(error, WriteError::InvalidUrl), "{error}");
+        }
+    }
+
+    /// A repository with a commit, on `main`, and a branch `feature`.
+    fn repository() -> (TempDir, Repository) {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        {
+            let person = Signature::now("Test", "test@example.invalid").unwrap();
+            let tree = repo
+                .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+                .unwrap();
+            let oid = repo
+                .commit(Some("HEAD"), &person, &person, "root", &tree, &[])
+                .unwrap();
+            repo.branch("feature", &repo.find_commit(oid).unwrap(), false)
+                .unwrap();
+        }
+        return (dir, repo);
+    }
+
+    fn to_name(from: &str, to: &str) -> Change {
+        return Change::Rename {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+    }
+
+    fn to_upstream(branch: &str, upstream: Option<&str>) -> Change {
+        return Change::Upstream {
+            branch: branch.to_owned(),
+            upstream: upstream.map(str::to_owned),
+        };
+    }
+}
