@@ -7,7 +7,9 @@ set -o errexit -o nounset -o pipefail
 out=$(realpath dist)
 format=deb
 name='*.deb'
-install=(sudo apt-get install --yes)
+# A build of a computer is 0.0.0, so it downgrades a release until the next system update. dnf5
+# install downgrades a package file by itself.
+install=(sudo apt-get install --allow-downgrades --yes)
 if [[ -x /usr/bin/dnf ]]; then
   format=rpm
   # dist has one RPM for each Fedora release: take the one of this computer.

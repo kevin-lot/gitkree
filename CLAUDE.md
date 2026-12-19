@@ -4,7 +4,7 @@ A desktop app that shows the git history of more than one project, with their wo
 Rust, egui/eframe and libgit2. The design docs are listed in
 [design/INDEX.md](design/INDEX.md).
 
-- After a change, run `mise run hardening:fix-code`, then `mise run local:check`.
+- After a change, run `mise run local:check`.
 - `crates/gitkree-core` reads the repositories and calculates the graph. It has no UI.
   `crates/gitkree` is the app: the UI and the worker thread.
 - Each `?` follows `.or_error()` or `.or_none()` (`gitkree-exit`): the reader of one line knows

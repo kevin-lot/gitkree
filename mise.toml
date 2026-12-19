@@ -5,16 +5,5 @@
 # .github/workflows/ci.yml.
 FEDORA_RELEASES = "44 45"
 
-[settings]
-# The git:: includes of [task_config] are experimental in mise.
-experimental = true
-
-[task_config]
-includes = [
-  "mise-tasks",
-  "git::https://github.com/kevin-lot/hardening.git//tasks",
-  "git::https://github.com/kevin-lot/hardening.git//tasks-rust",
-]
-
 [tools]
 rust = { components = "clippy,rustfmt", profile = "minimal", version = "1.100.1" }

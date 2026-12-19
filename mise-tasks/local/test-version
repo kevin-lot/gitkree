@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+#MISE description="Test local:version (RELEASE_VERSION of the form of create-tag, else 0.0.0, never a git tag) and the docs ref"
+set -o errexit -o nounset -o pipefail
+
+tasks_path="$(realpath "$(dirname "$0")")"
+version_task_path="$tasks_path/version"
+# Gives `docs_ref`.
+# shellcheck source=mise-tasks/local/lib/release-version.sh
+source "$tasks_path/lib/release-version.sh"
+
+# Global: each test adds 1 when it fails, and report reads it.
+failures=0
+# Global: new_empty_repository adds 1 and names the new repository with it.
+repositories=0
+# Global: isolate_git makes this folder, and new_empty_repository puts the test repositories in it.
+work_path=""
+
+commit() {
+  git -c user.email=test@example.invalid -c user.name=test commit --allow-empty --message="$1" \
+    --quiet
+}
+
+# The arguments after the message are the environment of local:version. The task must stop with
+# this error: a failure for another cause does not count.
+expect_error() {
+  local errors="" message="$2" name="$1"
+  shift 2
+  if ! errors=$(run_version "$@" 2>&1 >/dev/null) && [[ "$errors" == *"$message"* ]]; then
+    return
+  fi
+  echo "FAIL $name: expected the error '$message', got '$errors'" >&2
+  failures=$((failures + 1))
+}
+
+# The arguments after the expected version are the environment of local:version.
+expect_version() {
+  local actual="" expected="$2" name="$1"
+  shift 2
+  if actual=$(run_version "$@") && [[ "$actual" == "$expected" ]]; then
+    return
+  fi
+  echo "FAIL $name: expected '$expected', got '$actual'" >&2
+  failures=$((failures + 1))
+}
+
+# A hook exports GIT_DIR and the like: without unset, the tests write in the project. Without the
+# configuration of the computer, no hook and no signature run.
+isolate_git() {
+  local name names
+  # errexit does not see a failure in a process substitution: thus a variable first.
+  names=$(git rev-parse --local-env-vars)
+  while read -r name; do
+    unset "$name"
+  done <<<"$names"
+  # The tests read the English messages of git: other languages change "fatal: ".
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 LC_ALL=C
+  # macOS has no long option for mktemp: mkdir needs none, and it fails on a folder that exists.
+  work_path="$(temporary_folder)/gitkree-test-version.$$.$RANDOM"
+  mkdir "$work_path"
+  trap remove_work_folder EXIT
+}
+
+# A repository without a commit: git rev-list fails.
+new_empty_repository() {
+  repositories=$((repositories + 1))
+  mkdir "$work_path/$repositories"
+  cd "$work_path/$repositories"
+  git init --quiet
+}
+
+new_repository() {
+  new_empty_repository
+  commit one
+}
+
+# macOS has no long option for rm: find needs none.
+remove_work_folder() {
+  find "$work_path" -delete
+}
+
+report() {
+  if ((failures > 0)); then
+    echo "local:test-version: $failures test(s) failed." >&2
+    exit 1
+  fi
+  echo "local:test-version: all the tests pass."
+}
+
+# Runs local:version on the test repository, with the environment of the arguments (NAME=value).
+# The task goes to the project folder: GIT_DIR and GIT_WORK_TREE keep git on the test repository.
+run_version() {
+  local repository_path="$PWD"
+  (
+    unset RELEASE_VERSION
+    # The arguments are NAME=value: export takes them as they are.
+    # shellcheck disable=SC2163
+    export "GIT_DIR=$repository_path/.git" "GIT_WORK_TREE=$repository_path" "$@"
+    "$version_task_path"
+  )
+}
+
+# Prints the folder of the user if it exists, else the shared one: in the folder of the user,
+# another user cannot take the name first. A container can get XDG_RUNTIME_DIR without its folder.
+temporary_folder() {
+  if [[ -d "${XDG_RUNTIME_DIR:-}" && -w "${XDG_RUNTIME_DIR:-}" ]]; then
+    echo "$XDG_RUNTIME_DIR"
+    return
+  fi
+  echo "${TMPDIR:-/tmp}"
+}
+
+test_docs_ref() {
+  local actual
+  actual="$(docs_ref "") $(docs_ref 1.2.3)"
+  if [[ "$actual" != "main v1.2.3" ]]; then
+    echo "FAIL docs ref: expected 'main v1.2.3', got '$actual'" >&2
+    failures=$((failures + 1))
+  fi
+  # A bad RELEASE_VERSION gives no link to a tag that does not exist (vv1.2.3).
+  if (docs_ref v1.2.3 >/dev/null 2>&1); then
+    echo "FAIL docs ref: expected a failure for 'v1.2.3'" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+test_empty_release_version() {
+  new_repository
+  # A pull request gives the input version of ci.yml, which is empty.
+  expect_version "empty RELEASE_VERSION" "0.0.0-1.1.g$(git rev-parse --short HEAD)" RELEASE_VERSION=
+}
+
+test_git_failure() {
+  new_empty_repository
+  expect_error "no commit" "fatal: "
+  # git status fails too, in a release: no repository at all.
+  expect_error "no repository" "fatal: " "GIT_DIR=$work_path/none" RELEASE_VERSION=1.2.3
+}
+
+test_invalid_release_version() {
+  local value
+  new_repository
+  for value in 01.2.3 1.0.0-rc1 1.2 $'1.2.3\nfoo' v1.2.3; do
+    expect_error "invalid RELEASE_VERSION '$value'" "is not the output version of create-tag." \
+      "RELEASE_VERSION=$value"
+  done
+}
+
+test_no_release_version() {
+  new_repository
+  commit two
+  expect_version "no RELEASE_VERSION" "0.0.0-1.2.g$(git rev-parse --short HEAD)"
+}
+
+test_release_tag_ignored() {
+  new_repository
+  git tag v1.2.3
+  commit two
+  expect_version "release tag ignored" "0.0.0-1.2.g$(git rev-parse --short HEAD)"
+  expect_version "release tag ignored, RELEASE_VERSION" "2.0.0-1" RELEASE_VERSION=2.0.0
+}
+
+test_release_version() {
+  new_repository
+  expect_version "RELEASE_VERSION" "1.3.0-1" RELEASE_VERSION=1.3.0
+}
+
+main() {
+  isolate_git
+  test_docs_ref
+  test_empty_release_version
+  test_git_failure
+  test_invalid_release_version
+  test_no_release_version
+  test_release_tag_ignored
+  test_release_version
+  report
+}
+
+main "$@"

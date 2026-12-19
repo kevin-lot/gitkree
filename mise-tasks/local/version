@@ -1,28 +1,53 @@
 #!/usr/bin/env bash
-#MISE description="Print this build's version, from the last git tag (the packages)"
+#MISE description="Print this build's version: RELEASE_VERSION in a release, else 0.0.0 (the packages)"
 set -o errexit -o nounset -o pipefail
 
-# Prints the version of this build: <version>-<release>.
-# Only this script calculates it. A later build sorts after an earlier one for rpm and dpkg.
+# Prints the version of this build: <version>-<release>. Only this script calculates it, and it
+# looks for no git tag: only generated:hardening:create-tag chooses the version of a release.
 cd "$(dirname "$0")/../.."
-# The form of a release tag, as in hardening:create-tag: v<major>.<minor>.<patch>, without leading
-# zeros. Other tags (vtest, v1.0.0-rc1, v1.2) do not give a version.
-release_form='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+# Gives `require_release_version_form`.
+# shellcheck source=mise-tasks/local/lib/release-version.sh
+source mise-tasks/local/lib/release-version.sh
+# The version of the release, from create-tag through ci.yml. Empty in a pull request and on a
+# computer.
+release_version=${RELEASE_VERSION:-}
 
-# Prints the highest release tag in the history of HEAD, or nothing. hardening:create-tag
-# makes sure that each release has a higher version than the last release, on a later commit.
-last_release_tag() {
-  local tags
-  tags=$(git tag --list --merged HEAD 'v*')
-  # grep fails when no release tag exists: this is not an error.
-  grep --extended-regexp "$release_form" <<<"$tags" | sort --version-sort \
-    | tail --lines=1 || true
+# Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit of
+# one branch sorts after an earlier one for rpm and dpkg.
+build_release() {
+  local commit commits
+  # clean_build runs this function in $(…), where errexit does not stop a failed git.
+  commits=$(git rev-list --count HEAD) || return
+  commit=$(git rev-parse --short HEAD) || return
+  echo "1.$commits.g$commit"
+}
+
+# Prints <version>-<release> of this build, without the mark of uncommitted changes.
+clean_build() {
+  local release
+  if [[ -n "$release_version" ]]; then
+    echo "$release_version-1"
+    return
+  fi
+  # main runs this function in $(…), where errexit does not stop a failed git.
+  release=$(build_release) || return
+  echo "0.0.0-$release"
+}
+
+# Prints the mark of a build with uncommitted changes (the argument), else nothing.
+dirty_mark() {
+  if [[ -z "$1" ]]; then
+    return
+  fi
+  # One number, starting with the year: never a leading zero (valid for SemVer too).
+  echo ".dirty.$(date +%Y%m%d%H%M)"
 }
 
 # Stops if a build of the CI has uncommitted changes. Prints the changes.
 uncommitted_changes() {
   local changes
-  changes=$(git status --porcelain)
+  # main runs this function in $(…), where errexit does not stop a failed git.
+  changes=$(git status --porcelain) || return
   if [[ -n "$changes" && -n "${CI:-}" ]]; then
     echo "Uncommitted changes in the CI: a build there must come from a commit." >&2
     echo "$changes" >&2
@@ -32,22 +57,12 @@ uncommitted_changes() {
 }
 
 main() {
-  local changes commits range=HEAD release=1 tag version=0.0.0
-  tag=$(last_release_tag)
-  if [[ -n "$tag" ]]; then
-    range="$tag..HEAD"
-    version=${tag#v}
-  fi
-  commits=$(git rev-list --count "$range")
-  if [[ -z "$tag" ]] || ((commits > 0)); then
-    release="1.$commits.g$(git rev-parse --short HEAD)"
-  fi
+  local build changes mark
+  require_release_version_form "$release_version"
+  build=$(clean_build)
   changes=$(uncommitted_changes)
-  # One number, starting with the year: never a leading zero (valid for SemVer too).
-  if [[ -n "$changes" ]]; then
-    release="$release.dirty.$(date +%Y%m%d%H%M)"
-  fi
-  echo "$version-$release"
+  mark=$(dirty_mark "$changes")
+  echo "$build$mark"
 }
 
 main "$@"
