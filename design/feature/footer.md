@@ -18,7 +18,7 @@ A thin line at the bottom of the window, over its full width, shows the active p
 | Right | The folder of the project, as a link. A long path is cut with "…". |
 
 - The parts on the left have a "·" between them.
-- The text is small and gray.
+- The text is gray, with the size of the other texts.
 - Without a project that is ready, the line is empty and keeps its height.
 - The toolbar keeps only the button "Add repository…".
 

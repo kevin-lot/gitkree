@@ -16,7 +16,8 @@ How gitkree is built, and the rules for new code.
 |---|---|
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
-| `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch: the only write. |
+| `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch. |
+| `gitkree-core/src/settings.rs` | Reads and writes the name and the upstream of a branch, and the URL of `origin`. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
 | `gitkree-core/src/people.rs` | Gives the author, the committer and the co-authors of a commit. |
 | `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
@@ -30,6 +31,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
+| `gitkree/src/settings_dialog.rs` | The dialog of a setting, and the menu of a branch. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon font, and the icon of each kind of item and label. |
 
@@ -38,7 +40,8 @@ How gitkree is built, and the rules for new code.
 `git2` reads the repositories directly, without a `git` process. It compiles libgit2
 (`vendored-libgit2`) without https and ssh, so the binary needs no OpenSSL and no system libgit2.
 The app reads the local repositories, and it writes only to switch the branch of the main worktree
-([0003](decision/0003-switch-the-main-worktree.md)). It cannot fetch or push.
+([0003](decision/0003-switch-the-main-worktree.md)) and to change the settings of the branches and of
+`origin` ([0004](decision/0004-write-the-settings-of-the-branches.md)). It cannot fetch or push.
 
 ## Threads
 
@@ -49,8 +52,8 @@ The dialog "Add repository…" is a future of `rfd`. The UI polls it at each fra
 asks for a frame when the user answers: no async runtime is necessary.
 
 The worker reads the files of a commit when the user selects it, and the diff of a file when the user
-clicks it, without the wait of a load. It switches the branch when the user double-clicks it, then
-loads the project again.
+clicks it, without the wait of a load. It switches the branch when the user double-clicks it, and
+writes a setting when the user validates its dialog. It then loads the project again.
 
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
@@ -70,6 +73,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `FilesError` (`changes.rs`) | Why the changed files cannot be read. |
 | `DiffError` (`file_diff.rs`) | Why the diff of a file cannot be read. |
 | `SwitchError` (`checkout.rs`) | Why the switch of a branch is refused. |
+| `WriteError` (`settings.rs`) | Why a setting is not written. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |
 | `CommandError` (`main.rs`) | Why the program stops with a failure. |
 

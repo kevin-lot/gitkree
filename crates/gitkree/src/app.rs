@@ -19,6 +19,7 @@ use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, branch_color, color_slot};
 use crate::icons;
 use crate::notifications::{Kind, Notification, Notifications};
+use crate::settings_dialog::{self, Answer, Field, SettingsDialog};
 use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
@@ -27,6 +28,7 @@ use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
+use gitkree_core::settings::{Change, WriteError};
 use gitkree_exit::{OrError as _, OrNone as _};
 
 /// The space for the number of the other co-authors.
@@ -63,12 +65,16 @@ const TOOL_ICON_SIZE: f32 = 16.0;
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
     colors: HashMap<PathBuf, Colors>,
+    /// The dialog of a setting, when it is open.
+    dialog: Option<SettingsDialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
     diff: Option<OpenDiff>,
     /// The files of the last commit that the details showed.
     files: Option<CommitFiles>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<PathBuf>,
+    /// The local branch whose label in the graph has the menu.
+    menu_branch: Option<String>,
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
@@ -109,6 +115,8 @@ impl GitkreeApp {
             reveals_file: false,
             scroll_to: None,
             diff: None,
+            dialog: None,
+            menu_branch: None,
             files: None,
             followed: None,
             notifications: Notifications::default(),
@@ -256,14 +264,14 @@ impl GitkreeApp {
         {
             None | Some(RepoState::Error(_) | RepoState::Loading) => {
                 // The footer keeps its height without a project
-                ui.label(RichText::new(" ").small());
+                ui.label(" ");
                 return;
             }
             Some(RepoState::Ready(snap)) => snap,
         };
         let mut action = None;
         ui.horizontal(|line| {
-            line.label(RichText::new(footer_text(snap)).small().weak());
+            line.label(RichText::new(footer_text(snap)).weak());
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |folder| {
                 action = folder_link(folder, &snap.path);
@@ -302,7 +310,7 @@ impl GitkreeApp {
             .filter_map(|head| return snap.graph_row(head))
             .collect();
         let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
-        let mut switch = None;
+        let (mut setting, mut switch) = (None, None);
         graph_view::show(
             ui,
             snap,
@@ -310,9 +318,11 @@ impl GitkreeApp {
                 heads: &heads,
                 lane_masks: &colors.lane_masks,
                 masks: &colors.masks,
+                menu_branch: &mut self.menu_branch,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
+                setting: &mut setting,
                 switch: &mut switch,
                 uncommitted: &uncommitted,
             },
@@ -320,6 +330,12 @@ impl GitkreeApp {
         match switch {
             None => {}
             Some(full) => self.switch_branch(snap, full),
+        }
+        match (setting, &self.saved.active) {
+            (None, _) | (_, None) => {}
+            (Some(field), Some(project)) => {
+                self.dialog = Some(SettingsDialog::new(project, snap, field));
+            }
         }
     }
 
@@ -418,6 +434,25 @@ impl GitkreeApp {
         }
     }
 
+    /// Adds a notification with the name of the project.
+    fn notify(&mut self, project: &Path, kind: Kind, text: String) {
+        let name = match self.repos.get(project) {
+            Some(RepoState::Ready(snap)) => snap.name.clone(),
+            None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
+        };
+        self.notifications.push(Notification::new(kind, name, text));
+    }
+
+    /// Opens the dialog of a setting of a loaded project.
+    fn open_dialog(&mut self, project: &Path, field: Field) {
+        match self.repos.get(project) {
+            None | Some(RepoState::Error(_) | RepoState::Loading) => {}
+            Some(RepoState::Ready(snap)) => {
+                self.dialog = Some(SettingsDialog::new(project, snap, field));
+            }
+        }
+    }
+
     /// The ids of the parents of a commit, in a layout from right to left: the first parent stays on
     /// the left. Each id has the color of the text and an arrow on its right. A click on a parent
     /// selects it, when the history has it.
@@ -467,6 +502,7 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+            Response::Set(project, change, result) => self.receive_set(&project, &change, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
         }
     }
@@ -511,6 +547,15 @@ impl GitkreeApp {
             }
             None | Some(_) => {}
         }
+    }
+
+    /// Shows the result of the change of a setting.
+    fn receive_set(&mut self, project: &Path, change: &Change, result: &Result<(), WriteError>) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(()) => Kind::Info,
+        };
+        self.notify(project, kind, set_text(change, result));
     }
 
     fn receive_snapshot(&mut self, requested: &Path, snap: Box<RepoSnapshot>) {
@@ -561,12 +606,7 @@ impl GitkreeApp {
             Err(_) => Kind::Error,
             Ok(_) => Kind::Info,
         };
-        let name = match self.repos.get(project) {
-            Some(RepoState::Ready(snap)) => snap.name.clone(),
-            None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
-        };
-        self.notifications
-            .push(Notification::new(kind, name, result_text(result)));
+        self.notify(project, kind, result_text(result));
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
@@ -703,6 +743,20 @@ impl GitkreeApp {
         }
     }
 
+    /// Shows the dialog of a setting, and sends the change to the worker.
+    fn settings_dialog(&mut self, ctx: &egui::Context) {
+        let (project, answer) = match &mut self.dialog {
+            None => return,
+            Some(dialog) => (dialog.project().to_path_buf(), dialog.show(ctx)),
+        };
+        match answer {
+            None => return,
+            Some(Answer::Close) => {}
+            Some(Answer::Write(change)) => self.worker.send(Request::Set(project, change)),
+        }
+        self.dialog = None;
+    }
+
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
     /// it.
     fn show_tip(&mut self, project: PathBuf, tip: Oid) {
@@ -752,6 +806,9 @@ impl GitkreeApp {
                         Some(RepoState::Ready(snap)) => {
                             let asked = item_list(body, snap).map(|item_action| {
                                 return match item_action {
+                                    ItemAction::Set(field) => {
+                                        ProjectAction::Set(project.clone(), field)
+                                    }
                                     ItemAction::Show(tip) => {
                                         ProjectAction::Show(project.clone(), tip)
                                     }
@@ -777,6 +834,7 @@ impl GitkreeApp {
             }
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
+            Some(ProjectAction::Set(project, field)) => self.open_dialog(&project, field),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
             Some(ProjectAction::Switch(project, full)) => self.switch_in(project, full),
         }
@@ -952,10 +1010,13 @@ impl eframe::App for GitkreeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if escapes_diff(ui.ctx()) {
-            self.hide_diff();
+        // An open dialog keeps the keys
+        if self.dialog.is_none() {
+            if escapes_diff(ui.ctx()) {
+                self.hide_diff();
+            }
+            self.navigate_active(navigation_key(ui.ctx()));
         }
-        self.navigate_active(navigation_key(ui.ctx()));
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
         egui::Panel::top("toolbar")
             .frame(panel_frame)
@@ -1028,6 +1089,7 @@ impl eframe::App for GitkreeApp {
                 self.repos.insert(project, RepoState::Ready(snap));
             }
         }
+        self.settings_dialog(ui.ctx());
         self.notifications.show(ui.ctx(), footer_h);
     }
 }
@@ -1077,6 +1139,8 @@ enum FolderAction {
 
 /// What the user asks for with a branch or a worktree of the sidebar.
 enum ItemAction {
+    /// Change a setting of the branch.
+    Set(Field),
     /// Show its last commit.
     Show(Oid),
     /// Switch the main worktree to the branch: its full name.
@@ -1146,6 +1210,8 @@ enum ProjectAction {
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
+    /// Change a setting of a project.
+    Set(PathBuf, Field),
     /// Show the last commit of a branch or of a worktree of a project.
     Show(PathBuf, Oid),
     /// Switch the main worktree of a project to a branch: its full name.
@@ -1530,7 +1596,7 @@ fn first_list_height(has_two: bool, available: f32, rows: usize) -> f32 {
 /// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
 /// in the file manager, and the menu of a right-click copies its path.
 fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
-    let text = RichText::new(path.display().to_string()).small().weak();
+    let text = RichText::new(path.display().to_string()).weak();
     let response = ui
         .add(
             egui::Label::new(text)
@@ -1632,6 +1698,15 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
         }
         if response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/") {
             action = Some(ItemAction::Switch(item.key.clone()));
+        }
+        match item.key.strip_prefix(LOCAL_PREFIX) {
+            None => {}
+            Some(branch) => {
+                response.context_menu(|menu| {
+                    let field = settings_dialog::branch_menu(menu, branch);
+                    action = field.map(ItemAction::Set).or_else(|| return action.take());
+                });
+            }
         }
     }
     return action;
@@ -1810,6 +1885,11 @@ fn project_header(
     response
         .on_hover_text(project.display().to_string())
         .context_menu(|menu| {
+            let is_ready = matches!(state, Some(RepoState::Ready(_)));
+            if is_ready && menu.button("Remote origin…").clicked() {
+                action = Some(ProjectAction::Set(project.to_path_buf(), Field::Origin));
+                menu.close();
+            }
             if menu.button("Remove from the list").clicked() {
                 action = Some(ProjectAction::Remove(project.to_path_buf()));
                 menu.close();
@@ -1866,6 +1946,22 @@ const fn set_style(style: &mut egui::Style) {
     spacing.button_padding = egui::vec2(12.0, 5.0);
     spacing.interact_size.y = 26.0;
     spacing.indent = 22.0;
+}
+
+/// The text of the result of the change of a setting. It does not show the URL: it can have a
+/// password.
+fn set_text(change: &Change, result: &Result<(), WriteError>) -> String {
+    match (result, change) {
+        (Err(error), _) => return error.to_string(),
+        (Ok(()), Change::Origin(_)) => return "Changed the URL of origin".to_owned(),
+        (Ok(()), Change::Rename { from, to }) => return format!("Renamed {from} to {to}"),
+        (Ok(()), Change::Upstream { branch, upstream }) => {
+            return upstream.as_ref().map_or_else(
+                || return format!("{branch} has no upstream"),
+                |name| return format!("The upstream of {branch} is {name}"),
+            );
+        }
+    }
 }
 
 /// Tells if the details of the selection show the file list of a diff: a diff of a staged or an
@@ -2004,6 +2100,7 @@ mod tests {
 
     use gitkree_core::git::{ItemKind, Uncommitted, WorktreeInfo};
     use gitkree_core::people::Person;
+    use gitkree_core::settings::Settings;
 
     use super::*;
 
@@ -2321,8 +2418,10 @@ mod tests {
         return GitkreeApp {
             colors: HashMap::new(),
             diff: None,
+            dialog: None,
             files: None,
             followed: None,
+            menu_branch: None,
             notifications: Notifications::default(),
             picker: FolderPicker::new(egui::Context::default()),
             touchpad: Touchpad::default(),
@@ -2345,6 +2444,7 @@ mod tests {
             items: Vec::new(),
             name: String::new(),
             path: path.to_path_buf(),
+            settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: Vec::new(),
@@ -2687,6 +2787,14 @@ mod tests {
             2,
             "the refusal comes after the switch"
         );
+    }
+
+    #[test]
+    fn set_text_does_not_show_the_url() {
+        let change = Change::Origin("https://me:secret@example.invalid/a.git".to_owned());
+        assert_eq!(set_text(&change, &Ok(())), "Changed the URL of origin");
+        let refused = set_text(&change, &Err(WriteError::InvalidUrl));
+        assert!(!refused.contains("secret"), "{refused}");
     }
 
     #[test]

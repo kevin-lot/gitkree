@@ -18,6 +18,7 @@ use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeSt
 use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
+use gitkree_core::settings::{self, Change, WriteError};
 use gitkree_exit::OrError as _;
 
 use crate::console;
@@ -39,6 +40,8 @@ pub(crate) enum Request {
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
+    /// Write a setting of this repository.
+    Set(PathBuf, Change),
     /// Switch the main worktree of this repository to a branch: its full name.
     Switch(PathBuf, String),
 }
@@ -59,6 +62,8 @@ pub(crate) enum Response {
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
+    /// The change of a setting of this repository, and its result.
+    Set(PathBuf, Change, Result<(), WriteError>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
     Switched(PathBuf, Result<String, SwitchError>),
@@ -207,6 +212,12 @@ impl State {
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
             Msg::Ui(Request::Load(project)) => self.request_load(project),
+            Msg::Ui(Request::Set(project, change)) => {
+                let result = settings::apply(&project, &change);
+                // Also without a watcher: the sidebar shows the new name
+                self.request_load(project.clone());
+                self.reply(Response::Set(project, change, result));
+            }
             Msg::Ui(Request::Switch(project, full)) => {
                 let result = checkout::switch(&project, &full);
                 // Also without a watcher: the history shows the new HEAD
@@ -431,6 +442,7 @@ mod tests {
                         | Response::Diff(..)
                         | Response::Files(..)
                         | Response::Loaded(..)
+                        | Response::Set(..)
                         | Response::Switched(..),
                     ) => {}
                 }
@@ -490,6 +502,7 @@ mod tests {
                 | Response::Diff(..)
                 | Response::Failed(..)
                 | Response::Files(..)
+                | Response::Set(..)
                 | Response::Switched(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
@@ -571,6 +584,29 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_loads_again() {
+        let project = Project::loaded();
+        let head = project.repo.head().unwrap().peel_to_commit().unwrap();
+        project.repo.branch("old", &head, false).unwrap();
+        let change = Change::Rename {
+            from: "old".to_owned(),
+            to: "new".to_owned(),
+        };
+        project
+            .worker
+            .send(Request::Set(project.path(), change.clone()));
+        project.wait_for(|snap| return snap.items.iter().any(|item| return item.name == "new"));
+        project.wait_until_quiet();
+        // The old name does not exist any more
+        project.worker.send(Request::Set(project.path(), change));
+        let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(matches!(
+            response,
+            Response::Set(_, _, Err(WriteError::Git(_)))
+        ));
+    }
+
+    #[test]
     fn a_staged_file_loads_again() {
         let project = Project::loaded();
         fs::write(project.dir.path().join("new.txt"), "new").unwrap();
@@ -640,6 +676,7 @@ mod tests {
                     | Response::Failed(..)
                     | Response::Files(..)
                     | Response::Loaded(..)
+                    | Response::Set(..)
                     | Response::Switched(..) => {}
                     Response::Diff(_, read, asked, _, result) => {
                         assert_eq!((read, asked), (change_set, file));

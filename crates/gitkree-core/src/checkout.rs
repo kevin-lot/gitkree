@@ -1,4 +1,4 @@
-//! Switches the main worktree to a branch, as `git switch` does. It is the only write of gitkree.
+//! Switches the main worktree to a branch, as `git switch` does.
 //! The checkout is safe: it refuses to lose a change that is not committed.
 
 use std::fs;
