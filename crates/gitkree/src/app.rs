@@ -63,7 +63,7 @@ const TOOL_ICON_SIZE: f32 = 16.0;
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
     colors: HashMap<PathBuf, Colors>,
-    /// The file whose diff takes the place of the graph.
+    /// The selected file. Its diff takes the place of the graph when it is shown.
     diff: Option<OpenDiff>,
     /// The files of the last commit that the details showed.
     files: Option<CommitFiles>,
@@ -73,6 +73,10 @@ pub(crate) struct GitkreeApp {
     notifications: Notifications,
     picker: FolderPicker,
     repos: BTreeMap<PathBuf, RepoState>,
+    /// The row of the graph to bring into the view with the least scroll.
+    reveal_row: Option<usize>,
+    /// The file list brings the selected file into the view: the keyboard selected it.
+    reveals_file: bool,
     /// The data that stays after a restart.
     saved: Persisted,
     /// The row of the graph to show.
@@ -101,6 +105,8 @@ impl GitkreeApp {
             picker: FolderPicker::new(cc.egui_ctx.clone()),
             worker,
             selected: None,
+            reveal_row: None,
+            reveals_file: false,
             scroll_to: None,
             diff: None,
             files: None,
@@ -185,10 +191,11 @@ impl GitkreeApp {
         ui.separator();
         self.request_files(&snap.path, commit.oid);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
+        let reveal = self.reveals_file;
         let clicked = self
             .files
             .as_ref()
-            .and_then(|files| return commit_files(ui, files, open));
+            .and_then(|files| return commit_files(ui, files, (open, reveal)));
         match clicked {
             None => {}
             Some(file) => self.toggle_diff(&snap.path, ChangeSet::Commit(commit.oid), file),
@@ -212,6 +219,7 @@ impl GitkreeApp {
                 | ChangeSet::Worktree(folder),
             ) => self.worktree_details(ui, snap, &folder),
         }
+        self.reveals_file = false;
     }
 
     /// Asks the worker to follow the active project, when the window has the focus.
@@ -231,7 +239,7 @@ impl GitkreeApp {
             Some(diff) if diff.view != wanted => {
                 diff.view = wanted;
                 diff.state = DiffState::Loading;
-                self.worker.send(diff.request());
+                diff.load(&self.worker);
             }
             None | Some(_) => {}
         }
@@ -302,6 +310,7 @@ impl GitkreeApp {
                 heads: &heads,
                 lane_masks: &colors.lane_masks,
                 masks: &colors.masks,
+                reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
                 switch: &mut switch,
@@ -326,6 +335,86 @@ impl GitkreeApp {
         });
         for path in dropped {
             self.add_project(path);
+        }
+    }
+
+    /// Hides the diff: the file stays selected.
+    const fn hide_diff(&mut self) {
+        match &mut self.diff {
+            None => {}
+            Some(diff) => diff.shown = false,
+        }
+    }
+
+    /// Moves the selection with the keyboard: a row of the graph, or a file of the selection. Enter
+    /// shows the diff of the selected file, or hides it.
+    fn navigate(&mut self, snap: &RepoSnapshot, navigation: Navigation) {
+        match navigation {
+            Navigation::File(step) => self.navigate_file(snap, step),
+            Navigation::Row(step) => self.navigate_row(snap, step),
+            Navigation::Toggle => self.navigate_toggle(snap),
+        }
+    }
+
+    /// Moves the selection of the active project with a key. The keys act on the selection of this
+    /// frame, without the diff of an old selection.
+    fn navigate_active(&mut self, key: Option<Navigation>) {
+        let active = self.saved.active.clone();
+        let taken = self.take_active_snapshot();
+        self.close_old_diff(taken.as_deref());
+        match (active, taken, key) {
+            (Some(project), Some(snap), pressed) => {
+                match pressed {
+                    None => {}
+                    Some(navigation) => self.navigate(&snap, navigation),
+                }
+                self.repos.insert(project, RepoState::Ready(snap));
+            }
+            (None, _, _) | (_, None, _) => {}
+        }
+    }
+
+    /// Selects the file before or after the selected file. A shown diff follows the selection.
+    fn navigate_file(&mut self, snap: &RepoSnapshot, step: Step) {
+        let files = self.selection_files(snap);
+        let current = self
+            .diff
+            .as_ref()
+            .map(|diff| return (&diff.change_set, &diff.file));
+        let shown = self.diff.as_ref().is_some_and(|diff| return diff.shown);
+        match neighbor_file(&files, current, step).and_then(|at| return files.get(at)) {
+            None => {}
+            Some(found) => {
+                self.select_file(&snap.path, found.clone(), shown);
+                self.reveals_file = true;
+            }
+        }
+    }
+
+    /// Selects the row before or after the selected row of the graph.
+    fn navigate_row(&mut self, snap: &RepoSnapshot, step: Step) {
+        match next_row(snap, self.selected.as_ref(), step) {
+            None => {}
+            Some((change_set, row)) => {
+                self.selected = Some(change_set);
+                self.reveal_row = Some(row);
+            }
+        }
+    }
+
+    /// Shows the diff of the selected file, or hides it. Without a selected file, selects the first
+    /// file and shows its diff.
+    fn navigate_toggle(&mut self, snap: &RepoSnapshot) {
+        if self.diff.is_some() {
+            self.toggle_shown();
+            return;
+        }
+        match self.selection_files(snap).into_iter().next() {
+            None => {}
+            Some(first) => {
+                self.select_file(&snap.path, first, true);
+                self.reveals_file = true;
+            }
         }
     }
 
@@ -484,7 +573,7 @@ impl GitkreeApp {
     fn refresh_diff(&self, project: &Path) {
         match &self.diff {
             Some(diff) if diff.project == project && diff.change_set.worktree().is_some() => {
-                self.worker.send(diff.request());
+                diff.load(&self.worker);
             }
             None | Some(_) => {}
         }
@@ -500,7 +589,9 @@ impl GitkreeApp {
         let is_error = matches!(diff.state, DiffState::Error(_));
         let file = match &diff.change_set {
             ChangeSet::Commit(_) if is_error => {
-                self.toggle_diff(&snap.path, diff.change_set, diff.file);
+                diff.state = DiffState::Loading;
+                diff.load(&self.worker);
+                self.diff = Some(diff);
                 return;
             }
             ChangeSet::Commit(_) => Some(diff.file.clone()),
@@ -561,6 +652,55 @@ impl GitkreeApp {
     fn retry(&mut self, path: PathBuf) {
         self.repos.remove(&path);
         self.request_load(path);
+    }
+
+    /// Selects a file of a change set. Its diff takes the place of the graph when it is `shown`.
+    fn select_file(
+        &mut self,
+        project: &Path,
+        (change_set, file): (ChangeSet, ChangedFile),
+        shown: bool,
+    ) {
+        let diff = OpenDiff {
+            change_set,
+            file,
+            project: project.to_path_buf(),
+            shown,
+            state: DiffState::Loading,
+            view: view(&self.saved),
+        };
+        diff.load(&self.worker);
+        self.diff = Some(diff);
+    }
+
+    /// The files of the selection, in the order of the details: the files of a commit, or the staged
+    /// then the unstaged files of a worktree. The files of a commit come when the worker read them.
+    fn selection_files(&self, snap: &RepoSnapshot) -> Vec<(ChangeSet, ChangedFile)> {
+        match &self.selected {
+            None => return Vec::new(),
+            Some(ChangeSet::Commit(oid)) => {
+                let files = self.files.as_ref().filter(|files| {
+                    return files.oid == *oid && files.project == snap.path;
+                });
+                return files.map_or_default(|files| return commit_file_list(files));
+            }
+            Some(
+                ChangeSet::Staged(folder)
+                | ChangeSet::Unstaged(folder)
+                | ChangeSet::Worktree(folder),
+            ) => {
+                let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
+                let staged = changes
+                    .staged
+                    .into_iter()
+                    .map(|file| return (ChangeSet::Staged(folder.clone()), file));
+                let unstaged = changes
+                    .unstaged
+                    .into_iter()
+                    .map(|file| return (ChangeSet::Unstaged(folder.clone()), file));
+                return staged.chain(unstaged).collect();
+            }
+        }
     }
 
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
@@ -684,24 +824,38 @@ impl GitkreeApp {
         }
     }
 
-    /// Opens the diff of a file, or closes it when it is already open.
+    /// Selects a file and shows its diff. A click on the selected file shows its diff or hides it.
     fn toggle_diff(&mut self, project: &Path, change_set: ChangeSet, file: ChangedFile) {
-        if self
+        let is_selected = self
             .diff
-            .take()
-            .is_some_and(|open| return open.change_set == change_set && open.file == file)
-        {
+            .as_ref()
+            .is_some_and(|open| return open.change_set == change_set && open.file == file);
+        if is_selected {
+            self.toggle_shown();
             return;
         }
-        let diff = OpenDiff {
-            change_set,
-            file,
-            project: project.to_path_buf(),
-            state: DiffState::Loading,
-            view: view(&self.saved),
-        };
-        self.worker.send(diff.request());
-        self.diff = Some(diff);
+        self.select_file(project, (change_set, file), true);
+    }
+
+    /// Shows the diff of the selected file, or hides it. The diff of a hidden file is read when it
+    /// comes on the screen.
+    fn toggle_shown(&mut self) {
+        let wanted = view(&self.saved);
+        match &mut self.diff {
+            None => {}
+            Some(diff) => {
+                diff.shown = !diff.shown;
+                // The file of a worktree can change while its diff is hidden
+                if diff.view != wanted || diff.change_set.worktree().is_some() {
+                    diff.view = wanted;
+                    diff.state = DiffState::Loading;
+                }
+                if matches!(diff.state, DiffState::Loading | DiffState::Error(_)) {
+                    diff.state = DiffState::Loading;
+                    diff.load(&self.worker);
+                }
+            }
+        }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -761,6 +915,7 @@ impl GitkreeApp {
                 change_set: &change_set,
                 files,
                 max_height,
+                reveals_open: self.reveals_file,
                 title,
             };
             let found = file_list(ui, &list, open);
@@ -798,8 +953,9 @@ impl eframe::App for GitkreeApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if escapes_diff(ui.ctx()) {
-            self.diff = None;
+            self.hide_diff();
         }
+        self.navigate_active(navigation_key(ui.ctx()));
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
         egui::Panel::top("toolbar")
             .frame(panel_frame)
@@ -844,14 +1000,14 @@ impl eframe::App for GitkreeApp {
             .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
             .show(ui, |panel| {
                 match &self.diff {
-                    None => {}
-                    Some(diff) => {
+                    Some(diff) if diff.shown => {
                         if diff_panel(panel, diff, &mut self.saved) {
-                            self.diff = None;
+                            self.hide_diff();
                         }
                         self.follow_view();
                         return;
                     }
+                    None | Some(_) => {}
                 }
                 match &taken {
                     None => {}
@@ -901,6 +1057,8 @@ struct FileList<'files> {
     change_set: &'files ChangeSet,
     files: &'files [ChangedFile],
     max_height: f32,
+    /// The list brings the open file into the view.
+    reveals_open: bool,
     title: &'static str,
 }
 
@@ -925,17 +1083,37 @@ enum ItemAction {
     Switch(String),
 }
 
-/// The file whose diff is open.
+/// What a key asks: move in the rows of the graph, move in the files, or show the diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Navigation {
+    /// ← and →: the file before or after the selected file.
+    File(Step),
+    /// ↑ and ↓: the row before or after the selected row.
+    Row(Step),
+    /// Enter: shows the diff of the selected file, or hides it.
+    Toggle,
+}
+
+/// The selected file, and its diff.
 struct OpenDiff {
     change_set: ChangeSet,
     file: ChangedFile,
     project: PathBuf,
+    /// The diff takes the place of the graph. A hidden diff keeps the file selected.
+    shown: bool,
     state: DiffState,
     /// The whitespace and the context of the diff that the worker reads.
     view: View,
 }
 
 impl OpenDiff {
+    /// Asks the worker to read the diff, when it is on the screen.
+    fn load(&self, worker: &Worker) {
+        if self.shown {
+            worker.send(self.request());
+        }
+    }
+
     /// The request that reads this diff.
     fn request(&self) -> Request {
         return Request::Diff(
@@ -980,6 +1158,13 @@ enum RepoState {
     Ready(Box<RepoSnapshot>),
 }
 
+/// A move to the item before or after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Back,
+    Forward,
+}
+
 /// The icon, the name and the color of a kind of change.
 const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32) {
     let icon = icons::change_icon(kind);
@@ -1008,11 +1193,24 @@ fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
         .on_hover_text(names.join("\n"));
 }
 
+/// The files of a commit with their change set, when the worker read them.
+fn commit_file_list(commit: &CommitFiles) -> Vec<(ChangeSet, ChangedFile)> {
+    match &commit.state {
+        FilesState::Error(_) | FilesState::Loading => return Vec::new(),
+        FilesState::Ready(files) => {
+            return files
+                .iter()
+                .map(|file| return (ChangeSet::Commit(commit.oid), file.clone()))
+                .collect();
+        }
+    }
+}
+
 /// Shows the files of a commit, and gives the one that the user clicks.
 fn commit_files(
     ui: &mut egui::Ui,
     commit: &CommitFiles,
-    open: Option<&ChangedFile>,
+    open: (Option<&ChangedFile>, bool),
 ) -> Option<ChangedFile> {
     match &commit.state {
         FilesState::Error(error) => {
@@ -1028,9 +1226,10 @@ fn commit_files(
                 change_set: &ChangeSet::Commit(commit.oid),
                 files,
                 max_height: f32::INFINITY,
+                reveals_open: open.1,
                 title: "Files",
             };
-            return file_list(ui, &list, open);
+            return file_list(ui, &list, open.0);
         }
     }
 }
@@ -1256,6 +1455,13 @@ fn file_list(
             .auto_shrink([false, false])
             .max_height(list.max_height)
             .show_rows(block, FILE_ROW_H, files.len(), |rows, range| {
+                let position = open.filter(|_| return list.reveals_open).and_then(|shown| {
+                    return files.iter().position(|file| return file == shown);
+                });
+                match position {
+                    None => {}
+                    Some(row) => graph_view::reveal_row(rows, (range.start, row), FILE_ROW_H),
+                }
                 for file in files.get(range).unwrap_or_default() {
                     if file_row(rows, file, open == Some(file)).clicked() {
                         clicked = Some(file.clone());
@@ -1467,6 +1673,76 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Option<Color32>) -> egui::Res
     return response;
 }
 
+/// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
+fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
+    let has_modifier = ctx.input(|input| return !input.modifiers.is_none());
+    if has_modifier || egui::Popup::is_any_open(ctx) || ctx.egui_wants_keyboard_input() {
+        return None;
+    }
+    let keys = [
+        (egui::Key::ArrowDown, Navigation::Row(Step::Forward)),
+        (egui::Key::ArrowLeft, Navigation::File(Step::Back)),
+        (egui::Key::ArrowRight, Navigation::File(Step::Forward)),
+        (egui::Key::ArrowUp, Navigation::Row(Step::Back)),
+        (egui::Key::Enter, Navigation::Toggle),
+    ];
+    return ctx.input_mut(|input| {
+        return keys
+            .into_iter()
+            .find(|(key, _)| return input.consume_key(egui::Modifiers::NONE, *key))
+            .map(|(_, navigation)| return navigation);
+    });
+}
+
+/// The position of the file before or after the `current` file. Without a current file, the first
+/// step forward gives the first file. The list does not go round.
+fn neighbor_file(
+    files: &[(ChangeSet, ChangedFile)],
+    current: Option<(&ChangeSet, &ChangedFile)>,
+    step: Step,
+) -> Option<usize> {
+    let position = current.and_then(|(change_set, file)| {
+        return files
+            .iter()
+            .position(|(set, found)| return set == change_set && found == file);
+    });
+    match (position, step) {
+        (None, Step::Back) => return None,
+        (None, Step::Forward) => return (!files.is_empty()).then_some(0),
+        (Some(at), Step::Back) => return at.checked_sub(1),
+        (Some(at), Step::Forward) => {
+            return Some(at.saturating_add(1)).filter(|next| return *next < files.len());
+        }
+    }
+}
+
+/// The row before or after the selection, and what it selects: the uncommitted changes of a
+/// worktree, or a commit. Without a selection, a step gives the first row. The rows do not go round.
+fn next_row(
+    snap: &RepoSnapshot,
+    selected: Option<&ChangeSet>,
+    step: Step,
+) -> Option<(ChangeSet, usize)> {
+    let current = selected.and_then(|change_set| return row_of(snap, change_set));
+    let row = match (current, step) {
+        (None, _) => 0,
+        (Some(at), Step::Back) => at.checked_sub(1).or_none()?,
+        (Some(at), Step::Forward) => at.saturating_add(1),
+    };
+    let change_set = match row.checked_sub(snap.uncommitted.len()) {
+        None => snap
+            .uncommitted
+            .get(row)
+            .and_then(|uncommitted| return snap.worktrees.get(uncommitted.worktree))
+            .map(|worktree| return ChangeSet::Worktree(worktree.path.clone())),
+        Some(position) => snap
+            .commits
+            .get(position)
+            .map(|commit| return ChangeSet::Commit(commit.oid)),
+    };
+    return change_set.map(|found| return (found, row));
+}
+
 /// Opens the folder in the file manager of the system, without waiting for it. Gives the
 /// notification of an error.
 fn open_folder(path: &Path) -> Option<(Kind, String)> {
@@ -1562,6 +1838,21 @@ fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
     return iter::repeat_n(0, snap.uncommitted.len())
         .chain(commits)
         .collect();
+}
+
+/// The row of the graph of a selection.
+fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
+    match change_set {
+        ChangeSet::Commit(oid) => return snap.graph_row(*oid),
+        ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
+            return snap.uncommitted.iter().position(|uncommitted| {
+                return snap
+                    .worktrees
+                    .get(uncommitted.worktree)
+                    .is_some_and(|worktree| return worktree.path == *folder);
+            });
+        }
+    }
 }
 
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
@@ -1717,32 +2008,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_diff_closes_with_a_second_click_or_with_another_commit() {
-        let project = PathBuf::from("/project");
-        let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
-        let mut snap = empty_snapshot(&project);
-        snap.index = HashMap::from([(shown, 0), (other, 1)]);
-        let mut app = empty_app();
-        let open_path = |shown_app: &GitkreeApp| {
-            return shown_app
-                .diff
-                .as_ref()
-                .map(|diff| return diff.file.path.clone());
-        };
-        app.selected = Some(ChangeSet::Commit(shown));
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
-        app.close_old_diff(Some(&snap));
-        assert_eq!(open_path(&app), Some(PathBuf::from("b")), "another file");
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
-        assert_eq!(open_path(&app), None, "a second click");
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
-        app.selected = Some(ChangeSet::Commit(other));
-        app.close_old_diff(Some(&snap));
-        assert_eq!(open_path(&app), None, "another commit");
-    }
-
-    #[test]
     fn a_diff_error_is_asked_again_after_a_load() {
         let project = PathBuf::from("/project");
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
@@ -1771,6 +2036,40 @@ mod tests {
         assert!(!is_loading(&app), "the error");
         app.receive_snapshot(&project, empty_snapshot(&project));
         assert!(is_loading(&app), "asked again");
+    }
+
+    #[test]
+    fn a_diff_hides_with_a_second_click_and_closes_with_another_commit() {
+        let project = PathBuf::from("/project");
+        let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let mut snap = empty_snapshot(&project);
+        snap.index = HashMap::from([(shown, 0), (other, 1)]);
+        let mut app = empty_app();
+        let open_path = |shown_app: &GitkreeApp| {
+            return shown_app
+                .diff
+                .as_ref()
+                .map(|diff| return (diff.file.path.clone(), diff.shown));
+        };
+        app.selected = Some(ChangeSet::Commit(shown));
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
+        app.close_old_diff(Some(&snap));
+        assert_eq!(
+            open_path(&app),
+            Some((PathBuf::from("b"), true)),
+            "another file"
+        );
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
+        assert_eq!(
+            open_path(&app),
+            Some((PathBuf::from("b"), false)),
+            "a second click hides the diff, the file stays selected"
+        );
+        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
+        app.selected = Some(ChangeSet::Commit(other));
+        app.close_old_diff(Some(&snap));
+        assert_eq!(open_path(&app), None, "another commit");
     }
 
     #[test]
@@ -1840,6 +2139,47 @@ mod tests {
         );
         app.receive_snapshot(&project, empty_snapshot(&project));
         assert!(app.files.is_none(), "the error is cleared");
+    }
+
+    #[test]
+    fn a_hidden_diff_stays_hidden_after_a_load() {
+        let project = PathBuf::from("/project");
+        let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
+        let mut app = empty_app();
+        let file = changed_file("a");
+        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, View::default()),
+            Err(DiffError::NoChange),
+        );
+        app.hide_diff();
+        app.receive_snapshot(&project, empty_snapshot(&project));
+        let shown = app.diff.as_ref().map(|diff| return diff.shown);
+        assert_eq!(shown, Some(false));
+    }
+
+    #[test]
+    fn a_hidden_worktree_diff_is_read_again_when_it_is_shown() {
+        let project = PathBuf::from("/project");
+        let change_set = ChangeSet::Unstaged(project.clone());
+        let mut app = empty_app();
+        let file = changed_file("a");
+        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.receive_diff(
+            &project,
+            &change_set,
+            (&file, View::default()),
+            Ok(FileDiff::Binary),
+        );
+        app.hide_diff();
+        app.navigate(&changed_snapshot(&project, vec![file]), Navigation::Toggle);
+        let state = app
+            .diff
+            .as_ref()
+            .map(|diff| return (diff.shown, matches!(diff.state, DiffState::Loading)));
+        assert_eq!(state, Some((true, true)), "the file can change on the disk");
     }
 
     #[test]
@@ -1987,6 +2327,8 @@ mod tests {
             picker: FolderPicker::new(egui::Context::default()),
             touchpad: Touchpad::default(),
             repos: BTreeMap::new(),
+            reveal_row: None,
+            reveals_file: false,
             saved: Persisted::default(),
             scroll_to: None,
             selected: None,
@@ -2232,6 +2574,67 @@ mod tests {
     }
 
     #[test]
+    fn navigation_key_takes_an_arrow_without_a_modifier() {
+        let ctx = egui::Context::default();
+        let key = |modifiers: egui::Modifiers| {
+            let input = egui::RawInput {
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key: egui::Key::ArrowDown,
+                        modifiers,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                    },
+                ],
+                ..egui::RawInput::default()
+            };
+            let mut found = None;
+            let mut output = ctx.run_ui(input, |ui| found = navigation_key(ui.ctx()));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return found;
+        };
+        assert_eq!(
+            key(egui::Modifiers::NONE),
+            Some(Navigation::Row(Step::Forward))
+        );
+        assert_eq!(
+            key(egui::Modifiers::SHIFT),
+            None,
+            "Shift extends a text selection"
+        );
+    }
+
+    #[test]
+    fn neighbor_file_goes_from_the_staged_files_to_the_unstaged_ones() {
+        let folder = PathBuf::from("/project");
+        let files = [
+            (ChangeSet::Staged(folder.clone()), changed_file("a")),
+            (ChangeSet::Unstaged(folder.clone()), changed_file("a")),
+            (ChangeSet::Unstaged(folder), changed_file("b")),
+        ];
+        let at = |position: usize| {
+            return files.get(position).map(|(set, file)| return (set, file));
+        };
+        assert_eq!(neighbor_file(&files, None, Step::Forward), Some(0));
+        assert_eq!(neighbor_file(&files, None, Step::Back), None);
+        assert_eq!(neighbor_file(&files, at(0), Step::Back), None, "no round");
+        assert_eq!(
+            neighbor_file(&files, at(0), Step::Forward),
+            Some(1),
+            "same path"
+        );
+        assert_eq!(
+            neighbor_file(&files, at(2), Step::Forward),
+            None,
+            "no round"
+        );
+        assert_eq!(neighbor_file(&[], None, Step::Forward), None);
+    }
+
+    #[test]
     fn parent_hint_names_the_first_parent_of_a_merge() {
         assert_eq!(parent_hint(0, 1), "Parent");
         assert_eq!(parent_hint(0, 2), "First parent");
@@ -2318,6 +2721,88 @@ mod tests {
             .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
         assert!(app.take_active_snapshot().is_some());
         assert!(app.repos.is_empty());
+    }
+
+    #[test]
+    fn the_arrows_select_the_files_and_enter_shows_the_diff() {
+        let project = PathBuf::from("/project");
+        let snap = changed_snapshot(&project, vec![changed_file("a"), changed_file("b")]);
+        let mut app = empty_app();
+        app.selected = Some(ChangeSet::Worktree(project.clone()));
+        let state = |shown_app: &GitkreeApp| {
+            return shown_app.diff.as_ref().map(|diff| {
+                return (diff.file.path.clone(), diff.shown);
+            });
+        };
+        app.navigate(&snap, Navigation::File(Step::Forward));
+        assert_eq!(
+            state(&app),
+            Some((PathBuf::from("a"), false)),
+            "selected, not shown"
+        );
+        assert!(app.reveals_file);
+        app.navigate(&snap, Navigation::File(Step::Forward));
+        app.navigate(&snap, Navigation::Toggle);
+        assert_eq!(state(&app), Some((PathBuf::from("b"), true)), "shown");
+        app.navigate(&snap, Navigation::File(Step::Forward));
+        app.navigate(&snap, Navigation::File(Step::Back));
+        assert_eq!(
+            state(&app),
+            Some((PathBuf::from("a"), true)),
+            "the diff follows"
+        );
+        app.hide_diff();
+        assert_eq!(
+            state(&app),
+            Some((PathBuf::from("a"), false)),
+            "Esc keeps the file"
+        );
+        app.toggle_diff(
+            &project,
+            ChangeSet::Unstaged(project.clone()),
+            changed_file("a"),
+        );
+        assert_eq!(
+            state(&app),
+            Some((PathBuf::from("a"), true)),
+            "a click shows it again"
+        );
+    }
+
+    #[test]
+    fn the_arrows_up_and_down_select_the_rows_of_the_graph() {
+        let project = PathBuf::from("/project");
+        let mut snap = changed_snapshot(&project, vec![changed_file("a")]);
+        let (first, second) = (
+            Oid::from_bytes(&[1; 20]).unwrap(),
+            Oid::from_bytes(&[2; 20]).unwrap(),
+        );
+        snap.commits = vec![git_commit(first), git_commit(second)];
+        snap.index = HashMap::from([(first, 0), (second, 1)]);
+        let worktree = ChangeSet::Worktree(project.clone());
+        let mut app = empty_app();
+        app.navigate(&snap, Navigation::Row(Step::Forward));
+        assert_eq!(app.selected, Some(worktree.clone()), "the first row");
+        app.navigate(&snap, Navigation::Row(Step::Back));
+        assert_eq!(app.selected, Some(worktree), "no row before the first one");
+        app.navigate(&snap, Navigation::File(Step::Forward));
+        app.navigate(&snap, Navigation::Row(Step::Forward));
+        assert_eq!(app.selected, Some(ChangeSet::Commit(first)));
+        assert_eq!(app.reveal_row, Some(1));
+        app.close_old_diff(Some(&snap));
+        assert!(app.diff.is_none(), "a new row has no selected file");
+        app.navigate(&snap, Navigation::Row(Step::Forward));
+        app.navigate(&snap, Navigation::Row(Step::Forward));
+        assert_eq!(
+            app.selected,
+            Some(ChangeSet::Commit(second)),
+            "no row after the last one"
+        );
+        let staged = ChangeSet::Staged(project);
+        assert_eq!(
+            next_row(&snap, Some(&staged), Step::Forward).map(|(_, row)| return row),
+            Some(1)
+        );
     }
 
     #[test]
