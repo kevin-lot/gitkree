@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use git2::{Branch, BranchType, Config, ConfigLevel, ErrorCode, Repository};
+use git2::{Branch, BranchType, Config, ConfigLevel, ErrorCode, Oid, Repository};
 use gitkree_exit::{OrError as _, OrNone as _};
 
 use crate::git::{self, OpenError};
@@ -249,18 +249,45 @@ fn rename(repo: &Repository, from: &str, to: &str) -> Result<(), WriteError> {
     if is_in_progress(repo, from) {
         return Err(WriteError::InProgress(from.to_owned()));
     }
-    branch
+    let tip = branch.target();
+    let renamed = branch
         .rename(
             &format!("{LOCAL_PREFIX}{to}"),
             false,
             &format!("branch: renamed {from} to {to}"),
         )
-        .map_err(WriteError::Git)
-        .or_error()?;
+        .map(drop);
+    if renamed.is_err() {
+        restore(repo, from, to, tip)
+            .map_err(WriteError::Git)
+            .or_error()?;
+    }
+    renamed.map_err(WriteError::Git).or_error()?;
     move_missing_worktrees(repo, from, to)
         .map_err(WriteError::Git)
         .or_error()?;
     return move_section(repo, from, to).map_err(WriteError::Git);
+}
+
+/// Creates a branch again after a rename that failed. libgit2 deletes the old ref before it writes
+/// the new one, so the two can be missing.
+fn restore(repo: &Repository, from: &str, to: &str, tip: Option<Oid>) -> Result<(), git2::Error> {
+    let is_there = [from, to]
+        .into_iter()
+        .any(|name| return repo.find_branch(name, BranchType::Local).is_ok());
+    match tip {
+        Some(oid) if !is_there => {
+            return repo
+                .reference(
+                    &format!("{LOCAL_PREFIX}{from}"),
+                    oid,
+                    false,
+                    "branch: restored",
+                )
+                .map(drop);
+        }
+        None | Some(_) => return Ok(()),
+    }
 }
 
 /// Changes the URL of `origin`, or creates this remote.
@@ -357,6 +384,15 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_goes_to_a_folder_with_the_old_name_and_back() {
+        let (dir, repo) = repository();
+        for (from, to) in [("feature", "feature/x"), ("feature/x", "feature")] {
+            apply(dir.path(), &to_name(from, to)).unwrap();
+            repo.find_branch(to, BranchType::Local).unwrap();
+        }
+    }
+
+    #[test]
     fn a_rename_keeps_the_config_of_a_branch_with_the_same_start() {
         let (dir, repo) = repository();
         apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
@@ -419,6 +455,20 @@ mod tests {
         fs::rename(&hidden, &folder).unwrap();
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/new");
+    }
+
+    #[test]
+    fn a_rename_that_fails_keeps_the_branch() {
+        let (dir, repo) = repository();
+        let all_logs = repo.path().join("logs/refs/heads");
+        fs::remove_file(all_logs.join("feature")).unwrap();
+        let logs = all_logs.join("old");
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(logs.join("y"), "a log that is left").unwrap();
+        let tip = repo.refname_to_id("refs/heads/feature").unwrap();
+        let error = apply(dir.path(), &to_name("feature", "old")).unwrap_err();
+        assert!(matches!(error, WriteError::Git(_)), "{error}");
+        assert_eq!(repo.refname_to_id("refs/heads/feature").unwrap(), tip);
     }
 
     #[test]
