@@ -42,33 +42,6 @@ pub(crate) struct SettingsDialog {
 }
 
 impl SettingsDialog {
-    /// The change to write. A value that does not change, or an empty name or URL, gives none. An
-    /// empty upstream removes it.
-    fn change(&self) -> Option<Change> {
-        let text = self.text.trim();
-        if text == self.initial {
-            return None;
-        }
-        let filled = (!text.is_empty()).then(|| return text.to_owned());
-        match &self.field {
-            Field::Origin => return filled.map(Change::Origin),
-            Field::Rename(from) => {
-                return filled.map(|to| {
-                    return Change::Rename {
-                        from: from.clone(),
-                        to,
-                    };
-                });
-            }
-            Field::Upstream(branch) => {
-                return Some(Change::Upstream {
-                    branch: branch.clone(),
-                    upstream: filled,
-                });
-            }
-        }
-    }
-
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, field: Field) -> Self {
         let initial = match &field {
             Field::Origin => snap.settings.origin.clone().unwrap_or_default(),
@@ -115,8 +88,36 @@ impl SettingsDialog {
             .or_else(|| return closes.then_some(Answer::Close));
     }
 
-    /// The list of the remote branches: a click puts the name in the text field.
-    fn choice_list(&mut self, ui: &mut egui::Ui) {
+    /// The change to write. A value that does not change, or an empty name or URL, gives none. An
+    /// empty upstream removes it.
+    fn change(&self) -> Option<Change> {
+        let text = self.text.trim();
+        if text == self.initial {
+            return None;
+        }
+        let filled = (!text.is_empty()).then(|| return text.to_owned());
+        match &self.field {
+            Field::Origin => return filled.map(Change::Origin),
+            Field::Rename(from) => {
+                return filled.map(|to| {
+                    return Change::Rename {
+                        from: from.clone(),
+                        to,
+                    };
+                });
+            }
+            Field::Upstream(branch) => {
+                return Some(Change::Upstream {
+                    branch: branch.clone(),
+                    upstream: filled,
+                });
+            }
+        }
+    }
+
+    /// The list of the remote branches: a click puts the name in the text field, and gives it the
+    /// focus again for Enter.
+    fn choice_list(&mut self, ui: &mut egui::Ui, field: &egui::Response) {
         egui::ScrollArea::vertical()
             .max_height(CHOICES_H)
             .auto_shrink([false, true])
@@ -127,6 +128,7 @@ impl SettingsDialog {
                         .clicked()
                     {
                         self.text.clone_from(choice);
+                        field.request_focus();
                     }
                 }
             });
@@ -137,7 +139,7 @@ impl SettingsDialog {
         let (title, hint) = match &self.field {
             Field::Origin => (
                 "Remote origin".to_owned(),
-                "The URL of the repository for fetch and push.",
+                "The URL of the repository. A separate push URL (pushurl) stays the same.",
             ),
             Field::Rename(branch) => (
                 format!("Rename {branch}"),
@@ -158,7 +160,7 @@ impl SettingsDialog {
         let is_entered =
             field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
         if !self.choices.is_empty() {
-            self.choice_list(ui);
+            self.choice_list(ui, &field);
         }
         let change = self.change();
         if is_entered && change.is_none() {
@@ -216,6 +218,60 @@ mod tests {
     use super::*;
 
     const URL: &str = "git@example.invalid:me/repo.git";
+
+    #[test]
+    fn a_click_on_a_choice_keeps_the_focus_of_the_field() {
+        let ctx = egui::Context::default();
+        let mut shown = dialog(Field::Upstream("feature".to_owned()));
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let mut answer = None;
+            let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
+            let place = output
+                .shapes
+                .iter()
+                .map(|shape| return &shape.shape)
+                .find(|shape| {
+                    return matches!(shape, egui::Shape::Text(text) if text.galley.text() == "origin/main");
+                })
+                .map(|shape| return shape.visual_bounding_rect().center());
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (answer, place);
+        };
+        frame(Vec::new());
+        frame(Vec::new());
+        let pos = frame(Vec::new()).1.unwrap();
+        let button = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(vec![button(false)]);
+        let (answer, _) = frame(vec![egui::Event::Key {
+            key: Key::Enter,
+            modifiers: egui::Modifiers::NONE,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+        }]);
+        let expected = Change::Upstream {
+            branch: "feature".to_owned(),
+            upstream: Some("origin/main".to_owned()),
+        };
+        assert_eq!(answer, Some(Answer::Write(expected)));
+    }
 
     #[test]
     fn a_dialog_starts_with_the_value_of_the_repository() {

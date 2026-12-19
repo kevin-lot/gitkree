@@ -12,7 +12,7 @@ branch: see [0004](../decision/0004-write-the-settings-of-the-branches.md).
 - The menu is on the items of the sidebar and on the first branch label of a row of the graph.
 - Enter or "Save" renames the branch. Esc or "Cancel" closes the dialog.
 - "Save" is off when the name is empty or does not change.
-- The worktrees that have the branch follow it. Its upstream stays, and the remote branch keeps its
+- The worktrees that have the branch follow it, also when their folder is missing. Its upstream stays, and the remote branch keeps its
   name.
 - A [notification](notifications.md) gives the result.
 

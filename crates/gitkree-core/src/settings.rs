@@ -3,11 +3,11 @@
 //! They are the name of a branch, its upstream, and the URL of `origin`. A change of a setting
 //! changes no commit and no file of a worktree, and it never uses the network.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use git2::{Branch, BranchType, ConfigLevel, ErrorCode, Repository};
+use git2::{Branch, BranchType, Config, ConfigLevel, ErrorCode, Repository};
 use gitkree_exit::{OrError as _, OrNone as _};
 
 use crate::git::{self, OpenError};
@@ -64,7 +64,7 @@ pub enum WriteError {
 /// # Errors
 /// When the name or the URL is not valid, when the branch does not exist, when the new name exists,
 /// when no remote has the upstream, or when a rebase or a bisect of the branch is in progress.
-/// Nothing changes then.
+/// Nothing changes then. An error of the disk can stop a write halfway.
 pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
     let repo = git::open_main(project).or_error()?;
     match change {
@@ -90,12 +90,9 @@ fn find_local<'repo>(repo: &'repo Repository, name: &str) -> Result<Branch<'repo
 /// True when a rebase or a bisect of the branch is not finished, in one of the worktrees.
 fn is_in_progress(repo: &Repository, branch: &str) -> bool {
     let full = format!("{LOCAL_PREFIX}{branch}");
-    let linked = fs::read_dir(repo.commondir().join("worktrees"))
+    let mut folders = linked_folders(repo)
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| return entry.path());
-    let mut folders = linked.chain([repo.commondir().to_path_buf()]);
+        .chain([repo.commondir().to_path_buf()]);
     return folders.any(|folder: PathBuf| {
         return [
             "rebase-merge/head-name",
@@ -106,6 +103,78 @@ fn is_in_progress(repo: &Repository, branch: &str) -> bool {
         .filter_map(|file| return fs::read_to_string(folder.join(file)).ok())
         .any(|text| return text.trim() == full || text.trim() == branch);
     });
+}
+
+/// The git folders of the linked worktrees, also of the ones whose own folder is missing.
+fn linked_folders(repo: &Repository) -> Vec<PathBuf> {
+    return fs::read_dir(repo.commondir().join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| return entry.path())
+        .collect();
+}
+
+/// The config file of the repository, not the one of the user or of a worktree.
+fn local_config(repo: &Repository) -> Result<Config, git2::Error> {
+    let config = repo.config().or_error()?;
+    return config.open_level(ConfigLevel::Local);
+}
+
+/// Moves HEAD to the new name in the worktrees whose folder is missing, for example on a disk that
+/// is not mounted. libgit2 skips them.
+fn move_missing_worktrees(repo: &Repository, from: &str, to: &str) -> Result<(), git2::Error> {
+    let old = format!("ref: {LOCAL_PREFIX}{from}");
+    for folder in linked_folders(repo) {
+        let has_old =
+            fs::read_to_string(folder.join("HEAD")).is_ok_and(|head| return head.trim_end() == old);
+        if has_old {
+            let linked = Repository::open(&folder).or_error()?;
+            linked
+                .reference_symbolic("HEAD", &format!("{LOCAL_PREFIX}{to}"), true, "rename")
+                .or_error()?;
+        }
+    }
+    return Ok(());
+}
+
+/// Moves the config of a branch to its new name. `Branch::rename` of libgit2 also moves the config of
+/// the branches that start with the old name and a dot, such as `v1.2` for `v1`.
+fn move_section(repo: &Repository, from: &str, to: &str) -> Result<(), git2::Error> {
+    let mut config = local_config(repo).or_error()?;
+    let old = format!("branch.{from}.");
+    let mut values: Vec<(String, String)> = Vec::new();
+    config
+        .entries(Some(r"^branch\."))
+        .or_error()?
+        .for_each(|entry| {
+            let variable = entry
+                .name()
+                .ok()
+                .and_then(|key| return key.strip_prefix(&old))
+                .filter(|variable| return !variable.contains('.'));
+            match variable.zip(entry.value().ok()) {
+                None => {}
+                Some((name, value)) => values.push((name.to_owned(), value.to_owned())),
+            }
+        })
+        .or_error()?;
+    for (variable, value) in &values {
+        // This pattern adds a value: a variable can have more than one
+        config
+            .set_multivar(&format!("branch.{to}.{variable}"), "^$", value)
+            .or_error()?;
+    }
+    let variables: BTreeSet<String> = values
+        .into_iter()
+        .map(|(variable, _)| return variable)
+        .collect();
+    for variable in variables {
+        config
+            .remove_multivar(&format!("{old}{variable}"), ".*")
+            .or_error()?;
+    }
+    return Ok(());
 }
 
 /// The remote and the branch of a name such as `origin/feat/x`. The name of a remote can have a `/`:
@@ -127,10 +196,8 @@ fn parse_upstream<'name>(repo: &Repository, name: &'name str) -> Option<(String,
 }
 
 fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
-    let config = repo
-        .config()
-        .and_then(|mut config| return config.snapshot())
-        .or_error()?;
+    let mut live = repo.config().or_error()?;
+    let config = live.snapshot().or_error()?;
     let mut remotes: HashMap<String, String> = HashMap::new();
     let mut merges: HashMap<String, String> = HashMap::new();
     config
@@ -178,11 +245,22 @@ fn rename(repo: &Repository, from: &str, to: &str) -> Result<(), WriteError> {
     if !Branch::name_is_valid(to).unwrap_or(false) {
         return Err(WriteError::InvalidName(to.to_owned()));
     }
-    let mut branch = find_local(repo, from).or_error()?;
+    let mut branch = find_local(repo, from).or_error()?.into_reference();
     if is_in_progress(repo, from) {
         return Err(WriteError::InProgress(from.to_owned()));
     }
-    return branch.rename(to, false).map(drop).map_err(WriteError::Git);
+    branch
+        .rename(
+            &format!("{LOCAL_PREFIX}{to}"),
+            false,
+            &format!("branch: renamed {from} to {to}"),
+        )
+        .map_err(WriteError::Git)
+        .or_error()?;
+    move_missing_worktrees(repo, from, to)
+        .map_err(WriteError::Git)
+        .or_error()?;
+    return move_section(repo, from, to).map_err(WriteError::Git);
 }
 
 /// Changes the URL of `origin`, or creates this remote.
@@ -234,13 +312,9 @@ fn set_upstream(repo: &Repository, name: &str, upstream: Option<&str>) -> Result
     );
 }
 
-/// Writes keys in the config of the repository, not in the one of the user or of a worktree.
+/// Writes keys in the config file of the repository.
 fn write_local(repo: &Repository, entries: &[(&str, &str)]) -> Result<(), WriteError> {
-    let mut config = repo
-        .config()
-        .and_then(|config| return config.open_level(ConfigLevel::Local))
-        .map_err(WriteError::Git)
-        .or_error()?;
+    let mut config = local_config(repo).map_err(WriteError::Git).or_error()?;
     for (key, value) in entries {
         config
             .set_str(key, value)
@@ -283,6 +357,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_keeps_the_config_of_a_branch_with_the_same_start() {
+        let (dir, repo) = repository();
+        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        let tip = repo.head().unwrap().peel_to_commit().unwrap();
+        for branch in ["v1", "v1.2"] {
+            repo.branch(branch, &tip, false).unwrap();
+            let upstream = format!("origin/{branch}");
+            apply(dir.path(), &to_upstream(branch, Some(&upstream))).unwrap();
+        }
+        let mut config = repo.config().unwrap();
+        for value in ["one", "two"] {
+            config.set_multivar("branch.v1.note", "^$", value).unwrap();
+        }
+        apply(dir.path(), &to_name("v1", "old")).unwrap();
+        let expected = [("old", "origin/v1"), ("v1.2", "origin/v1.2")]
+            .map(|(branch, upstream)| return (branch.to_owned(), upstream.to_owned()));
+        assert_eq!(read(&repo).upstreams, HashMap::from(expected));
+        let mut notes = Vec::new();
+        config
+            .multivar("branch.old.note", None)
+            .unwrap()
+            .for_each(|entry| notes.push(entry.value().unwrap().to_owned()))
+            .unwrap();
+        assert_eq!(notes, ["one", "two"]);
+    }
+
+    #[test]
     fn a_rename_keeps_the_upstream_and_the_worktrees() {
         let (dir, repo) = repository();
         apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
@@ -303,6 +404,21 @@ mod tests {
         let expected = [("trunk", "origin/main"), ("feat/new", "origin/feature")]
             .map(|(branch, upstream)| return (branch.to_owned(), upstream.to_owned()));
         assert_eq!(read(&repo).upstreams, HashMap::from(expected));
+    }
+
+    #[test]
+    fn a_rename_moves_a_worktree_without_its_folder() {
+        let (dir, repo) = repository();
+        let [folder, hidden] = ["linked", "hidden"].map(|name| return dir.path().join(name));
+        let reference = repo.find_reference("refs/heads/feature").unwrap();
+        let mut options = git2::WorktreeAddOptions::new();
+        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
+            .unwrap();
+        fs::rename(&folder, &hidden).unwrap();
+        apply(dir.path(), &to_name("feature", "new")).unwrap();
+        fs::rename(&hidden, &folder).unwrap();
+        let linked = Repository::open(&folder).unwrap();
+        assert_eq!(head(&linked), "refs/heads/new");
     }
 
     #[test]

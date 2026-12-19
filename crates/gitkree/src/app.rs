@@ -1952,7 +1952,7 @@ const fn set_style(style: &mut egui::Style) {
 /// password.
 fn set_text(change: &Change, result: &Result<(), WriteError>) -> String {
     match (result, change) {
-        (Err(error), _) => return format!("No change: {error}"),
+        (Err(error), _) => return error.to_string(),
         (Ok(()), Change::Origin(_)) => return "Changed the URL of origin".to_owned(),
         (Ok(()), Change::Rename { from, to }) => return format!("Renamed {from} to {to}"),
         (Ok(()), Change::Upstream { branch, upstream }) => {

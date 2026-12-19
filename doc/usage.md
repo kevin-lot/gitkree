@@ -54,7 +54,8 @@ Right-click a local branch, in the sidebar or on its label in the graph:
   that does not exist yet, such as `origin/feat-x`. An empty field removes the upstream.
 
 Right-click a project, then "Remote origin…", to change the URL of `origin` or to create it. gitkree
-does not test the URL. Run `git fetch` then, to get the branches of the new repository.
+does not test the URL, and a separate push URL (`pushurl`) stays the same. Run `git fetch` then, to
+get the branches of the new repository.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
