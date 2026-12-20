@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Color32, CursorIcon, Frame, Margin, RichText, collapsing_header::CollapsingState,
+    style::ScrollStyle,
 };
 use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
@@ -1989,7 +1990,7 @@ fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
 
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
 /// left of an indented list.
-const fn set_style(style: &mut egui::Style) {
+fn set_style(style: &mut egui::Style) {
     style.visuals.indent_has_left_vline = false;
     // A hand on the buttons and on the other widgets that do an action
     style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
@@ -1998,6 +1999,8 @@ const fn set_style(style: &mut egui::Style) {
     spacing.button_padding = egui::vec2(12.0, 5.0);
     spacing.interact_size.y = 26.0;
     spacing.indent = 22.0;
+    // A fixed bar: the floating one of egui only shows itself on a hover, with an animation
+    spacing.scroll = ScrollStyle::solid();
 }
 
 /// The text of the result of the change of a setting. It does not show the URL: it can have a
@@ -2858,6 +2861,13 @@ mod tests {
             2,
             "the refusal comes after the switch"
         );
+    }
+
+    #[test]
+    fn scroll_bars_are_always_shown() {
+        let mut style = egui::Style::default();
+        set_style(&mut style);
+        assert!(!style.spacing.scroll.floating);
     }
 
     #[test]
