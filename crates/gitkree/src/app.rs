@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Color32, CursorIcon, Frame, Margin, RichText, collapsing_header::CollapsingState,
+    style::ScrollStyle,
 };
 use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
@@ -983,7 +984,7 @@ impl GitkreeApp {
             (
                 ChangeSet::Staged(folder.to_path_buf()),
                 "Staged",
-                first_list_height(has_two, ui.available_height(), changes.staged.len()),
+                first_list_height(has_two, ui, changes.staged.len()),
             ),
             (
                 ChangeSet::Unstaged(folder.to_path_buf()),
@@ -1618,10 +1619,12 @@ fn file_text(file: &ChangedFile) -> String {
 
 /// The most height of the first of the lists of a worktree: the height of its `rows`, and half of the
 /// space at most when there are two lists.
-fn first_list_height(has_two: bool, available: f32, rows: usize) -> f32 {
+fn first_list_height(has_two: bool, ui: &egui::Ui, rows: usize) -> f32 {
     if has_two {
         let rows_h = f32::from(u16::try_from(rows).unwrap_or(u16::MAX)) * FILE_ROW_H;
-        return rows_h.min(available / 2.0);
+        // A long path adds a horizontal bar, which takes its own height
+        let bar_h = ui.spacing().scroll.allocated_width();
+        return (rows_h + bar_h).min(ui.available_height() / 2.0);
     }
     return f32::INFINITY;
 }
@@ -1989,7 +1992,7 @@ fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
 
 /// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
 /// left of an indented list.
-const fn set_style(style: &mut egui::Style) {
+fn set_style(style: &mut egui::Style) {
     style.visuals.indent_has_left_vline = false;
     // A hand on the buttons and on the other widgets that do an action
     style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
@@ -1998,6 +2001,8 @@ const fn set_style(style: &mut egui::Style) {
     spacing.button_padding = egui::vec2(12.0, 5.0);
     spacing.interact_size.y = 26.0;
     spacing.indent = 22.0;
+    // A fixed bar: the floating one of egui only shows itself on a hover, with an animation
+    spacing.scroll = ScrollStyle::solid();
 }
 
 /// The text of the result of the change of a setting. It does not show the URL: it can have a
@@ -2586,9 +2591,25 @@ mod tests {
 
     #[test]
     fn first_list_height_is_its_rows_and_half_of_the_space_at_most() {
-        assert!(first_list_height(false, 600.0, 2).is_infinite(), "one list");
-        assert!((first_list_height(true, 600.0, 2) - 2.0 * FILE_ROW_H).abs() < 0.01);
-        assert!((first_list_height(true, 600.0, 1000) - 300.0).abs() < 0.01);
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(set_style);
+        let mut heights = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let bar_h = ui.spacing().scroll.allocated_width();
+            assert!(first_list_height(false, ui, 2).is_infinite(), "one list");
+            heights = vec![
+                (first_list_height(true, ui, 2), 2.0 * FILE_ROW_H + bar_h),
+                (
+                    first_list_height(true, ui, 1000),
+                    ui.available_height() / 2.0,
+                ),
+            ];
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        for (height, expected) in heights {
+            assert!((height - expected).abs() < 0.01, "{height} {expected}");
+        }
     }
 
     #[test]
@@ -2858,6 +2879,13 @@ mod tests {
             2,
             "the refusal comes after the switch"
         );
+    }
+
+    #[test]
+    fn scroll_bars_are_always_shown() {
+        let mut style = egui::Style::default();
+        set_style(&mut style);
+        assert!(!style.spacing.scroll.floating);
     }
 
     #[test]
