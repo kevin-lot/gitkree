@@ -315,10 +315,12 @@ fn worktree_of(repo: &Repository, branch: &str) -> Option<PathBuf> {
     let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
         return head.symbolic_target().ok().flatten() == Some(full.as_str());
     });
-    if is_main {
-        return repo.workdir().map(Path::to_path_buf);
-    }
-    return checkout::checked_out_elsewhere(repo, branch);
+    // A bare repository has a HEAD but no folder: a linked worktree can have its branch
+    return repo
+        .workdir()
+        .filter(|_| return is_main)
+        .map(Path::to_path_buf)
+        .or_else(|| return checkout::checked_out_elsewhere(repo, branch));
 }
 
 /// Writes the new commit: it keeps the author and the message. A commit that was empty stays.
@@ -482,6 +484,25 @@ mod tests {
         assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
         let log = repo.reflog(FEATURE).unwrap();
         assert_eq!(log.get(0).unwrap().id_old(), before.id(), "to undo it");
+    }
+
+    #[test]
+    fn a_rebase_updates_the_worktree_of_a_bare_repository() {
+        let (dir, repo) = diverged();
+        repo.set_head(FEATURE).unwrap();
+        repo.config().unwrap().set_bool("core.bare", true).unwrap();
+        let bare = Repository::open(repo.path()).unwrap();
+        let folder = dir.path().join(".git/linked");
+        // The same HEAD as the bare repository: git permits it, libgit2 does not create it
+        let worktree = bare.worktree("linked", &folder, None).unwrap();
+        let linked = Repository::open_from_worktree(&worktree).unwrap();
+        fs::write(linked.path().join("HEAD"), format!("ref: {FEATURE}\n")).unwrap();
+        linked
+            .checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+        assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 2);
+        assert_eq!(fs::read_to_string(folder.join("m")).unwrap(), "main");
+        assert!(changes::uncommitted_files(&folder).unwrap().is_empty());
     }
 
     #[test]
