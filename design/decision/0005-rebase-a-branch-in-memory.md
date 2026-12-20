@@ -12,8 +12,9 @@ of the operation. gitkree has no editor of conflicts, so it cannot finish such a
 1. `plan` refuses the cases that are not safe, and counts the commits. The user confirms the plan.
 2. `apply` writes the new commits as objects, with a cherry-pick in memory for each one. No branch and
    no file change. It stops at the first conflict.
-3. When all the commits are written, it puts the new files in the worktree that has the branch, then
-   moves the branch. The move is refused when the branch changed.
+3. When all the commits are written, it locks the branch, puts the new files in the worktree that has
+   it, then moves it. A branch that changed, or that a different process locks, stops the rebase before
+   the files change.
 
 `apply` calculates the plan again, and refuses when it is not the plan that the user confirmed.
 

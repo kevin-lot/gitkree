@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use git2::{Commit, ErrorCode, Index, Oid, Repository, Signature, Sort};
+use git2::{Commit, ErrorCode, Index, Oid, Repository, Signature, Sort, Transaction};
 use gitkree_exit::OrError as _;
 
 use crate::changes::{self, FilesError};
@@ -127,7 +127,10 @@ fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
 /// Puts the new files in the worktree of the branch, when it has one, then moves the branch.
 fn finish(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), Refusal> {
     let folder = match worktree_of(repo, &plan.branch) {
-        None => return move_branch(repo, plan, new_tip).map_err(Refusal::Git),
+        None => {
+            let lock = lock_branch(repo, plan).or_error()?;
+            return move_branch(lock, plan, new_tip).map_err(Refusal::Git);
+        }
         Some(folder) => folder,
     };
     let linked = git::open(&folder).or_error()?;
@@ -135,17 +138,43 @@ fn finish(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), Refusal> {
         .find_commit(new_tip)
         .map_err(Refusal::Git)
         .or_error()?;
+    // Before the files: a branch that cannot move must not leave the new files behind
+    let lock = lock_branch(&linked, plan).or_error()?;
     checkout::checkout(&linked, &commit)
         .map_err(Refusal::Checkout)
         .or_error()?;
-    let moved = move_branch(&linked, plan, new_tip);
-    if moved.is_err() {
-        // The files go back to the commit that the branch still has
-        restore_files(&linked, plan.tip)
-            .map_err(Refusal::Checkout)
-            .or_error()?;
+    return move_branch(lock, plan, new_tip).map_err(Refusal::Git);
+}
+
+/// The full name of a local branch.
+fn full_name(branch: &str) -> String {
+    return format!("{LOCAL_PREFIX}{branch}");
+}
+
+fn has_merge(repo: &Repository, commits: &[Oid]) -> Result<bool, git2::Error> {
+    for oid in commits {
+        if repo.find_commit(*oid).or_error()?.parent_count() > 1 {
+            return Ok(true);
+        }
     }
-    return moved.map_err(Refusal::Git);
+    return Ok(false);
+}
+
+/// Locks the branch: git cannot move it until the end. It must still have the commit of the plan.
+fn lock_branch<'repo>(repo: &'repo Repository, plan: &Plan) -> Result<Transaction<'repo>, Refusal> {
+    let full = full_name(&plan.branch);
+    let lock = lock_ref(repo, &full).map_err(Refusal::Git).or_error()?;
+    let tip = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
+    if tip != plan.tip {
+        return Err(Refusal::Moved);
+    }
+    return Ok(lock);
+}
+
+fn lock_ref<'repo>(repo: &'repo Repository, full: &str) -> Result<Transaction<'repo>, git2::Error> {
+    let mut lock = repo.transaction().or_error()?;
+    lock.lock_ref(full).or_error()?;
+    return Ok(lock);
 }
 
 fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusal> {
@@ -185,26 +214,12 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
     });
 }
 
-fn has_merge(repo: &Repository, commits: &[Oid]) -> Result<bool, git2::Error> {
-    for oid in commits {
-        if repo.find_commit(*oid).or_error()?.parent_count() > 1 {
-            return Ok(true);
-        }
-    }
-    return Ok(false);
-}
-
-/// Moves the branch, only if it still has the commit of the plan.
-fn move_branch(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), git2::Error> {
-    return repo
-        .reference_matching(
-            &format!("{LOCAL_PREFIX}{}", plan.branch),
-            new_tip,
-            true,
-            plan.tip,
-            &format!("rebase: onto {} ({})", plan.onto, plan.onto_tip),
-        )
-        .map(drop);
+/// Moves the branch that `lock` holds, and writes the reflog.
+fn move_branch(mut lock: Transaction<'_>, plan: &Plan, new_tip: Oid) -> Result<(), git2::Error> {
+    let message = format!("rebase: onto {} ({})", plan.onto, plan.onto_tip);
+    lock.set_target(&full_name(&plan.branch), new_tip, None, &message)
+        .or_error()?;
+    return lock.commit();
 }
 
 /// The commits that the branch has and that `onto` does not have, the oldest first. `is_local` leaves
@@ -270,11 +285,6 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
     return Ok((last.id(), count));
 }
 
-fn restore_files(repo: &Repository, tip: Oid) -> Result<(), SwitchError> {
-    let commit = repo.find_commit(tip).map_err(SwitchError::Git).or_error()?;
-    return checkout::checkout(repo, &commit);
-}
-
 /// True when git signs the commits of this repository.
 fn signs(repo: &Repository) -> bool {
     return repo
@@ -285,9 +295,7 @@ fn signs(repo: &Repository) -> bool {
 
 /// The last commits of the two branches.
 fn tips(repo: &Repository, branch: &str, onto: &str) -> Result<[Oid; 2], git2::Error> {
-    let local = repo
-        .find_reference(&format!("{LOCAL_PREFIX}{branch}"))
-        .or_error()?;
+    let local = repo.find_reference(&full_name(branch)).or_error()?;
     let other = repo.find_reference(onto).or_error()?;
     return Ok([
         local.peel_to_commit().or_error()?.id(),
@@ -303,7 +311,7 @@ fn title(commit: &Commit<'_>) -> String {
 
 /// The folder of the worktree that has the branch.
 fn worktree_of(repo: &Repository, branch: &str) -> Option<PathBuf> {
-    let full = format!("{LOCAL_PREFIX}{branch}");
+    let full = full_name(branch);
     let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
         return head.symbolic_target().ok().flatten() == Some(full.as_str());
     });
@@ -415,6 +423,21 @@ mod tests {
         );
         assert_eq!(tip(&repo, "refs/heads/other"), next);
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "other");
+        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_locked_branch_keeps_its_files() {
+        let (dir, repo) = diverged();
+        repo.set_head(FEATURE).unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+        let old = tip(&repo, FEATURE);
+        fs::write(repo.path().join("refs/heads/feature.lock"), "").unwrap();
+        let error = rebase(&dir, "feature", MAIN).unwrap_err();
+        assert!(matches!(error, Refusal::Git(_)), "{error}");
+        assert_eq!(tip(&repo, FEATURE), old);
+        assert!(!dir.path().join("m").exists(), "a file of main");
         assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
     }
 
