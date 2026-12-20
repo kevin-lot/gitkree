@@ -7,4 +7,5 @@ pub mod file_diff;
 pub mod git;
 pub mod graph;
 pub mod people;
+pub mod rebase;
 pub mod settings;

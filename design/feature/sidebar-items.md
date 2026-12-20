@@ -28,8 +28,8 @@ A row shows the icon and the name. It shows no path, no state and no check box. 
 name have the color of the branch of the item: see [branch colors](branch-colors.md). A click on
 the row shows the last commit of the item.
 - The tooltip gives the kind of the item, and the folder of a worktree.
-- A right-click on a local branch gives ["Rename…"](branch-rename.md) and
-  ["Set upstream…"](branch-upstream.md). The other rows have no menu.
+- A right-click on a local branch gives ["Rebase onto…"](branch-rebase.md),
+  ["Rename…"](branch-rename.md) and ["Set upstream…"](branch-upstream.md). The other rows have no menu.
 - The folder of the project opens from the [footer](footer.md).
 
 ### Labels of the graph

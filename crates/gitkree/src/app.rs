@@ -14,12 +14,14 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::console;
+use crate::dialog::{self, Dialog, Topic};
 use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, branch_color, color_slot};
 use crate::icons;
 use crate::notifications::{Kind, Notification, Notifications};
-use crate::settings_dialog::{self, Answer, Field, SettingsDialog};
+use crate::rebase_dialog::{commits_text, short_name};
+use crate::settings_dialog::Field;
 use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
@@ -28,6 +30,7 @@ use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
+use gitkree_core::rebase::{Plan, Refusal};
 use gitkree_core::settings::{Change, WriteError};
 use gitkree_exit::{OrError as _, OrNone as _};
 
@@ -65,8 +68,8 @@ const TOOL_ICON_SIZE: f32 = 16.0;
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
     colors: HashMap<PathBuf, Colors>,
-    /// The dialog of a setting, when it is open.
-    dialog: Option<SettingsDialog>,
+    /// The dialog that is open.
+    dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
     diff: Option<OpenDiff>,
     /// The files of the last commit that the details showed.
@@ -310,7 +313,7 @@ impl GitkreeApp {
             .filter_map(|head| return snap.graph_row(head))
             .collect();
         let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
-        let (mut setting, mut switch) = (None, None);
+        let (mut switch, mut topic) = (None, None);
         graph_view::show(
             ui,
             snap,
@@ -322,8 +325,8 @@ impl GitkreeApp {
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
-                setting: &mut setting,
                 switch: &mut switch,
+                topic: &mut topic,
                 uncommitted: &uncommitted,
             },
         );
@@ -331,10 +334,10 @@ impl GitkreeApp {
             None => {}
             Some(full) => self.switch_branch(snap, full),
         }
-        match (setting, &self.saved.active) {
+        match (topic, &self.saved.active) {
             (None, _) | (_, None) => {}
-            (Some(field), Some(project)) => {
-                self.dialog = Some(SettingsDialog::new(project, snap, field));
+            (Some(chosen), Some(project)) => {
+                self.dialog = Some(Dialog::new(project, snap, chosen));
             }
         }
     }
@@ -443,12 +446,12 @@ impl GitkreeApp {
         self.notifications.push(Notification::new(kind, name, text));
     }
 
-    /// Opens the dialog of a setting of a loaded project.
-    fn open_dialog(&mut self, project: &Path, field: Field) {
+    /// Opens a dialog for a loaded project.
+    fn open_dialog(&mut self, project: &Path, topic: Topic) {
         match self.repos.get(project) {
             None | Some(RepoState::Error(_) | RepoState::Loading) => {}
             Some(RepoState::Ready(snap)) => {
-                self.dialog = Some(SettingsDialog::new(project, snap, field));
+                self.dialog = Some(Dialog::new(project, snap, topic));
             }
         }
     }
@@ -502,6 +505,12 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+            Response::Planned(project, branch, onto, plan) => {
+                self.receive_plan(&project, &branch, &onto, plan);
+            }
+            Response::Rebased(project, plan, result) => {
+                self.receive_rebase(&project, &plan, &result);
+            }
             Response::Set(project, change, result) => self.receive_set(&project, &change, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
         }
@@ -547,6 +556,29 @@ impl GitkreeApp {
             }
             None | Some(_) => {}
         }
+    }
+
+    /// Gives the plan to the dialog that asked for it.
+    fn receive_plan(
+        &mut self,
+        project: &Path,
+        branch: &str,
+        onto: &str,
+        plan: Result<Plan, Refusal>,
+    ) {
+        match &mut self.dialog {
+            None | Some(Dialog::Setting(_)) => {}
+            Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
+        }
+    }
+
+    /// Shows the result of a rebase.
+    fn receive_rebase(&mut self, project: &Path, plan: &Plan, result: &Result<usize, Refusal>) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, rebase_text(plan, result));
     }
 
     /// Shows the result of the change of a setting.
@@ -743,18 +775,19 @@ impl GitkreeApp {
         }
     }
 
-    /// Shows the dialog of a setting, and sends the change to the worker.
-    fn settings_dialog(&mut self, ctx: &egui::Context) {
-        let (project, answer) = match &mut self.dialog {
+    /// Shows the open dialog, and sends its request to the worker.
+    fn show_dialog(&mut self, ctx: &egui::Context) {
+        let outcome = match &mut self.dialog {
             None => return,
-            Some(dialog) => (dialog.project().to_path_buf(), dialog.show(ctx)),
+            Some(shown) => shown.show(ctx),
         };
-        match answer {
-            None => return,
-            Some(Answer::Close) => {}
-            Some(Answer::Write(change)) => self.worker.send(Request::Set(project, change)),
+        match outcome.request {
+            None => {}
+            Some(request) => self.worker.send(request),
         }
-        self.dialog = None;
+        if outcome.closes {
+            self.dialog = None;
+        }
     }
 
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
@@ -806,8 +839,8 @@ impl GitkreeApp {
                         Some(RepoState::Ready(snap)) => {
                             let asked = item_list(body, snap).map(|item_action| {
                                 return match item_action {
-                                    ItemAction::Set(field) => {
-                                        ProjectAction::Set(project.clone(), field)
+                                    ItemAction::Open(topic) => {
+                                        ProjectAction::Open(project.clone(), topic)
                                     }
                                     ItemAction::Show(tip) => {
                                         ProjectAction::Show(project.clone(), tip)
@@ -832,9 +865,9 @@ impl GitkreeApp {
                 }
                 self.saved.active = Some(project);
             }
+            Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
-            Some(ProjectAction::Set(project, field)) => self.open_dialog(&project, field),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
             Some(ProjectAction::Switch(project, full)) => self.switch_in(project, full),
         }
@@ -1089,7 +1122,7 @@ impl eframe::App for GitkreeApp {
                 self.repos.insert(project, RepoState::Ready(snap));
             }
         }
-        self.settings_dialog(ui.ctx());
+        self.show_dialog(ui.ctx());
         self.notifications.show(ui.ctx(), footer_h);
     }
 }
@@ -1139,8 +1172,8 @@ enum FolderAction {
 
 /// What the user asks for with a branch or a worktree of the sidebar.
 enum ItemAction {
-    /// Change a setting of the branch.
-    Set(Field),
+    /// Open a dialog for the branch.
+    Open(Topic),
     /// Show its last commit.
     Show(Oid),
     /// Switch the main worktree to the branch: its full name.
@@ -1207,11 +1240,11 @@ struct Persisted {
 /// What the user asks for with the title of a project.
 enum ProjectAction {
     Activate(PathBuf),
+    /// Open a dialog for a project.
+    Open(PathBuf, Topic),
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
-    /// Change a setting of a project.
-    Set(PathBuf, Field),
     /// Show the last commit of a branch or of a worktree of a project.
     Show(PathBuf, Oid),
     /// Switch the main worktree of a project to a branch: its full name.
@@ -1703,8 +1736,8 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
             None => {}
             Some(branch) => {
                 response.context_menu(|menu| {
-                    let field = settings_dialog::branch_menu(menu, branch);
-                    action = field.map(ItemAction::Set).or_else(|| return action.take());
+                    let topic = dialog::branch_menu(menu, branch);
+                    action = topic.map(ItemAction::Open).or_else(|| return action.take());
                 });
             }
         }
@@ -1887,7 +1920,10 @@ fn project_header(
         .context_menu(|menu| {
             let is_ready = matches!(state, Some(RepoState::Ready(_)));
             if is_ready && menu.button("Remote origin…").clicked() {
-                action = Some(ProjectAction::Set(project.to_path_buf(), Field::Origin));
+                action = Some(ProjectAction::Open(
+                    project.to_path_buf(),
+                    Topic::Setting(Field::Origin),
+                ));
                 menu.close();
             }
             if menu.button("Remove from the list").clicked() {
@@ -1896,6 +1932,22 @@ fn project_header(
             }
         });
     return action;
+}
+
+/// The text of the result of a rebase. It gives the old commit, to undo the rebase.
+fn rebase_text(plan: &Plan, result: &Result<usize, Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No rebase of {}: {refusal}", plan.branch),
+        Ok(count) => {
+            return format!(
+                "Rebased {} onto {}: {}. It was at {}",
+                plan.branch,
+                short_name(&plan.onto),
+                commits_text(*count),
+                git::short_id(plan.tip)
+            );
+        }
+    }
 }
 
 /// The text of the result of a switch.
@@ -2753,6 +2805,25 @@ mod tests {
         for (text, expected) in texts {
             assert_eq!(text, expected);
         }
+    }
+
+    #[test]
+    fn rebase_text_gives_the_old_commit() {
+        let tip = Oid::from_bytes(&[1; 20]).unwrap();
+        let plan = Plan {
+            branch: "feature".to_owned(),
+            commits: 2,
+            onto: "refs/remotes/origin/main".to_owned(),
+            onto_tip: tip,
+            pushed: 0,
+            tip,
+        };
+        assert_eq!(
+            rebase_text(&plan, &Ok(1)),
+            "Rebased feature onto origin/main: 1 commit. It was at 01010101"
+        );
+        let refused = rebase_text(&plan, &Err(Refusal::Moved));
+        assert!(refused.starts_with("No rebase of feature: "), "{refused}");
     }
 
     #[test]

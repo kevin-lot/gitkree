@@ -57,6 +57,24 @@ Right-click a project, then "Remote origin…", to change the URL of `origin` or
 does not test the URL, and a separate push URL (`pushurl`) stays the same. Run `git fetch` then, to
 get the branches of the new repository.
 
+### Rebase
+Right-click a local branch, then "Rebase onto…", and choose the other branch. gitkree tells how many
+commits it will write again, and warns when they are already pushed. Click "Rebase" to confirm.
+
+The branch and its files change only when all the commits apply. With a conflict, nothing changes, and
+a notification gives the commit and the files: do this rebase with git.
+
+gitkree refuses the rebase when:
+
+- the worktree of the branch has changes that are not committed, or new files;
+- a merge, a rebase or another operation of git is not finished;
+- the branch has merge commits;
+- `commit.gpgsign` is on: gitkree does not sign;
+- the worktree of the branch has a sparse checkout, or uses a filter of files such as Git LFS.
+
+The notification gives the old last commit of the branch. To undo the rebase, go to the worktree of the
+branch, then run `git reset --hard <old commit>`.
+
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 

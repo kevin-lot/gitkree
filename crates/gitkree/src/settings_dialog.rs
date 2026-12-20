@@ -180,20 +180,6 @@ impl SettingsDialog {
     }
 }
 
-/// The menu of a local branch. It gives the setting that the user wants to change.
-pub(crate) fn branch_menu(ui: &mut egui::Ui, branch: &str) -> Option<Field> {
-    let mut field = None;
-    if ui.button("Rename…").clicked() {
-        field = Some(Field::Rename(branch.to_owned()));
-        ui.close();
-    }
-    if ui.button("Set upstream…").clicked() {
-        field = Some(Field::Upstream(branch.to_owned()));
-        ui.close();
-    }
-    return field;
-}
-
 /// The names of the remote branches, `first` before the others.
 fn remote_branches(snap: &RepoSnapshot, first: &str) -> Vec<String> {
     let mut names: Vec<String> = snap
