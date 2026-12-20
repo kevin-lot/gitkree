@@ -245,6 +245,7 @@ mod tests {
     fn dialog() -> RebaseDialog {
         let item = |key: &str| {
             return Item {
+                divergence: None,
                 key: key.to_owned(),
                 kind: ItemKind::LocalBranch,
                 name: short_name(key).to_owned(),

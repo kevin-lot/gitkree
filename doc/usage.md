@@ -33,6 +33,9 @@ icon tells what each item is:
 An item has the color of its branch in the graph. Click an item to see its last commit: the graph
 scrolls to it, and the details show it. Hover a worktree to see its folder.
 
+A local branch with an upstream shows on its right the commits to push (`↑2`) and to pull (`↓5`).
+These counts use the remote branches of the last `git fetch`: gitkree does not fetch.
+
 ### Switch
 Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
 it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it

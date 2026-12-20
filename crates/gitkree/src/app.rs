@@ -28,7 +28,7 @@ use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
-use gitkree_core::git::{self, CommitRow, Item, LoadError, RepoSnapshot};
+use gitkree_core::git::{self, CommitRow, Divergence, Item, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
 use gitkree_core::rebase::{Plan, Refusal};
@@ -1516,6 +1516,32 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool
     return is_closed;
 }
 
+/// The tooltip of the distance of a branch to its upstream.
+fn divergence_hint(divergence: Divergence) -> String {
+    if divergence == Divergence::default() {
+        return "Up to date with its upstream".to_owned();
+    }
+    return format!(
+        "{} to push, {} to pull",
+        commits_text(divergence.ahead),
+        commits_text(divergence.behind)
+    );
+}
+
+/// The badge of the distance of a branch to its upstream, such as "↑2 ↓5". A branch that is up to
+/// date has none.
+fn divergence_text(divergence: Divergence) -> Option<String> {
+    let parts: Vec<String> = [
+        (icons::AHEAD, divergence.ahead),
+        (icons::BEHIND, divergence.behind),
+    ]
+    .into_iter()
+    .filter(|(_, count)| return *count > 0)
+    .map(|(icon, count)| return format!("{icon}{count}"))
+    .collect();
+    return (!parts.is_empty()).then(|| return parts.join(" "));
+}
+
 /// What the center shows when no repository is ready.
 fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
     ui.centered_and_justified(|center| match state {
@@ -1722,9 +1748,13 @@ fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
             .and_then(|worktree| return snap.worktrees.get(worktree))
             .map(|worktree| return worktree.path.as_path());
         let kind = icons::item_hint(item.kind);
-        let hint = folder.map_or_else(
+        let place = folder.map_or_else(
             || return kind.to_owned(),
             |path| format!("{kind}: {}", path.display()),
+        );
+        let hint = item.divergence.map_or_else(
+            || return place.clone(),
+            |divergence| return format!("{place}\n{}", divergence_hint(divergence)),
         );
         let response = item_row(ui, item, item_color(snap, item))
             .on_hover_text(hint)
@@ -1774,7 +1804,21 @@ fn item_row(ui: &mut egui::Ui, item: &Item, color: Option<Color32>) -> egui::Res
         egui::FontId::proportional(16.0),
         icon_color,
     );
-    painter.text(
+    // The badge first: the name stops before it
+    let name_right = item.divergence.and_then(divergence_text).map_or_else(
+        || return rect.right(),
+        |text| {
+            let badge = painter.text(
+                egui::pos2(rect.right() - 10.0, middle),
+                egui::Align2::RIGHT_CENTER,
+                text,
+                egui::FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
+            return badge.left() - 8.0;
+        },
+    );
+    ui.painter_at(rect.with_max_x(name_right)).text(
         egui::pos2(rect.left() + 36.0, middle),
         egui::Align2::LEFT_CENTER,
         &item.name,
@@ -2471,6 +2515,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn divergence_shows_only_the_counts_that_are_not_zero() {
+        let of = |ahead: usize, behind: usize| return Divergence { ahead, behind };
+        let [up, down] = [icons::AHEAD, icons::BEHIND];
+        assert_eq!(divergence_text(of(0, 0)), None, "up to date");
+        assert_eq!(divergence_text(of(2, 0)), Some(format!("{up}2")));
+        assert_eq!(divergence_text(of(2, 5)), Some(format!("{up}2 {down}5")));
+        assert_eq!(
+            divergence_hint(of(1, 5)),
+            "1 commit to push, 5 commits to pull"
+        );
+        assert_eq!(divergence_hint(of(0, 0)), "Up to date with its upstream");
+    }
+
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             colors: HashMap::new(),
@@ -2702,6 +2760,7 @@ mod tests {
 
     fn item(name: &str, worktree: Option<usize>) -> Item {
         return Item {
+            divergence: None,
             key: name.to_owned(),
             kind: ItemKind::Worktree,
             name: name.to_owned(),

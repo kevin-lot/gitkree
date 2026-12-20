@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
-use git2::{Oid, Reference, Repository, Sort, Worktree, WorktreeLockStatus};
-use gitkree_exit::OrError as _;
+use git2::{BranchType, Oid, Reference, Repository, Sort, Worktree, WorktreeLockStatus};
+use gitkree_exit::{OrError as _, OrNone as _};
 
 use crate::changes::{self, WorktreeStatus};
 use crate::graph::{self, Layout};
@@ -16,6 +16,9 @@ use crate::settings::{self, Settings};
 
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
+
+/// The prefix of the local branches.
+const LOCAL_PREFIX: &str = "refs/heads/";
 
 /// The names of the main branch, after the default branch of `origin`.
 const MAIN_NAMES: [&str; 2] = ["main", "master"];
@@ -47,9 +50,21 @@ pub struct CommitRow {
     pub wt_mask: u64,
 }
 
+/// How far a local branch is from its upstream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Divergence {
+    /// The commits that the branch has and its upstream does not have: the ones to push.
+    pub ahead: usize,
+    /// The commits that the upstream has and the branch does not have: the ones to pull.
+    pub behind: usize,
+}
+
 /// An item that the user can select to see its history: a branch or a worktree.
 #[derive(Clone, Debug)]
 pub struct Item {
+    /// The distance to the upstream of a local branch. None without an upstream, or when the
+    /// upstream branch is missing.
+    pub divergence: Option<Divergence>,
     /// The key that stays the same between two loads: the full ref name, or
     /// "worktree:<path>" for a worktree without a branch.
     pub key: String,
@@ -216,7 +231,13 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         .ok()
         .and_then(|head| return head.symbolic_target().ok().flatten().map(str::to_owned));
     let main_tip = main_tip(&refs.branches, origin_head.as_deref());
-    let items = collect_items(refs.branches, &worktrees);
+    let mut items = collect_items(refs.branches, &worktrees);
+    for item in &mut items {
+        item.divergence = item
+            .key
+            .strip_prefix(LOCAL_PREFIX)
+            .and_then(|branch| return divergence(&repo, branch, item.tip));
+    }
 
     let index: HashMap<Oid, usize> = commits
         .iter()
@@ -401,6 +422,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
                 (RefKind::LocalBranch | RefKind::Tag, None) => ItemKind::LocalBranch,
             };
             return Item {
+                divergence: None,
                 key: branch.full,
                 kind,
                 name: branch.name,
@@ -417,6 +439,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
         match (has_item, worktree.head) {
             (false, Some(tip)) => {
                 items.push(Item {
+                    divergence: None,
                     key: format!("worktree:{}", worktree.path.display()),
                     name: format!("{} (detached)", worktree.name),
                     kind: ItemKind::Worktree,
@@ -495,6 +518,15 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         }
     }
     return Ok(out);
+}
+
+/// The distance of a local branch to its upstream, when the upstream branch exists.
+fn divergence(repo: &Repository, name: &str, tip: Oid) -> Option<Divergence> {
+    let branch = repo.find_branch(name, BranchType::Local).ok().or_none()?;
+    let upstream = branch.upstream().ok().or_none()?;
+    let target = upstream.get().target().or_none()?;
+    let (ahead, behind) = repo.graph_ahead_behind(tip, target).ok().or_none()?;
+    return Some(Divergence { ahead, behind });
 }
 
 /// The commit of `tip` and its first parents, in the loaded commits.
@@ -800,6 +832,69 @@ mod tests {
     }
 
     #[test]
+    fn load_gives_the_distance_of_a_branch_to_its_upstream() {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let commit_at = |reference: &str, parent: Option<Oid>| {
+            let author = Signature::now("Test", "test@example.com").unwrap();
+            let parents: Vec<_> = parent
+                .map(|oid| return repo.find_commit(oid).unwrap())
+                .into_iter()
+                .collect();
+            let parents: Vec<_> = parents.iter().collect();
+            return repo
+                // The name of the branch as message: two commits never have the same id
+                .commit(
+                    Some(reference),
+                    &author,
+                    &author,
+                    reference,
+                    &tree,
+                    &parents,
+                )
+                .unwrap();
+        };
+        let root = commit_at("refs/heads/main", None);
+        let pushed = commit_at("refs/remotes/origin/main", Some(root));
+        commit_at("refs/remotes/origin/main", Some(pushed));
+        commit_at("refs/heads/main", Some(root));
+        commit_at("refs/heads/alone", Some(root));
+        // libgit2 finds the upstream with the fetch refspec of the remote
+        repo.remote("origin", "https://example.invalid/a.git")
+            .unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_str("branch.main.remote", "origin").unwrap();
+        config
+            .set_str("branch.main.merge", "refs/heads/main")
+            .unwrap();
+        config.set_str("branch.gone.remote", "origin").unwrap();
+        config
+            .set_str("branch.gone.merge", "refs/heads/gone")
+            .unwrap();
+        repo.branch("gone", &repo.find_commit(root).unwrap(), false)
+            .unwrap();
+        let snap = load(dir.path(), 10).unwrap();
+        let of = |name: &str| {
+            return snap
+                .items
+                .iter()
+                .find(|item| return item.name == name)
+                .map(|item| return item.divergence);
+        };
+        let main = Divergence {
+            ahead: 1,
+            behind: 2,
+        };
+        assert_eq!(of("main"), Some(Some(main)));
+        assert_eq!(of("alone"), Some(None), "no upstream");
+        assert_eq!(of("gone"), Some(None), "the upstream branch is missing");
+        assert_eq!(of("origin/main"), Some(None), "a remote branch");
+    }
+
+    #[test]
     fn load_keeps_the_default_branch_of_origin_in_lane_0() {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
@@ -927,6 +1022,7 @@ mod tests {
             .collect();
         let tip = |name: &str, id: u8| {
             return Item {
+                divergence: None,
                 key: format!("refs/heads/{name}"),
                 kind: ItemKind::LocalBranch,
                 name: name.to_owned(),

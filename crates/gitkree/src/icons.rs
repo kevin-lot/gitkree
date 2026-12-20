@@ -6,6 +6,10 @@ use egui_phosphor::{Variant, regular};
 use gitkree_core::changes::ChangeKind;
 use gitkree_core::git::ItemKind;
 
+/// The commits of a branch that its upstream does not have.
+pub(crate) const AHEAD: &str = regular::ARROW_UP;
+/// The commits of the upstream that the branch does not have.
+pub(crate) const BEHIND: &str = regular::ARROW_DOWN;
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const COPY: &str = regular::COPY;
 /// The view of all the lines of a file in a diff.
