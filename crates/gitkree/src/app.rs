@@ -490,6 +490,7 @@ impl GitkreeApp {
     /// ignored.
     fn receive(&mut self, response: Response) {
         match response {
+            Response::Added(project, result) => self.receive_added(&project, &result),
             Response::Checked(project) => self.refresh_diff(&project),
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, (&file, shown_view), result);
@@ -518,6 +519,15 @@ impl GitkreeApp {
             Response::Staged(project, result) => self.receive_stage(&project, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
         }
+    }
+
+    /// Shows the result of the creation of a worktree.
+    fn receive_added(&mut self, project: &Path, result: &Result<(String, PathBuf), SwitchError>) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, added_text(result));
     }
 
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
@@ -869,6 +879,9 @@ impl GitkreeApp {
                         Some(RepoState::Ready(snap)) => {
                             let asked = sidebar::project_items(body, snap).map(|item_action| {
                                 return match item_action {
+                                    ItemAction::AddWorktree(full) => {
+                                        ProjectAction::AddWorktree(project.clone(), full)
+                                    }
                                     ItemAction::Open(topic) => {
                                         ProjectAction::Open(project.clone(), topic)
                                     }
@@ -877,6 +890,9 @@ impl GitkreeApp {
                                     }
                                     ItemAction::Switch(full) => {
                                         ProjectAction::Switch(project.clone(), full)
+                                    }
+                                    ItemAction::SwitchIn(worktree, full) => {
+                                        ProjectAction::SwitchIn(project.clone(), worktree, full)
                                     }
                                 };
                             });
@@ -895,11 +911,17 @@ impl GitkreeApp {
                 }
                 self.saved.active = Some(project);
             }
+            Some(ProjectAction::AddWorktree(project, full)) => {
+                self.worker.send(Request::AddWorktree(project, full));
+            }
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
             Some(ProjectAction::Switch(project, full)) => self.switch_in(project, full),
+            Some(ProjectAction::SwitchIn(project, worktree, full)) => {
+                self.worker.send(Request::Switch(project, worktree, full));
+            }
         }
     }
 
@@ -914,7 +936,12 @@ impl GitkreeApp {
         {
             return;
         }
-        self.worker.send(Request::Switch(snap.path.clone(), full));
+        let main = snap
+            .worktrees
+            .first()
+            .map_or_else(|| return snap.path.clone(), |main| return main.path.clone());
+        self.worker
+            .send(Request::Switch(snap.path.clone(), main, full));
     }
 
     /// Switches the main worktree of a loaded project to a branch.
@@ -1284,6 +1311,8 @@ struct Persisted {
 /// What the user asks for with the title of a project.
 enum ProjectAction {
     Activate(PathBuf),
+    /// Create a worktree of a project for a branch: its full name.
+    AddWorktree(PathBuf, String),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
     Remove(PathBuf),
@@ -1293,6 +1322,9 @@ enum ProjectAction {
     Show(PathBuf, Oid),
     /// Switch the main worktree of a project to a branch: its full name.
     Switch(PathBuf, String),
+    /// Switch a worktree of a project to a branch: the folder of the worktree, and the full name of
+    /// the branch.
+    SwitchIn(PathBuf, PathBuf, String),
 }
 
 enum RepoState {
@@ -1320,6 +1352,16 @@ fn action_button(ui: &mut egui::Ui, action: Action) -> egui::Response {
     return ui
         .add(egui::Button::new(icon).frame(false))
         .on_hover_text(hint);
+}
+
+/// The text of the result of the creation of a worktree.
+fn added_text(result: &Result<(String, PathBuf), SwitchError>) -> String {
+    match result {
+        Err(error) => return format!("No worktree: {error}"),
+        Ok((local, folder)) => {
+            return format!("Created the worktree {} for {local}", folder.display());
+        }
+    }
 }
 
 /// The icon, the name and the color of a kind of change.

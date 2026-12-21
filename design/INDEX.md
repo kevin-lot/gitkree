@@ -9,6 +9,7 @@
 - [decision/0006-create-a-branch.md](decision/0006-create-a-branch.md)
 - [decision/0007-reset-a-branch-soft.md](decision/0007-reset-a-branch-soft.md)
 - [decision/0008-stage-and-unstage.md](decision/0008-stage-and-unstage.md)
+- [decision/0009-switch-and-add-a-worktree.md](decision/0009-switch-and-add-a-worktree.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-divergence.md](feature/branch-divergence.md)
