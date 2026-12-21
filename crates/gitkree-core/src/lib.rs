@@ -10,3 +10,4 @@ pub mod people;
 pub mod rebase;
 pub mod reset;
 pub mod settings;
+pub mod stage;

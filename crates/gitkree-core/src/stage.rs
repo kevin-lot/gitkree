@@ -1,0 +1,300 @@
+//! Stages and unstages the files of a worktree, as `git add` and `git restore --staged`.
+//!
+//! Only the index changes: the files on the disk stay. The worker runs it.
+
+use std::path::{Path, PathBuf};
+
+use git2::{AttrCheckFlags, AttrValue, ErrorCode, Index, Repository};
+use gitkree_exit::OrError as _;
+
+use crate::changes::{self, ChangedFile, FilesError};
+use crate::git::{self, OpenError};
+
+/// What the index gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Stage,
+    Unstage,
+}
+
+/// The files of an order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Files {
+    /// All the files of the list: the unstaged files to stage, or the staged files to unstage.
+    All,
+    One(ChangedFile),
+}
+
+/// A change of the index of a worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub action: Action,
+    pub files: Files,
+    /// The folder of the worktree.
+    pub worktree: PathBuf,
+}
+
+/// Why the index does not change.
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error(transparent)]
+    Files(#[from] FilesError),
+    /// libgit2 does not run the drivers: the index would get the file without its filter.
+    #[error("{} uses the filter {driver}, and gitkree does not run filters: stage it with git", .path.display())]
+    Filter { driver: String, path: PathBuf },
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    #[error(transparent)]
+    Open(#[from] OpenError),
+}
+
+/// Changes the index of the worktree of the order, and gives the number of the paths that change.
+/// Nothing changes when a file is refused.
+///
+/// # Errors
+/// When a file uses a filter with a driver, or when git refuses: an other program holds the lock of
+/// the index, for example.
+pub fn apply(order: &Order) -> Result<usize, Refusal> {
+    let repo = git::open(&order.worktree).or_error()?;
+    let files = files_of(order).or_error()?;
+    match order.action {
+        Action::Stage => return stage(&repo, &order.worktree, &files),
+        Action::Unstage => return unstage(&repo, &files),
+    }
+}
+
+/// The paths of a file in the index: a renamed file has its old path too.
+fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &Path> {
+    return [Some(file.path.as_path()), file.old_path.as_deref()]
+        .into_iter()
+        .flatten();
+}
+
+/// The files of the order. "All" reads the lists again: they can be different from the ones on the
+/// screen.
+fn files_of(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
+    let file = match &order.files {
+        Files::All => {
+            let status = changes::uncommitted_files(&order.worktree).or_error()?;
+            match order.action {
+                Action::Stage => return Ok(status.unstaged),
+                Action::Unstage => return Ok(status.staged),
+            }
+        }
+        Files::One(file) => file.clone(),
+    };
+    return Ok(vec![file]);
+}
+
+/// Refuses a file whose filter has a driver, such as Git LFS: the index would get the file as it is
+/// on the disk.
+fn refuse_filter(repo: &Repository, path: &Path) -> Result<(), Refusal> {
+    let value = repo
+        .get_attr_bytes(path, "filter", AttrCheckFlags::FILE_THEN_INDEX)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    let driver = match AttrValue::from_bytes(value) {
+        AttrValue::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        AttrValue::String(text) => text.to_owned(),
+        AttrValue::False | AttrValue::True | AttrValue::Unspecified => return Ok(()),
+    };
+    let config = repo.config().map_err(Refusal::Git).or_error()?;
+    let has_driver = ["clean", "process"].iter().any(|key| {
+        return config.get_entry(&format!("filter.{driver}.{key}")).is_ok();
+    });
+    if has_driver {
+        return Err(Refusal::Filter {
+            driver,
+            path: path.to_path_buf(),
+        });
+    }
+    return Ok(());
+}
+
+/// Puts the text of each file on the disk in the index, or removes a file that is not on the disk.
+fn stage(repo: &Repository, folder: &Path, files: &[ChangedFile]) -> Result<usize, Refusal> {
+    for file in files {
+        refuse_filter(repo, &file.path).or_error()?;
+    }
+    let mut index = repo.index().map_err(Refusal::Git).or_error()?;
+    let mut count: usize = 0;
+    for path in files.iter().flat_map(paths_of) {
+        stage_path(&mut index, folder, path)
+            .map_err(Refusal::Git)
+            .or_error()?;
+        count = count.saturating_add(1);
+    }
+    index.write().map_err(Refusal::Git).or_error()?;
+    return Ok(count);
+}
+
+fn stage_path(index: &mut Index, folder: &Path, path: &Path) -> Result<(), git2::Error> {
+    if folder.join(path).symlink_metadata().is_ok() {
+        return index.add_path(path);
+    }
+    match index.remove_path(path) {
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(()) => return Ok(()),
+    }
+}
+
+/// Puts the text of the last commit of each file back in the index. Without a commit, the files
+/// leave the index.
+fn unstage(repo: &Repository, files: &[ChangedFile]) -> Result<usize, Refusal> {
+    let paths: Vec<&Path> = files.iter().flat_map(paths_of).collect();
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let head = match repo.head() {
+        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+        Err(error) => return Err(Refusal::Git(error)),
+        Ok(head) => Some(head.peel_to_commit().map_err(Refusal::Git).or_error()?),
+    };
+    repo.reset_default(
+        head.as_ref().map(|commit| return commit.as_object()),
+        &paths,
+    )
+    .map_err(Refusal::Git)
+    .or_error()?;
+    return Ok(paths.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use git2::Signature;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::changes::{ChangeKind, WorktreeStatus};
+
+    #[test]
+    fn a_file_with_a_filter_driver_is_refused() {
+        let (dir, repo) = committed();
+        fs::write(dir.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("filter.lfs.clean", "git-lfs clean -- %f")
+            .unwrap();
+        fs::write(dir.path().join("big.bin"), "large").unwrap();
+        let error = apply(&order(
+            &dir,
+            Action::Stage,
+            Files::One(file("big.bin", ChangeKind::Added)),
+        ))
+        .unwrap_err();
+        assert!(
+            matches!(&error, Refusal::Filter { driver, path } if driver == "lfs" && path == Path::new("big.bin")),
+            "{error}"
+        );
+        assert_eq!(
+            paths(&status(&dir).staged),
+            Vec::<String>::new(),
+            "nothing changes"
+        );
+    }
+
+    #[test]
+    fn stage_all_and_unstage_all_move_the_lists() {
+        let (dir, _repo) = committed();
+        fs::write(dir.path().join("f"), "changed").unwrap();
+        fs::write(dir.path().join("new"), "new").unwrap();
+        fs::remove_file(dir.path().join("gone")).unwrap();
+        assert_eq!(apply(&order(&dir, Action::Stage, Files::All)).unwrap(), 3);
+        let staged = status(&dir);
+        assert_eq!(paths(&staged.staged), ["f", "gone", "new"]);
+        assert_eq!(staged.unstaged, Vec::<ChangedFile>::new());
+        assert_eq!(apply(&order(&dir, Action::Unstage, Files::All)).unwrap(), 3);
+        let unstaged = status(&dir);
+        assert_eq!(unstaged.staged, Vec::<ChangedFile>::new());
+        assert_eq!(paths(&unstaged.unstaged), ["f", "gone", "new"]);
+        assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "changed");
+    }
+
+    #[test]
+    fn stage_one_file_leaves_the_others() {
+        let (dir, _repo) = committed();
+        fs::write(dir.path().join("f"), "changed").unwrap();
+        fs::write(dir.path().join("new"), "new").unwrap();
+        let one = Files::One(file("new", ChangeKind::Added));
+        assert_eq!(apply(&order(&dir, Action::Stage, one)).unwrap(), 1);
+        let after = status(&dir);
+        assert_eq!(paths(&after.staged), ["new"]);
+        assert_eq!(paths(&after.unstaged), ["f"]);
+    }
+
+    #[test]
+    fn unstage_works_before_the_first_commit() {
+        let dir = TempDir::new().unwrap();
+        Repository::init(dir.path()).unwrap();
+        fs::write(dir.path().join("first"), "text").unwrap();
+        let one = Files::One(file("first", ChangeKind::Added));
+        apply(&order(&dir, Action::Stage, one.clone())).unwrap();
+        assert_eq!(paths(&status(&dir).staged), ["first"]);
+        apply(&order(&dir, Action::Unstage, one)).unwrap();
+        assert_eq!(status(&dir).staged, Vec::<ChangedFile>::new());
+    }
+
+    #[test]
+    fn unstage_a_renamed_file_puts_back_its_old_path() {
+        let (dir, _repo) = committed();
+        fs::rename(dir.path().join("f"), dir.path().join("moved")).unwrap();
+        apply(&order(&dir, Action::Stage, Files::All)).unwrap();
+        let renamed = status(&dir).staged;
+        assert!(
+            matches!(renamed.as_slice(), [file] if file.kind == ChangeKind::Renamed),
+            "{renamed:?}"
+        );
+        let one = Files::One(renamed.into_iter().next().unwrap());
+        assert_eq!(apply(&order(&dir, Action::Unstage, one)).unwrap(), 2);
+        assert_eq!(status(&dir).staged, Vec::<ChangedFile>::new());
+    }
+
+    /// A repository with one commit of the files `f` and `gone`.
+    fn committed() -> (TempDir, Repository) {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        for name in ["f", "gone"] {
+            fs::write(dir.path().join(name), name).unwrap();
+        }
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("f")).unwrap();
+        index.add_path(Path::new("gone")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        repo.commit(Some("HEAD"), &author, &author, "first", &tree, &[])
+            .unwrap();
+        drop(tree);
+        return (dir, repo);
+    }
+
+    fn file(path: &str, kind: ChangeKind) -> ChangedFile {
+        return ChangedFile {
+            kind,
+            old_path: None,
+            path: PathBuf::from(path),
+        };
+    }
+
+    fn order(dir: &TempDir, action: Action, files: Files) -> Order {
+        return Order {
+            action,
+            files,
+            worktree: dir.path().to_path_buf(),
+        };
+    }
+
+    fn paths(files: &[ChangedFile]) -> Vec<String> {
+        return files
+            .iter()
+            .map(|file| return file.path.display().to_string())
+            .collect();
+    }
+
+    fn status(dir: &TempDir) -> WorktreeStatus {
+        return changes::uncommitted_files(dir.path()).unwrap();
+    }
+}

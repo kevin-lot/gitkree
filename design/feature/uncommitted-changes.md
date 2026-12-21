@@ -37,7 +37,7 @@ the icons of [Commit files](commit-files.md). A click on a file shows its [diff]
   marks of the conflict.
 - The lists have a new submodule, but not the changes of a submodule that the last commit has.
 - The lists do not have the files that a sparse checkout leaves out of the disk.
-- The app shows the lists, and does not change them: it has no action to stage or to unstage a file.
+- A button stages or unstages a file, or all the files of a list: see [File staging](file-staging.md).
 
 ### Refresh
 Nothing watches the files of the worktrees: each folder takes a watch of inotify, and the system has a

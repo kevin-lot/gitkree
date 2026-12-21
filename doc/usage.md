@@ -147,6 +147,11 @@ Click "Uncommitted changes" to see the files of the worktree that are not commit
 with the new files). Click a file to see its diff. A file that is staged, then changed again, is in
 the two lists.
 
+The ⊕ button of a file in "Not staged" stages it, and the ⊖ button of a file in "Staged" unstages it.
+"Stage all" and "Unstage all", next to the title of a list, move all its files. Only the index
+changes: the files on the disk stay. A file with a filter driver, such as Git LFS, is refused: stage
+it with git.
+
 ### Keyboard
 
 | Key | Action |

@@ -21,6 +21,7 @@ use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::rebase::{self, Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{self, Change, WriteError};
+use gitkree_core::stage;
 use gitkree_exit::OrError as _;
 
 use crate::console;
@@ -51,6 +52,8 @@ pub(crate) enum Request {
     Reset(PathBuf, Order),
     /// Write a setting of this repository.
     Set(PathBuf, Change),
+    /// Change the index of a worktree of this repository.
+    Stage(PathBuf, stage::Order),
     /// Switch the main worktree of this repository to a branch: its full name.
     Switch(PathBuf, String),
 }
@@ -79,6 +82,9 @@ pub(crate) enum Response {
     Reset(PathBuf, Order, Result<(), reset::Refusal>),
     /// The change of a setting of this repository, and its result.
     Set(PathBuf, Change, Result<(), WriteError>),
+    /// The change of the index of a worktree of this repository: the number of the paths, or the
+    /// refusal.
+    Staged(PathBuf, Result<usize, stage::Refusal>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
     Switched(PathBuf, Result<String, SwitchError>),
@@ -248,6 +254,12 @@ impl State {
                 // Also without a watcher: the sidebar shows the new name
                 self.request_load(project.clone());
                 self.reply(Response::Set(project, change, result));
+            }
+            Msg::Ui(Request::Stage(project, order)) => {
+                let result = stage::apply(&order);
+                // Also without a watcher: the lists show the files at their new place
+                self.request_load(project.clone());
+                self.reply(Response::Staged(project, result));
             }
             Msg::Ui(Request::Switch(project, full)) => {
                 let result = checkout::switch(&project, &full);
@@ -477,6 +489,7 @@ mod tests {
                         | Response::Rebased(..)
                         | Response::Reset(..)
                         | Response::Set(..)
+                        | Response::Staged(..)
                         | Response::Switched(..),
                     ) => {}
                 }
@@ -540,6 +553,7 @@ mod tests {
                 | Response::Rebased(..)
                 | Response::Reset(..)
                 | Response::Set(..)
+                | Response::Staged(..)
                 | Response::Switched(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
@@ -617,6 +631,7 @@ mod tests {
             | Response::Rebased(..)
             | Response::Reset(..)
             | Response::Set(..)
+            | Response::Staged(..)
             | Response::Switched(..) => panic!("no plan"),
         };
         project.worker.send(Request::Rebase(project.path(), plan));
@@ -758,6 +773,7 @@ mod tests {
                     | Response::Rebased(..)
                     | Response::Reset(..)
                     | Response::Set(..)
+                    | Response::Staged(..)
                     | Response::Switched(..) => {}
                     Response::Diff(_, read, asked, _, result) => {
                         assert_eq!((read, asked), (change_set, file));
