@@ -195,7 +195,7 @@ fn drop_hunk_without_change(lines: &mut Vec<Line>, hunk_start: usize) {
 }
 
 /// The options that compare only this file.
-fn file_options(file: &ChangedFile, view: View) -> DiffOptions {
+fn file_options(file: &ChangedFile, view: View) -> Result<DiffOptions, DiffError> {
     let mut options = DiffOptions::new();
     match view.context {
         Context::Changes => {}
@@ -210,16 +210,21 @@ fn file_options(file: &ChangedFile, view: View) -> DiffOptions {
         Whitespace::Shown => {}
     }
     // A path can contain `*`: it is not a pattern
+    options.disable_pathspec_match(true);
     options
-        .disable_pathspec_match(true)
-        .pathspec(file.path.as_path());
+        .pathspec(file.path.as_path())
+        .map_err(DiffError::Compare)
+        .or_error()?;
     match &file.old_path {
         None => {}
         Some(old_path) => {
-            options.pathspec(old_path.as_path());
+            options
+                .pathspec(old_path.as_path())
+                .map_err(DiffError::Compare)
+                .or_error()?;
         }
     }
-    return options;
+    return Ok(options);
 }
 
 /// The line has only whitespace, or nothing.
@@ -274,7 +279,7 @@ fn read_commit(
     view: View,
 ) -> Result<FileDiff, DiffError> {
     let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
-    let mut options = file_options(file, view);
+    let mut options = file_options(file, view).or_error()?;
     let mut diff = changes::parent_diff(&repo, oid, &mut options).or_error()?;
     return diff_of_file(&repo, &mut diff, file, view.whitespace);
 }
@@ -287,7 +292,7 @@ fn read_worktree(
     compare: WorktreeCompare,
 ) -> Result<FileDiff, DiffError> {
     let repo = git::open(folder).map_err(FilesError::from).or_error()?;
-    let mut options = file_options(file, view);
+    let mut options = file_options(file, view).or_error()?;
     let mut diff = compare(&repo, &mut options).or_error()?;
     let has_conflict = diff
         .deltas()

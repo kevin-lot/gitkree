@@ -201,7 +201,6 @@ fn parse_upstream<'name>(repo: &Repository, name: &'name str) -> Option<(String,
     return remotes
         .iter()
         .flatten()
-        .flatten()
         .filter_map(|remote| {
             let branch = name
                 .strip_prefix(remote)
