@@ -79,32 +79,14 @@ pub fn apply(project: &Path, confirmed: &Plan) -> Result<usize, Refusal> {
         return Err(Refusal::Moved);
     }
     let (new_tip, count) = replay(&repo, confirmed).or_error()?;
-    finish(&repo, confirmed, new_tip).or_error()?;
+    let message = format!("rebase: onto {} ({})", confirmed.onto, confirmed.onto_tip);
+    let tips = [confirmed.tip, new_tip];
+    finish(&repo, &confirmed.branch, tips, &message).or_error()?;
     return Ok(count);
 }
 
-/// Locks a ref: git cannot move it until the transaction ends.
-pub(crate) fn lock_ref<'repo>(
-    repo: &'repo Repository,
-    full: &str,
-) -> Result<Transaction<'repo>, git2::Error> {
-    let mut lock = repo.transaction().or_error()?;
-    lock.lock_ref(full).or_error()?;
-    return Ok(lock);
-}
-
-/// Tells what the rebase of a local branch does: `branch` is its short name, and `onto` the full name
-/// of a local or of a remote branch.
-///
-/// # Errors
-/// When the rebase is not possible, or not safe: see [`Refusal`].
-pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
-    let repo = git::open_main(project).or_error()?;
-    return make_plan(&repo, branch, onto);
-}
-
 /// Refuses a worktree that the rebase cannot write without a loss.
-fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
+pub(crate) fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
     let repo = git::open(folder).or_error()?;
     match checkout::operation(repo.state()) {
         None => {}
@@ -123,23 +105,18 @@ fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
     return Ok(());
 }
 
-/// The files in conflict of an index.
-fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
-    let mut files = BTreeSet::new();
-    for conflict in index.conflicts().or_error()? {
-        let sides = conflict.or_error()?;
-        let entry = sides.our.or(sides.their).or(sides.ancestor);
-        files.extend(entry.map(|side| return String::from_utf8_lossy(&side.path).into_owned()));
-    }
-    return Ok(files.into_iter().collect());
-}
-
-/// Puts the new files in the worktree of the branch, when it has one, then moves the branch.
-fn finish(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), Refusal> {
-    let folder = match checkout::worktree_of(repo, &plan.branch) {
+/// Puts the new files in the worktree of the branch, when it has one, then moves the branch from
+/// `old_tip` to `new_tip`. `message` goes in the reflog.
+pub(crate) fn finish(
+    repo: &Repository,
+    branch: &str,
+    [old_tip, new_tip]: [Oid; 2],
+    message: &str,
+) -> Result<(), Refusal> {
+    let folder = match checkout::worktree_of(repo, branch) {
         None => {
-            let lock = lock_branch(repo, plan).or_error()?;
-            return move_branch(lock, plan, new_tip).map_err(Refusal::Git);
+            let lock = lock_branch(repo, branch, old_tip).or_error()?;
+            return move_branch(lock, branch, new_tip, message).map_err(Refusal::Git);
         }
         Some(folder) => folder,
     };
@@ -149,11 +126,70 @@ fn finish(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), Refusal> {
         .map_err(Refusal::Git)
         .or_error()?;
     // Before the files: a branch that cannot move must not leave the new files behind
-    let lock = lock_branch(&linked, plan).or_error()?;
+    let lock = lock_branch(&linked, branch, old_tip).or_error()?;
     checkout::checkout(&linked, &commit)
         .map_err(Refusal::Checkout)
         .or_error()?;
-    return move_branch(lock, plan, new_tip).map_err(Refusal::Git);
+    return move_branch(lock, branch, new_tip, message).map_err(Refusal::Git);
+}
+
+/// Locks a ref: git cannot move it until the transaction ends.
+pub(crate) fn lock_ref<'repo>(
+    repo: &'repo Repository,
+    full: &str,
+) -> Result<Transaction<'repo>, git2::Error> {
+    let mut lock = repo.transaction().or_error()?;
+    lock.lock_ref(full).or_error()?;
+    return Ok(lock);
+}
+
+/// Writes a commit again after `parent`. It gives none when its changes are already there.
+pub(crate) fn pick<'repo>(
+    repo: &'repo Repository,
+    commit: &Commit<'_>,
+    parent: &Commit<'_>,
+    committer: &Signature<'_>,
+) -> Result<Option<Commit<'repo>>, Refusal> {
+    let mut index = repo
+        .cherrypick_commit(commit, parent, 0, None)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    if index.has_conflicts() {
+        return Err(Refusal::Conflict {
+            commit: title(commit),
+            files: conflicts(&index).map_err(Refusal::Git).or_error()?,
+        });
+    }
+    return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
+}
+
+/// Tells what the rebase of a local branch does: `branch` is its short name, and `onto` the full name
+/// of a local or of a remote branch.
+///
+/// # Errors
+/// When the rebase is not possible, or not safe: see [`Refusal`].
+pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    return make_plan(&repo, branch, onto);
+}
+
+/// True when git signs the commits of this repository.
+pub(crate) fn signs(repo: &Repository) -> bool {
+    return repo
+        .config()
+        .and_then(|config| return config.get_bool("commit.gpgsign"))
+        .unwrap_or(false);
+}
+
+/// The files in conflict of an index.
+fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
+    let mut files = BTreeSet::new();
+    for conflict in index.conflicts().or_error()? {
+        let sides = conflict.or_error()?;
+        let entry = sides.our.or(sides.their).or(sides.ancestor);
+        files.extend(entry.map(|side| return String::from_utf8_lossy(&side.path).into_owned()));
+    }
+    return Ok(files.into_iter().collect());
 }
 
 /// The full name of a local branch.
@@ -170,12 +206,16 @@ fn has_merge(repo: &Repository, commits: &[Oid]) -> Result<bool, git2::Error> {
     return Ok(false);
 }
 
-/// Locks the branch: git cannot move it until the end. It must still have the commit of the plan.
-fn lock_branch<'repo>(repo: &'repo Repository, plan: &Plan) -> Result<Transaction<'repo>, Refusal> {
-    let full = full_name(&plan.branch);
+/// Locks the branch: git cannot move it until the end. It must still have the commit `tip`.
+fn lock_branch<'repo>(
+    repo: &'repo Repository,
+    branch: &str,
+    tip: Oid,
+) -> Result<Transaction<'repo>, Refusal> {
+    let full = full_name(branch);
     let lock = lock_ref(repo, &full).map_err(Refusal::Git).or_error()?;
-    let tip = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
-    if tip != plan.tip {
+    let current = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
+    if current != tip {
         return Err(Refusal::Moved);
     }
     return Ok(lock);
@@ -219,9 +259,13 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
 }
 
 /// Moves the branch that `lock` holds, and writes the reflog.
-fn move_branch(mut lock: Transaction<'_>, plan: &Plan, new_tip: Oid) -> Result<(), git2::Error> {
-    let message = format!("rebase: onto {} ({})", plan.onto, plan.onto_tip);
-    lock.set_target(&full_name(&plan.branch), new_tip, None, &message)
+fn move_branch(
+    mut lock: Transaction<'_>,
+    branch: &str,
+    new_tip: Oid,
+    message: &str,
+) -> Result<(), git2::Error> {
+    lock.set_target(&full_name(branch), new_tip, None, message)
         .or_error()?;
     return lock.commit();
 }
@@ -243,26 +287,6 @@ fn own_commits(
         walk.hide_glob("refs/remotes/*").or_error()?;
     }
     return walk.collect();
-}
-
-/// Writes a commit again after `parent`. It gives none when its changes are already there.
-fn pick<'repo>(
-    repo: &'repo Repository,
-    commit: &Commit<'_>,
-    parent: &Commit<'_>,
-    committer: &Signature<'_>,
-) -> Result<Option<Commit<'repo>>, Refusal> {
-    let mut index = repo
-        .cherrypick_commit(commit, parent, 0, None)
-        .map_err(Refusal::Git)
-        .or_error()?;
-    if index.has_conflicts() {
-        return Err(Refusal::Conflict {
-            commit: title(commit),
-            files: conflicts(&index).map_err(Refusal::Git).or_error()?,
-        });
-    }
-    return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
 }
 
 /// Writes all the commits of the plan again. It gives the last new commit, and their number.
@@ -287,14 +311,6 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
         }
     }
     return Ok((last.id(), count));
-}
-
-/// True when git signs the commits of this repository.
-fn signs(repo: &Repository) -> bool {
-    return repo
-        .config()
-        .and_then(|config| return config.get_bool("commit.gpgsign"))
-        .unwrap_or(false);
 }
 
 /// The last commits of the two branches.

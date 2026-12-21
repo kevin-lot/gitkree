@@ -33,6 +33,7 @@ use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnap
 use gitkree_core::graph;
 use gitkree_core::land::{self, Landed};
 use gitkree_core::people::Person;
+use gitkree_core::pick::{self, Picked};
 use gitkree_core::rebase::{Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{Change, WriteError};
@@ -511,6 +512,9 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+            Response::Picked(project, oid, branch, result) => {
+                self.receive_picked(&project, oid, &branch, &result);
+            }
             Response::Planned(project, branch, onto, plan) => {
                 self.receive_plan(&project, &branch, &onto, plan);
             }
@@ -593,6 +597,21 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, landed_text(branch, result));
+    }
+
+    /// Shows the result of a cherry-pick.
+    fn receive_picked(
+        &mut self,
+        project: &Path,
+        oid: Oid,
+        branch: &str,
+        result: &Result<Picked, pick::Refusal>,
+    ) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, picked_text(oid, branch, result));
     }
 
     /// Gives the plan to the dialog that asked for it.
@@ -934,6 +953,9 @@ impl GitkreeApp {
                                     ItemAction::Open(topic) => {
                                         ProjectAction::Open(project.clone(), topic)
                                     }
+                                    ItemAction::Pick(oid, branch) => {
+                                        ProjectAction::Pick(project.clone(), oid, branch)
+                                    }
                                     ItemAction::Prune => ProjectAction::Prune(project.clone()),
                                     ItemAction::Show(tip) => {
                                         ProjectAction::Show(project.clone(), tip)
@@ -968,6 +990,9 @@ impl GitkreeApp {
                 self.worker.send(Request::Land(project, branch));
             }
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
+            Some(ProjectAction::Pick(project, oid, branch)) => {
+                self.worker.send(Request::Pick(project, oid, branch));
+            }
             Some(ProjectAction::Prune(project)) => self.worker.send(Request::Prune(project)),
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
@@ -1371,6 +1396,8 @@ enum ProjectAction {
     Land(PathBuf, String),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
+    /// Apply a commit of a project on a local branch: its short name.
+    Pick(PathBuf, Oid, String),
     /// Forget the worktrees of a project whose folder is missing.
     Prune(PathBuf),
     Remove(PathBuf),
@@ -2015,6 +2042,20 @@ fn person_text(person: &Person) -> String {
         return person.name.clone();
     }
     return format!("{} <{}>", person.name, person.email);
+}
+
+/// The text of the result of a cherry-pick. It gives the old commit of the branch, to undo it.
+fn picked_text(oid: Oid, branch: &str, result: &Result<Picked, pick::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No cherry-pick on {branch}: {refusal}"),
+        Ok(picked) => {
+            return format!(
+                "Applied {} on {branch}. It was at {}",
+                git::short_id(oid),
+                git::short_id(picked.old_tip)
+            );
+        }
+    }
 }
 
 /// Shows the title of a project, and gives what the user asks for.
@@ -3043,6 +3084,23 @@ mod tests {
         for (text, expected) in texts {
             assert_eq!(text, expected);
         }
+    }
+
+    #[test]
+    fn picked_text_gives_the_old_commit() {
+        let oid = Oid::from_bytes(&[3; 20]).unwrap();
+        let picked = Picked {
+            new_tip: Oid::from_bytes(&[2; 20]).unwrap(),
+            old_tip: Oid::from_bytes(&[1; 20]).unwrap(),
+        };
+        assert_eq!(
+            picked_text(oid, "feature", &Ok(picked)),
+            "Applied 03030303 on feature. It was at 01010101"
+        );
+        assert_eq!(
+            picked_text(oid, "feature", &Err(pick::Refusal::Merge)),
+            "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
+        );
     }
 
     #[test]

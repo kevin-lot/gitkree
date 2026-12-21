@@ -74,8 +74,9 @@ Each stage is a pull request. A write needs a decision record first.
    ([0010](../decision/0010-remove-a-worktree.md)). Done.
 3. "Rebase on main" and "Land in main" ([0011](../decision/0011-land-a-branch-in-main.md)). Done:
    the buttons have the name of the main branch, and a button with nothing to do is off.
-4. The drop of a commit on a slot, and the drop of a slot on a slot. A decision for the
-   cherry-pick.
+4. The drop of a commit on a slot, and the drop of a slot on a slot
+   ([0012](../decision/0012-cherry-pick-a-commit-on-a-slot.md)). Done: a slot lights up only
+   when it accepts the drop.
 
 ## Examples
 Good: the user drags `fix/file-click` from the shelf to the empty space. A new slot

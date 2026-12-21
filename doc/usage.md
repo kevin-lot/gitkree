@@ -110,6 +110,9 @@ gitkree refuses the rebase when:
 - `commit.gpgsign` is on: gitkree does not sign;
 - the worktree of the branch has a sparse checkout, or uses a filter of files such as Git LFS.
 
+The notification gives the old last commit of the branch. To undo the rebase, go to the worktree of the
+branch, then run `git reset --hard <old commit>`.
+
 ### Rebase on main and land in main
 A linked worktree card with a branch has two buttons, with the name of the branch of the main
 worktree, such as `main`:
@@ -121,8 +124,17 @@ worktree, such as `main`:
   commits that the branch does not have: rebase on main first. It is refused when the main
   worktree has changes that are not committed. gitkree never makes a merge commit.
 
-The notification gives the old last commit of the branch. To undo the rebase, go to the worktree of the
-branch, then run `git reset --hard <old commit>`.
+### Drag a commit or a worktree onto a worktree
+- **A commit of the graph** dragged onto a worktree card is applied on its branch, as
+  `git cherry-pick`. The new commit keeps the author and the message. The notification gives the
+  old commit of the branch: `git reset --hard <old commit>` in the worktree undoes it. A worktree
+  without a branch does not accept a commit.
+- **The branch of a worktree card** dragged onto a different card opens the rebase dialog, with the
+  branch of the other card chosen.
+
+A card lights up only when it accepts the drop. gitkree refuses the cherry-pick, and changes nothing,
+when the branch has the changes already, when the commit is a merge or the first commit, when it has
+a conflict, or for a reason of the rebase above.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
