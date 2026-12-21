@@ -25,6 +25,8 @@ gitkree shows the git history of more than one project in one window, with their
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
   `origin`.
 - **Rebase**: a right-click rebases a local branch. A conflict changes nothing.
+- **Land in main**: a worktree card rebases its branch on `main`, or moves `main` forward to it
+  (fast-forward only).
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local

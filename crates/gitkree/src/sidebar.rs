@@ -23,6 +23,8 @@ const ITEM_ROW_H: f32 = 28.0;
 pub(crate) enum ItemAction {
     /// Create a worktree for the branch: its full name.
     AddWorktree(String),
+    /// Move the branch of the main worktree forward to a branch: its short name.
+    Land(String),
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
     /// Forget the worktrees whose folder is missing.
@@ -265,6 +267,17 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
     return response.on_hover_cursor(CursorIcon::PointingHand);
 }
 
+/// Why "Land in main" is off: the main branch has commits of its own, or all the commits already.
+fn land_hint(divergence: Divergence, main: &str) -> String {
+    if divergence.behind > 0 {
+        return format!(
+            "{main} has {} that this branch does not have: rebase on {main} first",
+            commits_text(divergence.behind)
+        );
+    }
+    return format!("{main} has all the commits of this branch");
+}
+
 /// The dialog that the user chooses in the menu of a local branch.
 fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
@@ -385,6 +398,51 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Item
     return item_action(&response, item);
 }
 
+/// The buttons of a linked slot: the rebase of its branch on the main branch, and the landing of its
+/// branch in the main branch. A button that has nothing to do is off, and its tooltip tells why.
+fn slot_buttons(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
+    if slot.position == 0 {
+        return None;
+    }
+    let branch = slot.worktree.branch.as_deref().or_none()?;
+    let main = snap
+        .worktrees
+        .first()
+        .and_then(|main| return main.branch.as_deref())
+        .or_none()?;
+    let divergence = slot.worktree.versus_main.or_none()?;
+    let mut action = None;
+    ui.horizontal(|line| {
+        line.add_space(8.0);
+        let rebase = line
+            .add_enabled(
+                divergence.behind > 0,
+                egui::Button::new(format!("Rebase on {main}")).small(),
+            )
+            .on_hover_text(format!("Rebase {branch} on {main}, after a confirmation"))
+            .on_disabled_hover_text(format!("{branch} has all the commits of {main}"));
+        if rebase.clicked() {
+            action = Some(ItemAction::Open(Topic::Rebase {
+                branch: branch.to_owned(),
+                onto: Some(format!("{LOCAL_PREFIX}{main}")),
+            }));
+        }
+        let land = line
+            .add_enabled(
+                divergence.ahead > 0 && divergence.behind == 0,
+                egui::Button::new(format!("Land in {main}")).small(),
+            )
+            .on_hover_text(format!(
+                "Move {main} forward to {branch}, as git merge --ff-only"
+            ))
+            .on_disabled_hover_text(land_hint(divergence, main));
+        if land.clicked() {
+            action = Some(ItemAction::Land(branch.to_owned()));
+        }
+    });
+    return action;
+}
+
 /// Draws the card of a worktree: its folder and its changes, then its branch. A branch dropped on the
 /// card asks to switch this worktree to it.
 fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
@@ -431,7 +489,9 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
             return slot_menu(&header, slot, missing);
         })
         .inner;
-    return slot_item(ui, snap, slot).or(menu);
+    let item = slot_item(ui, snap, slot);
+    let buttons = slot_buttons(ui, snap, slot);
+    return item.or(buttons).or(menu);
 }
 
 /// The tooltip of the item of a slot: the kind and the folder, then the distance.
@@ -681,6 +741,26 @@ mod tests {
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
             worktree,
         };
+    }
+
+    #[test]
+    fn land_hint_tells_why_the_landing_is_off() {
+        let behind = Divergence {
+            ahead: 1,
+            behind: 2,
+        };
+        assert_eq!(
+            land_hint(behind, "main"),
+            "main has 2 commits that this branch does not have: rebase on main first"
+        );
+        let merged = Divergence {
+            ahead: 0,
+            behind: 0,
+        };
+        assert_eq!(
+            land_hint(merged, "main"),
+            "main has all the commits of this branch"
+        );
     }
 
     #[test]

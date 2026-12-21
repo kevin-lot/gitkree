@@ -27,7 +27,8 @@ pub(crate) struct RebaseDialog {
     choices: Vec<Choice>,
     /// The text that the names of the list contain.
     filter: String,
-    /// The text field takes the focus on the first frame.
+    /// The text field takes the focus on the first frame, and the dialog asks for the plan of a
+    /// branch chosen before.
     is_new: bool,
     /// The full name of the chosen branch.
     onto: Option<String>,
@@ -42,7 +43,12 @@ impl RebaseDialog {
         return &self.branch;
     }
 
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, branch: String) -> Self {
+    pub(crate) fn new(
+        project: &Path,
+        snap: &RepoSnapshot,
+        branch: String,
+        onto: Option<String>,
+    ) -> Self {
         let own = format!("refs/heads/{branch}");
         let mut choices: Vec<Choice> = snap
             .items
@@ -65,7 +71,7 @@ impl RebaseDialog {
             choices,
             filter: String::new(),
             is_new: true,
-            onto: None,
+            onto,
             plan: None,
             project: project.to_path_buf(),
         };
@@ -148,11 +154,15 @@ impl RebaseDialog {
                 .hint_text("Find a branch")
                 .desired_width(f32::INFINITY),
         );
+        let chosen_before = self
+            .is_new
+            .then(|| return self.onto.clone().map(Answer::Plan))
+            .flatten();
         if self.is_new {
             field.request_focus();
             self.is_new = false;
         }
-        let asked = self.choice_list(ui);
+        let asked = self.choice_list(ui).or(chosen_before);
         self.summary(ui);
         return self.buttons(ui).or(asked);
     }
@@ -230,6 +240,24 @@ mod tests {
     const MAIN: &str = "refs/heads/main";
 
     #[test]
+    fn a_branch_chosen_before_asks_for_its_plan_in_the_first_frame() {
+        let mut shown = dialog();
+        shown.onto = Some(MAIN.to_owned());
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            let mut answer = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                answer = shown.show(ui.ctx());
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return answer;
+        };
+        assert_eq!(frame(), Some(Answer::Plan(MAIN.to_owned())));
+        assert_eq!(frame(), None, "one request only");
+    }
+
+    #[test]
     fn a_plan_of_a_different_branch_is_ignored() {
         let mut shown = dialog();
         shown.onto = Some(MAIN.to_owned());
@@ -273,7 +301,7 @@ mod tests {
             uncommitted: Vec::new(),
             worktrees: Vec::new(),
         };
-        return RebaseDialog::new(Path::new("/project"), &snap, "feature".to_owned());
+        return RebaseDialog::new(Path::new("/project"), &snap, "feature".to_owned(), None);
     }
 
     fn plan(commits: usize, pushed: usize) -> Plan {
