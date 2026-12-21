@@ -28,6 +28,7 @@
 - [feature/time-marks.md](feature/time-marks.md)
 - [feature/touchpad-scroll.md](feature/touchpad-scroll.md)
 - [feature/uncommitted-changes.md](feature/uncommitted-changes.md)
+- [feature/worktree-slots.md](feature/worktree-slots.md)
 - [limits.md](limits.md)
 - [release.md](release.md)
 - [roadmap.md](roadmap.md)
