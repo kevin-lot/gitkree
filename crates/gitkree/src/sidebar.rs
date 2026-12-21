@@ -37,6 +37,8 @@ pub(crate) enum ItemAction {
 struct DraggedBranch {
     /// The full name of the branch.
     full: String,
+    /// The path of its project: a branch goes only into a slot of its project.
+    project: PathBuf,
 }
 
 /// The items of a project, in the order of the screen.
@@ -96,7 +98,7 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
         action = found.or(action);
         ui.add_space(4.0);
     }
-    action = new_slot_zone(ui).or(action);
+    action = new_slot_zone(ui, snap).or(action);
     if !parts.shelf.is_empty() {
         section_title(ui, "Branches");
     }
@@ -115,7 +117,7 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
             name: item.name.clone(),
         };
         let response = item_row(ui, &look).on_hover_text(icons::item_hint(item.kind));
-        drag_branch(&response, item);
+        drag_branch(&response, item, &snap.path);
         let found = item_action(&response, item);
         action = found.or(action);
     }
@@ -176,10 +178,11 @@ fn divergence_text(divergence: Divergence) -> Option<String> {
 
 /// The name of the folder of a path, or the full path when it has none.
 /// Starts the drag of a free branch.
-fn drag_branch(response: &egui::Response, item: &Item) {
+fn drag_branch(response: &egui::Response, item: &Item, project: &Path) {
     if response.drag_started() {
         response.dnd_set_drag_payload(DraggedBranch {
             full: item.key.clone(),
+            project: project.to_path_buf(),
         });
     }
     if response.dragged() {
@@ -192,6 +195,12 @@ fn folder_name(path: &Path) -> String {
         || return path.display().to_string(),
         |name| return name.to_string_lossy().into_owned(),
     );
+}
+
+/// True during the drag of a branch of this project.
+fn is_dragged_here(ctx: &egui::Context, snap: &RepoSnapshot) -> bool {
+    return egui::DragAndDrop::payload::<DraggedBranch>(ctx)
+        .is_some_and(|branch| return branch.project == snap.path);
 }
 
 /// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
@@ -270,8 +279,8 @@ fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
 }
 
 /// The space under the slots, during the drag of a branch: a drop there creates a worktree for it.
-fn new_slot_zone(ui: &mut egui::Ui) -> Option<ItemAction> {
-    if !egui::DragAndDrop::has_payload_of_type::<DraggedBranch>(ui.ctx()) {
+fn new_slot_zone(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
+    if !is_dragged_here(ui.ctx(), snap) {
         return None;
     }
     let frame = egui::Frame::new()
@@ -343,7 +352,7 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Item
                 },
             );
             let response = item_row(ui, &look).on_hover_text(hint);
-            drag_branch(&response, item);
+            drag_branch(&response, item, &snap.path);
             response
         }
         Some(worktree) => {
@@ -374,26 +383,38 @@ fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
         .stroke(stroke)
         .corner_radius(8)
         .inner_margin(Margin::same(4));
+    // The slots of an other project are no drop zone: they do not light up
+    if !is_dragged_here(ui.ctx(), snap) {
+        return frame
+            .show(ui, |card| return slot_content(card, snap, slot))
+            .inner;
+    }
     let (card, dropped) = ui.dnd_drop_zone::<DraggedBranch, _>(frame, |card| {
-        card.horizontal(|line| {
-            line.add_space(8.0);
-            let title = format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
-            line.label(RichText::new(title).weak())
-                .on_hover_text(worktree.path.display().to_string());
-            let right = egui::Layout::right_to_left(egui::Align::Center);
-            line.with_layout(right, |end| {
-                end.add_space(8.0);
-                let text = changes_text(worktree);
-                let color = changes_color(end.visuals(), &text);
-                end.label(RichText::new(text).small().color(color));
-            });
-        });
-        return slot_item(card, snap, slot);
+        return slot_content(card, snap, slot);
     });
     let switch = dropped.map(|branch| {
         return ItemAction::SwitchIn(worktree.path.clone(), branch.full.clone());
     });
     return switch.or(card.inner);
+}
+
+/// The inside of the card of a worktree: its folder and its changes, then its branch.
+fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
+    let worktree = slot.worktree;
+    ui.horizontal(|line| {
+        line.add_space(8.0);
+        let title = format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
+        line.label(RichText::new(title).weak())
+            .on_hover_text(worktree.path.display().to_string());
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        line.with_layout(right, |end| {
+            end.add_space(8.0);
+            let text = changes_text(worktree);
+            let color = changes_color(end.visuals(), &text);
+            end.label(RichText::new(text).small().color(color));
+        });
+    });
+    return slot_item(ui, snap, slot);
 }
 
 /// The tooltip of the item of a slot: the kind and the folder, then the distance.
@@ -539,6 +560,24 @@ mod tests {
             matches!(&added, Some(ItemAction::AddWorktree(full)) if full == "refs/heads/fix"),
             "a drop under the slots"
         );
+        let (_, places) = frame(Vec::new());
+        let slot = place(&places, "spike");
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            DraggedBranch {
+                full: "refs/heads/fix".to_owned(),
+                project: PathBuf::from("/other"),
+            },
+        );
+        let (_, foreign) = frame(vec![egui::Event::PointerMoved(slot), button(slot, true)]);
+        assert!(
+            !foreign.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().ends_with("new worktree"));
+            }),
+            "no zone for a branch of an other project"
+        );
+        let (refused, _) = frame(vec![button(slot, false)]);
+        assert!(refused.is_none(), "no drop from an other project");
     }
 
     #[test]
