@@ -15,20 +15,21 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::console;
-use crate::dialog::{self, Dialog, Topic};
+use crate::dialog::{Dialog, Topic};
 use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
-use crate::graph_view::{self, branch_color, color_slot};
+use crate::graph_view::{self, color_slot};
 use crate::icons;
 use crate::notifications::{Kind, Notification, Notifications};
 use crate::rebase_dialog::{commits_text, short_name};
 use crate::settings_dialog::Field;
+use crate::sidebar::{self, ItemAction};
 use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
-use gitkree_core::git::{self, CommitRow, Divergence, Item, LoadError, RepoSnapshot};
+use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnapshot};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
 use gitkree_core::rebase::{Plan, Refusal};
@@ -55,10 +56,6 @@ const FILE_ROW_H: f32 = 22.0;
 const FOOTER_MARGIN: Margin = Margin::symmetric(16, 4);
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = 8.0;
-/// The height of a row of the item list.
-const ITEM_ROW_H: f32 = 28.0;
-/// The start of the full name of a local branch.
-const LOCAL_PREFIX: &str = "refs/heads/";
 const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
@@ -838,7 +835,7 @@ impl GitkreeApp {
                             }
                         }
                         Some(RepoState::Ready(snap)) => {
-                            let asked = item_list(body, snap).map(|item_action| {
+                            let asked = sidebar::project_items(body, snap).map(|item_action| {
                                 return match item_action {
                                     ItemAction::Open(topic) => {
                                         ProjectAction::Open(project.clone(), topic)
@@ -1169,16 +1166,6 @@ enum FilesState {
 enum FolderAction {
     Copy,
     Open,
-}
-
-/// What the user asks for with a branch or a worktree of the sidebar.
-enum ItemAction {
-    /// Open a dialog for the branch.
-    Open(Topic),
-    /// Show its last commit.
-    Show(Oid),
-    /// Switch the main worktree to the branch: its full name.
-    Switch(String),
 }
 
 /// What a key asks: move in the rows of the graph, move in the files, or show the diff.
@@ -1516,32 +1503,6 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool
     return is_closed;
 }
 
-/// The tooltip of the distance of a branch to its upstream.
-fn divergence_hint(divergence: Divergence) -> String {
-    if divergence == Divergence::default() {
-        return "Up to date with its upstream".to_owned();
-    }
-    return format!(
-        "{} to push, {} to pull",
-        commits_text(divergence.ahead),
-        commits_text(divergence.behind)
-    );
-}
-
-/// The badge of the distance of a branch to its upstream, such as "↑2 ↓5". A branch that is up to
-/// date has none.
-fn divergence_text(divergence: Divergence) -> Option<String> {
-    let parts: Vec<String> = [
-        (icons::AHEAD, divergence.ahead),
-        (icons::BEHIND, divergence.behind),
-    ]
-    .into_iter()
-    .filter(|(_, count)| return *count > 0)
-    .map(|(icon, count)| return format!("{icon}{count}"))
-    .collect();
-    return (!parts.is_empty()).then(|| return parts.join(" "));
-}
-
 /// What the center shows when no repository is ready.
 fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
     ui.centered_and_justified(|center| match state {
@@ -1717,115 +1678,6 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
             });
         }
     }
-}
-
-/// The color of an item: the color of the branch of its last commit. An item on the main branch
-/// has none.
-fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
-    let commit = snap
-        .index
-        .get(&item.tip)
-        .and_then(|&position| return snap.commits.get(position))
-        .or_none()?;
-    let owner = commit
-        .owner
-        .and_then(|owner| return snap.items.get(owner))
-        .or_none()?;
-    return Some(branch_color(color_slot(&owner.name)));
-}
-
-/// Shows the branches and the worktrees of a repository, sorted by name, each one in the color of
-/// its branch in the graph. A click asks to show the last commit of the item. A double-click on a
-/// branch asks for a switch: the branch of the main worktree and a worktree without a branch give
-/// none.
-fn item_list(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
-    let mut action = None;
-    // The rows almost touch: their backgrounds make the space between them
-    ui.spacing_mut().item_spacing.y = 2.0;
-    for item in &snap.items {
-        let folder = item
-            .worktree
-            .and_then(|worktree| return snap.worktrees.get(worktree))
-            .map(|worktree| return worktree.path.as_path());
-        let kind = icons::item_hint(item.kind);
-        let place = folder.map_or_else(
-            || return kind.to_owned(),
-            |path| format!("{kind}: {}", path.display()),
-        );
-        let hint = item.divergence.map_or_else(
-            || return place.clone(),
-            |divergence| return format!("{place}\n{}", divergence_hint(divergence)),
-        );
-        let response = item_row(ui, item, item_color(snap, item))
-            .on_hover_text(hint)
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if response.clicked() {
-            action = Some(ItemAction::Show(item.tip));
-        }
-        if response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/") {
-            action = Some(ItemAction::Switch(item.key.clone()));
-        }
-        match item.key.strip_prefix(LOCAL_PREFIX) {
-            None => {}
-            Some(branch) => {
-                response.context_menu(|menu| {
-                    let topic = dialog::branch_menu(menu, branch);
-                    action = topic.map(ItemAction::Open).or_else(|| return action.take());
-                });
-            }
-        }
-    }
-    return action;
-}
-
-/// Draws one row of the item list, and gives its response. The icon and the name have the color of
-/// the branch of the item; an item on the main branch has the colors of the text.
-fn item_row(ui: &mut egui::Ui, item: &Item, color: Option<Color32>) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let painter = ui.painter_at(rect);
-    let visuals = ui.visuals();
-    if response.hovered() {
-        painter.rect_filled(
-            rect,
-            egui::CornerRadius::same(6),
-            visuals.widgets.hovered.weak_bg_fill,
-        );
-    }
-    let (icon_color, text_color) = color.map_or_else(
-        || return (visuals.weak_text_color(), visuals.text_color()),
-        |branch| return (branch, branch),
-    );
-    let middle = rect.center().y;
-    painter.text(
-        egui::pos2(rect.left() + 12.0, middle),
-        egui::Align2::LEFT_CENTER,
-        icons::item_icon(item.kind),
-        egui::FontId::proportional(16.0),
-        icon_color,
-    );
-    // The badge first: the name stops before it
-    let name_right = item.divergence.and_then(divergence_text).map_or_else(
-        || return rect.right(),
-        |text| {
-            let badge = painter.text(
-                egui::pos2(rect.right() - 10.0, middle),
-                egui::Align2::RIGHT_CENTER,
-                text,
-                egui::FontId::proportional(12.0),
-                visuals.weak_text_color(),
-            );
-            return badge.left() - 8.0;
-        },
-    );
-    ui.painter_at(rect.with_max_x(name_right)).text(
-        egui::pos2(rect.left() + 36.0, middle),
-        egui::Align2::LEFT_CENTER,
-        &item.name,
-        egui::FontId::proportional(14.0),
-        text_color,
-    );
-    return response;
 }
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
@@ -2117,7 +1969,7 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
                 .find(|item| return item.worktree == Some(uncommitted.worktree))
                 .or_none()?;
             return Some(graph_view::UncommittedRow {
-                color: item_color(snap, item).unwrap_or(gray),
+                color: sidebar::item_color(snap, item).unwrap_or(gray),
                 count: worktree.changes.count(),
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
@@ -2189,7 +2041,7 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
                 .items
                 .iter()
                 .find(|item| return item.worktree == Some(position))
-                .and_then(|item| return item_color(snap, item))
+                .and_then(|item| return sidebar::item_color(snap, item))
                 .unwrap_or_else(|| return ui.visuals().text_color());
             ui.label(RichText::new(&worktree.name).color(color))
                 .on_hover_text(worktree.path.display().to_string());
@@ -2202,6 +2054,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use crate::graph_view::branch_color;
     use gitkree_core::git::{ItemKind, Uncommitted, WorktreeInfo};
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
@@ -2439,6 +2292,7 @@ mod tests {
             name: "main".to_owned(),
             path: path.to_path_buf(),
             prunable: false,
+            versus_main: None,
         }];
         return snap;
     }
@@ -2516,20 +2370,6 @@ mod tests {
         for (height, wanted) in heights.into_iter().zip(expected) {
             assert!((height - wanted).abs() < 0.1, "{height}");
         }
-    }
-
-    #[test]
-    fn divergence_shows_only_the_counts_that_are_not_zero() {
-        let of = |ahead: usize, behind: usize| return Divergence { ahead, behind };
-        let [up, down] = [icons::AHEAD, icons::BEHIND];
-        assert_eq!(divergence_text(of(0, 0)), None, "up to date");
-        assert_eq!(divergence_text(of(2, 0)), Some(format!("{up}2")));
-        assert_eq!(divergence_text(of(2, 5)), Some(format!("{up}2 {down}5")));
-        assert_eq!(
-            divergence_hint(of(1, 5)),
-            "1 commit to push, 5 commits to pull"
-        );
-        assert_eq!(divergence_hint(of(0, 0)), "Up to date with its upstream");
     }
 
     fn empty_app() -> GitkreeApp {
@@ -2731,6 +2571,7 @@ mod tests {
             name: "main".to_owned(),
             path: project,
             prunable: false,
+            versus_main: None,
         };
         snap.worktrees = vec![main];
         let text = footer_text(&snap);
@@ -2800,7 +2641,7 @@ mod tests {
         let colors: Vec<_> = snap
             .items
             .iter()
-            .map(|found| return item_color(&snap, found))
+            .map(|found| return sidebar::item_color(&snap, found))
             .collect();
         // A remote branch on the same commit has the same color
         assert_eq!(colors, [color, None, color]);
@@ -2923,6 +2764,7 @@ mod tests {
                     name: folder.to_owned(),
                     path: PathBuf::from(folder),
                     prunable: false,
+                    versus_main: None,
                 };
             })
             .to_vec();
