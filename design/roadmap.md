@@ -6,8 +6,8 @@ The next steps, in this order. A write of the repository needs a decision record
 The rule "a worktree has one branch, and a branch is in one worktree" surprises the user: the app
 must show it. The design is in [worktree slots](feature/worktree-slots.md).
 
-1. **Worktree slots, stage 3.** "Rebase on main", "Land in main", a commit dropped on a slot
-   (cherry-pick), and a slot dropped on a slot (rebase).
+1. **Worktree slots, stage 4.** A commit dropped on a slot (cherry-pick, its own decision), and a
+   slot dropped on a slot (rebase).
 
 ## Branches, search and history
 2. **Delete branch…**. It is refused for a branch that a worktree has. A confirmation comes first

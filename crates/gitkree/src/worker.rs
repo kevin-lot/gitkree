@@ -18,6 +18,7 @@ use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeSt
 use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
+use gitkree_core::land::{self, Landed};
 use gitkree_core::rebase::{self, Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{self, Change, WriteError};
@@ -43,6 +44,8 @@ pub(crate) enum Request {
     Follow(Option<PathBuf>),
     /// Stop watching this repository.
     Forget(PathBuf),
+    /// Move the branch of the main worktree of this repository forward to a branch: its short name.
+    Land(PathBuf, String),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
@@ -81,6 +84,8 @@ pub(crate) enum Response {
     Failed(PathBuf, LoadError),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
+    /// The landing of a branch of this repository: its short name, and the result.
+    Landed(PathBuf, String, Result<Landed, land::Refusal>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
@@ -251,6 +256,12 @@ impl State {
                 self.followed = followed;
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
+            Msg::Ui(Request::Land(project, branch)) => {
+                let result = land::land(&project, &branch);
+                // Also without a watcher: the graph shows the main branch at its new commit
+                self.request_load(project.clone());
+                self.reply(Response::Landed(project, branch, result));
+            }
             Msg::Ui(Request::Load(project)) => self.request_load(project),
             Msg::Ui(Request::PlanRebase(project, branch, onto)) => {
                 let plan = rebase::plan(&project, &branch, &onto);
@@ -516,6 +527,7 @@ mod tests {
                         | Response::Checked(_)
                         | Response::Diff(..)
                         | Response::Files(..)
+                        | Response::Landed(..)
                         | Response::Loaded(..)
                         | Response::Planned(..)
                         | Response::Pruned(..)
@@ -584,6 +596,7 @@ mod tests {
                 | Response::Diff(..)
                 | Response::Failed(..)
                 | Response::Files(..)
+                | Response::Landed(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
                 | Response::Rebased(..)
@@ -664,6 +677,7 @@ mod tests {
             | Response::Diff(..)
             | Response::Failed(..)
             | Response::Files(..)
+            | Response::Landed(..)
             | Response::Loaded(..)
             | Response::Planned(..)
             | Response::Pruned(..)
@@ -810,6 +824,7 @@ mod tests {
                     | Response::Checked(_)
                     | Response::Failed(..)
                     | Response::Files(..)
+                    | Response::Landed(..)
                     | Response::Loaded(..)
                     | Response::Planned(..)
                     | Response::Pruned(..)

@@ -72,8 +72,10 @@ Each stage is a pull request. A write needs a decision record first.
    the empty space shows only during a drag, and the locked branches cannot be dragged.
    Remove worktree and prune in the menu of the title of a slot
    ([0010](../decision/0010-remove-a-worktree.md)). Done.
-3. "Rebase on main", "Land in main", the drop of a commit, and the drop of a slot on a slot. One
-   decision for the cherry-pick and the fast-forward.
+3. "Rebase on main" and "Land in main" ([0011](../decision/0011-land-a-branch-in-main.md)). Done:
+   the buttons have the name of the main branch, and a button with nothing to do is off.
+4. The drop of a commit on a slot, and the drop of a slot on a slot. A decision for the
+   cherry-pick.
 
 ## Examples
 Good: the user drags `fix/file-click` from the shelf to the empty space. A new slot

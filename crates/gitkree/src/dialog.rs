@@ -23,8 +23,8 @@ pub(crate) enum Dialog {
 impl Dialog {
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, topic: Topic) -> Self {
         match topic {
-            Topic::Rebase(branch) => {
-                return Self::Rebase(RebaseDialog::new(project, snap, branch));
+            Topic::Rebase { branch, onto } => {
+                return Self::Rebase(RebaseDialog::new(project, snap, branch, onto));
             }
             Topic::RemoveWorktree(folder) => {
                 return Self::Remove(RemoveDialog::new(project, snap, folder));
@@ -57,8 +57,12 @@ pub(crate) struct Outcome {
 /// What a dialog is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
-    /// The rebase of a local branch: its short name.
-    Rebase(String),
+    /// The rebase of a local branch: its short name, and the full name of the other branch when the
+    /// user chose it already.
+    Rebase {
+        branch: String,
+        onto: Option<String>,
+    },
     /// The removal of a linked worktree: its folder.
     RemoveWorktree(PathBuf),
     /// The soft reset of a local branch to a commit.
@@ -70,7 +74,10 @@ pub(crate) enum Topic {
 pub(crate) fn branch_menu(ui: &mut egui::Ui, branch: &str) -> Option<Topic> {
     let mut topic = None;
     if ui.button("Rebase onto…").clicked() {
-        topic = Some(Topic::Rebase(branch.to_owned()));
+        topic = Some(Topic::Rebase {
+            branch: branch.to_owned(),
+            onto: None,
+        });
         ui.close();
     }
     if ui.button("Rename…").clicked() {

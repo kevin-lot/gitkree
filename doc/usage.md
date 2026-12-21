@@ -110,6 +110,17 @@ gitkree refuses the rebase when:
 - `commit.gpgsign` is on: gitkree does not sign;
 - the worktree of the branch has a sparse checkout, or uses a filter of files such as Git LFS.
 
+### Rebase on main and land in main
+A linked worktree card with a branch has two buttons, with the name of the branch of the main
+worktree, such as `main`:
+
+- **Rebase on main** opens the rebase dialog with `main` chosen. It is off when the branch has all
+  the commits of `main`.
+- **Land in main** moves `main` forward to the branch, as `git merge --ff-only`, and the files of the
+  main worktree follow. The notification gives the old commit of `main`. It is off when `main` has
+  commits that the branch does not have: rebase on main first. It is refused when the main
+  worktree has changes that are not committed. gitkree never makes a merge commit.
+
 The notification gives the old last commit of the branch. To undo the rebase, go to the worktree of the
 branch, then run `git reset --hard <old commit>`.
 
