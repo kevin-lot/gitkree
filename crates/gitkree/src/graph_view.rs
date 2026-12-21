@@ -20,6 +20,7 @@ use gitkree_core::graph::Row;
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::{self, Topic};
+use crate::sidebar::{self, DragKind};
 use crate::{icons, time_marks};
 
 /// The colors of the branches (sidebar, lanes, rings).
@@ -645,8 +646,15 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (None, _) | (_, None) => continue,
             };
             let (rect, area_response) =
-                list.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click());
+                list.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click_and_drag());
             let response = area_response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            // A commit dropped on a slot goes on its branch
+            match &kind {
+                RowKind::Commit(commit) => {
+                    sidebar::drag(&response, DragKind::Commit(commit.oid), &snap.path);
+                }
+                RowKind::Uncommitted(_) => {}
+            }
             if !list.is_rect_visible(rect) {
                 continue;
             }

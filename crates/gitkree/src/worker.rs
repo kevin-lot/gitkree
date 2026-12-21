@@ -19,6 +19,7 @@ use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::land::{self, Landed};
+use gitkree_core::pick::{self, Picked};
 use gitkree_core::rebase::{self, Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{self, Change, WriteError};
@@ -48,6 +49,8 @@ pub(crate) enum Request {
     Land(PathBuf, String),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
+    /// Apply a commit of this repository on a local branch: its short name.
+    Pick(PathBuf, Oid, String),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
     PlanRebase(PathBuf, String, String),
@@ -88,6 +91,8 @@ pub(crate) enum Response {
     Landed(PathBuf, String, Result<Landed, land::Refusal>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
+    /// The cherry-pick of a commit of this repository on a branch: its short name, and the result.
+    Picked(PathBuf, Oid, String, Result<Picked, pick::Refusal>),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
     Planned(PathBuf, String, String, Result<Plan, Refusal>),
     /// The prune of the worktrees of this repository: their number, or the refusal.
@@ -266,6 +271,12 @@ impl State {
             Msg::Ui(Request::PlanRebase(project, branch, onto)) => {
                 let plan = rebase::plan(&project, &branch, &onto);
                 self.reply(Response::Planned(project, branch, onto, plan));
+            }
+            Msg::Ui(Request::Pick(project, oid, branch)) => {
+                let result = pick::apply(&project, oid, &branch);
+                // Also without a watcher: the graph shows the new commit
+                self.request_load(project.clone());
+                self.reply(Response::Picked(project, oid, branch, result));
             }
             Msg::Ui(Request::Prune(project)) => {
                 let result = worktree::prune(&project);
@@ -529,6 +540,7 @@ mod tests {
                         | Response::Files(..)
                         | Response::Landed(..)
                         | Response::Loaded(..)
+                        | Response::Picked(..)
                         | Response::Planned(..)
                         | Response::Pruned(..)
                         | Response::Rebased(..)
@@ -597,6 +609,7 @@ mod tests {
                 | Response::Failed(..)
                 | Response::Files(..)
                 | Response::Landed(..)
+                | Response::Picked(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
                 | Response::Rebased(..)
@@ -679,6 +692,7 @@ mod tests {
             | Response::Files(..)
             | Response::Landed(..)
             | Response::Loaded(..)
+            | Response::Picked(..)
             | Response::Planned(..)
             | Response::Pruned(..)
             | Response::Rebased(..)
@@ -826,6 +840,7 @@ mod tests {
                     | Response::Files(..)
                     | Response::Landed(..)
                     | Response::Loaded(..)
+                    | Response::Picked(..)
                     | Response::Planned(..)
                     | Response::Pruned(..)
                     | Response::Rebased(..)

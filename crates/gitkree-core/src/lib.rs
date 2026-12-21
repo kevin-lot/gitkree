@@ -8,6 +8,7 @@ pub mod git;
 pub mod graph;
 pub mod land;
 pub mod people;
+pub mod pick;
 pub mod rebase;
 pub mod reset;
 pub mod settings;

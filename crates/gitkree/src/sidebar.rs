@@ -19,6 +19,23 @@ use crate::rebase_dialog::commits_text;
 /// The height of a row of an item.
 const ITEM_ROW_H: f32 = 28.0;
 
+/// What the user drags to a slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DragKind {
+    /// A free branch: its full name.
+    Branch(String),
+    /// A commit of the graph.
+    Commit(Oid),
+    /// The branch of a slot: its short name.
+    Slot(String),
+}
+
+/// A thing that the user drags, and its project: it goes only into a slot of its project.
+pub(crate) struct Dragged {
+    pub kind: DragKind,
+    pub project: PathBuf,
+}
+
 /// What the user asks for with a branch or a worktree of the sidebar.
 pub(crate) enum ItemAction {
     /// Create a worktree for the branch: its full name.
@@ -27,6 +44,8 @@ pub(crate) enum ItemAction {
     Land(String),
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
+    /// Apply a commit on a local branch: its short name.
+    Pick(Oid, String),
     /// Forget the worktrees whose folder is missing.
     Prune,
     /// Show its last commit.
@@ -35,14 +54,6 @@ pub(crate) enum ItemAction {
     Switch(String),
     /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
     SwitchIn(PathBuf, String),
-}
-
-/// A branch that the user drags to a slot, or to the space under the slots.
-struct DraggedBranch {
-    /// The full name of the branch.
-    full: String,
-    /// The path of its project: a branch goes only into a slot of its project.
-    project: PathBuf,
 }
 
 /// The items of a project, in the order of the screen.
@@ -72,6 +83,19 @@ struct Slot<'snap> {
     /// The position of the worktree in the snapshot: 0 is the main worktree.
     position: usize,
     worktree: &'snap WorktreeInfo,
+}
+
+/// Starts the drag of a thing of a project.
+pub(crate) fn drag(response: &egui::Response, kind: DragKind, project: &Path) {
+    if response.drag_started() {
+        response.dnd_set_drag_payload(Dragged {
+            kind,
+            project: project.to_path_buf(),
+        });
+    }
+    if response.dragged() {
+        response.ctx.set_cursor_icon(CursorIcon::Grabbing);
+    }
 }
 
 /// The color of an item: the color of the branch of its last commit. An item on the main branch
@@ -121,7 +145,7 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
             name: item.name.clone(),
         };
         let response = item_row(ui, &look).on_hover_text(icons::item_hint(item.kind));
-        drag_branch(&response, item, &snap.path);
+        drag(&response, DragKind::Branch(item.key.clone()), &snap.path);
         let found = item_action(&response, item);
         action = found.or(action);
     }
@@ -180,31 +204,42 @@ fn divergence_text(divergence: Divergence) -> Option<String> {
     return (!parts.is_empty()).then(|| return parts.join(" "));
 }
 
-/// The name of the folder of a path, or the full path when it has none.
-/// Starts the drag of a free branch.
-fn drag_branch(response: &egui::Response, item: &Item, project: &Path) {
-    if response.drag_started() {
-        response.dnd_set_drag_payload(DraggedBranch {
-            full: item.key.clone(),
-            project: project.to_path_buf(),
-        });
-    }
-    if response.dragged() {
-        response.ctx.set_cursor_icon(CursorIcon::Grabbing);
+/// What is dragged now, when it is of this project.
+fn dragged_here(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<DragKind> {
+    let dragged = egui::DragAndDrop::payload::<Dragged>(ctx).or_none()?;
+    return (dragged.project == snap.path).then(|| return dragged.kind.clone());
+}
+
+/// What a drop on a slot asks for: a branch goes in the slot, a commit goes on its branch, and the
+/// branch of a different slot is rebased on its branch.
+fn drop_action(slot: &Slot<'_>, kind: &DragKind) -> Option<ItemAction> {
+    let branch = slot.worktree.branch.as_deref();
+    match kind {
+        DragKind::Branch(full) => {
+            return Some(ItemAction::SwitchIn(
+                slot.worktree.path.clone(),
+                full.clone(),
+            ));
+        }
+        DragKind::Commit(oid) => {
+            return branch.map(|branch| return ItemAction::Pick(*oid, branch.to_owned()));
+        }
+        DragKind::Slot(dragged) => {
+            let onto = branch.filter(|onto| return onto != dragged).or_none()?;
+            return Some(ItemAction::Open(Topic::Rebase {
+                branch: dragged.clone(),
+                onto: Some(format!("{LOCAL_PREFIX}{onto}")),
+            }));
+        }
     }
 }
 
+/// The name of the folder of a path, or the full path when it has none.
 fn folder_name(path: &Path) -> String {
     return path.file_name().map_or_else(
         || return path.display().to_string(),
         |name| return name.to_string_lossy().into_owned(),
     );
-}
-
-/// True during the drag of a branch of this project.
-fn is_dragged_here(ctx: &egui::Context, snap: &RepoSnapshot) -> bool {
-    return egui::DragAndDrop::payload::<DraggedBranch>(ctx)
-        .is_some_and(|branch| return branch.project == snap.path);
 }
 
 /// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
@@ -304,18 +339,23 @@ fn missing_count(snap: &RepoSnapshot) -> usize {
 
 /// The space under the slots, during the drag of a branch: a drop there creates a worktree for it.
 fn new_slot_zone(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
-    if !is_dragged_here(ui.ctx(), snap) {
+    // Only a free branch can make a worktree
+    if !matches!(dragged_here(ui.ctx(), snap), Some(DragKind::Branch(_))) {
         return None;
     }
     let frame = egui::Frame::new()
         .corner_radius(8)
         .inner_margin(Margin::same(10));
-    let (_, dropped) = ui.dnd_drop_zone::<DraggedBranch, _>(frame, |zone| {
+    let (_, dropped) = ui.dnd_drop_zone::<Dragged, _>(frame, |zone| {
         zone.set_width(zone.available_width());
         zone.label(RichText::new("Drop here: new worktree").weak());
     });
     ui.add_space(4.0);
-    return dropped.map(|branch| return ItemAction::AddWorktree(branch.full.clone()));
+    let dropped = dropped.or_none()?;
+    match &dropped.kind {
+        DragKind::Branch(full) => return Some(ItemAction::AddWorktree(full.clone())),
+        DragKind::Commit(_) | DragKind::Slot(_) => return None,
+    }
 }
 
 /// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
@@ -376,7 +416,7 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Item
                 },
             );
             let response = item_row(ui, &look).on_hover_text(hint);
-            drag_branch(&response, item, &snap.path);
+            drag(&response, DragKind::Branch(item.key.clone()), &snap.path);
             response
         }
         Some(worktree) => {
@@ -446,25 +486,24 @@ fn slot_buttons(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
 /// Draws the card of a worktree: its folder and its changes, then its branch. A branch dropped on the
 /// card asks to switch this worktree to it.
 fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
-    let worktree = slot.worktree;
     let stroke = slot_stroke(ui.visuals(), slot.position == 0);
     let frame = egui::Frame::new()
         .stroke(stroke)
         .corner_radius(8)
         .inner_margin(Margin::same(4));
-    // The slots of an other project are no drop zone: they do not light up
-    if !is_dragged_here(ui.ctx(), snap) {
+    // A slot that refuses the thing is no drop zone: it does not light up
+    let accepts =
+        dragged_here(ui.ctx(), snap).is_some_and(|kind| return drop_action(slot, &kind).is_some());
+    if !accepts {
         return frame
             .show(ui, |card| return slot_content(card, snap, slot))
             .inner;
     }
-    let (card, dropped) = ui.dnd_drop_zone::<DraggedBranch, _>(frame, |card| {
+    let (card, dropped) = ui.dnd_drop_zone::<Dragged, _>(frame, |card| {
         return slot_content(card, snap, slot);
     });
-    let switch = dropped.map(|branch| {
-        return ItemAction::SwitchIn(worktree.path.clone(), branch.full.clone());
-    });
-    return switch.or(card.inner);
+    let asked = dropped.and_then(|dragged| return drop_action(slot, &dragged.kind));
+    return asked.or(card.inner);
 }
 
 /// The inside of the card of a worktree: its folder and its changes, then its branch.
@@ -514,6 +553,10 @@ fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
     let item = slot.item.or_none()?;
     let look = slot_look(ui.visuals(), snap, slot, item);
     let response = item_row(ui, &look).on_hover_text(slot_hint(slot, item));
+    match slot.worktree.branch.as_deref() {
+        None => {}
+        Some(branch) => drag(&response, DragKind::Slot(branch.to_owned()), &snap.path),
+    }
     return item_action(&response, item);
 }
 
@@ -676,8 +719,8 @@ mod tests {
         let slot = place(&places, "spike");
         egui::DragAndDrop::set_payload(
             &ctx,
-            DraggedBranch {
-                full: "refs/heads/fix".to_owned(),
+            Dragged {
+                kind: DragKind::Branch("refs/heads/fix".to_owned()),
                 project: PathBuf::from("/other"),
             },
         );
@@ -729,6 +772,45 @@ mod tests {
             versus_main_hint(of(1, 2)),
             "1 commit that the main worktree does not have, 2 commits of the main worktree that it \
              does not have"
+        );
+    }
+
+    #[test]
+    fn drop_action_switches_picks_or_rebases_on_the_branch_of_the_slot() {
+        let mut spike = worktree("spike", false);
+        spike.branch = Some("spike".to_owned());
+        let slot = Slot {
+            item: None,
+            position: 1,
+            worktree: &spike,
+        };
+        let fix = DragKind::Branch("refs/heads/fix".to_owned());
+        assert!(matches!(
+            drop_action(&slot, &fix),
+            Some(ItemAction::SwitchIn(folder, full)) if folder == Path::new("/wt/spike") && full == "refs/heads/fix"
+        ));
+        let oid = Oid::from_bytes(&[1; 20]).unwrap();
+        assert!(matches!(
+            drop_action(&slot, &DragKind::Commit(oid)),
+            Some(ItemAction::Pick(picked, branch)) if picked == oid && branch == "spike"
+        ));
+        let other = DragKind::Slot("feature".to_owned());
+        assert!(matches!(
+            drop_action(&slot, &other),
+            Some(ItemAction::Open(Topic::Rebase { branch, onto: Some(onto) }))
+                if branch == "feature" && onto == "refs/heads/spike"
+        ));
+        let itself = DragKind::Slot("spike".to_owned());
+        assert!(drop_action(&slot, &itself).is_none(), "a slot on itself");
+        let detached = worktree("detached", false);
+        let no_branch = Slot {
+            item: None,
+            position: 2,
+            worktree: &detached,
+        };
+        assert!(
+            drop_action(&no_branch, &DragKind::Commit(oid)).is_none(),
+            "a commit needs a branch"
         );
     }
 

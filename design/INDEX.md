@@ -12,6 +12,7 @@
 - [decision/0009-switch-and-add-a-worktree.md](decision/0009-switch-and-add-a-worktree.md)
 - [decision/0010-remove-a-worktree.md](decision/0010-remove-a-worktree.md)
 - [decision/0011-land-a-branch-in-main.md](decision/0011-land-a-branch-in-main.md)
+- [decision/0012-cherry-pick-a-commit-on-a-slot.md](decision/0012-cherry-pick-a-commit-on-a-slot.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-divergence.md](feature/branch-divergence.md)
