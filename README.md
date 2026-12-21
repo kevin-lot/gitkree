@@ -18,6 +18,7 @@ gitkree shows the git history of more than one project in one window, with their
 - **Keyboard**: ↑/↓ select a commit, ←/→ a file, Enter shows its diff.
 - **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑2 ↓5`.
 - **Switch**: a double-click on a branch switches the main worktree to it.
+- **New branch**: a right-click on a commit creates a branch there.
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
   `origin`.
 - **Rebase**: a right-click rebases a local branch. A conflict changes nothing.

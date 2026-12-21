@@ -49,6 +49,11 @@ gitkree refuses the switch, and changes nothing, when:
 - the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
   `.gitattributes`: use git.
 
+### New branch
+Right-click a commit in the graph, then "Create branch…", and write the name of the branch. The branch
+starts at this commit. No worktree changes: double-click the branch to switch to it. A name that a
+branch already has is refused.
+
 ### Settings
 Right-click a local branch, in the sidebar or on its label in the graph:
 

@@ -1,7 +1,8 @@
 //! Reads and writes the settings of the branches and of the remote `origin`.
 //!
-//! They are the name of a branch, its upstream, and the URL of `origin`. A change of a setting
-//! changes no commit and no file of a worktree, and it never uses the network.
+//! They are the name of a branch, its upstream, and the URL of `origin`. A new branch is a change
+//! too. A change of a setting changes no commit and no file of a worktree, and it never uses the
+//! network.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -21,6 +22,8 @@ const ORIGIN_URL: &str = "remote.origin.url";
 /// A setting to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// A new local branch, at a commit. No worktree changes.
+    Create { at: Oid, name: String },
     /// The new URL of `origin`. The remote is created when it does not exist.
     Origin(String),
     /// The new name of a local branch.
@@ -62,12 +65,14 @@ pub enum WriteError {
 /// Writes a setting of the repository of `project`.
 ///
 /// # Errors
-/// When the name or the URL is not valid, when the branch does not exist, when the new name exists,
+/// When the name or the URL is not valid, when the branch or the commit does not exist, when the new
+/// name exists,
 /// when no remote has the upstream, or when a rebase or a bisect of the branch is in progress.
 /// Nothing changes then. An error of the disk can stop a write halfway.
 pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
     let repo = git::open_main(project).or_error()?;
     match change {
+        Change::Create { at, name } => return create(&repo, name, *at),
         Change::Origin(url) => return set_origin(&repo, url),
         Change::Rename { from, to } => return rename(&repo, from, to),
         Change::Upstream { branch, upstream } => {
@@ -97,6 +102,18 @@ pub(crate) fn is_in_progress(repo: &Repository, branch: &str) -> bool {
 /// Reads the settings. A config that cannot be read gives none.
 pub(crate) fn read(repo: &Repository) -> Settings {
     return read_config(repo).unwrap_or_default();
+}
+
+/// Creates a local branch at a commit. A branch with this name stays as it is.
+fn create(repo: &Repository, name: &str, at: Oid) -> Result<(), WriteError> {
+    if !Branch::name_is_valid(name).unwrap_or(false) {
+        return Err(WriteError::InvalidName(name.to_owned()));
+    }
+    let commit = repo.find_commit(at).map_err(WriteError::Git).or_error()?;
+    return repo
+        .branch(name, &commit, false)
+        .map(drop)
+        .map_err(WriteError::Git);
 }
 
 fn find_local<'repo>(repo: &'repo Repository, name: &str) -> Result<Branch<'repo>, WriteError> {
@@ -369,6 +386,44 @@ mod tests {
         let error = apply(dir.path(), &to_name("feature", "new")).unwrap_err();
         assert!(matches!(error, WriteError::InProgress(_)), "{error}");
         apply(dir.path(), &to_name("main", "trunk")).unwrap();
+    }
+
+    #[test]
+    fn a_branch_is_created_at_a_commit_and_never_moves_one() {
+        let (dir, repo) = repository();
+        let root = repo.refname_to_id("refs/heads/main").unwrap();
+        let person = Signature::now("Test", "test@example.invalid").unwrap();
+        let tree = repo.find_commit(root).unwrap().tree().unwrap();
+        let next = repo
+            .commit(
+                Some("HEAD"),
+                &person,
+                &person,
+                "next",
+                &tree,
+                &[&repo.find_commit(root).unwrap()],
+            )
+            .unwrap();
+        let create = |name: &str| {
+            let change = Change::Create {
+                at: root,
+                name: name.to_owned(),
+            };
+            return apply(dir.path(), &change);
+        };
+        create("fix/old").unwrap();
+        assert_eq!(repo.refname_to_id("refs/heads/fix/old").unwrap(), root);
+        let exists = create("main").unwrap_err();
+        assert!(matches!(exists, WriteError::Git(_)), "{exists}");
+        assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), next);
+        let invalid = create("a b").unwrap_err();
+        assert!(matches!(invalid, WriteError::InvalidName(_)), "{invalid}");
+        let missing = Change::Create {
+            at: Oid::from_bytes(&[7; 20]).unwrap(),
+            name: "lost".to_owned(),
+        };
+        let lost = apply(dir.path(), &missing).unwrap_err();
+        assert!(matches!(lost, WriteError::Git(_)), "{lost}");
     }
 
     #[test]

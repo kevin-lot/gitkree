@@ -45,7 +45,8 @@ How gitkree is built, and the rules for new code.
 The app reads the local repositories, and it writes only to switch the branch of the main worktree
 ([0003](decision/0003-switch-the-main-worktree.md)), to change the settings of the branches and of
 `origin` ([0004](decision/0004-write-the-settings-of-the-branches.md)), and to rebase a branch
-([0005](decision/0005-rebase-a-branch-in-memory.md)). It cannot fetch or push.
+([0005](decision/0005-rebase-a-branch-in-memory.md)), and to create a branch
+([0006](decision/0006-create-a-branch.md)). It cannot fetch or push.
 
 ## Threads
 
