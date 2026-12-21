@@ -16,6 +16,7 @@ gitkree shows the git history of more than one project in one window, with their
 - **Diff**: a click on a changed file shows its diff in place of the graph, unified or split, with or
   without the whitespace changes, near the changes or for all the file.
 - **Keyboard**: ↑/↓ select a commit, ←/→ a file, Enter shows its diff.
+- **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑2 ↓5`.
 - **Switch**: a double-click on a branch switches the main worktree to it.
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
   `origin`.

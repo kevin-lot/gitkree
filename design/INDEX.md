@@ -7,6 +7,7 @@
 - [decision/0004-write-the-settings-of-the-branches.md](decision/0004-write-the-settings-of-the-branches.md)
 - [decision/0005-rebase-a-branch-in-memory.md](decision/0005-rebase-a-branch-in-memory.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
+- [feature/branch-divergence.md](feature/branch-divergence.md)
 - [feature/branch-rebase.md](feature/branch-rebase.md)
 - [feature/branch-rename.md](feature/branch-rename.md)
 - [feature/branch-switch.md](feature/branch-switch.md)

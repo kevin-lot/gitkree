@@ -24,7 +24,8 @@ The tags are not items. A missing worktree is not an item.
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
-A row shows the icon and the name. It shows no path, no state and no check box. The icon and the
+A row shows the icon and the name. A local branch with an upstream also shows its distance to it:
+see [branch divergence](branch-divergence.md). A row shows no path and no check box. The icon and the
 name have the color of the branch of the item: see [branch colors](branch-colors.md). A click on
 the row shows the last commit of the item.
 - The tooltip gives the kind of the item, and the folder of a worktree.

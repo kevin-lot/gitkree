@@ -297,6 +297,7 @@ mod tests {
     fn dialog(field: Field) -> SettingsDialog {
         let item = |name: &str| {
             return Item {
+                divergence: None,
                 key: format!("refs/remotes/{name}"),
                 kind: ItemKind::RemoteBranch,
                 name: name.to_owned(),

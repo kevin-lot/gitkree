@@ -94,6 +94,8 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 - The revwalk gives the commits in topological order.
 - `reach_masks` gives a `u64` for each commit: bit `k` is set when tip `k` can reach the commit.
   One pass in topological order propagates the bits from each tip to the parents.
+- The loader gives each local branch its `divergence` to its upstream, with
+  `graph_ahead_behind` of libgit2.
 - The loader uses it for `wt_mask` (the worktrees that contain a commit, in the details).
 - The loader gives each commit its `owner`: the item whose branch is the closest above the commit,
   along the first parents (`owners`). The commits of the main branch have none. See
