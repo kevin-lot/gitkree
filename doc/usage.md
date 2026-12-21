@@ -40,15 +40,15 @@ These counts use the remote branches of the last `git fetch`: gitkree does not f
 
 ### Switch
 Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
-it.
+it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
+when it does not exist. A notification gives the result.
 
 Drag a free branch of the sidebar (a local branch without a lock, or a remote branch) onto a
 worktree card to switch this worktree to it. During the drag, a zone "Drop here: new worktree"
 shows under the cards: a drop there creates a worktree for the branch, as `git worktree add`. "New
 worktree" in the menu of a free local branch does the same. The folder of the new worktree is next
 to the project: `<parent>/.worktrees/<project>-<branch>`, with `-` in place of each `/`. It is
-refused when the folder exists. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
-when it does not exist. A notification gives the result.
+refused when the folder exists.
 
 gitkree refuses the switch, and changes nothing, when:
 
@@ -57,6 +57,18 @@ gitkree refuses the switch, and changes nothing, when:
 - a merge, a rebase or another operation of git is not finished;
 - the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
   `.gitattributes`: use git.
+
+### Remove a worktree
+Right-click the folder name of a linked worktree card, then "Remove worktree…", and confirm. gitkree
+deletes the folder of the worktree, as `git worktree remove`. Its branch stays, free on the shelf.
+The main worktree cannot be removed.
+
+The removal is refused, and changes nothing, when the worktree has changes that are not committed
+(new files too), when it is locked (`git worktree lock`), or when it has an initialized submodule.
+
+A worktree whose folder is missing has no card. The tooltip of a folder name then gives their
+number, and its menu has "Prune N missing worktrees", as `git worktree prune`. A locked worktree
+stays.
 
 ### New branch
 Right-click a commit in the graph, then "Create branch…", and write the name of the branch. The branch

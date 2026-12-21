@@ -18,7 +18,8 @@ gitkree shows the git history of more than one project in one window, with their
 - **Keyboard**: ↑/↓ select a commit, ←/→ a file, Enter shows its diff.
 - **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑2 ↓5`.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
-  worktree to switch this worktree, or under the worktrees to create one.
+  worktree to switch this worktree, or under the worktrees to create one. A right-click removes a
+  linked worktree.
 - **New branch and reset**: a right-click on a commit creates a branch there, or moves a branch to
   it (soft reset: the files stay).
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
@@ -27,8 +28,8 @@ gitkree shows the git history of more than one project in one window, with their
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local
-repositories, switches the branch of a worktree, creates worktrees, changes the settings of a branch
-or of `origin`, and rebases a branch: it does not fetch or push.
+repositories, switches the branch of a worktree, creates and removes worktrees, changes the settings
+of a branch or of `origin`, and rebases a branch: it does not fetch or push.
 
 ## Install
 

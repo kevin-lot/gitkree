@@ -50,8 +50,9 @@ The app reads the local repositories, and it writes only to switch the branch of
 ([0005](decision/0005-rebase-a-branch-in-memory.md)), to create a branch
 ([0006](decision/0006-create-a-branch.md)), to reset a branch
 ([0007](decision/0007-reset-a-branch-soft.md)), to stage and unstage files
-([0008](decision/0008-stage-and-unstage.md)), and to switch any worktree and create a worktree
-([0009](decision/0009-switch-and-add-a-worktree.md)). It cannot fetch or push.
+([0008](decision/0008-stage-and-unstage.md)), to switch any worktree and create a worktree
+([0009](decision/0009-switch-and-add-a-worktree.md)), and to remove and prune worktrees
+([0010](decision/0010-remove-a-worktree.md)). It cannot fetch or push.
 
 ## Threads
 

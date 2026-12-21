@@ -23,8 +23,10 @@ const ITEM_ROW_H: f32 = 28.0;
 pub(crate) enum ItemAction {
     /// Create a worktree for the branch: its full name.
     AddWorktree(String),
-    /// Open a dialog for the branch.
+    /// Open a dialog for the branch or the worktree.
     Open(Topic),
+    /// Forget the worktrees whose folder is missing.
+    Prune,
     /// Show its last commit.
     Show(Oid),
     /// Switch the main worktree to the branch: its full name.
@@ -278,6 +280,15 @@ fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     return action;
 }
 
+/// The number of the linked worktrees whose folder is missing: they have no slot.
+fn missing_count(snap: &RepoSnapshot) -> usize {
+    return snap
+        .worktrees
+        .iter()
+        .filter(|worktree| return worktree.prunable)
+        .count();
+}
+
 /// The space under the slots, during the drag of a branch: a drop there creates a worktree for it.
 fn new_slot_zone(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
     if !is_dragged_here(ui.ctx(), snap) {
@@ -401,20 +412,26 @@ fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
 /// The inside of the card of a worktree: its folder and its changes, then its branch.
 fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
     let worktree = slot.worktree;
-    ui.horizontal(|line| {
-        line.add_space(8.0);
-        let title = format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
-        line.label(RichText::new(title).weak())
-            .on_hover_text(worktree.path.display().to_string());
-        let right = egui::Layout::right_to_left(egui::Align::Center);
-        line.with_layout(right, |end| {
-            end.add_space(8.0);
-            let text = changes_text(worktree);
-            let color = changes_color(end.visuals(), &text);
-            end.label(RichText::new(text).small().color(color));
-        });
-    });
-    return slot_item(ui, snap, slot);
+    let missing = missing_count(snap);
+    let menu = ui
+        .horizontal(|line| {
+            line.add_space(8.0);
+            let title = format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
+            let label = egui::Label::new(RichText::new(title).weak()).sense(egui::Sense::click());
+            let header = line
+                .add(label)
+                .on_hover_text(title_hint(&worktree.path, missing));
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            line.with_layout(right, |end| {
+                end.add_space(8.0);
+                let text = changes_text(worktree);
+                let color = changes_color(end.visuals(), &text);
+                end.label(RichText::new(text).small().color(color));
+            });
+            return slot_menu(&header, slot, missing);
+        })
+        .inner;
+    return slot_item(ui, snap, slot).or(menu);
 }
 
 /// The tooltip of the item of a slot: the kind and the folder, then the distance.
@@ -472,6 +489,32 @@ fn slot_look(
     };
 }
 
+/// The menu of the title of a slot: the removal of a linked worktree, and the prune of the missing
+/// ones.
+fn slot_menu(response: &egui::Response, slot: &Slot<'_>, missing: usize) -> Option<ItemAction> {
+    // The main worktree cannot be removed: with no missing worktree, its menu is empty
+    if slot.position == 0 && missing == 0 {
+        return None;
+    }
+    let mut action = None;
+    response.context_menu(|menu| {
+        if slot.position != 0 && menu.button("Remove worktree…").clicked() {
+            menu.close();
+            let folder = slot.worktree.path.clone();
+            action = Some(ItemAction::Open(Topic::RemoveWorktree(folder)));
+        }
+        if missing > 0
+            && menu
+                .button(format!("Prune {missing} missing worktrees"))
+                .clicked()
+        {
+            menu.close();
+            action = Some(ItemAction::Prune);
+        }
+    });
+    return action;
+}
+
 /// The border of a slot: the color of the selection for the main worktree, which the other slots
 /// compare to.
 fn slot_stroke(visuals: &egui::Visuals, is_main: bool) -> Stroke {
@@ -479,6 +522,15 @@ fn slot_stroke(visuals: &egui::Visuals, is_main: bool) -> Stroke {
         return Stroke::new(1.5, visuals.selection.bg_fill);
     }
     return visuals.widgets.noninteractive.bg_stroke;
+}
+
+/// The tooltip of the title of a slot: its folder, and the missing worktrees that its menu prunes.
+fn title_hint(folder: &Path, missing: usize) -> String {
+    let place = folder.display().to_string();
+    if missing == 0 {
+        return place;
+    }
+    return format!("{place}\n{missing} worktrees have no folder: right-click to prune them.");
 }
 
 /// The tooltip of the distance of a worktree to the main worktree.
@@ -720,6 +772,16 @@ mod tests {
                 worktree("gone", true),
             ],
         };
+    }
+
+    #[test]
+    fn title_hint_tells_how_to_prune_the_missing_worktrees() {
+        let folder = Path::new("/project");
+        assert_eq!(title_hint(folder, 0), "/project");
+        assert_eq!(
+            title_hint(folder, 2),
+            "/project\n2 worktrees have no folder: right-click to prune them."
+        );
     }
 
     fn worktree(name: &str, prunable: bool) -> WorktreeInfo {
