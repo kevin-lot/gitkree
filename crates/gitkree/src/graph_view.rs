@@ -674,13 +674,11 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                     .interact_pointer_pos()
                     .and_then(|clicked_at| return local_at(kind, clicked_at.x - rect.left()));
             }
-            match menu_branch.as_deref() {
-                None => {}
-                Some(branch) => {
-                    response.context_menu(|menu| {
-                        *topic = dialog::branch_menu(menu, branch).or_else(|| return topic.take());
-                    });
-                }
+            let branch = menu_branch.as_deref();
+            if branch.is_some() || matches!(kind, RowKind::Commit(_)) {
+                response.context_menu(|menu| {
+                    *topic = row_menu(menu, kind, branch).or_else(|| return topic.take());
+                });
             }
 
             let mask = masks.get(row).copied().unwrap_or(0);
@@ -830,6 +828,22 @@ fn row_kind<'view>(
     match row.checked_sub(uncommitted.len()) {
         None => return uncommitted.get(row).map(RowKind::Uncommitted),
         Some(position) => return snap.commits.get(position).map(RowKind::Commit),
+    }
+}
+
+/// The menu of a row: the one of the local branch under the pointer, then the one of the commit.
+fn row_menu(ui: &mut egui::Ui, kind: RowKind<'_>, branch: Option<&str>) -> Option<Topic> {
+    let from_branch = branch.and_then(|name| return dialog::branch_menu(ui, name));
+    match kind {
+        RowKind::Commit(commit) => {
+            if branch.is_some() {
+                ui.separator();
+            }
+            // Drawn in all the cases: the menu shows the button
+            let from_commit = dialog::commit_menu(ui, commit.oid);
+            return from_branch.or(from_commit);
+        }
+        RowKind::Uncommitted(_) => return from_branch,
     }
 }
 

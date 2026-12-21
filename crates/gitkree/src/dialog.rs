@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use eframe::egui;
+use git2::Oid;
 use gitkree_core::git::RepoSnapshot;
 
 use crate::rebase_dialog::{self, RebaseDialog};
@@ -66,6 +67,15 @@ pub(crate) fn branch_menu(ui: &mut egui::Ui, branch: &str) -> Option<Topic> {
         ui.close();
     }
     return topic;
+}
+
+/// The menu of a commit. It gives the dialog that the user wants.
+pub(crate) fn commit_menu(ui: &mut egui::Ui, at: Oid) -> Option<Topic> {
+    if ui.button("Create branch…").clicked() {
+        ui.close();
+        return Some(Topic::Setting(Field::Create(at)));
+    }
+    return None;
 }
 
 fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {

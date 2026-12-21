@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Key, RichText, TextEdit};
-use gitkree_core::git::{ItemKind, RepoSnapshot};
+use git2::Oid;
+use gitkree_core::git::{self, ItemKind, RepoSnapshot};
 use gitkree_core::settings::Change;
 
 /// The height of the list of the remote branches.
@@ -21,6 +22,8 @@ pub(crate) enum Answer {
 /// The setting that the dialog changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
+    /// The name of a new branch at a commit.
+    Create(Oid),
     Origin,
     /// The name of a local branch.
     Rename(String),
@@ -44,6 +47,7 @@ pub(crate) struct SettingsDialog {
 impl SettingsDialog {
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, field: Field) -> Self {
         let initial = match &field {
+            Field::Create(_) => String::new(),
             Field::Origin => snap.settings.origin.clone().unwrap_or_default(),
             Field::Rename(branch) => branch.clone(),
             Field::Upstream(branch) => snap
@@ -54,7 +58,7 @@ impl SettingsDialog {
                 .unwrap_or_default(),
         };
         let (choices, text) = match &field {
-            Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
+            Field::Create(_) | Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
             Field::Upstream(branch) => {
                 let same = format!("origin/{branch}");
                 let text = match initial.as_str() {
@@ -97,6 +101,9 @@ impl SettingsDialog {
         }
         let filled = (!text.is_empty()).then(|| return text.to_owned());
         match &self.field {
+            Field::Create(at) => {
+                return filled.map(|name| return Change::Create { at: *at, name });
+            }
             Field::Origin => return filled.map(Change::Origin),
             Field::Rename(from) => {
                 return filled.map(|to| {
@@ -137,6 +144,10 @@ impl SettingsDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         let (title, hint) = match &self.field {
+            Field::Create(at) => (
+                format!("Create a branch at {}", git::short_id(*at)),
+                "No worktree changes: double-click the branch to switch to it.",
+            ),
             Field::Origin => (
                 "Remote origin".to_owned(),
                 "The URL of the repository. A separate push URL (pushurl) stays the same.",
@@ -285,6 +296,13 @@ mod tests {
         assert_eq!(written(rename.clone(), " main "), None);
         assert_eq!(written(rename, " "), None);
         assert_eq!(written(Field::Origin, URL), None);
+        let at = Oid::from_bytes(&[2; 20]).unwrap();
+        assert_eq!(written(Field::Create(at), " "), None);
+        let created = Change::Create {
+            at,
+            name: "fix".to_owned(),
+        };
+        assert_eq!(written(Field::Create(at), " fix "), Some(created));
         assert_eq!(written(Field::Origin, ""), None);
         assert_eq!(written(upstream.clone(), "origin/main"), None);
         let removed = Change::Upstream {
