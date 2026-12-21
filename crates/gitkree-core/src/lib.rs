@@ -11,3 +11,4 @@ pub mod rebase;
 pub mod reset;
 pub mod settings;
 pub mod stage;
+pub mod worktree;

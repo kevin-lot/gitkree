@@ -168,6 +168,16 @@ pub(crate) const fn operation(state: RepositoryState) -> Option<&'static str> {
     }
 }
 
+/// True when the two paths are the same folder: a path of git can end with a `/`, or be a link.
+pub(crate) fn same_folder(first: &Path, second: &Path) -> bool {
+    if first == second {
+        return true;
+    }
+    return fs::canonicalize(first).is_ok_and(|real| {
+        return fs::canonicalize(second).is_ok_and(|other| return other == real);
+    });
+}
+
 /// Switches a worktree of `project` to a branch, and gives the name of the local branch. `worktree`
 /// is its folder: the main worktree, or a linked one.
 ///
@@ -405,16 +415,6 @@ fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
 
 /// The local branch of a full branch name. A remote branch gives the local branch with the same
 /// name, or the one to create.
-/// True when the two paths are the same folder: a path of git can end with a `/`, or be a link.
-fn same_folder(first: &Path, second: &Path) -> bool {
-    if first == second {
-        return true;
-    }
-    return fs::canonicalize(first).is_ok_and(|real| {
-        return fs::canonicalize(second).is_ok_and(|other| return other == real);
-    });
-}
-
 /// The commit of the branch to check out: the local branch, or the remote branch of a new one.
 fn source_commit<'repo>(
     repo: &'repo Repository,

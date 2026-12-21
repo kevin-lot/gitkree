@@ -1,6 +1,6 @@
 //! The dialog that is open over the window, and the menu of a branch that opens it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use git2::Oid;
@@ -8,12 +8,14 @@ use gitkree_core::git::{Item, LOCAL_PREFIX, RepoSnapshot};
 use gitkree_core::reset::Order;
 
 use crate::rebase_dialog::{self, RebaseDialog};
+use crate::remove_dialog::{self, RemoveDialog};
 use crate::reset_dialog::{self, ResetDialog};
 use crate::settings_dialog::{self, Field, SettingsDialog};
 use crate::worker::Request;
 
 pub(crate) enum Dialog {
     Rebase(RebaseDialog),
+    Remove(RemoveDialog),
     Reset(ResetDialog),
     Setting(SettingsDialog),
 }
@@ -23,6 +25,9 @@ impl Dialog {
         match topic {
             Topic::Rebase(branch) => {
                 return Self::Rebase(RebaseDialog::new(project, snap, branch));
+            }
+            Topic::RemoveWorktree(folder) => {
+                return Self::Remove(RemoveDialog::new(project, snap, folder));
             }
             Topic::Reset(order) => return Self::Reset(ResetDialog::new(project, snap, order)),
             Topic::Setting(field) => {
@@ -34,6 +39,7 @@ impl Dialog {
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
             Self::Rebase(dialog) => return show_rebase(dialog, ctx),
+            Self::Remove(dialog) => return show_remove(dialog, ctx),
             Self::Reset(dialog) => return show_reset(dialog, ctx),
             Self::Setting(dialog) => return show_setting(dialog, ctx),
         }
@@ -53,6 +59,8 @@ pub(crate) struct Outcome {
 pub(crate) enum Topic {
     /// The rebase of a local branch: its short name.
     Rebase(String),
+    /// The removal of a linked worktree: its folder.
+    RemoveWorktree(PathBuf),
     /// The soft reset of a local branch to a commit.
     Reset(Order),
     Setting(Field),
@@ -146,6 +154,24 @@ fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
             };
         }
     }
+}
+
+fn show_remove(dialog: &mut RemoveDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let request = match answer {
+        remove_dialog::Answer::Close => None,
+        remove_dialog::Answer::Run(folder) => Some(Request::RemoveWorktree(
+            dialog.project().to_path_buf(),
+            folder,
+        )),
+    };
+    return Outcome {
+        closes: true,
+        request,
+    };
 }
 
 fn show_reset(dialog: &mut ResetDialog, ctx: &egui::Context) -> Outcome {

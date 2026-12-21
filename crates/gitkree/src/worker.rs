@@ -21,7 +21,7 @@ use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::rebase::{self, Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{self, Change, WriteError};
-use gitkree_core::stage;
+use gitkree_core::{stage, worktree};
 use gitkree_exit::OrError as _;
 
 use crate::console;
@@ -48,8 +48,12 @@ pub(crate) enum Request {
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
     PlanRebase(PathBuf, String, String),
+    /// Forget the linked worktrees of this repository whose folder is missing.
+    Prune(PathBuf),
     /// Do the rebase that the user confirmed.
     Rebase(PathBuf, Plan),
+    /// Remove a linked worktree of this repository: its folder.
+    RemoveWorktree(PathBuf, PathBuf),
     /// Do the soft reset that the user confirmed.
     Reset(PathBuf, Order),
     /// Write a setting of this repository.
@@ -81,8 +85,12 @@ pub(crate) enum Response {
     Loaded(PathBuf, Box<RepoSnapshot>),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
     Planned(PathBuf, String, String, Result<Plan, Refusal>),
+    /// The prune of the worktrees of this repository: their number, or the refusal.
+    Pruned(PathBuf, Result<usize, worktree::Refusal>),
     /// The rebase of a plan, and the number of its new commits.
     Rebased(PathBuf, Plan, Result<usize, Refusal>),
+    /// The removal of a linked worktree of this repository: its folder, and the result.
+    Removed(PathBuf, PathBuf, Result<(), worktree::Refusal>),
     /// The soft reset of an order, and its result.
     Reset(PathBuf, Order, Result<(), reset::Refusal>),
     /// The change of a setting of this repository, and its result.
@@ -248,11 +256,23 @@ impl State {
                 let plan = rebase::plan(&project, &branch, &onto);
                 self.reply(Response::Planned(project, branch, onto, plan));
             }
+            Msg::Ui(Request::Prune(project)) => {
+                let result = worktree::prune(&project);
+                // Also without a watcher: the menu shows no more missing worktree
+                self.request_load(project.clone());
+                self.reply(Response::Pruned(project, result));
+            }
             Msg::Ui(Request::Rebase(project, plan)) => {
                 let result = rebase::apply(&project, &plan);
                 // Also without a watcher: the graph shows the new commits
                 self.request_load(project.clone());
                 self.reply(Response::Rebased(project, plan, result));
+            }
+            Msg::Ui(Request::RemoveWorktree(project, folder)) => {
+                let result = worktree::remove(&project, &folder);
+                // Also without a watcher: the sidebar shows one slot less
+                self.request_load(project.clone());
+                self.reply(Response::Removed(project, folder, result));
             }
             Msg::Ui(Request::Reset(project, order)) => {
                 let result = reset::soft(&project, &order);
@@ -498,7 +518,9 @@ mod tests {
                         | Response::Files(..)
                         | Response::Loaded(..)
                         | Response::Planned(..)
+                        | Response::Pruned(..)
                         | Response::Rebased(..)
+                        | Response::Removed(..)
                         | Response::Reset(..)
                         | Response::Set(..)
                         | Response::Staged(..)
@@ -563,7 +585,9 @@ mod tests {
                 | Response::Failed(..)
                 | Response::Files(..)
                 | Response::Planned(..)
+                | Response::Pruned(..)
                 | Response::Rebased(..)
+                | Response::Removed(..)
                 | Response::Reset(..)
                 | Response::Set(..)
                 | Response::Staged(..)
@@ -642,7 +666,9 @@ mod tests {
             | Response::Files(..)
             | Response::Loaded(..)
             | Response::Planned(..)
+            | Response::Pruned(..)
             | Response::Rebased(..)
+            | Response::Removed(..)
             | Response::Reset(..)
             | Response::Set(..)
             | Response::Staged(..)
@@ -786,7 +812,9 @@ mod tests {
                     | Response::Files(..)
                     | Response::Loaded(..)
                     | Response::Planned(..)
+                    | Response::Pruned(..)
                     | Response::Rebased(..)
+                    | Response::Removed(..)
                     | Response::Reset(..)
                     | Response::Set(..)
                     | Response::Staged(..)

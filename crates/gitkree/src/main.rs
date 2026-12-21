@@ -10,6 +10,7 @@ mod graph_view;
 mod icons;
 mod notifications;
 mod rebase_dialog;
+mod remove_dialog;
 mod reset_dialog;
 mod settings_dialog;
 mod sidebar;

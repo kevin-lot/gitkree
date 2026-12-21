@@ -36,6 +36,7 @@ use gitkree_core::rebase::{Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{Change, WriteError};
 use gitkree_core::stage::{self, Action, Files};
+use gitkree_core::worktree;
 use gitkree_exit::{OrError as _, OrNone as _};
 
 /// The space for the number of the other co-authors.
@@ -509,8 +510,12 @@ impl GitkreeApp {
             Response::Planned(project, branch, onto, plan) => {
                 self.receive_plan(&project, &branch, &onto, plan);
             }
+            Response::Pruned(project, result) => self.receive_pruned(&project, &result),
             Response::Rebased(project, plan, result) => {
                 self.receive_rebase(&project, &plan, &result);
+            }
+            Response::Removed(project, folder, result) => {
+                self.receive_removed(&project, &folder, &result);
             }
             Response::Reset(project, order, result) => {
                 self.receive_reset(&project, &order, &result);
@@ -581,9 +586,18 @@ impl GitkreeApp {
         plan: Result<Plan, Refusal>,
     ) {
         match &mut self.dialog {
-            None | Some(Dialog::Reset(_) | Dialog::Setting(_)) => {}
+            None | Some(Dialog::Remove(_) | Dialog::Reset(_) | Dialog::Setting(_)) => {}
             Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
         }
+    }
+
+    /// Shows the result of the prune of the worktrees.
+    fn receive_pruned(&mut self, project: &Path, result: &Result<usize, worktree::Refusal>) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, pruned_text(result));
     }
 
     /// Shows the result of a rebase.
@@ -593,6 +607,20 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, rebase_text(plan, result));
+    }
+
+    /// Shows the result of the removal of a worktree.
+    fn receive_removed(
+        &mut self,
+        project: &Path,
+        folder: &Path,
+        result: &Result<(), worktree::Refusal>,
+    ) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(()) => Kind::Info,
+        };
+        self.notify(project, kind, removed_text(folder, result));
     }
 
     /// Shows the result of a soft reset.
@@ -885,6 +913,7 @@ impl GitkreeApp {
                                     ItemAction::Open(topic) => {
                                         ProjectAction::Open(project.clone(), topic)
                                     }
+                                    ItemAction::Prune => ProjectAction::Prune(project.clone()),
                                     ItemAction::Show(tip) => {
                                         ProjectAction::Show(project.clone(), tip)
                                     }
@@ -915,6 +944,7 @@ impl GitkreeApp {
                 self.worker.send(Request::AddWorktree(project, full));
             }
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
+            Some(ProjectAction::Prune(project)) => self.worker.send(Request::Prune(project)),
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
@@ -1315,6 +1345,8 @@ enum ProjectAction {
     AddWorktree(PathBuf, String),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
+    /// Forget the worktrees of a project whose folder is missing.
+    Prune(PathBuf),
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
@@ -1981,6 +2013,14 @@ fn project_header(
     return action;
 }
 
+/// The text of the result of the prune of the worktrees.
+fn pruned_text(result: &Result<usize, worktree::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No prune: {refusal}"),
+        Ok(count) => return format!("Pruned {count} missing worktrees"),
+    }
+}
+
 /// The text of the result of a rebase. It gives the old commit, to undo the rebase.
 fn rebase_text(plan: &Plan, result: &Result<usize, Refusal>) -> String {
     match result {
@@ -1994,6 +2034,14 @@ fn rebase_text(plan: &Plan, result: &Result<usize, Refusal>) -> String {
                 git::short_id(plan.tip)
             );
         }
+    }
+}
+
+/// The text of the result of the removal of a worktree.
+fn removed_text(folder: &Path, result: &Result<(), worktree::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No removal of {}: {refusal}", folder.display()),
+        Ok(()) => return format!("Removed the worktree {}", folder.display()),
     }
 }
 
@@ -2991,6 +3039,22 @@ mod tests {
             2,
             "the refusal comes after the switch"
         );
+    }
+
+    #[test]
+    fn remove_and_prune_texts_give_the_folder_and_the_count() {
+        let folder = Path::new("/dev/.worktrees/project-feature");
+        assert_eq!(
+            removed_text(folder, &Ok(())),
+            "Removed the worktree /dev/.worktrees/project-feature"
+        );
+        let locked = removed_text(folder, &Err(worktree::Refusal::Locked));
+        assert_eq!(
+            locked,
+            "No removal of /dev/.worktrees/project-feature: the worktree is locked: unlock it with \
+             git worktree unlock"
+        );
+        assert_eq!(pruned_text(&Ok(2)), "Pruned 2 missing worktrees");
     }
 
     #[test]
