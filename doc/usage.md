@@ -21,18 +21,20 @@ The app saves the projects every 30 seconds, and when it stops.
 ## The window
 
 ### Sidebar
-The sidebar shows each project and a list of its branches and worktrees, sorted by name. An
-icon tells what each item is:
+The sidebar shows each project in three parts:
 
-| Icon | Item |
-|---|---|
-| branch (Phosphor `git-branch`) | A local branch. |
-| cloud (Phosphor `cloud`) | A remote branch, such as `origin/main`. |
-| folder (Phosphor `folder`) | A worktree: a local branch that a worktree has, or a worktree without a branch ("detached"). |
+1. **Worktrees.** Each worktree is a card: the name of its folder, "clean" or the number of files
+   that are not committed, then its branch. The main worktree is first, with a colored border. A
+   worktree without a branch shows "detached at <id>" in orange.
+2. **Branches.** The local branches. A branch that a worktree has shows a lock and "in <worktree>":
+   a branch can be in one worktree only, and a worktree has one branch at a time.
+3. **Remote.** The remote branches, such as `origin/main`.
 
 An item has the color of its branch in the graph. Click an item to see its last commit: the graph
-scrolls to it, and the details show it. Hover a worktree to see its folder.
+scrolls to it, and the details show it. Hover the name of a worktree to see its folder.
 
+The branch of a linked worktree shows its distance to the main worktree: `↑1 ↓2 main` is one commit
+that the main worktree does not have, and two commits of the main worktree that it does not have.
 A local branch with an upstream shows on its right the commits to push (`↑2`) and to pull (`↓5`).
 These counts use the remote branches of the last `git fetch`: gitkree does not fetch.
 

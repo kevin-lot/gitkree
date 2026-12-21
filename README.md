@@ -2,8 +2,8 @@
 
 gitkree shows the git history of more than one project in one window, with their worktrees.
 
-- **Sidebar**: each project and its local branches, remote branches and worktrees, sorted by
-  name, each with an icon.
+- **Sidebar**: each project with a card for each worktree and its branch, then its local and
+  remote branches. A branch that a worktree has shows a lock.
 - **Graph**: the history with its lanes (the main branch on the left), merges, branches, tags and time marks ("1 day ago").
 - **Colors**: each branch that leaves the main branch has its color, in the graph and in the
   sidebar. The main branch is gray.

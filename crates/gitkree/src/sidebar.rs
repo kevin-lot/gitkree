@@ -1,0 +1,585 @@
+//! The items of a project in the sidebar: a slot for each worktree with its branch, then the shelf of
+//! the local branches, then the remote branches. A worktree has one branch, and a branch is in one
+//! worktree: a branch in a slot has a lock on the shelf.
+
+use std::path::Path;
+
+use eframe::egui::{self, Color32, CursorIcon, Margin, RichText, Stroke};
+use git2::Oid;
+use gitkree_core::git::{
+    self, Divergence, Item, ItemKind, LOCAL_PREFIX, RepoSnapshot, WorktreeInfo,
+};
+use gitkree_exit::OrNone as _;
+
+use crate::dialog::{self, Topic};
+use crate::graph_view::{branch_color, color_slot};
+use crate::icons;
+use crate::rebase_dialog::commits_text;
+
+/// The height of a row of an item.
+const ITEM_ROW_H: f32 = 28.0;
+
+/// What the user asks for with a branch or a worktree of the sidebar.
+pub(crate) enum ItemAction {
+    /// Open a dialog for the branch.
+    Open(Topic),
+    /// Show its last commit.
+    Show(Oid),
+    /// Switch the main worktree to the branch: its full name.
+    Switch(String),
+}
+
+/// The items of a project, in the order of the screen.
+struct Parts<'snap> {
+    /// The remote branches.
+    remote: Vec<&'snap Item>,
+    /// The local branches: the free ones, and the ones that a worktree has.
+    shelf: Vec<&'snap Item>,
+    /// The worktrees whose folder exists, the main one first.
+    slots: Vec<Slot<'snap>>,
+}
+
+/// How a row looks.
+struct RowLook {
+    /// The text on the right, such as "↑2 ↓5".
+    badge: Option<String>,
+    /// The color of the icon and of the name. None gives the colors of the text.
+    color: Option<Color32>,
+    icon: &'static str,
+    name: String,
+}
+
+/// A worktree, and the item of its HEAD: its branch, or the worktree without a branch.
+struct Slot<'snap> {
+    /// None when the HEAD has no commit.
+    item: Option<&'snap Item>,
+    /// The position of the worktree in the snapshot: 0 is the main worktree.
+    position: usize,
+    worktree: &'snap WorktreeInfo,
+}
+
+/// The color of an item: the color of the branch of its last commit. An item on the main branch
+/// has none.
+pub(crate) fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
+    let commit = snap
+        .index
+        .get(&item.tip)
+        .and_then(|&position| return snap.commits.get(position))
+        .or_none()?;
+    let owner = commit
+        .owner
+        .and_then(|owner| return snap.items.get(owner))
+        .or_none()?;
+    return Some(branch_color(color_slot(&owner.name)));
+}
+
+/// Shows the slots, the shelf and the remote branches of a project, each item in the color of its
+/// branch in the graph. A click asks to show the last commit of the item. A double-click on a branch
+/// asks for a switch: the branch of the main worktree and a worktree without a branch give none.
+pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
+    let parts = parts(snap);
+    let mut action = None;
+    // The rows almost touch: their backgrounds make the space between them
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for slot in &parts.slots {
+        let found = slot_card(ui, snap, slot);
+        action = found.or(action);
+        ui.add_space(4.0);
+    }
+    if !parts.shelf.is_empty() {
+        section_title(ui, "Branches");
+    }
+    for item in &parts.shelf {
+        let found = shelf_row(ui, snap, item);
+        action = found.or(action);
+    }
+    if !parts.remote.is_empty() {
+        section_title(ui, "Remote");
+    }
+    for item in &parts.remote {
+        let look = RowLook {
+            badge: None,
+            color: item_color(snap, item),
+            icon: icons::REMOTE_BRANCH,
+            name: item.name.clone(),
+        };
+        let response = item_row(ui, &look).on_hover_text(icons::item_hint(item.kind));
+        let found = item_action(&response, item);
+        action = found.or(action);
+    }
+    return action;
+}
+
+/// The color of the changes of a worktree: the warning color when it has some.
+fn changes_color(visuals: &egui::Visuals, text: &str) -> Color32 {
+    if text == "clean" {
+        return visuals.weak_text_color();
+    }
+    return visuals.warn_fg_color;
+}
+
+/// The number of files of a worktree that are not committed, or "clean". A file that is staged and
+/// changed again counts one time.
+fn changes_text(worktree: &WorktreeInfo) -> String {
+    let changes = &worktree.changes;
+    let mut paths: Vec<&Path> = changes
+        .staged
+        .iter()
+        .chain(&changes.unstaged)
+        .map(|file| return file.path.as_path())
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    match paths.len() {
+        0 => return "clean".to_owned(),
+        1 => return "1 change".to_owned(),
+        count => return format!("{count} changes"),
+    }
+}
+
+/// The tooltip of the distance of a branch to its upstream.
+fn divergence_hint(divergence: Divergence) -> String {
+    if divergence == Divergence::default() {
+        return "Up to date with its upstream".to_owned();
+    }
+    return format!(
+        "{} to push, {} to pull",
+        commits_text(divergence.ahead),
+        commits_text(divergence.behind)
+    );
+}
+
+/// The badge of a distance, such as "↑2 ↓5". No distance gives no badge.
+fn divergence_text(divergence: Divergence) -> Option<String> {
+    let parts: Vec<String> = [
+        (icons::AHEAD, divergence.ahead),
+        (icons::BEHIND, divergence.behind),
+    ]
+    .into_iter()
+    .filter(|(_, count)| return *count > 0)
+    .map(|(icon, count)| return format!("{icon}{count}"))
+    .collect();
+    return (!parts.is_empty()).then(|| return parts.join(" "));
+}
+
+/// The name of the folder of a path, or the full path when it has none.
+fn folder_name(path: &Path) -> String {
+    return path.file_name().map_or_else(
+        || return path.display().to_string(),
+        |name| return name.to_string_lossy().into_owned(),
+    );
+}
+
+/// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
+fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
+    let is_switch =
+        response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/");
+    let switch = is_switch.then(|| return ItemAction::Switch(item.key.clone()));
+    let show = response
+        .clicked()
+        .then(|| return ItemAction::Show(item.tip));
+    return menu_action(response, item).or(switch).or(show);
+}
+
+/// Draws one row: the icon, the name, and the badge on the right. The name stops before the badge.
+fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals();
+    if response.hovered() {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            visuals.widgets.hovered.weak_bg_fill,
+        );
+    }
+    let (icon_color, text_color) = look.color.map_or_else(
+        || return (visuals.weak_text_color(), visuals.text_color()),
+        |color| return (color, color),
+    );
+    let middle = rect.center().y;
+    painter.text(
+        egui::pos2(rect.left() + 12.0, middle),
+        egui::Align2::LEFT_CENTER,
+        look.icon,
+        egui::FontId::proportional(16.0),
+        icon_color,
+    );
+    let name_right = look.badge.as_ref().map_or_else(
+        || return rect.right(),
+        |text| {
+            let badge = painter.text(
+                egui::pos2(rect.right() - 10.0, middle),
+                egui::Align2::RIGHT_CENTER,
+                text,
+                egui::FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
+            return badge.left() - 8.0;
+        },
+    );
+    ui.painter_at(rect.with_max_x(name_right)).text(
+        egui::pos2(rect.left() + 36.0, middle),
+        egui::Align2::LEFT_CENTER,
+        &look.name,
+        egui::FontId::proportional(14.0),
+        text_color,
+    );
+    return response.on_hover_cursor(CursorIcon::PointingHand);
+}
+
+/// The dialog that the user chooses in the menu of a local branch.
+fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
+    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let mut topic = None;
+    response.context_menu(|menu| topic = dialog::branch_menu(menu, branch));
+    return topic.map(ItemAction::Open);
+}
+
+/// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
+fn parts(snap: &RepoSnapshot) -> Parts<'_> {
+    let slots = snap
+        .worktrees
+        .iter()
+        .enumerate()
+        .filter(|(_, worktree)| return !worktree.prunable)
+        .map(|(position, worktree)| {
+            return Slot {
+                item: snap
+                    .items
+                    .iter()
+                    .find(|item| return item.worktree == Some(position)),
+                position,
+                worktree,
+            };
+        })
+        .collect();
+    let is_local = |item: &&Item| return item.key.starts_with(LOCAL_PREFIX);
+    return Parts {
+        remote: snap
+            .items
+            .iter()
+            .filter(|item| return item.kind == ItemKind::RemoteBranch)
+            .collect(),
+        shelf: snap.items.iter().filter(is_local).collect(),
+        slots,
+    };
+}
+
+/// A small title above a part of the items.
+fn section_title(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).small().weak());
+}
+
+/// Draws a local branch on the shelf. A branch that a worktree has gets a lock and the name of this
+/// worktree.
+fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ItemAction> {
+    let holder = item
+        .worktree
+        .and_then(|position| return snap.worktrees.get(position));
+    let response = match holder {
+        None => {
+            let look = RowLook {
+                badge: item.divergence.and_then(divergence_text),
+                color: item_color(snap, item),
+                icon: icons::LOCAL_BRANCH,
+                name: item.name.clone(),
+            };
+            let hint = item.divergence.map_or_else(
+                || return icons::item_hint(ItemKind::LocalBranch).to_owned(),
+                |divergence| {
+                    let kind = icons::item_hint(ItemKind::LocalBranch);
+                    return format!("{kind}\n{}", divergence_hint(divergence));
+                },
+            );
+            item_row(ui, &look).on_hover_text(hint)
+        }
+        Some(worktree) => {
+            let folder = folder_name(&worktree.path);
+            let look = RowLook {
+                badge: Some(format!("in {folder}")),
+                color: Some(ui.visuals().weak_text_color()),
+                icon: icons::LOCKED,
+                name: item.name.clone(),
+            };
+            let hint = format!(
+                "The worktree {} has this branch. A branch is in one worktree at a time.",
+                worktree.path.display()
+            );
+            item_row(ui, &look).on_hover_text(hint)
+        }
+    };
+    return item_action(&response, item);
+}
+
+/// Draws the card of a worktree: its folder and its changes, then its branch.
+fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
+    let worktree = slot.worktree;
+    let stroke = slot_stroke(ui.visuals(), slot.position == 0);
+    return egui::Frame::new()
+        .stroke(stroke)
+        .corner_radius(8)
+        .inner_margin(Margin::same(4))
+        .show(ui, |card| {
+            card.horizontal(|line| {
+                line.add_space(8.0);
+                let title = format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
+                line.label(RichText::new(title).weak())
+                    .on_hover_text(worktree.path.display().to_string());
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                line.with_layout(right, |end| {
+                    end.add_space(8.0);
+                    let text = changes_text(worktree);
+                    let color = changes_color(end.visuals(), &text);
+                    end.label(RichText::new(text).small().color(color));
+                });
+            });
+            return slot_item(card, snap, slot);
+        })
+        .inner;
+}
+
+/// The tooltip of the item of a slot: the kind and the folder, then the distance.
+fn slot_hint(slot: &Slot<'_>, item: &Item) -> String {
+    let place = format!("Worktree: {}", slot.worktree.path.display());
+    if slot.position == 0 {
+        return item.divergence.map_or_else(
+            || return place.clone(),
+            |divergence| return format!("{place}\n{}", divergence_hint(divergence)),
+        );
+    }
+    return slot.worktree.versus_main.map_or_else(
+        || return place.clone(),
+        |divergence| return format!("{place}\n{}", versus_main_hint(divergence)),
+    );
+}
+
+/// Draws the item of a slot, and gives what the user asks for with it.
+fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
+    let item = slot.item.or_none()?;
+    let look = slot_look(ui.visuals(), snap, slot, item);
+    let response = item_row(ui, &look).on_hover_text(slot_hint(slot, item));
+    return item_action(&response, item);
+}
+
+/// How the item of a slot looks: its branch, or "detached at <id>" in the warning color. The main
+/// slot shows the distance to the upstream, and the other slots the distance to the main worktree.
+fn slot_look(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    slot: &Slot<'_>,
+    item: &Item,
+) -> RowLook {
+    if !item.key.starts_with(LOCAL_PREFIX) {
+        return RowLook {
+            badge: None,
+            color: Some(visuals.warn_fg_color),
+            icon: icons::DETACHED,
+            name: format!("detached at {}", git::short_id(item.tip)),
+        };
+    }
+    let badge = match slot.position {
+        0 => item.divergence.and_then(divergence_text),
+        _ => slot
+            .worktree
+            .versus_main
+            .and_then(divergence_text)
+            .map(|text| return format!("{text} main")),
+    };
+    return RowLook {
+        badge,
+        color: item_color(snap, item),
+        icon: icons::LOCAL_BRANCH,
+        name: item.name.clone(),
+    };
+}
+
+/// The border of a slot: the color of the selection for the main worktree, which the other slots
+/// compare to.
+fn slot_stroke(visuals: &egui::Visuals, is_main: bool) -> Stroke {
+    if is_main {
+        return Stroke::new(1.5, visuals.selection.bg_fill);
+    }
+    return visuals.widgets.noninteractive.bg_stroke;
+}
+
+/// The tooltip of the distance of a worktree to the main worktree.
+fn versus_main_hint(divergence: Divergence) -> String {
+    if divergence == Divergence::default() {
+        return "On the commit of the main worktree".to_owned();
+    }
+    return format!(
+        "{} that the main worktree does not have, {} of the main worktree that it does not have",
+        commits_text(divergence.ahead),
+        commits_text(divergence.behind)
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use gitkree_core::changes::{ChangeKind, ChangedFile, WorktreeStatus};
+    use gitkree_core::graph;
+    use gitkree_core::settings::Settings;
+
+    use super::*;
+
+    fn item(key: &str, kind: ItemKind, worktree: Option<usize>) -> Item {
+        return Item {
+            divergence: None,
+            key: key.to_owned(),
+            kind,
+            name: key.rsplit('/').next().unwrap_or(key).to_owned(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+            worktree,
+        };
+    }
+
+    fn snapshot() -> RepoSnapshot {
+        return RepoSnapshot {
+            commits: Vec::new(),
+            git_dir: PathBuf::from("/wt/main/.git"),
+            graph: graph::Layout::default(),
+            index: HashMap::new(),
+            items: vec![
+                item("refs/heads/fix", ItemKind::LocalBranch, None),
+                item("refs/heads/main", ItemKind::Worktree, Some(0)),
+                item("refs/remotes/origin/main", ItemKind::RemoteBranch, None),
+                item("worktree:/wt/spike", ItemKind::Worktree, Some(1)),
+            ],
+            name: "main".to_owned(),
+            path: PathBuf::from("/wt/main"),
+            settings: Settings::default(),
+            truncated: false,
+            uncommitted: Vec::new(),
+            worktrees: vec![
+                worktree("main", false),
+                worktree("spike", false),
+                worktree("gone", true),
+            ],
+        };
+    }
+
+    fn worktree(name: &str, prunable: bool) -> WorktreeInfo {
+        return WorktreeInfo {
+            branch: None,
+            changes: WorktreeStatus::default(),
+            head: None,
+            locked: false,
+            name: name.to_owned(),
+            path: PathBuf::from(format!("/wt/{name}")),
+            prunable,
+            versus_main: None,
+        };
+    }
+
+    #[test]
+    fn changes_count_each_file_one_time() {
+        let file = |path: &str| {
+            return ChangedFile {
+                kind: ChangeKind::Modified,
+                old_path: None,
+                path: PathBuf::from(path),
+            };
+        };
+        let mut found = worktree("main", false);
+        assert_eq!(changes_text(&found), "clean");
+        found.changes.staged = vec![file("a")];
+        assert_eq!(changes_text(&found), "1 change");
+        found.changes.unstaged = vec![file("a"), file("b")];
+        assert_eq!(
+            changes_text(&found),
+            "2 changes",
+            "a is staged and changed again"
+        );
+    }
+
+    #[test]
+    fn divergence_shows_only_the_counts_that_are_not_zero() {
+        let of = |ahead: usize, behind: usize| return Divergence { ahead, behind };
+        let [up, down] = [icons::AHEAD, icons::BEHIND];
+        assert_eq!(divergence_text(of(0, 0)), None, "up to date");
+        assert_eq!(divergence_text(of(2, 0)), Some(format!("{up}2")));
+        assert_eq!(divergence_text(of(2, 5)), Some(format!("{up}2 {down}5")));
+        assert_eq!(
+            divergence_hint(of(1, 5)),
+            "1 commit to push, 5 commits to pull"
+        );
+        assert_eq!(divergence_hint(of(0, 0)), "Up to date with its upstream");
+        assert_eq!(
+            versus_main_hint(of(1, 2)),
+            "1 commit that the main worktree does not have, 2 commits of the main worktree that it \
+             does not have"
+        );
+    }
+
+    #[test]
+    fn parts_give_a_slot_to_each_worktree_and_keep_the_branches_on_the_shelf() {
+        let snap = snapshot();
+        let found = parts(&snap);
+        let keys = |items: &[&Item]| {
+            return items
+                .iter()
+                .map(|found_item| return found_item.key.clone())
+                .collect::<Vec<_>>();
+        };
+        let slots: Vec<(usize, Option<String>)> = found
+            .slots
+            .iter()
+            .map(|slot| return (slot.position, slot.item.map(|held| return held.key.clone())))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                (0, Some("refs/heads/main".to_owned())),
+                (1, Some("worktree:/wt/spike".to_owned())),
+            ],
+            "a missing worktree has no slot"
+        );
+        assert_eq!(
+            keys(&found.shelf),
+            ["refs/heads/fix", "refs/heads/main"],
+            "a branch of a worktree stays on the shelf, with a lock"
+        );
+        assert_eq!(keys(&found.remote), ["refs/remotes/origin/main"]);
+    }
+
+    #[test]
+    fn project_items_show_the_lock_the_detached_slot_and_the_distance_to_main() {
+        let mut snap = snapshot();
+        snap.worktrees[1].versus_main = Some(Divergence {
+            ahead: 1,
+            behind: 2,
+        });
+        snap.items[3].key = "refs/heads/feature".to_owned();
+        snap.items[3].name = "feature".to_owned();
+        snap.items
+            .push(item("worktree:/wt/third", ItemKind::Worktree, Some(3)));
+        snap.worktrees.push(worktree("third", false));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            project_items(ui, &snap);
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let is_drawn = |wanted: &str| {
+            return output.shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+            });
+        };
+        let [up, down] = [icons::AHEAD, icons::BEHIND];
+        let id = git::short_id(Oid::from_bytes(&[1; 20]).unwrap());
+        for wanted in [
+            format!("{up}1 {down}2 main"),
+            "in spike".to_owned(),
+            format!("detached at {id}"),
+            "clean".to_owned(),
+        ] {
+            assert!(is_drawn(&wanted), "{wanted}");
+        }
+    }
+}

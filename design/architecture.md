@@ -35,6 +35,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/dialog.rs` | The dialog that is open, and the menu of a branch. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the choice of a branch, the plan, the confirmation. |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
+| `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon font, and the icon of each kind of item and label. |
 

@@ -11,6 +11,7 @@ mod icons;
 mod notifications;
 mod rebase_dialog;
 mod settings_dialog;
+mod sidebar;
 mod time_marks;
 mod touchpad;
 mod worker;

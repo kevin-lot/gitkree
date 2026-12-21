@@ -12,9 +12,13 @@ pub(crate) const AHEAD: &str = regular::ARROW_UP;
 pub(crate) const BEHIND: &str = regular::ARROW_DOWN;
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const COPY: &str = regular::COPY;
+/// A worktree without a branch.
+pub(crate) const DETACHED: &str = regular::WARNING;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 pub(crate) const LOCAL_BRANCH: &str = regular::GIT_BRANCH;
+/// A branch that a worktree has: it cannot go to a different worktree.
+pub(crate) const LOCKED: &str = regular::LOCK;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
@@ -46,15 +50,6 @@ pub(crate) const fn item_hint(kind: ItemKind) -> &'static str {
         ItemKind::LocalBranch => return "Local branch",
         ItemKind::RemoteBranch => return "Remote branch",
         ItemKind::Worktree => return "Worktree",
-    }
-}
-
-/// The icon of a kind of item.
-pub(crate) const fn item_icon(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::LocalBranch => return LOCAL_BRANCH,
-        ItemKind::RemoteBranch => return REMOTE_BRANCH,
-        ItemKind::Worktree => return WORKTREE,
     }
 }
 

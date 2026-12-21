@@ -14,11 +14,10 @@ use crate::graph::{self, Layout};
 use crate::people::{self, Person};
 use crate::settings::{self, Settings};
 
+/// The prefix of the local branches.
+pub const LOCAL_PREFIX: &str = "refs/heads/";
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
-
-/// The prefix of the local branches.
-const LOCAL_PREFIX: &str = "refs/heads/";
 
 /// The names of the main branch, after the default branch of `origin`.
 const MAIN_NAMES: [&str; 2] = ["main", "master"];
@@ -172,6 +171,9 @@ pub struct WorktreeInfo {
     pub name: String,
     pub path: PathBuf,
     pub prunable: bool,
+    /// The distance of the HEAD of this worktree to the HEAD of the main worktree. None for the main
+    /// worktree, and when a HEAD is missing.
+    pub versus_main: Option<Divergence>,
 }
 
 /// A local or a remote branch.
@@ -203,9 +205,10 @@ pub fn common_folder(path: &Path) -> Result<PathBuf, OpenError> {
 /// When `path` is not in a repository, or when the repository cannot be read.
 pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> {
     let repo = open_main(path).or_error()?;
-    let worktrees = collect_worktrees(&repo)
+    let mut worktrees = collect_worktrees(&repo)
         .map_err(LoadError::ReadWorktrees)
         .or_error()?;
+    set_versus_main(&repo, &mut worktrees);
     let root = match worktrees.first() {
         None => return Err(LoadError::NoMainWorktree),
         Some(main) => main.path.clone(),
@@ -504,6 +507,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         head: main_head,
         locked: false,
         prunable: false,
+        versus_main: None,
     }];
 
     for name in names.iter().flatten() {
@@ -635,6 +639,18 @@ where
     return owners;
 }
 
+/// Gives each linked worktree its distance to the main worktree.
+fn set_versus_main(repo: &Repository, worktrees: &mut [WorktreeInfo]) {
+    let main_head = worktrees.first().and_then(|main| return main.head);
+    for worktree in worktrees.iter_mut().skip(1) {
+        worktree.versus_main = worktree
+            .head
+            .zip(main_head)
+            .and_then(|(head, main)| return repo.graph_ahead_behind(head, main).ok())
+            .map(|(ahead, behind)| return Divergence { ahead, behind });
+    }
+}
+
 /// Reads the history from the tips, the children before the parents. The flag is true when the
 /// history stops at `max_commits`.
 fn walk(
@@ -693,6 +709,7 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
         head: None,
         locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
         prunable,
+        versus_main: None,
     };
     if !prunable {
         match Repository::open_from_worktree(worktree) {
@@ -895,6 +912,56 @@ mod tests {
     }
 
     #[test]
+    fn load_gives_the_distance_of_each_worktree_to_the_main_worktree() {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let commit_on = |reference: &str, parent: Oid| {
+            let parent = repo.find_commit(parent).unwrap();
+            // The name of the branch as message: two commits never have the same id
+            return repo
+                .commit(
+                    Some(reference),
+                    &author,
+                    &author,
+                    reference,
+                    &tree,
+                    &[&parent],
+                )
+                .unwrap();
+        };
+        let root = repo
+            .commit(Some("HEAD"), &author, &author, "root", &tree, &[])
+            .unwrap();
+        repo.branch("feature", &repo.find_commit(root).unwrap(), false)
+            .unwrap();
+        commit_on("refs/heads/feature", root);
+        commit_on("HEAD", root);
+        let reference = repo.find_reference("refs/heads/feature").unwrap();
+        let mut options = git2::WorktreeAddOptions::new();
+        repo.worktree(
+            "linked",
+            &dir.path().join(".git/linked"),
+            Some(options.reference(Some(&reference))),
+        )
+        .unwrap();
+        let snap = load(dir.path(), 10).unwrap();
+        let distances: Vec<Option<Divergence>> = snap
+            .worktrees
+            .iter()
+            .map(|worktree| return worktree.versus_main)
+            .collect();
+        let feature = Divergence {
+            ahead: 1,
+            behind: 1,
+        };
+        assert_eq!(distances, [None, Some(feature)]);
+    }
+
+    #[test]
     fn load_keeps_the_default_branch_of_origin_in_lane_0() {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
@@ -1067,6 +1134,7 @@ mod tests {
             head: head.map(oid),
             locked: false,
             prunable: false,
+            versus_main: None,
         };
     }
 }

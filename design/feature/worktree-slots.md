@@ -66,7 +66,7 @@ it is not, the app asks for "Rebase on main" first.
 ### Stages
 Each stage is a pull request. A write needs a decision record first.
 
-1. The slots and the shelf, read only. The drops are not possible yet.
+1. The slots and the shelf, read only. The drops are not possible yet. Done.
 2. Drop a branch on a slot, and on the empty space: the switch in any worktree, and
    `git worktree add`. One decision.
 3. "Rebase on main", "Land in main", the drop of a commit, and the drop of a slot on a slot. One
