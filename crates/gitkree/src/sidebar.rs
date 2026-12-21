@@ -428,55 +428,6 @@ mod tests {
 
     use super::*;
 
-    fn item(key: &str, kind: ItemKind, worktree: Option<usize>) -> Item {
-        return Item {
-            divergence: None,
-            key: key.to_owned(),
-            kind,
-            name: key.rsplit('/').next().unwrap_or(key).to_owned(),
-            tip: Oid::from_bytes(&[1; 20]).unwrap(),
-            worktree,
-        };
-    }
-
-    fn snapshot() -> RepoSnapshot {
-        return RepoSnapshot {
-            commits: Vec::new(),
-            git_dir: PathBuf::from("/wt/main/.git"),
-            graph: graph::Layout::default(),
-            index: HashMap::new(),
-            items: vec![
-                item("refs/heads/fix", ItemKind::LocalBranch, None),
-                item("refs/heads/main", ItemKind::Worktree, Some(0)),
-                item("refs/remotes/origin/main", ItemKind::RemoteBranch, None),
-                item("worktree:/wt/spike", ItemKind::Worktree, Some(1)),
-            ],
-            name: "main".to_owned(),
-            path: PathBuf::from("/wt/main"),
-            settings: Settings::default(),
-            truncated: false,
-            uncommitted: Vec::new(),
-            worktrees: vec![
-                worktree("main", false),
-                worktree("spike", false),
-                worktree("gone", true),
-            ],
-        };
-    }
-
-    fn worktree(name: &str, prunable: bool) -> WorktreeInfo {
-        return WorktreeInfo {
-            branch: None,
-            changes: WorktreeStatus::default(),
-            head: None,
-            locked: false,
-            name: name.to_owned(),
-            path: PathBuf::from(format!("/wt/{name}")),
-            prunable,
-            versus_main: None,
-        };
-    }
-
     #[test]
     fn changes_count_each_file_one_time() {
         let file = |path: &str| {
@@ -515,6 +466,17 @@ mod tests {
             "1 commit that the main worktree does not have, 2 commits of the main worktree that it \
              does not have"
         );
+    }
+
+    fn item(key: &str, kind: ItemKind, worktree: Option<usize>) -> Item {
+        return Item {
+            divergence: None,
+            key: key.to_owned(),
+            kind,
+            name: key.rsplit('/').next().unwrap_or(key).to_owned(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+            worktree,
+        };
     }
 
     #[test]
@@ -581,5 +543,43 @@ mod tests {
         ] {
             assert!(is_drawn(&wanted), "{wanted}");
         }
+    }
+
+    fn snapshot() -> RepoSnapshot {
+        return RepoSnapshot {
+            commits: Vec::new(),
+            git_dir: PathBuf::from("/wt/main/.git"),
+            graph: graph::Layout::default(),
+            index: HashMap::new(),
+            items: vec![
+                item("refs/heads/fix", ItemKind::LocalBranch, None),
+                item("refs/heads/main", ItemKind::Worktree, Some(0)),
+                item("refs/remotes/origin/main", ItemKind::RemoteBranch, None),
+                item("worktree:/wt/spike", ItemKind::Worktree, Some(1)),
+            ],
+            name: "main".to_owned(),
+            path: PathBuf::from("/wt/main"),
+            settings: Settings::default(),
+            truncated: false,
+            uncommitted: Vec::new(),
+            worktrees: vec![
+                worktree("main", false),
+                worktree("spike", false),
+                worktree("gone", true),
+            ],
+        };
+    }
+
+    fn worktree(name: &str, prunable: bool) -> WorktreeInfo {
+        return WorktreeInfo {
+            branch: None,
+            changes: WorktreeStatus::default(),
+            head: None,
+            locked: false,
+            name: name.to_owned(),
+            path: PathBuf::from(format!("/wt/{name}")),
+            prunable,
+            versus_main: None,
+        };
     }
 }
