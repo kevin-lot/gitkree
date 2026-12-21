@@ -68,7 +68,8 @@ Each stage is a pull request. A write needs a decision record first.
 
 1. The slots and the shelf, read only. The drops are not possible yet. Done.
 2. Drop a branch on a slot, and on the empty space: the switch in any worktree, and
-   `git worktree add`. One decision.
+   `git worktree add` ([0009](../decision/0009-switch-and-add-a-worktree.md)). Done: the zone of
+   the empty space shows only during a drag, and the locked branches cannot be dragged.
 3. "Rebase on main", "Land in main", the drop of a commit, and the drop of a slot on a slot. One
    decision for the cherry-pick and the fast-forward.
 

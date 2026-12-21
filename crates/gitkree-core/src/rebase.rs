@@ -103,20 +103,6 @@ pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
     return make_plan(&repo, branch, onto);
 }
 
-/// The folder of the worktree that has the branch.
-pub(crate) fn worktree_of(repo: &Repository, branch: &str) -> Option<PathBuf> {
-    let full = full_name(branch);
-    let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
-        return head.symbolic_target().ok().flatten() == Some(full.as_str());
-    });
-    // A bare repository has a HEAD but no folder: a linked worktree can have its branch
-    return repo
-        .workdir()
-        .filter(|_| return is_main)
-        .map(Path::to_path_buf)
-        .or_else(|| return checkout::checked_out_elsewhere(repo, branch));
-}
-
 /// Refuses a worktree that the rebase cannot write without a loss.
 fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
     let repo = git::open(folder).or_error()?;
@@ -150,7 +136,7 @@ fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
 
 /// Puts the new files in the worktree of the branch, when it has one, then moves the branch.
 fn finish(repo: &Repository, plan: &Plan, new_tip: Oid) -> Result<(), Refusal> {
-    let folder = match worktree_of(repo, &plan.branch) {
+    let folder = match checkout::worktree_of(repo, &plan.branch) {
         None => {
             let lock = lock_branch(repo, plan).or_error()?;
             return move_branch(lock, plan, new_tip).map_err(Refusal::Git);
@@ -209,7 +195,7 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
         Ok(base) if base == onto_tip => return Err(Refusal::UpToDate),
         Ok(_) => {}
     }
-    match worktree_of(repo, branch) {
+    match checkout::worktree_of(repo, branch) {
         None => {}
         Some(folder) => check_worktree(&folder, onto_tip).or_error()?,
     }

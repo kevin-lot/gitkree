@@ -64,7 +64,7 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
         return Err(Refusal::Moved);
     }
     repo.find_commit(*target).map_err(Refusal::Git).or_error()?;
-    match rebase::worktree_of(&repo, branch) {
+    match checkout::worktree_of(&repo, branch) {
         None => {}
         Some(folder) => check_worktree(&folder).or_error()?,
     }

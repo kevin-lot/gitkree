@@ -32,6 +32,8 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
+    /// Create a worktree of this repository for a branch: its full name.
+    AddWorktree(PathBuf, String),
     /// Read the diff of a file of a change set of this repository.
     Diff(PathBuf, ChangeSet, ChangedFile, View),
     /// Read the files that a commit of this repository changes.
@@ -54,11 +56,14 @@ pub(crate) enum Request {
     Set(PathBuf, Change),
     /// Change the index of a worktree of this repository.
     Stage(PathBuf, stage::Order),
-    /// Switch the main worktree of this repository to a branch: its full name.
-    Switch(PathBuf, String),
+    /// Switch a worktree of this repository to a branch: the folder of the worktree, and the full
+    /// name of the branch.
+    Switch(PathBuf, PathBuf, String),
 }
 
 pub(crate) enum Response {
+    /// The new worktree of this repository: its local branch and its folder, or the error.
+    Added(PathBuf, Result<(String, PathBuf), SwitchError>),
     /// The worktrees of the followed repository are read: the text of their files can be different.
     Checked(PathBuf),
     /// The diff of a file of a change set of this repository, or the error.
@@ -219,6 +224,12 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
+            Msg::Ui(Request::AddWorktree(project, full)) => {
+                let result = checkout::add_worktree(&project, &full);
+                // Also without a watcher: the sidebar shows the new slot
+                self.request_load(project.clone());
+                self.reply(Response::Added(project, result));
+            }
             Msg::Ui(Request::Diff(project, change_set, file, view)) => {
                 let diff = file_diff::read(&project, &change_set, &file, view);
                 self.reply(Response::Diff(project, change_set, file, view, diff));
@@ -261,8 +272,8 @@ impl State {
                 self.request_load(project.clone());
                 self.reply(Response::Staged(project, result));
             }
-            Msg::Ui(Request::Switch(project, full)) => {
-                let result = checkout::switch(&project, &full);
+            Msg::Ui(Request::Switch(project, worktree, full)) => {
+                let result = checkout::switch(&project, &worktree, &full);
                 // Also without a watcher: the history shows the new HEAD
                 self.request_load(project.clone());
                 self.reply(Response::Switched(project, result));
@@ -481,7 +492,8 @@ mod tests {
                         return;
                     }
                     Ok(
-                        Response::Checked(_)
+                        Response::Added(..)
+                        | Response::Checked(_)
                         | Response::Diff(..)
                         | Response::Files(..)
                         | Response::Loaded(..)
@@ -545,7 +557,8 @@ mod tests {
         let mut loaded = HashSet::new();
         while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
             match response {
-                Response::Checked(_)
+                Response::Added(..)
+                | Response::Checked(_)
                 | Response::Diff(..)
                 | Response::Failed(..)
                 | Response::Files(..)
@@ -622,7 +635,8 @@ mod tests {
                 assert_eq!((branch.as_str(), onto), ("late", main));
                 plan
             }
-            Response::Checked(_)
+            Response::Added(..)
+            | Response::Checked(_)
             | Response::Diff(..)
             | Response::Failed(..)
             | Response::Files(..)
@@ -717,6 +731,7 @@ mod tests {
         project.wait_until_quiet();
         project.worker.send(Request::Switch(
             project.path(),
+            project.path(),
             "refs/heads/other".to_owned(),
         ));
         let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
@@ -765,7 +780,8 @@ mod tests {
             // The new objects can also cause a load
             loop {
                 match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
-                    Response::Checked(_)
+                    Response::Added(..)
+                    | Response::Checked(_)
                     | Response::Failed(..)
                     | Response::Files(..)
                     | Response::Loaded(..)
