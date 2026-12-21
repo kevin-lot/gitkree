@@ -95,6 +95,17 @@ Right-click a project, then "Remote origin…", to change the URL of `origin` or
 does not test the URL, and a separate push URL (`pushurl`) stays the same. Run `git fetch` then, to
 get the branches of the new repository.
 
+### Delete a branch
+Right-click a local branch, in the sidebar or on its label in the graph, then "Delete branch". It
+deletes the branch and its settings, such as its upstream.
+
+- A branch whose commits are all in the HEAD of the main worktree, or in its upstream, goes at once.
+- A branch with commits of its own asks for a confirmation first, with their number.
+
+The notification gives the last commit of the branch: `git branch <name> <commit>` brings it back.
+gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
+or a bisect of the branch is in progress. A remote branch cannot be deleted: that is a push.
+
 ### Rebase
 Right-click a local branch, then "Rebase onto…", and choose the other branch. gitkree tells how many
 commits it will write again, and warns when they are already pushed. Click "Rebase" to confirm.

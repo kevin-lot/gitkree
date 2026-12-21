@@ -24,6 +24,8 @@ gitkree shows the git history of more than one project in one window, with their
   it (soft reset: the files stay).
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
   `origin`.
+- **Delete branch**: a right-click deletes a local branch. A branch with commits of its own asks for
+  a confirmation.
 - **Rebase**: a right-click rebases a local branch. A conflict changes nothing.
 - **Land in main**: a worktree card rebases its branch on `main`, or moves `main` forward to it
   (fast-forward only).
