@@ -33,6 +33,7 @@ use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnap
 use gitkree_core::graph;
 use gitkree_core::people::Person;
 use gitkree_core::rebase::{Plan, Refusal};
+use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{Change, WriteError};
 use gitkree_exit::{OrError as _, OrNone as _};
 
@@ -509,6 +510,9 @@ impl GitkreeApp {
             Response::Rebased(project, plan, result) => {
                 self.receive_rebase(&project, &plan, &result);
             }
+            Response::Reset(project, order, result) => {
+                self.receive_reset(&project, &order, &result);
+            }
             Response::Set(project, change, result) => self.receive_set(&project, &change, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
         }
@@ -565,7 +569,7 @@ impl GitkreeApp {
         plan: Result<Plan, Refusal>,
     ) {
         match &mut self.dialog {
-            None | Some(Dialog::Setting(_)) => {}
+            None | Some(Dialog::Reset(_) | Dialog::Setting(_)) => {}
             Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
         }
     }
@@ -577,6 +581,20 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, rebase_text(plan, result));
+    }
+
+    /// Shows the result of a soft reset.
+    fn receive_reset(
+        &mut self,
+        project: &Path,
+        order: &Order,
+        result: &Result<(), reset::Refusal>,
+    ) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(()) => Kind::Info,
+        };
+        self.notify(project, kind, reset_text(order, result));
     }
 
     /// Shows the result of the change of a setting.
@@ -1849,6 +1867,21 @@ fn rebase_text(plan: &Plan, result: &Result<usize, Refusal>) -> String {
     }
 }
 
+/// The text of the result of a soft reset. It gives the old commit, to undo it.
+fn reset_text(order: &Order, result: &Result<(), reset::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No reset of {}: {refusal}", order.branch),
+        Ok(()) => {
+            return format!(
+                "Reset {} to {}. It was at {}",
+                order.branch,
+                git::short_id(order.target),
+                git::short_id(order.tip)
+            );
+        }
+    }
+}
+
 /// The text of the result of a switch.
 fn result_text(result: &Result<String, SwitchError>) -> String {
     match result {
@@ -2783,6 +2816,21 @@ mod tests {
             2,
             "the refusal comes after the switch"
         );
+    }
+
+    #[test]
+    fn reset_text_gives_the_old_commit() {
+        let order = Order {
+            branch: "feature".to_owned(),
+            target: Oid::from_bytes(&[2; 20]).unwrap(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+        };
+        assert_eq!(
+            reset_text(&order, &Ok(())),
+            "Reset feature to 02020202. It was at 01010101"
+        );
+        let refused = reset_text(&order, &Err(reset::Refusal::Moved));
+        assert!(refused.starts_with("No reset of feature: "), "{refused}");
     }
 
     #[test]

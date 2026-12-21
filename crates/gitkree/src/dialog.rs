@@ -4,14 +4,17 @@ use std::path::Path;
 
 use eframe::egui;
 use git2::Oid;
-use gitkree_core::git::RepoSnapshot;
+use gitkree_core::git::{Item, LOCAL_PREFIX, RepoSnapshot};
+use gitkree_core::reset::Order;
 
 use crate::rebase_dialog::{self, RebaseDialog};
+use crate::reset_dialog::{self, ResetDialog};
 use crate::settings_dialog::{self, Field, SettingsDialog};
 use crate::worker::Request;
 
 pub(crate) enum Dialog {
     Rebase(RebaseDialog),
+    Reset(ResetDialog),
     Setting(SettingsDialog),
 }
 
@@ -21,6 +24,7 @@ impl Dialog {
             Topic::Rebase(branch) => {
                 return Self::Rebase(RebaseDialog::new(project, snap, branch));
             }
+            Topic::Reset(order) => return Self::Reset(ResetDialog::new(project, snap, order)),
             Topic::Setting(field) => {
                 return Self::Setting(SettingsDialog::new(project, snap, field));
             }
@@ -30,6 +34,7 @@ impl Dialog {
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
             Self::Rebase(dialog) => return show_rebase(dialog, ctx),
+            Self::Reset(dialog) => return show_reset(dialog, ctx),
             Self::Setting(dialog) => return show_setting(dialog, ctx),
         }
     }
@@ -48,6 +53,8 @@ pub(crate) struct Outcome {
 pub(crate) enum Topic {
     /// The rebase of a local branch: its short name.
     Rebase(String),
+    /// The soft reset of a local branch to a commit.
+    Reset(Order),
     Setting(Field),
 }
 
@@ -69,13 +76,47 @@ pub(crate) fn branch_menu(ui: &mut egui::Ui, branch: &str) -> Option<Topic> {
     return topic;
 }
 
-/// The menu of a commit. It gives the dialog that the user wants.
-pub(crate) fn commit_menu(ui: &mut egui::Ui, at: Oid) -> Option<Topic> {
-    if ui.button("Create branch…").clicked() {
+/// The menu of a commit: a new branch, or the reset of a local branch of `items` to it. It gives the
+/// dialog that the user wants.
+pub(crate) fn commit_menu(ui: &mut egui::Ui, at: Oid, items: &[Item]) -> Option<Topic> {
+    let create = ui.button("Create branch…").clicked();
+    if create {
         ui.close();
-        return Some(Topic::Setting(Field::Create(at)));
     }
-    return None;
+    let reset = ui
+        .menu_button("Reset branch to here", |branches| {
+            return reset_menu(branches, at, items);
+        })
+        .inner
+        .flatten();
+    return create
+        .then_some(Topic::Setting(Field::Create(at)))
+        .or(reset);
+}
+
+/// The local branches that can move to the commit `at`: the ones that are not on it.
+fn reset_menu(ui: &mut egui::Ui, at: Oid, items: &[Item]) -> Option<Topic> {
+    let mut topic = None;
+    let movable = items
+        .iter()
+        .filter(|item| return item.tip != at)
+        .filter_map(|item| {
+            return item
+                .key
+                .strip_prefix(LOCAL_PREFIX)
+                .map(|branch| return (branch, item.tip));
+        });
+    for (branch, tip) in movable {
+        if ui.button(format!("{branch}…")).clicked() {
+            ui.close();
+            topic = Some(Topic::Reset(Order {
+                branch: branch.to_owned(),
+                target: at,
+                tip,
+            }));
+        }
+    }
+    return topic;
 }
 
 fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
@@ -105,6 +146,23 @@ fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
             };
         }
     }
+}
+
+fn show_reset(dialog: &mut ResetDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let request = match answer {
+        reset_dialog::Answer::Close => None,
+        reset_dialog::Answer::Run(order) => {
+            Some(Request::Reset(dialog.project().to_path_buf(), order))
+        }
+    };
+    return Outcome {
+        closes: true,
+        request,
+    };
 }
 
 fn show_setting(dialog: &mut SettingsDialog, ctx: &egui::Context) -> Outcome {

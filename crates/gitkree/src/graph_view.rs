@@ -14,7 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
-use gitkree_core::git::{CommitRow, RefKind, RefLabel, RepoSnapshot};
+use gitkree_core::git::{CommitRow, Item, RefKind, RefLabel, RepoSnapshot};
 use gitkree_core::graph::Row;
 
 use gitkree_exit::OrNone as _;
@@ -677,7 +677,8 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             let branch = menu_branch.as_deref();
             if branch.is_some() || matches!(kind, RowKind::Commit(_)) {
                 response.context_menu(|menu| {
-                    *topic = row_menu(menu, kind, branch).or_else(|| return topic.take());
+                    *topic =
+                        row_menu(menu, kind, branch, &snap.items).or_else(|| return topic.take());
                 });
             }
 
@@ -832,7 +833,12 @@ fn row_kind<'view>(
 }
 
 /// The menu of a row: the one of the local branch under the pointer, then the one of the commit.
-fn row_menu(ui: &mut egui::Ui, kind: RowKind<'_>, branch: Option<&str>) -> Option<Topic> {
+fn row_menu(
+    ui: &mut egui::Ui,
+    kind: RowKind<'_>,
+    branch: Option<&str>,
+    items: &[Item],
+) -> Option<Topic> {
     let from_branch = branch.and_then(|name| return dialog::branch_menu(ui, name));
     match kind {
         RowKind::Commit(commit) => {
@@ -840,7 +846,7 @@ fn row_menu(ui: &mut egui::Ui, kind: RowKind<'_>, branch: Option<&str>) -> Optio
                 ui.separator();
             }
             // Drawn in all the cases: the menu shows the button
-            let from_commit = dialog::commit_menu(ui, commit.oid);
+            let from_commit = dialog::commit_menu(ui, commit.oid, items);
             return from_branch.or(from_commit);
         }
         RowKind::Uncommitted(_) => return from_branch,
