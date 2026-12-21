@@ -50,7 +50,7 @@ struct Target {
 pub(crate) fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<PathBuf> {
     let expected = format!("ref: {LOCAL_PREFIX}{local}");
     let names = repo.worktrees().ok().or_none()?;
-    return names.iter().flatten().flatten().find_map(|name| {
+    return names.iter().flatten().find_map(|name| {
         let head_file = repo.path().join("worktrees").join(name).join("HEAD");
         let head = fs::read_to_string(head_file).ok().or_none()?;
         if head.trim() != expected {
@@ -464,10 +464,7 @@ mod tests {
         assert_eq!(head(&repo), "refs/heads/feat/x");
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "remote");
         let branch = repo.find_branch("feat/x", BranchType::Local).unwrap();
-        assert_eq!(
-            branch.upstream().unwrap().name().unwrap(),
-            Some("origin/feat/x")
-        );
+        assert_eq!(branch.upstream().unwrap().name().unwrap(), "origin/feat/x");
     }
 
     #[test]
