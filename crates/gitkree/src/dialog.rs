@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use git2::Oid;
+use gitkree_core::delete::Unmerged;
 use gitkree_core::git::{Item, LOCAL_PREFIX, RepoSnapshot};
 use gitkree_core::reset::Order;
 
+use crate::delete_dialog::{self, DeleteDialog};
 use crate::rebase_dialog::{self, RebaseDialog};
 use crate::remove_dialog::{self, RemoveDialog};
 use crate::reset_dialog::{self, ResetDialog};
@@ -14,6 +16,7 @@ use crate::settings_dialog::{self, Field, SettingsDialog};
 use crate::worker::Request;
 
 pub(crate) enum Dialog {
+    Delete(DeleteDialog),
     Rebase(RebaseDialog),
     Remove(RemoveDialog),
     Reset(ResetDialog),
@@ -21,29 +24,42 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, topic: Topic) -> Self {
-        match topic {
+    /// Opens the dialog of a topic. A topic that needs no dialog gives its request at once.
+    pub(crate) fn open(project: &Path, snap: &RepoSnapshot, topic: Topic) -> Opened {
+        let dialog = match topic {
+            Topic::ConfirmDelete { branch, unmerged } => {
+                Self::Delete(DeleteDialog::new(project, branch, unmerged))
+            }
+            // The worker asks for a confirmation only when the branch has commits of its own
+            Topic::DeleteBranch(branch) => {
+                return Opened::Request(Request::DeleteBranch(project.to_path_buf(), branch, None));
+            }
             Topic::Rebase { branch, onto } => {
-                return Self::Rebase(RebaseDialog::new(project, snap, branch, onto));
+                Self::Rebase(RebaseDialog::new(project, snap, branch, onto))
             }
-            Topic::RemoveWorktree(folder) => {
-                return Self::Remove(RemoveDialog::new(project, snap, folder));
-            }
-            Topic::Reset(order) => return Self::Reset(ResetDialog::new(project, snap, order)),
-            Topic::Setting(field) => {
-                return Self::Setting(SettingsDialog::new(project, snap, field));
-            }
-        }
+            Topic::RemoveWorktree(folder) => Self::Remove(RemoveDialog::new(project, snap, folder)),
+            Topic::Reset(order) => Self::Reset(ResetDialog::new(project, snap, order)),
+            Topic::Setting(field) => Self::Setting(SettingsDialog::new(project, snap, field)),
+        };
+        return Opened::Dialog(dialog);
     }
 
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
+            Self::Delete(dialog) => return show_delete(dialog, ctx),
             Self::Rebase(dialog) => return show_rebase(dialog, ctx),
             Self::Remove(dialog) => return show_remove(dialog, ctx),
             Self::Reset(dialog) => return show_reset(dialog, ctx),
             Self::Setting(dialog) => return show_setting(dialog, ctx),
         }
     }
+}
+
+/// What a topic opens.
+pub(crate) enum Opened {
+    Dialog(Dialog),
+    /// A request for the worker, with no dialog.
+    Request(Request),
 }
 
 /// What the app does after a frame of the dialog.
@@ -57,6 +73,13 @@ pub(crate) struct Outcome {
 /// What a dialog is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
+    /// The confirmation of the deletion of a local branch that has commits of its own.
+    ConfirmDelete {
+        branch: String,
+        unmerged: Unmerged,
+    },
+    /// The deletion of a local branch: its short name.
+    DeleteBranch(String),
     /// The rebase of a local branch: its short name, and the full name of the other branch when the
     /// user chose it already.
     Rebase {
@@ -86,6 +109,11 @@ pub(crate) fn branch_menu(ui: &mut egui::Ui, branch: &str) -> Option<Topic> {
     }
     if ui.button("Set upstream…").clicked() {
         topic = Some(Topic::Setting(Field::Upstream(branch.to_owned())));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("Delete branch").clicked() {
+        topic = Some(Topic::DeleteBranch(branch.to_owned()));
         ui.close();
     }
     return topic;
@@ -132,6 +160,25 @@ fn reset_menu(ui: &mut egui::Ui, at: Oid, items: &[Item]) -> Option<Topic> {
         }
     }
     return topic;
+}
+
+fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let request = match answer {
+        delete_dialog::Answer::Close => None,
+        delete_dialog::Answer::Run(tip) => Some(Request::DeleteBranch(
+            dialog.project().to_path_buf(),
+            dialog.branch().to_owned(),
+            Some(tip),
+        )),
+    };
+    return Outcome {
+        closes: true,
+        request,
+    };
 }
 
 fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {

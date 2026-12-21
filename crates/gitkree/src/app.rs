@@ -15,7 +15,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::console;
-use crate::dialog::{Dialog, Topic};
+use crate::dialog::{Dialog, Opened, Topic};
 use crate::diff_view::{DiffMode, DiffText};
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{self, color_slot};
@@ -28,6 +28,7 @@ use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::SwitchError;
+use gitkree_core::delete;
 use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnapshot};
 use gitkree_core::graph;
@@ -340,7 +341,8 @@ impl GitkreeApp {
         match (topic, &self.saved.active) {
             (None, _) | (_, None) => {}
             (Some(chosen), Some(project)) => {
-                self.dialog = Some(Dialog::new(project, snap, chosen));
+                let opened = Dialog::open(project, snap, chosen);
+                place(&mut self.dialog, &self.worker, opened);
             }
         }
     }
@@ -454,7 +456,8 @@ impl GitkreeApp {
         match self.repos.get(project) {
             None | Some(RepoState::Error(_) | RepoState::Loading) => {}
             Some(RepoState::Ready(snap)) => {
-                self.dialog = Some(Dialog::new(project, snap, topic));
+                let opened = Dialog::open(project, snap, topic);
+                place(&mut self.dialog, &self.worker, opened);
             }
         }
     }
@@ -495,6 +498,9 @@ impl GitkreeApp {
         match response {
             Response::Added(project, result) => self.receive_added(&project, &result),
             Response::Checked(project) => self.refresh_diff(&project),
+            Response::Deleted(project, branch, result) => {
+                self.receive_deleted(&project, &branch, result);
+            }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, (&file, shown_view), result);
             }
@@ -541,6 +547,33 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, added_text(result));
+    }
+
+    /// Shows the result of the deletion of a branch. A branch with commits of its own asks for a
+    /// confirmation.
+    fn receive_deleted(
+        &mut self,
+        project: &Path,
+        branch: &str,
+        result: Result<Oid, delete::Refusal>,
+    ) {
+        match result {
+            Err(delete::Refusal::NotMerged(unmerged)) => {
+                let topic = Topic::ConfirmDelete {
+                    branch: branch.to_owned(),
+                    unmerged,
+                };
+                self.open_dialog(project, topic);
+            }
+            Err(refusal) => {
+                self.notify(
+                    project,
+                    Kind::Error,
+                    format!("No deletion of {branch}: {refusal}"),
+                );
+            }
+            Ok(tip) => self.notify(project, Kind::Info, deleted_text(branch, tip)),
+        }
     }
 
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
@@ -623,7 +656,9 @@ impl GitkreeApp {
         plan: Result<Plan, Refusal>,
     ) {
         match &mut self.dialog {
-            None | Some(Dialog::Remove(_) | Dialog::Reset(_) | Dialog::Setting(_)) => {}
+            None
+            | Some(Dialog::Delete(_) | Dialog::Remove(_) | Dialog::Reset(_) | Dialog::Setting(_)) =>
+                {}
             Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
         }
     }
@@ -1571,6 +1606,12 @@ fn date_text(seconds: i64) -> String {
     });
 }
 
+/// The text of a deletion. It gives the command that brings the branch back.
+fn deleted_text(branch: &str, tip: Oid) -> String {
+    let id = git::short_id(tip);
+    return format!("Deleted {branch}. It was at {id}: git branch {branch} {id} brings it back");
+}
+
 /// The description of a commit. The user changes its height with the line below it. A small space
 /// makes it lower, but the height that the user chose stays for a larger space.
 fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
@@ -2055,6 +2096,14 @@ fn picked_text(oid: Oid, branch: &str, result: &Result<Picked, pick::Refusal>) -
                 git::short_id(picked.old_tip)
             );
         }
+    }
+}
+
+/// Keeps the dialog of a topic, or sends its request when it needs no dialog.
+fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
+    match opened {
+        Opened::Dialog(shown) => *dialog = Some(shown),
+        Opened::Request(request) => worker.send(request),
     }
 }
 
@@ -2647,6 +2696,15 @@ mod tests {
         assert_eq!(text.len(), "01:00, 1970-01-01".len());
         assert_eq!(text.find(", "), Some(5));
         assert_eq!(date_text(i64::MAX), "");
+    }
+
+    #[test]
+    fn deleted_text_gives_the_command_that_brings_the_branch_back() {
+        let tip = Oid::from_bytes(&[1; 20]).unwrap();
+        assert_eq!(
+            deleted_text("feature", tip),
+            "Deleted feature. It was at 01010101: git branch feature 01010101 brings it back"
+        );
     }
 
     #[test]

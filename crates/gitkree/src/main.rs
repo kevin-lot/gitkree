@@ -2,6 +2,7 @@
 
 mod app;
 mod console;
+mod delete_dialog;
 mod dialog;
 mod diff_view;
 mod dump;

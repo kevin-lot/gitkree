@@ -16,6 +16,7 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 use git2::Oid;
 use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::{self, SwitchError};
+use gitkree_core::delete;
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::land::{self, Landed};
@@ -36,6 +37,9 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) enum Request {
     /// Create a worktree of this repository for a branch: its full name.
     AddWorktree(PathBuf, String),
+    /// Delete a local branch of this repository: its short name, and its last commit when the user
+    /// confirmed the loss of its commits.
+    DeleteBranch(PathBuf, String, Option<Oid>),
     /// Read the diff of a file of a change set of this repository.
     Diff(PathBuf, ChangeSet, ChangedFile, View),
     /// Read the files that a commit of this repository changes.
@@ -76,6 +80,9 @@ pub(crate) enum Response {
     Added(PathBuf, Result<(String, PathBuf), SwitchError>),
     /// The worktrees of the followed repository are read: the text of their files can be different.
     Checked(PathBuf),
+    /// The deletion of a local branch of this repository: its short name, and its last commit or the
+    /// refusal.
+    Deleted(PathBuf, String, Result<Oid, delete::Refusal>),
     /// The diff of a file of a change set of this repository, or the error.
     Diff(
         PathBuf,
@@ -247,6 +254,12 @@ impl State {
                 // Also without a watcher: the sidebar shows the new slot
                 self.request_load(project.clone());
                 self.reply(Response::Added(project, result));
+            }
+            Msg::Ui(Request::DeleteBranch(project, branch, confirmed)) => {
+                let result = delete::branch(&project, &branch, confirmed);
+                // Also without a watcher: the sidebar shows one branch less
+                self.request_load(project.clone());
+                self.reply(Response::Deleted(project, branch, result));
             }
             Msg::Ui(Request::Diff(project, change_set, file, view)) => {
                 let diff = file_diff::read(&project, &change_set, &file, view);
@@ -536,6 +549,7 @@ mod tests {
                     Ok(
                         Response::Added(..)
                         | Response::Checked(_)
+                        | Response::Deleted(..)
                         | Response::Diff(..)
                         | Response::Files(..)
                         | Response::Landed(..)
@@ -605,6 +619,7 @@ mod tests {
             match response {
                 Response::Added(..)
                 | Response::Checked(_)
+                | Response::Deleted(..)
                 | Response::Diff(..)
                 | Response::Failed(..)
                 | Response::Files(..)
@@ -687,6 +702,7 @@ mod tests {
             }
             Response::Added(..)
             | Response::Checked(_)
+            | Response::Deleted(..)
             | Response::Diff(..)
             | Response::Failed(..)
             | Response::Files(..)
@@ -836,6 +852,7 @@ mod tests {
                 match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
                     Response::Added(..)
                     | Response::Checked(_)
+                    | Response::Deleted(..)
                     | Response::Failed(..)
                     | Response::Files(..)
                     | Response::Landed(..)
