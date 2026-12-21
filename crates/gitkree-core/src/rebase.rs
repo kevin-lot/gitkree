@@ -83,6 +83,16 @@ pub fn apply(project: &Path, confirmed: &Plan) -> Result<usize, Refusal> {
     return Ok(count);
 }
 
+/// Locks a ref: git cannot move it until the transaction ends.
+pub(crate) fn lock_ref<'repo>(
+    repo: &'repo Repository,
+    full: &str,
+) -> Result<Transaction<'repo>, git2::Error> {
+    let mut lock = repo.transaction().or_error()?;
+    lock.lock_ref(full).or_error()?;
+    return Ok(lock);
+}
+
 /// Tells what the rebase of a local branch does: `branch` is its short name, and `onto` the full name
 /// of a local or of a remote branch.
 ///
@@ -91,6 +101,20 @@ pub fn apply(project: &Path, confirmed: &Plan) -> Result<usize, Refusal> {
 pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch, onto);
+}
+
+/// The folder of the worktree that has the branch.
+pub(crate) fn worktree_of(repo: &Repository, branch: &str) -> Option<PathBuf> {
+    let full = full_name(branch);
+    let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
+        return head.symbolic_target().ok().flatten() == Some(full.as_str());
+    });
+    // A bare repository has a HEAD but no folder: a linked worktree can have its branch
+    return repo
+        .workdir()
+        .filter(|_| return is_main)
+        .map(Path::to_path_buf)
+        .or_else(|| return checkout::checked_out_elsewhere(repo, branch));
 }
 
 /// Refuses a worktree that the rebase cannot write without a loss.
@@ -168,12 +192,6 @@ fn lock_branch<'repo>(repo: &'repo Repository, plan: &Plan) -> Result<Transactio
     if tip != plan.tip {
         return Err(Refusal::Moved);
     }
-    return Ok(lock);
-}
-
-fn lock_ref<'repo>(repo: &'repo Repository, full: &str) -> Result<Transaction<'repo>, git2::Error> {
-    let mut lock = repo.transaction().or_error()?;
-    lock.lock_ref(full).or_error()?;
     return Ok(lock);
 }
 
@@ -307,20 +325,6 @@ fn tips(repo: &Repository, branch: &str, onto: &str) -> Result<[Oid; 2], git2::E
 fn title(commit: &Commit<'_>) -> String {
     let summary = commit.summary().ok().flatten().unwrap_or("");
     return format!("{} \"{summary}\"", git::short_id(commit.id()));
-}
-
-/// The folder of the worktree that has the branch.
-fn worktree_of(repo: &Repository, branch: &str) -> Option<PathBuf> {
-    let full = full_name(branch);
-    let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
-        return head.symbolic_target().ok().flatten() == Some(full.as_str());
-    });
-    // A bare repository has a HEAD but no folder: a linked worktree can have its branch
-    return repo
-        .workdir()
-        .filter(|_| return is_main)
-        .map(Path::to_path_buf)
-        .or_else(|| return checkout::checked_out_elsewhere(repo, branch));
 }
 
 /// Writes the new commit: it keeps the author and the message. A commit that was empty stays.

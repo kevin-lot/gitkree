@@ -56,6 +56,15 @@ Right-click a commit in the graph, then "Create branch…", and write the name o
 starts at this commit. No worktree changes: double-click the branch to switch to it. A name that a
 branch already has is refused.
 
+### Reset a branch
+Right-click a commit in the graph, then "Reset branch to here", and choose a local branch. The
+branch moves to this commit, as `git reset --soft`: the files and the index of its worktree stay,
+and the changes of the old commits show as staged. No file is lost. The notification gives the old
+commit: `git reset --soft <old commit>` in the worktree undoes the reset.
+
+The reset is refused when the branch moved after the dialog opened, or when a merge or a rebase is in
+progress in its worktree.
+
 ### Settings
 Right-click a local branch, in the sidebar or on its label in the graph:
 

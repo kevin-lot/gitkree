@@ -34,6 +34,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/app.rs` | State, panels, persistence. |
 | `gitkree/src/dialog.rs` | The dialog that is open, and the menu of a branch. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the choice of a branch, the plan, the confirmation. |
+| `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
@@ -46,8 +47,9 @@ How gitkree is built, and the rules for new code.
 The app reads the local repositories, and it writes only to switch the branch of the main worktree
 ([0003](decision/0003-switch-the-main-worktree.md)), to change the settings of the branches and of
 `origin` ([0004](decision/0004-write-the-settings-of-the-branches.md)), and to rebase a branch
-([0005](decision/0005-rebase-a-branch-in-memory.md)), and to create a branch
-([0006](decision/0006-create-a-branch.md)). It cannot fetch or push.
+([0005](decision/0005-rebase-a-branch-in-memory.md)), to create a branch
+([0006](decision/0006-create-a-branch.md)), and to reset a branch
+([0007](decision/0007-reset-a-branch-soft.md)). It cannot fetch or push.
 
 ## Threads
 

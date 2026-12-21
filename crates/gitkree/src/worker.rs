@@ -19,6 +19,7 @@ use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::rebase::{self, Plan, Refusal};
+use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{self, Change, WriteError};
 use gitkree_exit::OrError as _;
 
@@ -46,6 +47,8 @@ pub(crate) enum Request {
     PlanRebase(PathBuf, String, String),
     /// Do the rebase that the user confirmed.
     Rebase(PathBuf, Plan),
+    /// Do the soft reset that the user confirmed.
+    Reset(PathBuf, Order),
     /// Write a setting of this repository.
     Set(PathBuf, Change),
     /// Switch the main worktree of this repository to a branch: its full name.
@@ -72,6 +75,8 @@ pub(crate) enum Response {
     Planned(PathBuf, String, String, Result<Plan, Refusal>),
     /// The rebase of a plan, and the number of its new commits.
     Rebased(PathBuf, Plan, Result<usize, Refusal>),
+    /// The soft reset of an order, and its result.
+    Reset(PathBuf, Order, Result<(), reset::Refusal>),
     /// The change of a setting of this repository, and its result.
     Set(PathBuf, Change, Result<(), WriteError>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
@@ -231,6 +236,12 @@ impl State {
                 // Also without a watcher: the graph shows the new commits
                 self.request_load(project.clone());
                 self.reply(Response::Rebased(project, plan, result));
+            }
+            Msg::Ui(Request::Reset(project, order)) => {
+                let result = reset::soft(&project, &order);
+                // Also without a watcher: the graph shows the branch at its new commit
+                self.request_load(project.clone());
+                self.reply(Response::Reset(project, order, result));
             }
             Msg::Ui(Request::Set(project, change)) => {
                 let result = settings::apply(&project, &change);
@@ -464,6 +475,7 @@ mod tests {
                         | Response::Loaded(..)
                         | Response::Planned(..)
                         | Response::Rebased(..)
+                        | Response::Reset(..)
                         | Response::Set(..)
                         | Response::Switched(..),
                     ) => {}
@@ -526,6 +538,7 @@ mod tests {
                 | Response::Files(..)
                 | Response::Planned(..)
                 | Response::Rebased(..)
+                | Response::Reset(..)
                 | Response::Set(..)
                 | Response::Switched(..) => {}
                 Response::Loaded(changed, _) => {
@@ -602,6 +615,7 @@ mod tests {
             | Response::Loaded(..)
             | Response::Planned(..)
             | Response::Rebased(..)
+            | Response::Reset(..)
             | Response::Set(..)
             | Response::Switched(..) => panic!("no plan"),
         };
@@ -742,6 +756,7 @@ mod tests {
                     | Response::Loaded(..)
                     | Response::Planned(..)
                     | Response::Rebased(..)
+                    | Response::Reset(..)
                     | Response::Set(..)
                     | Response::Switched(..) => {}
                     Response::Diff(_, read, asked, _, result) => {
