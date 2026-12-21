@@ -35,6 +35,7 @@ use gitkree_core::people::Person;
 use gitkree_core::rebase::{Plan, Refusal};
 use gitkree_core::reset::{self, Order};
 use gitkree_core::settings::{Change, WriteError};
+use gitkree_core::stage::{self, Action, Files};
 use gitkree_exit::{OrError as _, OrNone as _};
 
 /// The space for the number of the other co-authors.
@@ -514,6 +515,7 @@ impl GitkreeApp {
                 self.receive_reset(&project, &order, &result);
             }
             Response::Set(project, change, result) => self.receive_set(&project, &change, &result),
+            Response::Staged(project, result) => self.receive_stage(&project, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
         }
     }
@@ -631,6 +633,18 @@ impl GitkreeApp {
         });
         self.reload_diff(&snap);
         self.repos.insert(root, RepoState::Ready(snap));
+    }
+
+    /// Shows a refused change of the index. A change that works shows in the lists.
+    fn receive_stage(&mut self, project: &Path, result: &Result<usize, stage::Refusal>) {
+        match result {
+            Err(refusal) => self.notify(
+                project,
+                Kind::Error,
+                format!("No change of the index: {refusal}"),
+            ),
+            Ok(_) => {}
+        }
     }
 
     /// Shows the result of a switch. A branch of another worktree shows the last commit of this
@@ -1000,15 +1014,17 @@ impl GitkreeApp {
                 ChangeSet::Staged(folder.to_path_buf()),
                 "Staged",
                 first_list_height(has_two, ui, changes.staged.len()),
+                Action::Unstage,
             ),
             (
                 ChangeSet::Unstaged(folder.to_path_buf()),
                 "Not staged",
                 f32::INFINITY,
+                Action::Stage,
             ),
         ];
         let mut clicked = None;
-        for (change_set, title, max_height) in lists {
+        for (change_set, title, max_height, action) in lists {
             let files = changes.of(&change_set);
             if files.is_empty() {
                 continue;
@@ -1019,6 +1035,7 @@ impl GitkreeApp {
                 .filter(|diff| return diff.change_set == change_set)
                 .map(|diff| return &diff.file);
             let list = FileList {
+                action: Some(action),
                 change_set: &change_set,
                 files,
                 max_height,
@@ -1026,12 +1043,23 @@ impl GitkreeApp {
                 title,
             };
             let found = file_list(ui, &list, open);
-            clicked =
-                clicked.or_else(|| return found.map(|file| return (change_set.clone(), file)));
+            clicked = clicked.or_else(|| {
+                return found.map(|click| return (change_set.clone(), action, click));
+            });
         }
         match clicked {
             None => {}
-            Some((change_set, file)) => self.toggle_diff(&snap.path, change_set, file),
+            Some((change_set, _, ListClick::Open(file))) => {
+                self.toggle_diff(&snap.path, change_set, file);
+            }
+            Some((_, action, ListClick::Stage(files))) => {
+                let order = stage::Order {
+                    action,
+                    files,
+                    worktree: folder.to_path_buf(),
+                };
+                self.worker.send(Request::Stage(snap.path.clone(), order));
+            }
         }
     }
 }
@@ -1165,6 +1193,8 @@ enum DiffState {
 
 /// A list of files of a change set, with its title and the most height that it takes.
 struct FileList<'files> {
+    /// The button of each row and of the title: none for the files of a commit.
+    action: Option<Action>,
     change_set: &'files ChangeSet,
     files: &'files [ChangedFile],
     max_height: f32,
@@ -1184,6 +1214,14 @@ enum FilesState {
 enum FolderAction {
     Copy,
     Open,
+}
+
+/// What the user does in a list of files.
+enum ListClick {
+    /// Shows or hides the diff of a file.
+    Open(ChangedFile),
+    /// Stages or unstages files: the action of the list.
+    Stage(Files),
 }
 
 /// What a key asks: move in the rows of the graph, move in the files, or show the diff.
@@ -1263,11 +1301,25 @@ enum RepoState {
     Ready(Box<RepoSnapshot>),
 }
 
+/// The row of a file, and a click on its button.
+struct RowResponse {
+    acted: bool,
+    row: egui::Response,
+}
+
 /// A move to the item before or after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Back,
     Forward,
+}
+
+/// The small button that stages or unstages the file of a row.
+fn action_button(ui: &mut egui::Ui, action: Action) -> egui::Response {
+    let (icon, hint) = icons::stage_icon(action);
+    return ui
+        .add(egui::Button::new(icon).frame(false))
+        .on_hover_text(hint);
 }
 
 /// The icon, the name and the color of a kind of change.
@@ -1328,13 +1380,15 @@ fn commit_files(
         }
         FilesState::Ready(files) => {
             let list = FileList {
+                action: None,
                 change_set: &ChangeSet::Commit(commit.oid),
                 files,
                 max_height: f32::INFINITY,
                 reveals_open: open.1,
                 title: "Files",
             };
-            return file_list(ui, &list, open.0);
+            let click = file_list(ui, &list, open.0).or_none()?;
+            return opened(click);
         }
     }
 }
@@ -1549,10 +1603,18 @@ fn file_list(
     ui: &mut egui::Ui,
     list: &FileList<'_>,
     open: Option<&ChangedFile>,
-) -> Option<ChangedFile> {
+) -> Option<ListClick> {
     let files = list.files;
-    ui.label(RichText::new(format!("{} ({})", list.title, files.len())).strong());
     let mut clicked = None;
+    ui.horizontal(|line| {
+        line.label(RichText::new(format!("{} ({})", list.title, files.len())).strong());
+        let all = list
+            .action
+            .map(|action| return line.small_button(icons::stage_all(action)));
+        if all.is_some_and(|button| return button.clicked()) {
+            clicked = Some(ListClick::Stage(Files::All));
+        }
+    });
     ui.scope(|block| {
         block.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
@@ -1568,8 +1630,12 @@ fn file_list(
                     Some(row) => graph_view::reveal_row(rows, (range.start, row), FILE_ROW_H),
                 }
                 for file in files.get(range).unwrap_or_default() {
-                    if file_row(rows, file, open == Some(file)).clicked() {
-                        clicked = Some(file.clone());
+                    let shown = file_row(rows, file, open == Some(file), list.action);
+                    if shown.acted {
+                        clicked = Some(ListClick::Stage(Files::One(file.clone())));
+                    }
+                    if shown.row.clicked() {
+                        clicked = Some(ListClick::Open(file.clone()));
                     }
                 }
             });
@@ -1577,14 +1643,21 @@ fn file_list(
     return clicked;
 }
 
-/// Draws one row of the file list. Its height must be [`FILE_ROW_H`]: the list calculates the
-/// visible rows with it.
-fn file_row(ui: &mut egui::Ui, file: &ChangedFile, is_open: bool) -> egui::Response {
+/// Draws one row of the file list, with the button of the action of the list. Its height must be
+/// [`FILE_ROW_H`]: the list calculates the visible rows with it.
+fn file_row(
+    ui: &mut egui::Ui,
+    file: &ChangedFile,
+    is_open: bool,
+    action: Option<Action>,
+) -> RowResponse {
     let (icon, name, color) = change_label(file.kind);
     ui.spacing_mut().interact_size.y = FILE_ROW_H;
     let background = ui.painter().add(egui::Shape::Noop);
+    let mut button = None;
     let row = ui
         .horizontal(|line| {
+            button = action.map(|act| return action_button(line, act));
             // A text that can be selected takes the clicks of the row
             for text in [
                 RichText::new(icon).color(color),
@@ -1595,7 +1668,11 @@ fn file_row(ui: &mut egui::Ui, file: &ChangedFile, is_open: bool) -> egui::Respo
         })
         .response;
     let right = row.rect.right().max(ui.clip_rect().right());
-    let rect = row.rect.with_max_x(right);
+    // The row starts after the button: the later widget takes the click
+    let left = button
+        .as_ref()
+        .map_or_else(|| return row.rect.left(), |shown| return shown.rect.right());
+    let rect = row.rect.with_max_x(right).with_min_x(left);
     let response = ui
         .interact(rect, ui.scope_id().with(&file.path), egui::Sense::click())
         .on_hover_text(name)
@@ -1610,7 +1687,10 @@ fn file_row(ui: &mut egui::Ui, file: &ChangedFile, is_open: bool) -> egui::Respo
         background,
         egui::Shape::rect_filled(rect, egui::CornerRadius::same(4), tint),
     );
-    return response;
+    return RowResponse {
+        acted: button.is_some_and(|shown| return shown.clicked()),
+        row: response,
+    };
 }
 
 /// The path of a file, with the old one before it when the file has a new name.
@@ -1782,6 +1862,14 @@ fn open_folder(path: &Path) -> Option<(Kind, String)> {
 }
 
 /// The tooltip of a parent: the first parent of a merge is the branch that it goes on.
+/// The file of a click that opens a diff. The files of a commit have no other click.
+fn opened(click: ListClick) -> Option<ChangedFile> {
+    match click {
+        ListClick::Open(file) => return Some(file),
+        ListClick::Stage(_) => return None,
+    }
+}
+
 fn parent_hint(rank: usize, count: usize) -> String {
     match (count, rank) {
         (0 | 1, _) => return "Parent".to_owned(),
@@ -2478,13 +2566,58 @@ mod tests {
     }
 
     #[test]
+    fn file_row_gives_the_click_of_its_button_apart() {
+        let file = changed_file("doc/usage.md");
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(set_style);
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut shown = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                let row = file_row(ui, &file, false, Some(Action::Stage));
+                shown = Some((row.acted, row.row.clicked(), row.row.rect));
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return shown.unwrap();
+        };
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| {
+                return egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                };
+            };
+            frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+            let (acted, opened, _) = frame(vec![button(false)]);
+            return (acted, opened);
+        };
+        let (_, _, rect) = frame(Vec::new());
+        let on_button = egui::pos2(rect.left() - 6.0, rect.center().y);
+        assert_eq!(click(on_button), (true, false), "the button stages");
+        assert_eq!(
+            click(rect.center()),
+            (false, true),
+            "the row opens the diff"
+        );
+    }
+
+    #[test]
     fn file_row_has_the_height_that_the_list_expects() {
         let file = changed_file("doc/usage.md");
         let ctx = egui::Context::default();
         ctx.all_styles_mut(set_style);
         let mut height = 0.0;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            height = file_row(ui, &file, false).rect.height();
+            height = file_row(ui, &file, false, Some(Action::Stage))
+                .row
+                .rect
+                .height();
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();

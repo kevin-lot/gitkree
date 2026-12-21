@@ -5,6 +5,7 @@ use eframe::egui;
 use egui_phosphor::{Variant, regular};
 use gitkree_core::changes::ChangeKind;
 use gitkree_core::git::ItemKind;
+use gitkree_core::stage::Action;
 
 /// The commits of a branch that its upstream does not have.
 pub(crate) const AHEAD: &str = regular::ARROW_UP;
@@ -64,6 +65,22 @@ pub(crate) fn set_fonts(ctx: &egui::Context) {
         .or_default()
         .push(FONT.to_owned());
     ctx.set_fonts(fonts);
+}
+
+/// The button of a list of files that stages or unstages all its files.
+pub(crate) const fn stage_all(action: Action) -> &'static str {
+    match action {
+        Action::Stage => return "Stage all",
+        Action::Unstage => return "Unstage all",
+    }
+}
+
+/// The icon of the button of a file row, and its hint.
+pub(crate) const fn stage_icon(action: Action) -> (&'static str, &'static str) {
+    match action {
+        Action::Stage => return (regular::PLUS_CIRCLE, "Stage"),
+        Action::Unstage => return (regular::MINUS_CIRCLE, "Unstage"),
+    }
 }
 
 #[cfg(test)]
