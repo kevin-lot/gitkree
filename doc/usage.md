@@ -64,7 +64,7 @@ deletes the folder of the worktree, as `git worktree remove`. Its branch stays, 
 The main worktree cannot be removed.
 
 The removal is refused, and changes nothing, when the worktree has changes that are not committed
-(new files too), or when it is locked (`git worktree lock`).
+(new files too), when it is locked (`git worktree lock`), or when it has an initialized submodule.
 
 A worktree whose folder is missing has no card. The tooltip of a folder name then gives their
 number, and its menu has "Prune N missing worktrees", as `git worktree prune`. A locked worktree

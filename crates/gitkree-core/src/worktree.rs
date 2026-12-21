@@ -23,6 +23,9 @@ pub enum Refusal {
     NotLinked(PathBuf),
     #[error(transparent)]
     Open(#[from] OpenError),
+    /// gitkree does not see the changes in a submodule.
+    #[error("the worktree has submodules: {}: use git", .0.join(", "))]
+    Submodules(Vec<String>),
     #[error("the worktree has changes that are not committed: {}", .0.join(", "))]
     Uncommitted(Vec<String>),
 }
@@ -68,6 +71,10 @@ pub fn remove(project: &Path, folder: &Path) -> Result<(), Refusal> {
         WorktreeLockStatus::Locked(_) => return Err(Refusal::Locked),
         WorktreeLockStatus::Unlocked => {}
     }
+    let submodules = initialized_submodules(folder).or_error()?;
+    if !submodules.is_empty() {
+        return Err(Refusal::Submodules(submodules));
+    }
     let status = changes::uncommitted_files(folder).or_error()?;
     if !status.is_empty() {
         let mut paths: Vec<String> = status
@@ -83,6 +90,18 @@ pub fn remove(project: &Path, folder: &Path) -> Result<(), Refusal> {
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true);
     return worktree.prune(Some(&mut options)).map_err(Refusal::Git);
+}
+
+/// The paths of the submodules of the worktree in `folder` that have their own repository. As for
+/// `git worktree remove`: the removal would delete their changes and their commits.
+fn initialized_submodules(folder: &Path) -> Result<Vec<String>, Refusal> {
+    let repo = git::open(folder).or_error()?;
+    let submodules = repo.submodules().map_err(Refusal::Git).or_error()?;
+    return Ok(submodules
+        .iter()
+        .filter(|submodule| return submodule.open().is_ok())
+        .map(|submodule| return submodule.path().display().to_string())
+        .collect());
 }
 
 /// The linked worktree whose folder is `folder`.
@@ -122,6 +141,22 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(prune(dir.path()).unwrap(), 1);
         assert!(repo.find_worktree("linked").is_err());
+    }
+
+    #[test]
+    fn a_worktree_with_a_submodule_stays() {
+        let (dir, _repo, folder) = with_linked();
+        let other = TempDir::new().unwrap();
+        Repository::init(other.path()).unwrap();
+        let linked = Repository::open(&folder).unwrap();
+        let url = other.path().to_str().unwrap();
+        linked.submodule(url, Path::new("sub"), true).unwrap();
+        let refused = remove(dir.path(), &folder).unwrap_err();
+        assert!(
+            matches!(&refused, Refusal::Submodules(paths) if paths == &["sub"]),
+            "{refused}"
+        );
+        assert!(folder.join("sub").exists(), "nothing changes");
     }
 
     #[test]

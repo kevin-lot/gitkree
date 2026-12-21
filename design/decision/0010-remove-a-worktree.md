@@ -17,6 +17,8 @@ has no slot, so the app did not show it, and git kept its data.
 - It is refused, and nothing changes, when the worktree has changes that are not committed (the new
   files too), when it is locked, or when the folder is not a linked worktree of the project. The
   main worktree cannot be removed.
+- It is refused when the worktree has an initialized submodule, as `git worktree remove` does: the
+  app does not see the changes and the commits of a submodule.
 - There is no `--force`: the app never deletes a change that is not committed.
 
 ### Prune
