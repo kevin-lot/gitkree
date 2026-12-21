@@ -148,7 +148,7 @@ fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
     }
 }
 
-fn show_reset(dialog: &ResetDialog, ctx: &egui::Context) -> Outcome {
+fn show_reset(dialog: &mut ResetDialog, ctx: &egui::Context) -> Outcome {
     let answer = match dialog.show(ctx) {
         None => return Outcome::default(),
         Some(answer) => answer,

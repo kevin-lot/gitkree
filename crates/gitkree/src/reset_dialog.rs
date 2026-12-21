@@ -19,6 +19,8 @@ pub(crate) enum Answer {
 pub(crate) struct ResetDialog {
     /// The text on the files: the folder of the worktree that has the branch, or none.
     files_text: String,
+    /// True until the first frame ends: the Enter that opened the dialog does not confirm it.
+    is_new: bool,
     order: Order,
     project: PathBuf,
 }
@@ -27,6 +29,7 @@ impl ResetDialog {
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, order: Order) -> Self {
         return Self {
             files_text: files_text(snap, &order.branch),
+            is_new: true,
             order,
             project: project.to_path_buf(),
         };
@@ -37,7 +40,7 @@ impl ResetDialog {
     }
 
     /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
-    pub(crate) fn show(&self, ctx: &egui::Context) -> Option<Answer> {
+    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
         let modal =
             egui::Modal::new(egui::Id::unique("reset")).show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
@@ -46,7 +49,7 @@ impl ResetDialog {
             .or_else(|| return closes.then_some(Answer::Close));
     }
 
-    fn content(&self, ui: &mut egui::Ui) -> Option<Answer> {
+    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         let order = &self.order;
         ui.heading(format!(
@@ -61,7 +64,8 @@ impl ResetDialog {
         ));
         ui.label(&self.files_text);
         ui.label(RichText::new("The reflog of the branch keeps its old commit.").weak());
-        let is_entered = ui.input(|input| return input.key_pressed(Key::Enter));
+        let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
+        self.is_new = false;
         let mut answer = None;
         ui.horizontal(|line| {
             if line.button("Reset").clicked() || is_entered {
@@ -97,6 +101,7 @@ fn files_text(snap: &RepoSnapshot, branch: &str) -> String {
 mod tests {
     use std::collections::HashMap;
 
+    use git2::Oid;
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph;
@@ -105,8 +110,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn enter_confirms_only_after_the_first_frame() {
+        let order = Order {
+            branch: "main".to_owned(),
+            target: Oid::from_bytes(&[2; 20]).unwrap(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+        };
+        let mut shown = ResetDialog::new(Path::new("/project"), &snapshot(), order.clone());
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: Key::Enter,
+                    modifiers: egui::Modifiers::NONE,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                }],
+                ..Default::default()
+            };
+            let mut answer = None;
+            let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return answer;
+        };
+        assert_eq!(frame(), None, "the Enter that opened the dialog");
+        assert_eq!(frame(), Some(Answer::Run(order)));
+    }
+
+    #[test]
     fn files_text_names_the_worktree_of_the_branch() {
-        let snap = RepoSnapshot {
+        let snap = snapshot();
+        assert_eq!(
+            files_text(&snap, "main"),
+            "The files of /project stay. Their difference with the new commit shows as staged changes."
+        );
+        assert_eq!(
+            files_text(&snap, "free"),
+            "No worktree has this branch: no file changes."
+        );
+    }
+
+    fn snapshot() -> RepoSnapshot {
+        return RepoSnapshot {
             commits: Vec::new(),
             git_dir: PathBuf::from("/project/.git"),
             graph: graph::Layout::default(),
@@ -128,13 +175,5 @@ mod tests {
                 versus_main: None,
             }],
         };
-        assert_eq!(
-            files_text(&snap, "main"),
-            "The files of /project stay. Their difference with the new commit shows as staged changes."
-        );
-        assert_eq!(
-            files_text(&snap, "free"),
-            "No worktree has this branch: no file changes."
-        );
     }
 }
