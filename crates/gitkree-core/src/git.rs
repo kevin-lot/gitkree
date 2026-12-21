@@ -506,7 +506,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         prunable: false,
     }];
 
-    for name in names.iter().flatten().flatten() {
+    for name in names.iter().flatten() {
         if out.len() >= MAX_WORKTREES {
             break;
         }
