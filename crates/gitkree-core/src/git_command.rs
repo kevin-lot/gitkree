@@ -9,6 +9,7 @@ use std::path::{
 use std::process::Command;
 
 use git2::{
+    BranchType,
     Oid,
     Repository,
 };
@@ -25,7 +26,10 @@ use crate::git::{
 use crate::git_program::without_password;
 use crate::rebase::Plan;
 use crate::reset;
-use crate::settings::Change;
+use crate::settings::{
+    self,
+    Change,
+};
 use crate::stage::{
     self,
     Action,
@@ -198,11 +202,10 @@ pub fn set(project: &Path, change: &Change) -> Vec<GitCommand> {
             return equivalent(project, &["branch", "--move"], &[from, to]);
         }
         Change::Upstream { branch, upstream } => {
-            let option = upstream.as_ref().map_or_else(
-                || return "--unset-upstream".to_owned(),
-                |name| return format!("--set-upstream-to={name}"),
+            return upstream.as_ref().map_or_else(
+                || return equivalent(project, &["branch", "--unset-upstream"], &[branch]),
+                |name| return set_upstream(project, branch, name),
             );
-            return equivalent(project, &["branch", &option], &[branch]);
         }
     }
 }
@@ -210,10 +213,10 @@ pub fn set(project: &Path, change: &Change) -> Vec<GitCommand> {
 /// The equivalent of [`stage::apply`].
 #[must_use]
 pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
-    // `git restore --staged` fails before the first commit
+    // `git restore --staged` fails before the first commit, and `git reset` without a path ends a merge
     let (one, all): (&str, &[&str]) = match order.action {
         Action::Stage => ("add", &["add", "--all"]),
-        Action::Unstage => ("reset", &["reset"]),
+        Action::Unstage => ("reset", &["reset", "--", "."]),
     };
     match &order.files {
         Files::All => return equivalent(&order.worktree, all, &[]),
@@ -289,6 +292,19 @@ fn literal(path: &Path) -> String {
     return text;
 }
 
+/// The remote and the full name of an upstream that does not exist yet. None when it exists.
+fn missing_upstream(project: &Path, name: &str) -> Option<(String, String)> {
+    let repo = git::open_main(project).ok().or_none()?;
+    let exists = [BranchType::Local, BranchType::Remote]
+        .into_iter()
+        .any(|kind| return repo.find_branch(name, kind).is_ok());
+    if exists {
+        return None;
+    }
+    let (remote, branch) = settings::parse_upstream(&repo, name).or_none()?;
+    return Some((remote, format!("{LOCAL_PREFIX}{branch}")));
+}
+
 fn origin_action(project: &Path) -> &'static str {
     let has_origin = git::open_main(project)
         .is_ok_and(|repo: Repository| return repo.find_remote("origin").is_ok());
@@ -305,6 +321,23 @@ fn quoted(word: &str) -> String {
         return word.to_owned();
     }
     return format!("'{}'", word.replace('\'', r"'\''"));
+}
+
+/// The equivalent of a new upstream. `git branch` refuses one that does not exist yet: the config accepts it.
+fn set_upstream(project: &Path, branch: &str, name: &str) -> Vec<GitCommand> {
+    return missing_upstream(project, name).map_or_else(
+        || {
+            let option = format!("--set-upstream-to={name}");
+            return equivalent(project, &["branch", &option], &[branch]);
+        },
+        |(remote, merge)| {
+            let [remote_key, merge_key] =
+                ["remote", "merge"].map(|key| return format!("branch.{branch}.{key}"));
+            let mut commands = equivalent(project, &["config", &remote_key], &[&remote]);
+            commands.extend(equivalent(project, &["config", &merge_key], &[&merge]));
+            return commands;
+        },
+    );
 }
 
 /// The name of a branch without `refs/heads/` or `refs/remotes/`.
@@ -482,7 +515,7 @@ mod tests {
         ] {
             repo.reference(name, tip, false, "").unwrap();
         }
-        repo.find_branch("fix", git2::BranchType::Local)
+        repo.find_branch("fix", BranchType::Local)
             .unwrap()
             .set_upstream(Some("origin/fix"))
             .unwrap();
@@ -582,6 +615,14 @@ mod tests {
             one(&upstream(Some("origin/new"))),
             "git branch --set-upstream-to=origin/new fix"
         );
+        assert_eq!(
+            shorts(&set(&shop, &upstream(Some("origin/later")))),
+            [
+                "git config branch.fix.remote origin",
+                "git config branch.fix.merge refs/heads/later"
+            ],
+            "not pushed yet"
+        );
         assert_eq!(one(&upstream(None)), "git branch --unset-upstream fix");
         let index = |action: Action, files: Files| {
             return shorts(&stage(&stage::Order {
@@ -598,6 +639,6 @@ mod tests {
         });
         assert_eq!(index(Action::Stage, file), "git add -- ':(literal)*.rs' a");
         assert_eq!(index(Action::Stage, Files::All), "git add --all");
-        assert_eq!(index(Action::Unstage, Files::All), "git reset");
+        assert_eq!(index(Action::Unstage, Files::All), "git reset -- .");
     }
 }
