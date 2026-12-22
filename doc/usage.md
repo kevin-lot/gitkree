@@ -125,8 +125,10 @@ Right-click a commit in the graph. The menu has a part for each branch of a work
 - **Move up**, **Move down**: the commit changes its place with the next one or with the one before.
 - **Reset to here…**: the branch goes back to this commit, as `git reset --soft`. The files stay, and the
   changes of the commits after it show as staged. No file is lost.
-- **Edit message…**: the commit gets a new message.
 - **Revert…**: a new commit does the opposite of this one, as `git revert`.
+
+To change the message, click "edit" next to the title in the panel on the right. Write the text, then click "Save" or
+press Ctrl+Enter.
 
 To make one commit of several ones, select them with Ctrl+click, or click the first one and Shift+click the last one.
 Then right-click one of them: "Squash N commits…". They must follow each other in the branch.
@@ -293,10 +295,17 @@ The ⊕ button of a file in "Not staged" stages it, and the ⊖ button of a file
 changes: the files on the disk stay. A file with a filter driver, such as Git LFS, is refused: stage
 it with git.
 
+### Changes of several commits
+Select commits that follow each other: click the first one, then Shift+click the last one. The panel on the right shows
+the files that they change together. Click a file to see one diff for all of them, as `git diff <parent of the first>
+<last>`.
+
 ### Commit
 Write the message under the list "Staged", then click "Commit" or press Ctrl+Enter. The commit has only
 the staged files. It needs the `git` program: your hooks run, and git signs if your config asks for it.
 
+- To add the staged files to the last commit, check "amend": the field gets its message. The notification has the
+  button "undo". When a remote has the commit, the next push is a [force push](#push).
 - When a hook fails or git cannot sign, the messages show under the button, and your text stays.
 - A worktree without a branch, or with a merge or a rebase in progress, gets no commit.
 - A staged submodule is refused, because the lists do not show the submodules: commit it with git.

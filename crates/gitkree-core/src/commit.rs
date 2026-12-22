@@ -34,9 +34,19 @@ use crate::git_program::{
 /// The commit that a worktree got.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Created {
+    /// The commit that an amend replaces.
+    pub amended: Option<Oid>,
     /// The short name of the branch.
     pub branch: String,
     pub oid: Oid,
+}
+
+/// The commit that the user asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The last commit of the branch, when the new commit replaces it.
+    pub amended: Option<Oid>,
+    pub message: String,
 }
 
 /// Why there is no commit.
@@ -53,6 +63,9 @@ pub enum Refusal {
     InProgress(&'static str),
     #[error("cannot give the message to git: {0}")]
     Message(#[source] io::Error),
+    /// The amend would replace a commit that the user did not see.
+    #[error("the last commit is a different one now: uncheck \"amend\", then check it again")]
+    Moved,
     /// No branch would keep the commit.
     #[error("the worktree has no branch: create one first")]
     NoBranch,
@@ -69,14 +82,14 @@ pub enum Refusal {
     Submodule(PathBuf),
 }
 
-/// Commits the staged files of the worktree in this folder, as `git commit`. The files that are not
-/// staged stay as they are. It blocks until the end of the hooks.
+/// Commits the staged files of the worktree in this folder, as `git commit`, or as `git commit --amend`. The
+/// files that are not staged stay as they are. It blocks until the end of the hooks.
 ///
 /// # Errors
 /// When the message is empty, when no file is staged, when the worktree has no branch or has an
-/// operation in progress, when a submodule is staged, or when `git` refuses: a hook that fails, or no key to sign, for example.
-pub fn create(worktree: &Path, message: &str) -> Result<Created, Refusal> {
-    if message.trim().is_empty() {
+/// operation in progress, when a submodule is staged, when the commit to amend is not the last one, or when `git` refuses: a hook that fails, or no key to sign, for example.
+pub fn create(worktree: &Path, order: &Order) -> Result<Created, Refusal> {
+    if order.message.trim().is_empty() {
         return Err(Refusal::NoMessage);
     }
     let repo = git::open(worktree).or_error()?;
@@ -96,12 +109,17 @@ pub fn create(worktree: &Path, message: &str) -> Result<Created, Refusal> {
     {
         return Err(Refusal::NoStagedFile);
     }
-    run(&repo, message).or_error()?;
-    let oid = repo
-        .refname_to_id("HEAD")
-        .map_err(Refusal::Git)
-        .or_error()?;
-    return Ok(Created { branch, oid });
+    match order.amended {
+        None => {}
+        Some(amended) if last_commit(&repo).or_error()? == amended => {}
+        Some(_) => return Err(Refusal::Moved),
+    }
+    run(&repo, order).or_error()?;
+    return Ok(Created {
+        amended: order.amended,
+        branch,
+        oid: last_commit(&repo).or_error()?,
+    });
 }
 
 /// The short name of the branch of the worktree, also before its first commit.
@@ -122,6 +140,10 @@ fn head_branch(repo: &Repository) -> Result<String, Refusal> {
     }
 }
 
+fn last_commit(repo: &Repository) -> Result<Oid, Refusal> {
+    return repo.refname_to_id("HEAD").map_err(Refusal::Git);
+}
+
 /// The message as a file, for the input of `git`.
 fn message_file(message: &str) -> Result<File, io::Error> {
     let mut file = tempfile::tempfile().or_error()?;
@@ -130,18 +152,27 @@ fn message_file(message: &str) -> Result<File, io::Error> {
     return Ok(file);
 }
 
-fn run(repo: &Repository, message: &str) -> Result<(), Refusal> {
-    let input = message_file(message).map_err(Refusal::Message).or_error()?;
+fn run(repo: &Repository, order: &Order) -> Result<(), Refusal> {
+    let input = message_file(&order.message)
+        .map_err(Refusal::Message)
+        .or_error()?;
+    let mut words = vec!["commit"];
+    if order.amended.is_some() {
+        words.push("--amend");
+    }
+    words.push("--quiet");
     let mut command = git_program::command(repo);
     command
-        .args(["commit", "--quiet", "--file=-"])
+        .args(&words)
+        .arg("--file=-")
         // The app has no terminal: a key with a passphrase must fail, or ask in a window
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env_remove("GPG_TTY")
         .stdin(input);
     // The message goes through the input: the user sees it in the command
-    let words = ["commit", "--quiet", "--message", message].map(str::to_owned);
-    let ended = git_program::run_as(&mut command, Some(words.to_vec())).or_error()?;
+    words.extend(["--message", &order.message]);
+    let shown = words.into_iter().map(str::to_owned).collect();
+    let ended = git_program::run_as(&mut command, Some(shown)).or_error()?;
     if ended.is_success {
         return Ok(());
     }
@@ -161,14 +192,45 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::reset;
 
     const MESSAGE: &str = "feat: add a\n\n#12 is \"done\"\n";
+
+    #[test]
+    fn an_amend_replaces_the_last_commit_only() {
+        let (dir, repo) = repository();
+        let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
+        stage(&dir, &repo, "b");
+        let mut amend = order("fix: a and b\n");
+        amend.amended = Some(Oid::from_bytes(&[1; 20]).unwrap());
+        assert!(matches!(create(dir.path(), &amend), Err(Refusal::Moved)));
+        assert_eq!(repo.refname_to_id("HEAD").unwrap(), first, "no change");
+        amend.amended = Some(first);
+        let created = create(dir.path(), &amend).unwrap();
+        assert_eq!(created.amended, Some(first));
+        let commit = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(commit.id(), created.oid);
+        assert_eq!(commit.message().unwrap(), "fix: a and b\n");
+        assert_eq!(commit.parent_count(), 0, "the first commit is replaced");
+        let tree = commit.tree().unwrap();
+        assert!(tree.get_name("a").is_some() && tree.get_name("b").is_some());
+        // The undo of the app: the files of the amend are staged again
+        let back = reset::Order {
+            branch: created.branch,
+            target: first,
+            tip: created.oid,
+        };
+        reset::soft(dir.path(), &back).unwrap();
+        let staged = changes::uncommitted_files(dir.path()).unwrap().staged;
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].path, Path::new("b"));
+    }
 
     #[test]
     fn create_commits_the_staged_files_only() {
         let (dir, repo) = repository();
         fs::write(dir.path().join("b"), "not staged").unwrap();
-        let created = create(dir.path(), MESSAGE).unwrap();
+        let created = create(dir.path(), &order(MESSAGE)).unwrap();
         let head = repo.head().unwrap();
         assert_eq!(created.branch, head.shorthand().unwrap());
         let commit = head.peel_to_commit().unwrap();
@@ -178,7 +240,7 @@ mod tests {
         assert!(tree.get_name("a").is_some());
         assert!(tree.get_name("b").is_none(), "not staged");
         assert!(matches!(
-            create(dir.path(), "again"),
+            create(dir.path(), &order("again")),
             Err(Refusal::NoStagedFile)
         ));
     }
@@ -197,7 +259,7 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-        let refusal = create(dir.path(), MESSAGE).unwrap_err();
+        let refusal = create(dir.path(), &order(MESSAGE)).unwrap_err();
         assert_eq!(refusal.to_string(), "a: bad format\nfailed");
         assert!(repo.head().is_err(), "no commit");
     }
@@ -205,7 +267,7 @@ mod tests {
     #[test]
     fn create_refuses_a_staged_submodule() {
         let (dir, repo) = repository();
-        let first = create(dir.path(), MESSAGE).unwrap().oid;
+        let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
         stage(&dir, &repo, "c");
         let mut index = repo.index().unwrap();
         let mut entry = index.get_path(Path::new("c"), 0).unwrap();
@@ -215,7 +277,7 @@ mod tests {
         index.add(&entry).unwrap();
         index.write().unwrap();
         assert!(matches!(
-            create(dir.path(), MESSAGE),
+            create(dir.path(), &order(MESSAGE)),
             Err(Refusal::Submodule(path)) if path == Path::new("sub")
         ));
         assert_eq!(repo.refname_to_id("HEAD").unwrap(), first, "no commit");
@@ -224,20 +286,31 @@ mod tests {
     #[test]
     fn create_refuses_an_empty_message_a_free_head_and_a_merge() {
         let (dir, repo) = repository();
-        assert!(matches!(create(dir.path(), " \n"), Err(Refusal::NoMessage)));
-        let first = create(dir.path(), MESSAGE).unwrap().oid;
+        assert!(matches!(
+            create(dir.path(), &order(" \n")),
+            Err(Refusal::NoMessage)
+        ));
+        let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
         stage(&dir, &repo, "c");
         fs::write(repo.path().join("MERGE_HEAD"), format!("{first}\n")).unwrap();
         assert!(matches!(
-            create(dir.path(), MESSAGE),
+            create(dir.path(), &order(MESSAGE)),
             Err(Refusal::InProgress("merge"))
         ));
         fs::remove_file(repo.path().join("MERGE_HEAD")).unwrap();
         repo.set_head_detached(first).unwrap();
         assert!(matches!(
-            create(dir.path(), MESSAGE),
+            create(dir.path(), &order(MESSAGE)),
             Err(Refusal::NoBranch)
         ));
+    }
+
+    /// A commit that is not an amend.
+    fn order(message: &str) -> Order {
+        return Order {
+            amended: None,
+            message: message.to_owned(),
+        };
     }
 
     /// A repository with the staged file `a` and no commit. No config of the user signs or adds a hook.

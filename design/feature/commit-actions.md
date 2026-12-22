@@ -13,7 +13,7 @@ The user prepares a branch before its pull request: the order of the commits, th
 |---|---|
 | Click | Selects this commit only. |
 | Ctrl+click (Cmd on macOS) | Adds the commit to the selection, or takes it away. |
-| Shift+click | Selects the commits between the two, when one is after the other in the same line. |
+| Shift+click | Selects the commits between the two, by the first parents. A merge can be one of them. |
 | Arrow keys, a parent link, or a click in the sidebar | Selects one commit only. |
 | Right-click on a different commit | Selects this commit only, then opens the menu. |
 
@@ -26,10 +26,18 @@ not possible does not show.
 | Move up | The commit has a commit after it. | The commit goes after its child. |
 | Move down | Its parent is not the first commit, and is not a merge. | The commit goes before its parent. |
 | Reset to here… | The commit is not the last one. | The [soft reset](branch-reset.md). |
-| Edit message… | No merge is after it. | The commit gets a new message. |
 | Revert… | The commit is not a merge. | A new commit does the opposite, at the end of the branch. |
 
 "Create tag…" is always at the end: see [create a tag](tag-create.md).
+
+The message changes in the [details](commit-details.md#change-the-message).
+
+### Changes of several commits
+The panel on the right shows the number of the commits, their titles, and the files that they change together. A click
+on a file shows one [diff](file-diff.md): from the parent of the oldest commit to the newest one. A line that one
+commit adds and that another one removes does not show.
+
+The commits must follow each other. If not, the panel tells it in place of the files.
 
 ### Menu of several commits
 "Squash N commits…" makes one commit of them. The dialog has their messages, the oldest first. The commits must follow

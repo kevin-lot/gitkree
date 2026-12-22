@@ -14,6 +14,7 @@ mod dump;
 mod folder_picker;
 mod graph_view;
 mod icons;
+mod message_edit;
 mod notifications;
 mod options_dialog;
 mod push_dialog;

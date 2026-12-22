@@ -7,6 +7,7 @@ use eframe::egui::{
     RichText,
 };
 use git2::Oid;
+use gitkree_core::changes::CommitRange;
 use gitkree_core::git::{
     CommitRow,
     Item,
@@ -36,6 +37,18 @@ pub(crate) enum CommitAction {
     Run(rewrite::Order),
 }
 
+/// The short name of the branch of the item, when a worktree with a folder has it.
+pub(crate) fn checked_out<'snap>(snap: &RepoSnapshot, item: &'snap Item) -> Option<&'snap str> {
+    let worktree = item
+        .worktree
+        .and_then(|position| return snap.worktrees.get(position))
+        .or_none()?;
+    if worktree.prunable {
+        return None;
+    }
+    return item.key.strip_prefix(LOCAL_PREFIX);
+}
+
 /// The marked commits after a click with Ctrl or Shift, the last one first, and the commit that the details
 /// show. `selected` is the one before the click: Shift marks from it to the clicked commit.
 pub(crate) fn mark(
@@ -50,8 +63,8 @@ pub(crate) fn mark(
     };
     if modifiers.shift {
         let line = snap
-            .commit_line(start, clicked)
-            .or_else(|| return snap.commit_line(clicked, start));
+            .first_parent_line(start, clicked)
+            .or_else(|| return snap.first_parent_line(clicked, start));
         return line.map_or_else(
             || return (Vec::new(), clicked),
             |commits| {
@@ -73,6 +86,19 @@ pub(crate) fn mark(
     }
     let shown = all.first().copied().unwrap_or(clicked);
     return (all, shown);
+}
+
+/// The marked commits, the last one first, when each one is the first parent of the one before it.
+pub(crate) fn range(snap: &RepoSnapshot, marked: &[Oid]) -> Option<CommitRange> {
+    let (newest, oldest) = (*marked.first().or_none()?, *marked.last().or_none()?);
+    let is_line = marked.windows(2).all(|pair| {
+        let parent = pair
+            .first()
+            .and_then(|child| return snap.commit(*child))
+            .and_then(|child| return child.parents.first());
+        return parent == pair.last();
+    });
+    return is_line.then_some(CommitRange { newest, oldest });
 }
 
 /// Shows the menu of the `commits`, the last one first, and gives what the user chooses.
@@ -156,18 +182,6 @@ fn blocks<'snap>(snap: &'snap RepoSnapshot, commits: &[Oid]) -> Vec<Block<'snap>
         .collect();
 }
 
-/// The short name of the branch of the item, when a worktree with a folder has it.
-fn checked_out<'snap>(snap: &RepoSnapshot, item: &'snap Item) -> Option<&'snap str> {
-    let worktree = item
-        .worktree
-        .and_then(|position| return snap.worktrees.get(position))
-        .or_none()?;
-    if worktree.prunable {
-        return None;
-    }
-    return item.key.strip_prefix(LOCAL_PREFIX);
-}
-
 /// The possible actions on one commit of a branch whose last commit is `tip`.
 fn commit_actions(
     snap: &RepoSnapshot,
@@ -205,10 +219,6 @@ fn commit_actions(
         (is_in_line && !is_last).then(|| return moved(snap, "Move up", order(Edit::MoveUp(at)))),
         can_go_down.then(|| return moved(snap, "Move down", order(Edit::MoveDown(at)))),
         (!is_last).then(|| return ("Reset to here…".to_owned(), reset)),
-        is_in_line.then(|| {
-            let text = commit.message.clone();
-            return open("Edit message…", Edit::Message { commit: at, text });
-        }),
         (commit.parents.len() < 2).then(|| {
             let text = revert_text(commit);
             return open("Revert…", Edit::Revert { commit: at, text });
@@ -390,6 +400,8 @@ pub(crate) mod tests {
         let three = vec![oid(4), oid(3), oid(2)];
         assert_eq!(shift(Some(2), 4), (three.clone(), oid(2)));
         assert_eq!(shift(Some(4), 2), (three, oid(4)));
+        let merged = vec![oid(6), oid(2)];
+        assert_eq!(shift(Some(6), 2), (merged, oid(6)), "through a merge");
         assert_eq!(shift(Some(5), 4), (Vec::new(), oid(4)), "no line");
         assert_eq!(shift(None, 4), (Vec::new(), oid(4)));
     }
@@ -408,19 +420,17 @@ pub(crate) mod tests {
                 .collect::<Vec<(String, String)>>();
         };
         let cart = |texts: &str| return ("shop-cart".to_owned(), texts.to_owned());
-        assert_eq!(of(4), [cart("Move down Edit message… Revert…")]);
+        assert_eq!(of(4), [cart("Move down Revert…")]);
         assert_eq!(
             of(3),
-            [cart(
-                "Move up Move down… Reset to here… Edit message… Revert…"
-            )],
+            [cart("Move up Move down… Reset to here… Revert…")],
             "a remote has the parent"
         );
         // 1 is the first commit: 2 cannot go below it
         assert_eq!(
             of(2),
             [
-                cart("Move up… Reset to here… Edit message… Revert…"),
+                cart("Move up… Reset to here… Revert…"),
                 ("shop".to_owned(), "Reset to here… Revert…".to_owned())
             ],
             "shop has a merge after it"
@@ -444,6 +454,30 @@ pub(crate) mod tests {
         assert_eq!(valid(marked.clone(), [4, 3]), [], "the keyboard moved");
         assert_eq!(valid(marked, [2, 2]), []);
         assert_eq!(valid(vec![oid(4), oid(9)], [4, 4]), [], "one is gone");
+    }
+
+    #[test]
+    fn range_needs_commits_that_follow_each_other() {
+        let snap = snapshot();
+        let of = |ids: &[u8]| {
+            let marked: Vec<Oid> = ids.iter().map(|&id| return oid(id)).collect();
+            return range(&snap, &marked);
+        };
+        let expected = |newest: u8, oldest: u8| {
+            return Some(CommitRange {
+                newest: oid(newest),
+                oldest: oid(oldest),
+            });
+        };
+        assert_eq!(of(&[4, 3, 2]), expected(4, 2));
+        assert_eq!(
+            of(&[6, 2, 1]),
+            expected(6, 1),
+            "a merge, and the first commit"
+        );
+        assert_eq!(of(&[4, 2]), None, "3 is between them");
+        assert_eq!(of(&[6, 5]), None, "the second parent");
+        assert_eq!(of(&[]), None);
     }
 
     #[test]

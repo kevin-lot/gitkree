@@ -243,11 +243,21 @@ impl RowKind<'_> {
             (_, None)
             | (
                 Self::Commit(_),
-                Some(ChangeSet::Staged(_) | ChangeSet::Unstaged(_) | ChangeSet::Worktree(_)),
+                Some(
+                    ChangeSet::Commits(_)
+                    | ChangeSet::Staged(_)
+                    | ChangeSet::Unstaged(_)
+                    | ChangeSet::Worktree(_),
+                ),
             )
             | (
                 Self::Uncommitted(_),
-                Some(ChangeSet::Commit(_) | ChangeSet::Staged(_) | ChangeSet::Unstaged(_)),
+                Some(
+                    ChangeSet::Commit(_)
+                    | ChangeSet::Commits(_)
+                    | ChangeSet::Staged(_)
+                    | ChangeSet::Unstaged(_),
+                ),
             ) => return false,
         }
     }
@@ -725,7 +735,10 @@ pub(crate) fn reveal_row(ui: &egui::Ui, (first, row): (usize, usize), row_h: f32
 pub(crate) const fn selected_commit(change_set: &ChangeSet) -> Option<Oid> {
     match change_set {
         ChangeSet::Commit(oid) => return Some(*oid),
-        ChangeSet::Staged(_) | ChangeSet::Unstaged(_) | ChangeSet::Worktree(_) => return None,
+        ChangeSet::Commits(_)
+        | ChangeSet::Staged(_)
+        | ChangeSet::Unstaged(_)
+        | ChangeSet::Worktree(_) => return None,
     }
 }
 

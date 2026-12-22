@@ -45,6 +45,8 @@ pub enum ChangeKind {
 pub enum ChangeSet {
     /// The changes of a commit, compared to its first parent.
     Commit(Oid),
+    /// The changes that commits make together: before the oldest one, compared to after the newest one.
+    Commits(CommitRange),
     /// The staged changes of the worktree in this folder: its index compared to its last commit.
     Staged(PathBuf),
     /// The changes of the worktree in this folder that are not staged: its files compared to its
@@ -60,7 +62,7 @@ impl ChangeSet {
     #[must_use]
     pub fn worktree(&self) -> Option<&Path> {
         match self {
-            Self::Commit(_) => return None,
+            Self::Commit(_) | Self::Commits(_) => return None,
             Self::Staged(folder) | Self::Unstaged(folder) | Self::Worktree(folder) => {
                 return Some(folder);
             }
@@ -74,6 +76,32 @@ pub struct ChangedFile {
     /// The path before the commit, for a renamed file only.
     pub old_path: Option<PathBuf>,
     pub path: PathBuf,
+}
+
+/// Commits that follow each other: each one is the first parent of the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CommitRange {
+    pub newest: Oid,
+    pub oldest: Oid,
+}
+
+impl CommitRange {
+    #[must_use]
+    pub fn change_set(self) -> ChangeSet {
+        if self.newest == self.oldest {
+            return ChangeSet::Commit(self.newest);
+        }
+        return ChangeSet::Commits(self);
+    }
+
+    /// The range of one commit.
+    #[must_use]
+    pub const fn one(oid: Oid) -> Self {
+        return Self {
+            newest: oid,
+            oldest: oid,
+        };
+    }
 }
 
 /// Why the changed files cannot be read.
@@ -133,22 +161,22 @@ impl WorktreeStatus {
     #[must_use]
     pub fn of(&self, change_set: &ChangeSet) -> &[ChangedFile] {
         match change_set {
-            ChangeSet::Commit(_) | ChangeSet::Worktree(_) => return &[],
+            ChangeSet::Commit(_) | ChangeSet::Commits(_) | ChangeSet::Worktree(_) => return &[],
             ChangeSet::Staged(_) => return &self.staged,
             ChangeSet::Unstaged(_) => return &self.unstaged,
         }
     }
 }
 
-/// Gives the files that a commit changes, compared to its first parent. The first commit of a
-/// history adds all its files. `path` is a folder of the repository.
+/// Gives the files that commits change together, compared to the first parent of the oldest one. The first
+/// commit of a history adds all its files. `path` is a folder of the repository.
 ///
 /// # Errors
-/// When `path` is not in a repository, or when the repository does not have the commit or its
+/// When `path` is not in a repository, or when the repository does not have one of the commits or the
 /// parent.
-pub fn changed_files(path: &Path, oid: Oid) -> Result<Vec<ChangedFile>, FilesError> {
+pub fn changed_files(path: &Path, range: CommitRange) -> Result<Vec<ChangedFile>, FilesError> {
     let repo = git::open_main(path).or_error()?;
-    let mut diff = parent_diff(&repo, oid, &mut DiffOptions::new()).or_error()?;
+    let mut diff = range_diff(&repo, range, &mut DiffOptions::new()).or_error()?;
     let mut search = DiffFindOptions::new();
     search
         .renames(true)
@@ -172,18 +200,21 @@ pub(crate) fn conflict_diff<'repo>(
         .map_err(FilesError::CompareWorktree);
 }
 
-/// Compares a commit to its first parent. The renamed files are still an added and a deleted file.
-pub(crate) fn parent_diff<'repo>(
+/// Compares the newest commit to the first parent of the oldest one. The renamed files are still an added
+/// and a deleted file.
+pub(crate) fn range_diff<'repo>(
     repo: &'repo Repository,
-    oid: Oid,
+    range: CommitRange,
     options: &mut DiffOptions,
 ) -> Result<Diff<'repo>, FilesError> {
-    let commit = repo
-        .find_commit(oid)
+    let tree = tree_of(repo, range.newest)
         .map_err(FilesError::ReadCommit)
         .or_error()?;
-    let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
-    let parent_tree = first_parent_tree(&commit)
+    let oldest = repo
+        .find_commit(range.oldest)
+        .map_err(FilesError::ReadCommit)
+        .or_error()?;
+    let parent_tree = first_parent_tree(&oldest)
         .map_err(FilesError::ReadParent)
         .or_error()?;
     options.include_typechange(true);
@@ -376,6 +407,12 @@ fn set_worktree_options(options: &mut DiffOptions) {
         .show_untracked_content(true);
 }
 
+/// The files of a commit.
+fn tree_of(repo: &Repository, oid: Oid) -> Result<Tree<'_>, git2::Error> {
+    let commit = repo.find_commit(oid).or_error()?;
+    return commit.tree();
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -407,7 +444,7 @@ mod tests {
         ];
         let next = commit(&repo, &after, &[root]);
         assert_eq!(
-            changed_files(dir.path(), next).unwrap(),
+            changed_files(dir.path(), CommitRange::one(next)).unwrap(),
             [
                 file(ChangeKind::Deleted, None, "gone"),
                 file(ChangeKind::Modified, None, "kept"),
@@ -440,7 +477,7 @@ mod tests {
         let after = with(&new_names, [("b_same", "same"), ("b_text", &changed_text)]);
         let root = commit_tree(&repo, before, &[]);
         let next = commit_tree(&repo, after, &[root]);
-        let files = changed_files(dir.path(), next).unwrap();
+        let files = changed_files(dir.path(), CommitRange::one(next)).unwrap();
         let renamed: Vec<&ChangedFile> = files
             .iter()
             .filter(|changed| return changed.kind == ChangeKind::Renamed)
@@ -460,7 +497,7 @@ mod tests {
         let all = [("base", "1"), ("ours", "2"), ("theirs", "3")];
         let merge = commit(&repo, &all, &[ours, theirs]);
         assert_eq!(
-            changed_files(dir.path(), merge).unwrap(),
+            changed_files(dir.path(), CommitRange::one(merge)).unwrap(),
             [file(ChangeKind::Added, None, "theirs")]
         );
     }
@@ -468,7 +505,11 @@ mod tests {
     #[test]
     fn a_missing_commit_is_an_error() {
         let (dir, _repo) = repository();
-        let error = changed_files(dir.path(), Oid::from_bytes(&[1; 20]).unwrap()).unwrap_err();
+        let error = changed_files(
+            dir.path(),
+            CommitRange::one(Oid::from_bytes(&[1; 20]).unwrap()),
+        )
+        .unwrap_err();
         assert!(matches!(error, FilesError::ReadCommit(_)), "{error}");
     }
 
@@ -480,8 +521,38 @@ mod tests {
         let root_id = root.to_string();
         let (folder, file) = root_id.split_at(2);
         fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
-        let error = changed_files(dir.path(), next).unwrap_err();
+        let error = changed_files(dir.path(), CommitRange::one(next)).unwrap_err();
         assert!(matches!(error, FilesError::ReadParent(_)), "{error}");
+    }
+
+    #[test]
+    fn a_range_gives_what_its_commits_change_together() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("a", "1"), ("b", "1")], &[]);
+        let oldest = commit(&repo, &[("a", "2"), ("b", "2"), ("c", "1")], &[root]);
+        let middle = commit(&repo, &[("a", "2"), ("b", "1"), ("c", "2")], &[oldest]);
+        let newest = commit(&repo, &[("a", "3"), ("b", "1"), ("c", "2")], &[middle]);
+        let of = |first: Oid| {
+            let range = CommitRange {
+                newest,
+                oldest: first,
+            };
+            return changed_files(dir.path(), range).unwrap();
+        };
+        assert_eq!(
+            of(oldest),
+            [
+                file(ChangeKind::Modified, None, "a"),
+                file(ChangeKind::Added, None, "c"),
+            ],
+            "b comes back to its first text"
+        );
+        assert!(
+            of(root)
+                .iter()
+                .all(|found| return found.kind == ChangeKind::Added),
+            "nothing is before the first commit"
+        );
     }
 
     #[test]
@@ -615,7 +686,7 @@ mod tests {
         let (dir, repo) = repository();
         let root = commit(&repo, &[("a", "1"), ("b", "2")], &[]);
         assert_eq!(
-            changed_files(dir.path(), root).unwrap(),
+            changed_files(dir.path(), CommitRange::one(root)).unwrap(),
             [
                 file(ChangeKind::Added, None, "a"),
                 file(ChangeKind::Added, None, "b"),
