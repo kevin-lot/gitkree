@@ -33,10 +33,7 @@ use crate::drag::{
     DragKind,
     Offer,
 };
-use crate::graph_view::{
-    branch_color,
-    color_slot,
-};
+use crate::graph_view::branch_color;
 use crate::icons;
 use crate::rebase_dialog::{
     commits_text,
@@ -244,16 +241,8 @@ pub(crate) fn folder_name(path: &Path) -> String {
 /// The color of an item: the color of the branch of its last commit. An item on the main branch
 /// has none.
 pub(crate) fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
-    let commit = snap
-        .index
-        .get(&item.tip)
-        .and_then(|&position| return snap.commits.get(position))
-        .or_none()?;
-    let owner = commit
-        .owner
-        .and_then(|owner| return snap.items.get(owner))
-        .or_none()?;
-    return Some(branch_color(color_slot(&owner.name)));
+    let commit = snap.commit(item.tip).or_none()?;
+    return snap.color(commit).map(branch_color);
 }
 
 /// The frame of the open project: from its name to its last remote.
@@ -1703,6 +1692,7 @@ mod tests {
 
     fn snapshot() -> RepoSnapshot {
         return RepoSnapshot {
+            colors: Vec::new(),
             commits: Vec::new(),
             git_dir: PathBuf::from("/wt/main/.git"),
             graph: graph::Layout::default(),

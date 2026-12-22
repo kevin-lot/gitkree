@@ -332,11 +332,11 @@ pub(crate) mod tests {
                 worktree,
             };
         };
-        let worktree = |name: &str| {
+        let worktree = |name: &str, head: u8| {
             return WorktreeInfo {
                 branch: Some(name.to_owned()),
                 changes: WorktreeStatus::default(),
-                head: None,
+                head: Some(oid(head)),
                 locked: false,
                 name: name.to_owned(),
                 path: PathBuf::from(format!("/wt/{name}")),
@@ -345,6 +345,7 @@ pub(crate) mod tests {
             };
         };
         return RepoSnapshot {
+            colors: Vec::new(),
             index: commits
                 .iter()
                 .enumerate()
@@ -364,7 +365,7 @@ pub(crate) mod tests {
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
-            worktrees: vec![worktree("shop"), worktree("shop-cart")],
+            worktrees: vec![worktree("shop", 6), worktree("shop-cart", 4)],
         };
     }
 

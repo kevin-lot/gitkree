@@ -240,22 +240,17 @@ The graph shows the history in topological order. A merge is a hollow circle.
 The main branch is always in the first lane on the left: the default branch of `origin`, else
 `main`, else `master`. Its first parents stay in this lane, and the other branches join it.
 
-On the left of the lanes, a label shows the branches of each commit: blue for a local branch,
-gray for a remote branch (`origin/…`). The labels have the same icons as the
-sidebar, and a tag label has a tag icon. The branch labels are aligned on the left and have the same
-width (180 px): a long name ends with "…". When a commit has more than one branch, the row shows the first branch (a local one if
-possible), and on its right a label `+N` with the number of the other branches. Put the mouse on
-the row to see all the branches in a column.
+On the left of the lanes, a label shows the branches of each commit, in their color. A branch that a worktree has
+is active: its label has a frame, and its line is thick. A long name ends with "…". When a commit has more than one
+branch, the row shows one (the active one, else a local one), then `+N` with the number of the other ones. Put the
+mouse on the row to see all the branches in a column.
 
-On the right of the lanes, discreet gray-beige labels show the tags, before the message, in the same way:
-the first tag and a label `+N`. The tag labels are narrower (100 px). Put the mouse on the row to see all the tags in a column.
+The tags are in gray on the right of the row, in the same way: the first tag, then `+N`.
 
 The main branch is gray. The other commits have the color of their closest branch: the first branch
 above them in their lane. So the commits that two branches share have the color of the branch that
 stops lower, and the commits that a branch has in more have its color. A branch has the same color
-in the sidebar.
-
-A ring around a commit marks the last commit of a worktree.
+in the sidebar, and on its remotes.
 
 A thin line with a text on its right, such as "1 day ago", shows the age of the commits below it. See
 [the ages](../design/feature/time-marks.md#ages).

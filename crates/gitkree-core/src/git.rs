@@ -30,6 +30,7 @@ use crate::changes::{
     self,
     WorktreeStatus,
 };
+use crate::colors;
 use crate::graph::{
     self,
     Layout,
@@ -151,6 +152,9 @@ pub struct RefLabel {
 
 #[derive(Debug)]
 pub struct RepoSnapshot {
+    /// For each item, the number of its color: see [`colors::COLOR_COUNT`]. None for an item without a commit
+    /// of its own.
+    pub colors: Vec<Option<usize>>,
     pub commits: Vec<CommitRow>,
     /// Common .git folder.
     pub git_dir: PathBuf,
@@ -174,6 +178,13 @@ pub struct RepoSnapshot {
 }
 
 impl RepoSnapshot {
+    /// The number of the color of a commit: the one of its branch. A commit of the main branch has none.
+    #[must_use]
+    pub fn color(&self, commit: &CommitRow) -> Option<usize> {
+        let owner = commit.owner.or_none()?;
+        return self.colors.get(owner).copied().flatten();
+    }
+
     /// A commit of the snapshot.
     #[must_use]
     pub fn commit(&self, oid: Oid) -> Option<&CommitRow> {
@@ -400,7 +411,14 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         })
         .collect();
 
+    let settings = settings::read(&repo);
+    let with_commits = commits
+        .iter()
+        .filter_map(|commit| return commit.owner)
+        .collect();
+
     return Ok(RepoSnapshot {
+        colors: colors::assign(&items, &with_commits, &settings),
         commits,
         git_dir: repo.commondir().to_path_buf(),
         graph,
@@ -408,7 +426,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         items,
         name,
         path: root,
-        settings: settings::read(&repo),
+        settings,
         truncated,
         uncommitted,
         worktrees,
@@ -991,6 +1009,7 @@ mod tests {
             };
         });
         return RepoSnapshot {
+            colors: Vec::new(),
             index: commits
                 .iter()
                 .enumerate()

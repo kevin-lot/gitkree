@@ -4,6 +4,7 @@ use std::collections::{
     BTreeMap,
     BTreeSet,
     HashMap,
+    HashSet,
 };
 use std::fs;
 use std::iter;
@@ -54,7 +55,7 @@ use crate::drop_zones;
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{
     self,
-    color_slot,
+    ACTIVE,
 };
 use crate::icons;
 use crate::notifications::{
@@ -476,16 +477,10 @@ impl GitkreeApp {
         let colors = self.colors.entry(snap.path.clone()).or_insert_with(|| {
             let masks = row_masks(snap);
             return Colors {
-                lane_masks: graph::lane_masks(&snap.graph.rows, &masks),
+                lane_masks: graph::lane_masks(&snap.graph.rows, &masks, ACTIVE),
                 masks,
             };
         });
-        let heads: Vec<usize> = snap
-            .worktrees
-            .iter()
-            .filter_map(|worktree| return worktree.head)
-            .filter_map(|head| return snap.graph_row(head))
-            .collect();
         let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
         let shown = self.selected.as_ref().and_then(graph_view::selected_commit);
         self.marked = commit_menu::valid_marks(
@@ -499,7 +494,6 @@ impl GitkreeApp {
             snap,
             graph_view::ViewState {
                 action: &mut action,
-                heads: &heads,
                 lane_masks: &colors.lane_masks,
                 marked: &mut self.marked,
                 masks: &colors.masks,
@@ -1974,6 +1968,25 @@ fn action_button(ui: &mut egui::Ui, action: Action) -> egui::Response {
         .on_hover_text(hint);
 }
 
+/// The commits of the branches that a worktree has: its last commit and its first parents.
+fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
+    let mut found = HashSet::new();
+    for head in snap
+        .worktrees
+        .iter()
+        .filter_map(|worktree| return worktree.head)
+    {
+        let mut next = snap.commit(head);
+        while let Some(commit) = next.filter(|commit| return found.insert(commit.oid)) {
+            next = commit
+                .parents
+                .first()
+                .and_then(|parent| return snap.commit(*parent));
+        }
+    }
+    return found;
+}
+
 /// The text of the result of the creation of a worktree.
 fn added_text(result: &Result<(String, PathBuf), SwitchError>) -> String {
     match result {
@@ -3016,14 +3029,16 @@ fn rewritten_text(order: &rewrite::Order, result: &Result<Oid, rewrite::Refusal>
     }
 }
 
-/// For each row, the mask of the color of its branch. The uncommitted changes and the commits of the
-/// main branch have none.
+/// For each row, the mask of the color of its branch, and the mark of a branch that a worktree has. The
+/// uncommitted changes have none.
 fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
+    let active = active_commits(snap);
     let commits = snap.commits.iter().map(|commit| {
-        return commit
-            .owner
-            .and_then(|owner| return snap.items.get(owner))
-            .map_or(0, |owner| return git::mask_bit(color_slot(&owner.name)));
+        let color = snap.color(commit).map_or(0, git::mask_bit);
+        if active.contains(&commit.oid) {
+            return color | ACTIVE;
+        }
+        return color;
     });
     return iter::repeat_n(0, snap.uncommitted.len())
         .chain(commits)
@@ -3149,7 +3164,6 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
                 color: sidebar::item_color(snap, item).unwrap_or(gray),
                 count: worktree.changes.count(),
                 folder: &worktree.path,
-                is_linked: uncommitted.worktree != 0,
                 line_end: uncommitted.line_end,
                 name: &item.name,
             });
@@ -3691,6 +3705,7 @@ mod tests {
 
     fn empty_snapshot(path: &Path) -> Box<RepoSnapshot> {
         return Box::new(RepoSnapshot {
+            colors: Vec::new(),
             commits: Vec::new(),
             git_dir: path.join(".git"),
             graph: graph::Layout::default(),
@@ -4013,7 +4028,8 @@ mod tests {
             tip("main", main),
             tip("origin/feature", feature),
         ];
-        let color = Some(branch_color(color_slot("feature")));
+        snap.colors = vec![Some(3), None, None];
+        let color = Some(branch_color(3));
         let colors: Vec<_> = snap
             .items
             .iter()
@@ -4021,8 +4037,7 @@ mod tests {
             .collect();
         // A remote branch on the same commit has the same color
         assert_eq!(colors, [color, None, color]);
-        let mask = git::mask_bit(color_slot("feature"));
-        assert_eq!(row_masks(&snap), [mask, 0]);
+        assert_eq!(row_masks(&snap), [git::mask_bit(3), 0]);
     }
 
     #[test]
@@ -4503,6 +4518,21 @@ mod tests {
             rewritten_text(&order, &Err(rewrite::Refusal::SameLines)),
             "No move on shop: the two commits change the same lines"
         );
+    }
+
+    #[test]
+    fn row_masks_mark_the_first_parents_of_the_worktrees() {
+        // `shop` is a merge of 2 and 5: 5 is not one of its first parents
+        let mut snap = commit_menu::tests::snapshot();
+        snap.worktrees.truncate(1);
+        let active: Vec<_> = snap
+            .commits
+            .iter()
+            .zip(row_masks(&snap))
+            .filter(|(_, mask)| return mask & ACTIVE != 0)
+            .map(|(commit, _)| return commit.oid)
+            .collect();
+        assert_eq!(active, [6, 2, 1].map(commit_menu::tests::oid));
     }
 
     #[test]

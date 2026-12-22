@@ -27,6 +27,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/undo.rs` | Puts a branch back where it was before an action. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
 | `gitkree-core/src/people.rs` | Gives the author, the committer and the co-authors of a commit. |
+| `gitkree-core/src/colors.rs` | Gives each branch the number of its color. |
 | `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
 | `gitkree-core/src/git_command.rs` | The `git` commands that the footer shows: the ones that ran, and the equivalent of what libgit2 does. |
 | `gitkree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
@@ -35,7 +36,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/console.rs` | The only place that writes on the terminal. |
 | `gitkree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
 | `gitkree/src/diff_view.rs` | Draws the lines of a diff. |
-| `gitkree/src/graph_view.rs` | Draws the rows: branch labels, graph, tag labels, text. |
+| `gitkree/src/graph_view.rs` | Draws the rows: branch labels, graph, text, tag labels. |
 | `gitkree/src/theme.rs` | The fonts, the colors and the margins of the app. |
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
@@ -55,7 +56,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: the name of its folder, or of its new branch. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
-| `gitkree/src/icons.rs` | The icon of each kind of item and label. |
+| `gitkree/src/icons.rs` | The icon of each kind of item. |
 
 ## Git access
 
