@@ -7,7 +7,7 @@ A merged branch stays on its remote, such as `origin`. The user wants to remove 
 commits of the team.
 
 ## Feature
-A drop of a branch of a remote on "Delete branch" opens a dialog, with the name of the remote in its title. The
+A drop of a branch of a remote on "delete branch" opens a dialog, with the name of the remote in its title. The
 decisions are [0020](../decision/0020-delete-a-branch-of-origin.md) and [0022](../decision/0022-act-on-each-remote.md).
 
 | The dialog shows | When |
@@ -27,7 +27,7 @@ decisions are [0020](../decision/0020-delete-a-branch-of-origin.md) and [0022](.
 - A branch of a remote that the project does not have any more cannot be deleted: the button is off.
 
 ## Examples
-Good: `feat/login` is merged. The user drops `origin/feat/login` on "Delete branch", types `feat/login`,
+Good: `feat/login` is merged. The user drops `origin/feat/login` on "delete branch", types `feat/login`,
 and clicks. The branch goes away from `origin`, and the local `feat/login` stays.
 
 Bad: a drop deletes the branch at once, or after Enter only.

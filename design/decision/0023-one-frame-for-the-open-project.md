@@ -15,7 +15,9 @@ that the sidebar is an accordion, and which cards a title opens.
   of git. Without a title, the user did not understand this section.
 - A closed project is one line, without a frame.
 - A mark before the name tells the state: Phosphor `caret-right` when closed, `caret-down` when open.
-- The [buttons of a drop](0021-the-look-of-the-app.md) are at the bottom of the frame.
+- The [buttons of a drop](0021-the-look-of-the-app.md) are at the bottom of the frame, on one line and in
+  lowercase, as the other action words: "new branch", "new worktree" and "delete branch". They have
+  no icon.
 
 ## Other options
 - The cards in the frame of the project: too many borders in 320 px.

@@ -56,10 +56,10 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 |---|---|---|---|
 | A branch that no worktree has | The name of a worktree | The worktree switches to the branch. | `git switch` in this worktree |
 | A local branch | The name of a different branch, also of a remote | The [rebase](branch-rebase.md) dialog. | `git rebase` |
-| A branch | "New branch" | A dialog for the name. The new branch starts at the last commit of the branch. | `git branch` |
-| A branch that no worktree has | "New worktree" | A dialog for the name of the folder. | `git worktree add` |
-| A local branch that no worktree has | "Delete branch" | A confirmation. | `git branch -D` |
-| A branch of a remote | "Delete branch" | The [confirmation](branch-delete-on-remote.md) with the name of the branch. | `git push <remote> --delete` |
+| A branch | "new branch" | A dialog for the name. The new branch starts at the last commit of the branch. | `git branch` |
+| A branch that no worktree has | "new worktree" | A dialog for the name of the folder. | `git worktree add` |
+| A local branch that no worktree has | "delete branch" | A confirmation. | `git branch -D` |
+| A branch of a remote | "delete branch" | The [confirmation](branch-delete-on-remote.md) with the name of the branch. | `git push <remote> --delete` |
 | A commit of the graph | The name of a worktree, or its branch | The commit is applied on the branch. | `git cherry-pick` |
 
 A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go
@@ -91,7 +91,7 @@ Each stage is a pull request. A write needs a decision record first.
    ([0017](../decision/0017-act-on-a-branch-with-a-drag.md)). Done: they replace the empty space of stage 2.
 
 ## Examples
-Good: the user drags `fix/file-click` from the shelf to "New worktree", and presses Enter. A new slot
+Good: the user drags `fix/file-click` from the shelf to "new worktree", and presses Enter. A new slot
 `fix-file-click` appears with this branch, and `fix/file-click` is not on the shelf any more.
 
 Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is

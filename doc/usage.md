@@ -58,10 +58,10 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 |---|---|
 | The name of a worktree: "switch" | The worktree [switches](#switch) to the branch. |
 | The name of a branch: "rebase onto" | The [rebase](#rebase) dialog opens. |
-| "New branch", under the branches | A [new branch](#new-branch) from the dragged one. |
-| "New worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
-| "Delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
-| "Delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
+| "new branch", under the branches | A [new branch](#new-branch) from the dragged one. |
+| "new worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
+| "delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
+| "delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
 
 A place that shows no text does not accept the branch. Put the
 pointer on a gray button to see why: a branch can be in one
@@ -84,7 +84,7 @@ gitkree refuses the switch, and changes nothing, when:
   `.gitattributes`: use git.
 
 ### New worktree
-Drag a branch onto "New worktree", and write the name of its folder. The dialog shows the full path. It is
+Drag a branch onto "new worktree", and write the name of its folder. The dialog shows the full path. It is
 refused when the folder exists.
 
 The folder is in `.worktrees/<project>`, next to the project. To use a different folder for all the
@@ -104,7 +104,7 @@ stays.
 
 ### New branch
 Right-click a commit in the graph, then "Create branch…", and write the name of the branch. The branch
-starts at this commit. You can also drag a branch onto "New branch": the new one starts at its last
+starts at this commit. You can also drag a branch onto "new branch": the new one starts at its last
 commit. No worktree changes: double-click the branch to switch to it. A name that a
 branch already has is refused.
 
@@ -129,7 +129,7 @@ does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 get the branches of the new repository.
 
 ### Delete a branch
-Drag a local branch onto "Delete branch" and confirm. It deletes the branch and its
+Drag a local branch onto "delete branch" and confirm. It deletes the branch and its
 settings, such as its upstream. The confirmation gives the number of the commits that are not in the HEAD
 of the main worktree or in the upstream of the branch.
 
@@ -138,7 +138,7 @@ gitkree refuses the deletion, and changes nothing, when a worktree has the branc
 or a bisect of the branch is in progress.
 
 ### Delete a branch of a remote
-Drag a branch of `origin`, or of a different remote, onto "Delete branch". The branch goes away for the whole
+Drag a branch of `origin`, or of a different remote, onto "delete branch". The branch goes away for the whole
 team, and its open pull request closes. The dialog gives the number of the commits that no other branch of the
 remote has. Type the name of the branch, then click "Delete on origin".
 
