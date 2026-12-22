@@ -31,10 +31,10 @@ not count). The [worktree slots](worktree-slots.md) give the reason of this layo
 |---|---|---|
 | Main worktree | The name of its folder, which stands out, then its branch. | none |
 | Each linked worktree | The same. | Phosphor `link` before the name of the folder |
-| Local branches | The local branches that no worktree has. | Phosphor `laptop` on each row |
+| Local branches | The title "local branches", then the local branches that no worktree has. | Phosphor `laptop` before the title |
 | Each remote | The name of the remote, which stands out, then its branches without this name. | Phosphor `cloud` before the name of the remote |
 
-- The section of the local branches has no title: the icon of each row tells what it is.
+- A local branch that is checked out is not in "local branches": it is under the name of its worktree.
 - `origin` is the first remote, then the others by name. `feat/cart` of the remote `fork` shows as `feat/cart` in
   the section `fork`. The branches of a deleted remote keep their section.
 - A section without an item does not show: a remote without a branch has no section. A worktree whose folder is

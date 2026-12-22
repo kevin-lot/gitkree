@@ -26,7 +26,7 @@ project is always open, in a frame. A line separates its parts:
 
 1. **The main worktree.** The name of its folder, then its branch.
 2. **The linked worktrees.** One part for each of them, with a link icon before the name.
-3. **The local branches** that are in no worktree, with a laptop icon.
+3. **local branches**, with a laptop icon: the ones that are checked out in no worktree.
 4. **The remotes.** One part for each remote that has a branch, `origin` first: a cloud icon and the name of
    the remote, then its branches.
 

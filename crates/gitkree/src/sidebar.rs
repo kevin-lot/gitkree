@@ -75,6 +75,8 @@ const NAME_LEFT: f32 = 8.0;
 const ORIGIN: &str = "origin";
 /// The space between the border of the project and the content of a section.
 const SECTION_MARGIN: i8 = 6;
+/// The title of the local branches that no worktree has. The other ones are in their worktree.
+const SHELF_TITLE: &str = "local branches";
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
 
@@ -184,7 +186,7 @@ struct RowLook {
     dot: Option<Color32>,
     /// The space between the start of the place of the dot and the name.
     dot_w: f32,
-    /// None for the branch of a worktree or of a remote: the title of the section has the icon.
+    /// None for a branch: the title of the section has the icon.
     icon: Option<&'static str>,
     /// A worktree without a branch: its icon and its name have the warning color.
     is_warning: bool,
@@ -215,10 +217,10 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
         .slots
         .iter()
         .map(|slot| return slot_width(ui, snap, slot));
-    let shelf = parts
-        .shelf
-        .iter()
-        .map(|item| return row_width(ui, &shelf_look(ui.visuals(), snap, item)));
+    let shelf = parts.shelf.iter().map(|item| {
+        let row = row_width(ui, &shelf_look(ui.visuals(), snap, item));
+        return row.max(title_width(ui, Some(icons::LOCAL_BRANCH), SHELF_TITLE));
+    });
     let remotes = parts.remotes.iter().map(|remote| {
         return remote
             .branches
@@ -678,10 +680,7 @@ fn remote_content(
     snap: &RepoSnapshot,
     remote: &Remote<'_>,
 ) -> Option<ItemAction> {
-    ui.horizontal(|line| {
-        line.set_max_width(line.available_width() - END_GAP);
-        title_name(line, Some(icons::REMOTE_BRANCH), remote.name);
-    });
+    section_title(ui, icons::REMOTE_BRANCH, remote.name);
     let mut action = None;
     for branch in &remote.branches {
         action = remote_row(ui, snap, branch).or_else(|| return action.take());
@@ -849,8 +848,17 @@ fn section_frame() -> egui::Frame {
     return egui::Frame::new().inner_margin(Margin::same(SECTION_MARGIN));
 }
 
+/// The first line of a section of branches: its icon, then its name.
+fn section_title(ui: &mut egui::Ui, icon: &str, name: &str) {
+    ui.horizontal(|line| {
+        line.set_max_width(line.available_width() - END_GAP);
+        title_name(line, Some(icon), name);
+    });
+}
+
 /// The inside of the section of the local branches that no worktree has.
 fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ItemAction> {
+    section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE);
     let mut action = None;
     for item in items {
         action = shelf_row(ui, snap, item).or_else(|| return action.take());
@@ -863,8 +871,8 @@ fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowL
     return RowLook {
         badges: divergence_badges(snap, item),
         dot: Some(dot_color(visuals, snap, item)),
-        dot_w: DOT_PLACE_W,
-        icon: Some(icons::LOCAL_BRANCH),
+        dot_w: ICON_PLACE_W,
+        icon: None,
         is_warning: false,
         name: item.name.clone(),
     };
