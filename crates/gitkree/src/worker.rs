@@ -464,16 +464,16 @@ impl State {
     /// Commits in a thread of its own: a hook can take minutes, and the worker must not wait.
     fn commit(&self, project: PathBuf, worktree: PathBuf, message: String) {
         let (owner, folder) = (project.clone(), worktree.clone());
-        let started = self.start("gitkree-commit", move || {
-            let result = commit::create(&folder, &message);
-            return Msg::Committed(owner, folder, result);
-        });
-        match started {
-            Err(error) => {
-                self.reply(Response::Committed(project, worktree, Err(error.into())));
-            }
-            Ok(()) => {}
-        }
+        self.start(
+            "gitkree-commit",
+            move || {
+                let result = commit::create(&folder, &message);
+                return Msg::Committed(owner, folder, result);
+            },
+            |error| {
+                return Response::Committed(project, worktree, Err(error.into()));
+            },
+        );
     }
 
     /// The time to wait for the next message before the load of the pending projects.
@@ -486,76 +486,80 @@ impl State {
     /// Deletes a branch of `origin` in a thread of its own, as [`State::push`].
     fn delete_on_origin(&self, project: PathBuf, plan: delete_origin::Plan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
-        let started = self.start("gitkree-delete", move || {
-            let result = delete_origin::branch(&folder, &confirmed);
-            return Msg::DeletedOnOrigin(folder, confirmed, result);
-        });
-        match started {
-            Err(error) => {
+        self.start(
+            "gitkree-delete",
+            move || {
+                let result = delete_origin::branch(&folder, &confirmed);
+                return Msg::DeletedOnOrigin(folder, confirmed, result);
+            },
+            |error| {
                 let refusal = push::Refusal::from(error).into();
-                self.reply(Response::DeletedOnOrigin(project, plan, Err(refusal)));
-            }
-            Ok(()) => {}
-        }
+                return Response::DeletedOnOrigin(project, plan, Err(refusal));
+            },
+        );
     }
 
     /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
     fn fetch(&self, project: PathBuf) {
         let folder = project.clone();
-        let started = self.start("gitkree-fetch", move || {
-            let result = fetch::origin(&folder);
-            return Msg::Fetched(folder, result);
-        });
-        match started {
-            Err(error) => self.reply(Response::Fetched(project, Err(error.into()))),
-            Ok(()) => {}
-        }
+        self.start(
+            "gitkree-fetch",
+            move || {
+                let result = fetch::origin(&folder);
+                return Msg::Fetched(folder, result);
+            },
+            |error| {
+                return Response::Fetched(project, Err(error.into()));
+            },
+        );
     }
 
     /// Reads the plan of a pull in the thread of its fetch: it writes only the remote branches.
     fn fetch_and_plan(&self, project: PathBuf, branch: String, onto: String) {
         let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
-        let started = self.start("gitkree-pull", move || {
-            let plan = pull::plan(&folder, &name, &upstream);
-            return Msg::PullPlanned(folder, name, upstream, plan);
-        });
-        match started {
-            Err(error) => {
+        self.start(
+            "gitkree-pull",
+            move || {
+                let plan = pull::plan(&folder, &name, &upstream);
+                return Msg::PullPlanned(folder, name, upstream, plan);
+            },
+            |error| {
                 let refusal = pull::Refusal::Fetch(error.into());
-                self.reply(Response::PullPlanned(project, branch, onto, Err(refusal)));
-            }
-            Ok(()) => {}
-        }
+                return Response::PullPlanned(project, branch, onto, Err(refusal));
+            },
+        );
     }
 
     /// Does the fetch of a pull in a thread of its own. The worker then moves the branch: it does all the
     /// writes, one after the other.
     fn fetch_for_pull(&self, project: PathBuf, branch: String) {
         let (folder, name) = (project.clone(), branch.clone());
-        let started = self.start("gitkree-pull", move || {
-            let result = pull::fetch(&folder, &name);
-            return Msg::PullFetched(folder, name, result);
-        });
-        match started {
-            Err(error) => {
+        self.start(
+            "gitkree-pull",
+            move || {
+                let result = pull::fetch(&folder, &name);
+                return Msg::PullFetched(folder, name, result);
+            },
+            |error| {
                 let refusal = pull::Refusal::Fetch(error.into());
-                self.reply(Response::Pulled(project, branch, Err(refusal)));
-            }
-            Ok(()) => {}
-        }
+                return Response::Pulled(project, branch, Err(refusal));
+            },
+        );
     }
 
     /// Pushes in a thread of its own, as [`State::push`].
     fn force_push(&self, project: PathBuf, plan: ForcePlan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
-        let started = self.start("gitkree-push", move || {
-            let result = push::force(&folder, &confirmed);
-            return Msg::Forced(folder, confirmed, result);
-        });
-        match started {
-            Err(error) => self.reply(Response::Forced(project, plan, Err(error.into()))),
-            Ok(()) => {}
-        }
+        self.start(
+            "gitkree-push",
+            move || {
+                let result = push::force(&folder, &confirmed);
+                return Msg::Forced(folder, confirmed, result);
+            },
+            |error| {
+                return Response::Forced(project, plan, Err(error.into()));
+            },
+        );
     }
 
     fn forget(&mut self, project: &Path) {
@@ -646,34 +650,32 @@ impl State {
     /// Fetches, then makes the plan of a deletion on `origin`, in a thread of its own.
     fn plan_delete_on_origin(&self, project: PathBuf, branch: String) {
         let (folder, name) = (project.clone(), branch.clone());
-        let started = self.start("gitkree-plan", move || {
-            let plan = delete_origin::plan(&folder, &name);
-            return Msg::DeletePlannedOnOrigin(folder, name, plan);
-        });
-        match started {
-            Err(error) => {
+        self.start(
+            "gitkree-plan",
+            move || {
+                let plan = delete_origin::plan(&folder, &name);
+                return Msg::DeletePlannedOnOrigin(folder, name, plan);
+            },
+            |error| {
                 let refusal = fetch::Refusal::from(error).into();
-                self.reply(Response::DeletePlannedOnOrigin(
-                    project,
-                    branch,
-                    Err(refusal),
-                ));
-            }
-            Ok(()) => {}
-        }
+                return Response::DeletePlannedOnOrigin(project, branch, Err(refusal));
+            },
+        );
     }
 
     /// Pushes in a thread of its own: the network and the hooks can take minutes.
     fn push(&self, project: PathBuf, branch: String) {
         let (folder, name) = (project.clone(), branch.clone());
-        let started = self.start("gitkree-push", move || {
-            let result = push::branch(&folder, &name);
-            return Msg::Pushed(folder, name, result);
-        });
-        match started {
-            Err(error) => self.reply(Response::Pushed(project, branch, Err(error.into()))),
-            Ok(()) => {}
-        }
+        self.start(
+            "gitkree-push",
+            move || {
+                let result = push::branch(&folder, &name);
+                return Msg::Pushed(folder, name, result);
+            },
+            |error| {
+                return Response::Pushed(project, branch, Err(error.into()));
+            },
+        );
     }
 
     /// Sends the answer to a request. When the UI is closed, the next load stops the thread.
@@ -699,21 +701,22 @@ impl State {
         }
     }
 
-    /// Runs a job in a thread of its own, which sends its end to the worker.
-    fn start<F>(&self, name: &str, job: F) -> Result<(), RunError>
+    /// Runs a job in a thread of its own, which sends its end to the worker. When the thread does not start,
+    /// the UI gets the response of `refused`.
+    fn start<F, R>(&self, name: &str, job: F, refused: R)
     where
         F: FnOnce() -> Msg + Send + 'static,
+        R: FnOnce(RunError) -> Response,
     {
         let messages = self.messages.clone();
-        thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(move || {
-                // An error is possible only when the worker is stopped
-                drop(messages.send(job()));
-            })
-            .map_err(RunError::Start)
-            .or_error()?;
-        return Ok(());
+        let started = thread::Builder::new().name(name.to_owned()).spawn(move || {
+            // An error is possible only when the worker is stopped
+            drop(messages.send(job()));
+        });
+        match started {
+            Err(error) => self.reply(refused(RunError::Start(error))),
+            Ok(_) => {}
+        }
     }
 
     /// Watches at each load: notify then repairs the watch of a folder that was deleted and
