@@ -22,7 +22,6 @@ use gitkree_core::fetch;
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::git_program::RunError;
-use gitkree_core::land::{self, Landed};
 use gitkree_core::pick::{self, Picked};
 use gitkree_core::rebase::{self, Plan, Refusal};
 use gitkree_core::reset::{self, Order};
@@ -56,8 +55,6 @@ pub(crate) enum Request {
     Follow(Option<PathBuf>),
     /// Stop watching this repository.
     Forget(PathBuf),
-    /// Move the branch of the main worktree of this repository forward to a branch: its short name.
-    Land(PathBuf, String),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
     /// Apply a commit of this repository on a local branch: its short name.
@@ -106,8 +103,6 @@ pub(crate) enum Response {
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
-    /// The landing of a branch of this repository: its short name, and the result.
-    Landed(PathBuf, String, Result<Landed, land::Refusal>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
     /// The cherry-pick of a commit of this repository on a branch: its short name, and the result.
@@ -334,12 +329,6 @@ impl State {
                 self.followed = followed;
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
-            Msg::Ui(Request::Land(project, branch)) => {
-                let result = land::land(&project, &branch);
-                // Also without a watcher: the graph shows the main branch at its new commit
-                self.request_load(project.clone());
-                self.reply(Response::Landed(project, branch, result));
-            }
             Msg::Ui(Request::Load(project)) => self.request_load(project),
             Msg::Ui(Request::PlanRebase(project, branch, onto)) => {
                 let plan = rebase::plan(&project, &branch, &onto);
@@ -640,7 +629,6 @@ mod tests {
                         | Response::Diff(..)
                         | Response::Fetched(..)
                         | Response::Files(..)
-                        | Response::Landed(..)
                         | Response::Loaded(..)
                         | Response::Picked(..)
                         | Response::Planned(..)
@@ -741,7 +729,6 @@ mod tests {
                 | Response::Failed(..)
                 | Response::Fetched(..)
                 | Response::Files(..)
-                | Response::Landed(..)
                 | Response::Picked(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
@@ -850,7 +837,6 @@ mod tests {
             | Response::Failed(..)
             | Response::Fetched(..)
             | Response::Files(..)
-            | Response::Landed(..)
             | Response::Loaded(..)
             | Response::Picked(..)
             | Response::Planned(..)
@@ -1001,7 +987,6 @@ mod tests {
                     | Response::Failed(..)
                     | Response::Fetched(..)
                     | Response::Files(..)
-                    | Response::Landed(..)
                     | Response::Loaded(..)
                     | Response::Picked(..)
                     | Response::Planned(..)

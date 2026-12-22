@@ -222,9 +222,6 @@ fn lock_branch<'repo>(
 }
 
 fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusal> {
-    if signs(repo) {
-        return Err(Refusal::Signed);
-    }
     if settings::is_in_progress(repo, branch) {
         return Err(Refusal::InProgress("rebase or a bisect"));
     }
@@ -242,6 +239,10 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
     let commits = own_commits(repo, tip, onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
+    // A branch that only moves forward gets no new commit to sign
+    if !commits.is_empty() && signs(repo) {
+        return Err(Refusal::Signed);
+    }
     if has_merge(repo, &commits).map_err(Refusal::Git).or_error()? {
         return Err(Refusal::Merges);
     }
@@ -383,6 +384,10 @@ mod tests {
         repo.branch("late", &repo.find_commit(old).unwrap(), false)
             .unwrap();
         let new = commit(&repo, MAIN, "three", &[("a", "3")], &[old]);
+        repo.config()
+            .unwrap()
+            .set_bool("commit.gpgsign", true)
+            .unwrap();
         assert_eq!(rebase(&dir, "late", MAIN).unwrap(), 0);
         assert_eq!(tip(&repo, "refs/heads/late"), new);
     }

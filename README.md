@@ -20,17 +20,16 @@ gitkree shows the git history of more than one project in one window, with their
 - **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑ 2 ↓ 5`.
 - **Fetch**: a button next to the name of the project fetches `origin`, with the `git` program.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
-  worktree to switch this worktree, or under the worktrees to create one. A right-click removes a
-  linked worktree.
+  worktree to switch this worktree, or under the worktrees to create one. A trash button on its
+  card removes a linked worktree.
 - **New branch and reset**: a right-click on a commit creates a branch there, or moves a branch to
   it (soft reset: the files stay).
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
   `origin`.
 - **Delete branch**: a right-click deletes a local branch. A branch with commits of its own asks for
   a confirmation.
-- **Rebase**: a right-click rebases a local branch. A conflict changes nothing.
-- **Land in main**: a worktree card rebases its branch on `main`, or moves `main` forward to it
-  (fast-forward only).
+- **Rebase**: a right-click rebases a local branch, or moves it forward when it has no commit of its
+  own. A conflict changes nothing.
 - **Cherry-pick**: drag a commit of the graph onto a worktree to apply it on its branch. Drag a
   worktree onto another one to rebase its branch.
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.

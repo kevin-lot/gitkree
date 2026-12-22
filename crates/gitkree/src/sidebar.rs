@@ -35,6 +35,8 @@ const NAME_FONT: f32 = 14.0;
 const NAME_LEFT: f32 = 8.0;
 /// The start of the names of the branches of `origin`: their icon already tells it.
 const ORIGIN_PREFIX: &str = "origin/";
+/// The size of the button that removes a worktree.
+const REMOVE_W: f32 = 24.0;
 
 /// What the user drags to a slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,8 +59,6 @@ pub(crate) struct Dragged {
 pub(crate) enum ItemAction {
     /// Create a worktree for the branch: its full name.
     AddWorktree(String),
-    /// Move the branch of the main worktree forward to a branch: its short name.
-    Land(String),
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
     /// Apply a commit on a local branch: its short name.
@@ -338,17 +338,6 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
     return response.on_hover_cursor(CursorIcon::PointingHand);
 }
 
-/// Why "Land in main" is off: the main branch has commits of its own, or all the commits already.
-fn land_hint(divergence: Divergence, main: &str) -> String {
-    if divergence.behind > 0 {
-        return format!(
-            "{main} has {} that this branch does not have: rebase on {main} first",
-            commits_text(divergence.behind)
-        );
-    }
-    return format!("{main} has all the commits of this branch");
-}
-
 /// The dialog that the user chooses in the menu of a local branch.
 fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
@@ -452,6 +441,34 @@ fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Ite
     return item_action(&response, item);
 }
 
+/// Draws the button that removes a linked worktree, on the right of its name. It shows only when the
+/// pointer is on the card.
+fn remove_button(ui: &mut egui::Ui, slot: &Slot<'_>, card: &egui::Response) -> Option<ItemAction> {
+    if slot.position == 0 {
+        return None;
+    }
+    let margin = f32::from(CARD_MARGIN);
+    let corner = egui::pos2(
+        card.rect.right() - margin - REMOVE_W,
+        card.rect.top() + margin,
+    );
+    let rect = egui::Rect::from_min_size(corner, egui::Vec2::splat(REMOVE_W));
+    // Also without the button: the ids of the cards below do not change with the pointer
+    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    if !card.contains_pointer() || egui::DragAndDrop::has_any_payload(ui.ctx()) {
+        return None;
+    }
+    let icon = RichText::new(icons::TRASH).color(place.visuals().error_fg_color);
+    let button = egui::Button::new(icon).frame_when_inactive(false);
+    return place
+        .add_sized(rect.size(), button)
+        .on_hover_text("Remove worktree…")
+        .clicked()
+        .then(|| {
+            return ItemAction::Open(Topic::RemoveWorktree(slot.worktree.path.clone()));
+        });
+}
+
 /// The width that a row needs for its name and its badges.
 fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
     let badges: f32 = look
@@ -510,69 +527,10 @@ fn slot_branch<'snap>(slot: &Slot<'snap>) -> Option<&'snap str> {
     return item.key.strip_prefix(LOCAL_PREFIX);
 }
 
-/// The buttons of a linked slot: the rebase of its branch on the main branch, and the landing of its
-/// branch in the main branch. A button that has nothing to do is off, and its tooltip tells why.
-fn slot_buttons(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
-    if slot.position == 0 {
-        return None;
-    }
-    let branch = slot_branch(slot).or_none()?;
-    let main = snap
-        .items
-        .iter()
-        .find(|item| return item.worktree == Some(0))
-        .and_then(|item| return item.key.strip_prefix(LOCAL_PREFIX))
-        .or_none()?;
-    let divergence = slot.worktree.versus_main.or_none()?;
-    let mut action = None;
-    ui.horizontal(|line| {
-        line.add_space(8.0);
-        let rebase = line
-            .add_enabled(
-                divergence.behind > 0,
-                egui::Button::new(format!("Rebase on {main}")).small(),
-            )
-            .on_hover_text(format!("Rebase {branch} on {main}, after a confirmation"))
-            .on_disabled_hover_text(format!("{branch} has all the commits of {main}"));
-        if rebase.clicked() {
-            action = Some(ItemAction::Open(Topic::Rebase {
-                branch: branch.to_owned(),
-                onto: Some(format!("{LOCAL_PREFIX}{main}")),
-            }));
-        }
-        let land = line
-            .add_enabled(
-                divergence.ahead > 0 && divergence.behind == 0,
-                egui::Button::new(format!("Land in {main}")).small(),
-            )
-            .on_hover_text(format!(
-                "Move {main} forward to {branch}, as git merge --ff-only"
-            ))
-            .on_disabled_hover_text(land_hint(divergence, main));
-        if land.clicked() {
-            action = Some(ItemAction::Land(branch.to_owned()));
-        }
-    });
-    return action;
-}
-
-/// Draws the card of a worktree: its folder, then its branch. A branch dropped on the
-/// card asks to switch this worktree to it.
+/// Draws the card of a worktree, and the button that removes it.
 fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
-    let frame = card_frame(ui.visuals());
-    // A slot that refuses the thing is no drop zone: it does not light up
-    let accepts =
-        dragged_here(ui.ctx(), snap).is_some_and(|kind| return drop_action(slot, &kind).is_some());
-    if !accepts {
-        return frame
-            .show(ui, |card| return slot_content(card, snap, slot))
-            .inner;
-    }
-    let (card, dropped) = ui.dnd_drop_zone::<Dragged, _>(frame, |card| {
-        return slot_content(card, snap, slot);
-    });
-    let asked = dropped.and_then(|dragged| return drop_action(slot, &dragged.kind));
-    return asked.or(card.inner);
+    let card = slot_frame(ui, snap, slot);
+    return remove_button(ui, slot, &card.response).or(card.inner);
 }
 
 /// The inside of the card of a worktree: its folder, then its branch.
@@ -582,6 +540,8 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let menu = ui
         .horizontal(|line| {
             line.add_space(NAME_LEFT);
+            // A long name stops before the button that removes the worktree
+            line.set_max_width(line.available_width() - REMOVE_W);
             match slot_icon(slot) {
                 None => {}
                 Some(icon) => {
@@ -597,12 +557,32 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
             let header = line
                 .add(label)
                 .on_hover_text(title_hint(&worktree.path, missing));
-            return slot_menu(&header, slot, missing);
+            return slot_menu(&header, missing);
         })
         .inner;
-    let item = slot_item(ui, snap, slot);
-    let buttons = slot_buttons(ui, snap, slot);
-    return item.or(buttons).or(menu);
+    return slot_item(ui, snap, slot).or(menu);
+}
+
+/// Draws the frame of a worktree and its content: its folder, then its branch. A branch dropped on it
+/// asks to switch this worktree to it.
+fn slot_frame(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    slot: &Slot<'_>,
+) -> egui::InnerResponse<Option<ItemAction>> {
+    let frame = card_frame(ui.visuals());
+    // A slot that refuses the thing is no drop zone: it does not light up
+    let accepts =
+        dragged_here(ui.ctx(), snap).is_some_and(|kind| return drop_action(slot, &kind).is_some());
+    if !accepts {
+        return frame.show(ui, |card| return slot_content(card, snap, slot));
+    }
+    let (mut card, dropped) = ui.dnd_drop_zone::<Dragged, _>(frame, |card| {
+        return slot_content(card, snap, slot);
+    });
+    let asked = dropped.and_then(|dragged| return drop_action(slot, &dragged.kind));
+    card.inner = asked.or(card.inner);
+    return card;
 }
 
 /// The tooltip of the item of a slot: the folder, the changes, the distance to the upstream, then the
@@ -672,24 +652,16 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
     }
 }
 
-/// The menu of the title of a slot: the removal of a linked worktree, and the prune of the missing
-/// ones.
-fn slot_menu(response: &egui::Response, slot: &Slot<'_>, missing: usize) -> Option<ItemAction> {
-    // The main worktree cannot be removed: with no missing worktree, its menu is empty
-    if slot.position == 0 && missing == 0 {
+/// The menu of the title of a slot: the prune of the missing worktrees.
+fn slot_menu(response: &egui::Response, missing: usize) -> Option<ItemAction> {
+    if missing == 0 {
         return None;
     }
     let mut action = None;
     response.context_menu(|menu| {
-        if slot.position != 0 && menu.button("Remove worktree…").clicked() {
-            menu.close();
-            let folder = slot.worktree.path.clone();
-            action = Some(ItemAction::Open(Topic::RemoveWorktree(folder)));
-        }
-        if missing > 0
-            && menu
-                .button(format!("Prune {missing} missing worktrees"))
-                .clicked()
+        if menu
+            .button(format!("Prune {missing} missing worktrees"))
+            .clicked()
         {
             menu.close();
             action = Some(ItemAction::Prune);
@@ -705,7 +677,7 @@ fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
         return text_width(ui, icon, body) + ui.spacing().item_spacing.x;
     });
     let name = text_width(ui, &folder_name(&slot.worktree.path), body);
-    let title = NAME_LEFT + icon + name + END_GAP;
+    let title = NAME_LEFT + icon + name + END_GAP + REMOVE_W;
     let branch = row_width(ui, &slot_look(ui.visuals(), snap, slot));
     return title.max(branch);
 }
@@ -952,26 +924,6 @@ mod tests {
     }
 
     #[test]
-    fn land_hint_tells_why_the_landing_is_off() {
-        let behind = Divergence {
-            ahead: 1,
-            behind: 2,
-        };
-        assert_eq!(
-            land_hint(behind, "main"),
-            "main has 2 commits that this branch does not have: rebase on main first"
-        );
-        let merged = Divergence {
-            ahead: 0,
-            behind: 0,
-        };
-        assert_eq!(
-            land_hint(merged, "main"),
-            "main has all the commits of this branch"
-        );
-    }
-
-    #[test]
     fn parts_give_a_slot_to_each_worktree_and_the_free_branches_to_the_shelf() {
         let snap = snapshot();
         let found = parts(&snap);
@@ -1047,7 +999,6 @@ mod tests {
             (icons::LOCAL_BRANCH.to_owned(), 1),
             (icons::REMOTE_BRANCH.to_owned(), 1),
             ("origin/main".to_owned(), 0),
-            ("Rebase on main".to_owned(), 0),
         ] {
             assert_eq!(count(&wanted), times, "{wanted}");
         }
@@ -1063,6 +1014,55 @@ mod tests {
         };
         assert_eq!(look("origin/feat/cart"), "feat/cart");
         assert_eq!(look("fork/feat/cart"), "fork/feat/cart");
+    }
+
+    #[test]
+    fn remove_button_shows_only_on_the_linked_card_under_the_pointer() {
+        let snap = snapshot();
+        let ctx = egui::Context::default();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let place = |wanted: &str| {
+                return output
+                    .shapes
+                    .iter()
+                    .find(|clipped| {
+                        return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                    })
+                    .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+            };
+            return (action, ["main", "spike", icons::TRASH].map(place));
+        };
+        let (_, [main, spike, hidden]) = frame(Vec::new());
+        assert_eq!(hidden, None, "no pointer");
+        let point = |pos: egui::Pos2| {
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            return frame(Vec::new()).1[2];
+        };
+        assert_eq!(point(main.unwrap()), None, "the main worktree stays");
+        let pos = point(spike.unwrap()).unwrap();
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![click(true)]);
+        let (action, _) = frame(vec![click(false)]);
+        assert!(
+            matches!(&action, Some(ItemAction::Open(Topic::RemoveWorktree(folder))) if folder == Path::new("/wt/spike")),
+            "a click asks for the removal"
+        );
     }
 
     #[test]

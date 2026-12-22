@@ -31,7 +31,6 @@ use gitkree_core::fetch;
 use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnapshot};
 use gitkree_core::graph;
-use gitkree_core::land::{self, Landed};
 use gitkree_core::people::Person;
 use gitkree_core::pick::{self, Picked};
 use gitkree_core::rebase::{Plan, Refusal};
@@ -539,9 +538,6 @@ impl GitkreeApp {
             }
             Response::Fetched(project, result) => self.receive_fetched(&project, &result),
             Response::Files(project, oid, result) => self.receive_files(&project, oid, result),
-            Response::Landed(project, branch, result) => {
-                self.receive_landed(&project, &branch, &result);
-            }
             Response::Loaded(requested, snap) => {
                 if self.saved.projects.contains(&requested) {
                     self.receive_snapshot(&requested, snap);
@@ -671,20 +667,6 @@ impl GitkreeApp {
             }
             None | Some(_) => {}
         }
-    }
-
-    /// Shows the result of the landing of a branch.
-    fn receive_landed(
-        &mut self,
-        project: &Path,
-        branch: &str,
-        result: &Result<Landed, land::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, landed_text(branch, result));
     }
 
     /// Shows the result of a cherry-pick.
@@ -1042,9 +1024,6 @@ impl GitkreeApp {
             Some(ProjectAction::Fetch(project)) => {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::Fetch(project));
-            }
-            Some(ProjectAction::Land(project, branch)) => {
-                self.worker.send(Request::Land(project, branch));
             }
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
             Some(ProjectAction::Pick(project, oid, branch)) => {
@@ -1502,8 +1481,6 @@ enum ProjectAction {
     AddWorktree(PathBuf, String),
     /// Fetch `origin` of a project.
     Fetch(PathBuf),
-    /// Move the branch of the main worktree of a project forward to a branch: its short name.
-    Land(PathBuf, String),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
     /// Apply a commit of a project on a local branch: its short name.
@@ -2058,20 +2035,6 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
 }
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
-/// The text of the result of a landing. It gives the old commit, to undo it.
-fn landed_text(branch: &str, result: &Result<Landed, land::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No landing of {branch}: {refusal}"),
-        Ok(landed) => {
-            return format!(
-                "Landed {branch} in {}. It was at {}",
-                landed.main,
-                git::short_id(landed.old_tip)
-            );
-        }
-    }
-}
-
 fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
     let has_modifier = ctx.input(|input| return !input.modifiers.is_none());
     if has_modifier || egui::Popup::is_any_open(ctx) || ctx.egui_wants_keyboard_input() {
@@ -2222,7 +2185,6 @@ fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
 fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
     match asked {
         ItemAction::AddWorktree(full) => return ProjectAction::AddWorktree(project, full),
-        ItemAction::Land(branch) => return ProjectAction::Land(project, branch),
         ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
         ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
         ItemAction::Prune => return ProjectAction::Prune(project),
@@ -3260,24 +3222,6 @@ mod tests {
         assert_eq!(colors, [color, None, color]);
         let mask = git::mask_bit(color_slot("feature"));
         assert_eq!(row_masks(&snap), [mask, 0]);
-    }
-
-    #[test]
-    fn landed_text_gives_the_old_commit() {
-        let landed = Landed {
-            main: "main".to_owned(),
-            new_tip: Oid::from_bytes(&[2; 20]).unwrap(),
-            old_tip: Oid::from_bytes(&[1; 20]).unwrap(),
-        };
-        assert_eq!(
-            landed_text("feature", &Ok(landed)),
-            "Landed feature in main. It was at 01010101"
-        );
-        let refused = landed_text("feature", &Err(land::Refusal::Uncommitted));
-        assert_eq!(
-            refused,
-            "No landing of feature: the main worktree has changes that are not committed"
-        );
     }
 
     #[test]

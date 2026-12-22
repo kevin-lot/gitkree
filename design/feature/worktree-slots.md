@@ -34,7 +34,9 @@ slots: the rule of git becomes visible, and needs no text.
 - The object gives the branch, the number of the changes, and the distance of the branch to its
   upstream ([sidebar items](sidebar-items.md)). The tooltip gives the distance to the branch of the
   main worktree.
-- A linked worktree with a branch has two buttons: "Rebase on main" and "Land in main".
+- When the pointer is on the card of a linked worktree, a trash button (Phosphor `trash`) shows on the
+  right of its name. It opens the confirmation of the removal
+  ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no button.
 - A click on a slot shows its last commit, as a click on a row does today.
 - A double-click on an object on the shelf switches the main worktree, as today
   ([branch switch](branch-switch.md)).
@@ -51,9 +53,8 @@ a slot that refuses it shows a lock and the reason.
 | A commit of the graph | A slot | The commit is applied on the branch of the slot. | `git cherry-pick` |
 | A slot | A different slot | The branch of the first slot is rebased onto the branch of the second. | `git rebase` |
 
-"Rebase on main" is a drop of the slot on the main slot. "Land in main" moves the branch of the
-main worktree to the branch of the slot when it is a fast-forward (`git merge --ff-only`). When
-it is not, the app asks for "Rebase on main" first.
+To move the branch of the main worktree forward to a different branch, rebase it onto this branch
+([0016](../decision/0016-land-with-a-rebase.md)).
 
 ### Safety
 - An action that changes the files of a worktree is refused when this worktree has changes that
@@ -70,10 +71,10 @@ Each stage is a pull request. A write needs a decision record first.
 2. Drop a branch on a slot, and on the empty space: the switch in any worktree, and
    `git worktree add` ([0009](../decision/0009-switch-and-add-a-worktree.md)). Done: the zone of
    the empty space shows only during a drag, and the branches that are checked out cannot be dragged.
-   Remove worktree and prune in the menu of the title of a slot
+   Remove a worktree, and prune in the menu of the title of a slot
    ([0010](../decision/0010-remove-a-worktree.md)). Done.
-3. "Rebase on main" and "Land in main" ([0011](../decision/0011-land-a-branch-in-main.md)). Done:
-   the buttons have the name of the main branch, and a button with nothing to do is off.
+3. "Rebase on main" and "Land in main" ([0011](../decision/0011-land-a-branch-in-main.md)). Done,
+   then replaced by the rebase ([0016](../decision/0016-land-with-a-rebase.md)).
 4. The drop of a commit on a slot, and the drop of a slot on a slot
    ([0012](../decision/0012-cherry-pick-a-commit-on-a-slot.md)). Done: a slot lights up only
    when it accepts the drop.
@@ -89,5 +90,4 @@ Bad: the user drags `main` onto the slot of `gitkree-search`. The drop is refuse
 main worktree. A second checkout of `main` would get files that do not match it after the next
 commit.
 
-Bad: the user clicks "Land in main" when the branch of the slot is two commits behind `main`. The
-app must not merge: it asks for "Rebase on main" first.
+Bad: each card shows a trash button at all times. The user reads a button that they almost never use.
