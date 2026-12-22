@@ -1015,6 +1015,15 @@ mod tests {
         fn loaded() -> Self {
             let dir = TempDir::new().unwrap();
             let repo = Repository::init(dir.path()).unwrap();
+            // The CI has no git identity, and a developer can sign the commits
+            let mut config = repo.config().unwrap();
+            for (key, value) in [
+                ("commit.gpgsign", "false"),
+                ("user.email", "test@example.invalid"),
+                ("user.name", "Test"),
+            ] {
+                config.set_str(key, value).unwrap();
+            }
             commit(&repo, &[]);
             let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
             worker.send(Request::Load(dir.path().to_path_buf()));
@@ -1161,9 +1170,6 @@ mod tests {
     fn a_commit_gives_its_result_then_loads_again() {
         let project = Project::loaded();
         let mut config = project.repo.config().unwrap();
-        config.set_str("user.name", "Ann").unwrap();
-        config.set_str("user.email", "ann@example.invalid").unwrap();
-        config.set_bool("commit.gpgSign", false).unwrap();
         config.set_str("core.hooksPath", "no-hooks").unwrap();
         fs::write(project.dir.path().join("new.txt"), "new").unwrap();
         let mut index = project.repo.index().unwrap();
@@ -1460,12 +1466,6 @@ mod tests {
     #[test]
     fn a_rebase_gives_its_plan_then_loads_again() {
         let project = Project::loaded();
-        let mut config = project.repo.config().unwrap();
-        config.set_str("user.name", "Test").unwrap();
-        config
-            .set_str("user.email", "test@example.invalid")
-            .unwrap();
-        config.set_bool("commit.gpgsign", false).unwrap();
         let root = project.repo.head().unwrap().peel_to_commit().unwrap();
         project.repo.branch("late", &root, false).unwrap();
         commit(&project.repo, &[root.id()]);
