@@ -6,7 +6,15 @@ use std::mem;
 use std::time::Duration;
 
 use eframe::egui::{
-    Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, RawInput, TouchPhase, Vec2,
+    Context,
+    Event,
+    Modifiers,
+    MouseWheelSource,
+    MouseWheelUnit,
+    Pos2,
+    RawInput,
+    TouchPhase,
+    Vec2,
 };
 
 /// The time constant of the glide, in seconds: its speed is divided by e in this time.

@@ -2,7 +2,10 @@
 //! text, and it takes the color and the size of the text.
 
 use eframe::egui;
-use egui_phosphor::{Variant, regular};
+use egui_phosphor::{
+    Variant,
+    regular,
+};
 use gitkree_core::changes::ChangeKind;
 use gitkree_core::git::ItemKind;
 use gitkree_core::stage::Action;

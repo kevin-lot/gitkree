@@ -2,15 +2,31 @@
 //! it runs in the worker thread.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use git2::{
-    Commit, Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, FileMode, Index,
-    IndexEntryExtendedFlag, Oid, Repository, Tree,
+    Commit,
+    Delta,
+    Diff,
+    DiffFindOptions,
+    DiffOptions,
+    ErrorCode,
+    FileMode,
+    Index,
+    IndexEntryExtendedFlag,
+    Oid,
+    Repository,
+    Tree,
 };
 use gitkree_exit::OrError as _;
 
-use crate::git::{self, OpenError};
+use crate::git::{
+    self,
+    OpenError,
+};
 
 /// The most pairs of an added and a deleted file to compare, as the default of git
 /// (`diff.renameLimit` is 1000 files on each side).
@@ -364,7 +380,10 @@ fn set_worktree_options(options: &mut DiffOptions) {
 mod tests {
     use std::fs;
 
-    use git2::{ResetType, Signature};
+    use git2::{
+        ResetType,
+        Signature,
+    };
     use tempfile::TempDir;
 
     use super::*;

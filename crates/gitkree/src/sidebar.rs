@@ -1,17 +1,38 @@
 //! The items of a project in the sidebar: a card for each worktree with its branch, then a card for the
 //! local branches that no worktree has, then a card for the remote branches.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Color32, CursorIcon, Margin, RichText};
+use eframe::egui::{
+    self,
+    Color32,
+    CursorIcon,
+    Margin,
+    RichText,
+};
 use git2::Oid;
 use gitkree_core::git::{
-    self, Divergence, Item, ItemKind, LOCAL_PREFIX, RepoSnapshot, WorktreeInfo,
+    self,
+    Divergence,
+    Item,
+    ItemKind,
+    LOCAL_PREFIX,
+    RepoSnapshot,
+    WorktreeInfo,
 };
 use gitkree_exit::OrNone as _;
 
-use crate::dialog::{self, Topic};
-use crate::graph_view::{branch_color, color_slot};
+use crate::dialog::{
+    self,
+    Topic,
+};
+use crate::graph_view::{
+    branch_color,
+    color_slot,
+};
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 
@@ -715,7 +736,11 @@ mod tests {
     use std::collections::HashMap;
 
     use eframe::epaint::ClippedShape;
-    use gitkree_core::changes::{ChangeKind, ChangedFile, WorktreeStatus};
+    use gitkree_core::changes::{
+        ChangeKind,
+        ChangedFile,
+        WorktreeStatus,
+    };
     use gitkree_core::graph;
     use gitkree_core::settings::Settings;
 

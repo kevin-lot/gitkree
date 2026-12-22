@@ -2,7 +2,13 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Key, Modifiers, RichText, TextEdit};
+use eframe::egui::{
+    self,
+    Key,
+    Modifiers,
+    RichText,
+    TextEdit,
+};
 
 /// The most height of the messages of a commit that fails.
 const ERROR_H: f32 = 96.0;

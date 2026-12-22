@@ -1,14 +1,28 @@
 //! Removes a linked worktree, as `git worktree remove`, and forgets the worktrees whose folder is
 //! missing, as `git worktree prune`. The branches stay.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{Repository, Worktree, WorktreeLockStatus, WorktreePruneOptions};
+use git2::{
+    Repository,
+    Worktree,
+    WorktreeLockStatus,
+    WorktreePruneOptions,
+};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, FilesError};
+use crate::changes::{
+    self,
+    FilesError,
+};
 use crate::checkout;
-use crate::git::{self, OpenError};
+use crate::git::{
+    self,
+    OpenError,
+};
 
 /// Why a worktree stays.
 #[derive(Debug, thiserror::Error)]
@@ -120,7 +134,10 @@ fn linked(repo: &Repository, folder: &Path) -> Result<Option<Worktree>, git2::Er
 mod tests {
     use std::fs;
 
-    use git2::{Signature, WorktreeAddOptions};
+    use git2::{
+        Signature,
+        WorktreeAddOptions,
+    };
     use tempfile::TempDir;
 
     use super::*;

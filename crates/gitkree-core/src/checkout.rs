@@ -3,16 +3,33 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    BranchType, CheckoutNotificationType, Commit, ObjectType, Repository, RepositoryState, Tree,
-    TreeWalkMode, TreeWalkResult, WorktreeAddOptions,
+    BranchType,
+    CheckoutNotificationType,
+    Commit,
+    ObjectType,
+    Repository,
+    RepositoryState,
+    Tree,
+    TreeWalkMode,
+    TreeWalkResult,
+    WorktreeAddOptions,
 };
-use gitkree_exit::{OrError as _, OrNone as _};
+use gitkree_exit::{
+    OrError as _,
+    OrNone as _,
+};
 
-use crate::git::{self, OpenError};
+use crate::git::{
+    self,
+    OpenError,
+};
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 const REMOTE_PREFIX: &str = "refs/remotes/";
@@ -471,7 +488,10 @@ fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
 
 #[cfg(test)]
 mod tests {
-    use git2::{Oid, Signature};
+    use git2::{
+        Oid,
+        Signature,
+    };
     use tempfile::TempDir;
 
     use super::*;

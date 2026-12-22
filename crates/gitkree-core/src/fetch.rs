@@ -6,11 +6,26 @@ use std::env;
 use std::path::Path;
 use std::process::Stdio;
 
-use git2::{Direction, ErrorCode, Oid, Remote, Repository};
-use gitkree_exit::{OrError as _, OrNone as _};
+use git2::{
+    Direction,
+    ErrorCode,
+    Oid,
+    Remote,
+    Repository,
+};
+use gitkree_exit::{
+    OrError as _,
+    OrNone as _,
+};
 
-use crate::git::{self, OpenError};
-use crate::git_program::{self, RunError};
+use crate::git::{
+    self,
+    OpenError,
+};
+use crate::git_program::{
+    self,
+    RunError,
+};
 
 /// The number of the lines of `git` that an error shows.
 const MAX_LINES: usize = 3;
@@ -198,7 +213,11 @@ fn writes_local_branches(target: &str) -> bool {
 mod tests {
     use std::fs;
 
-    use git2::{ConfigLevel, Signature, Time};
+    use git2::{
+        ConfigLevel,
+        Signature,
+        Time,
+    };
     use tempfile::TempDir;
 
     use super::*;

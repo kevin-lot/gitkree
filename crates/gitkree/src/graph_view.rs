@@ -2,11 +2,28 @@
 //! branches: the commits of the main branch are gray.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    self,
+    Align2,
+    Color32,
+    CornerRadius,
+    FontId,
+    Pos2,
+    Rect,
+    Sense,
+    Stroke,
+    StrokeKind,
+    Vec2,
     epaint::CubicBezierShape,
-    text::{LayoutJob, TextFormat, TextWrapping},
+    text::{
+        LayoutJob,
+        TextFormat,
+        TextWrapping,
+    },
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{
+    BTreeMap,
+    HashSet,
+};
 use std::f32::consts::TAU;
 use std::path::Path;
 use std::time::Duration;
@@ -14,14 +31,29 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
-use gitkree_core::git::{CommitRow, Item, RefKind, RefLabel, RepoSnapshot};
+use gitkree_core::git::{
+    CommitRow,
+    Item,
+    RefKind,
+    RefLabel,
+    RepoSnapshot,
+};
 use gitkree_core::graph::Row;
 
 use gitkree_exit::OrNone as _;
 
-use crate::dialog::{self, Topic};
-use crate::sidebar::{self, DragKind};
-use crate::{icons, time_marks};
+use crate::dialog::{
+    self,
+    Topic,
+};
+use crate::sidebar::{
+    self,
+    DragKind,
+};
+use crate::{
+    icons,
+    time_marks,
+};
 
 /// The colors of the branches (sidebar, lanes, rings).
 const BRANCH_COLORS: [Color32; 12] = [

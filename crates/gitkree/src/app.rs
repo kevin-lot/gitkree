@@ -1,44 +1,128 @@
 //! Application state and panels: projects/worktrees, graph, commit details.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashMap,
+};
 use std::fs;
 use std::iter;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Color32, CursorIcon, Frame, Margin, RichText, style::ScrollStyle};
+use eframe::egui::{
+    self,
+    Color32,
+    CursorIcon,
+    Frame,
+    Margin,
+    RichText,
+    style::ScrollStyle,
+};
 use git2::Oid;
-use jiff::{Timestamp, tz::TimeZone};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::commit_form::Draft;
 use crate::console;
-use crate::dialog::{Dialog, Opened, Topic};
-use crate::diff_view::{DiffMode, DiffText};
+use crate::dialog::{
+    Dialog,
+    Opened,
+    Topic,
+};
+use crate::diff_view::{
+    DiffMode,
+    DiffText,
+};
 use crate::folder_picker::FolderPicker;
-use crate::graph_view::{self, color_slot};
+use crate::graph_view::{
+    self,
+    color_slot,
+};
 use crate::icons;
-use crate::notifications::{Kind, Notification, Notifications};
-use crate::rebase_dialog::{commits_text, short_name};
+use crate::notifications::{
+    Kind,
+    Notification,
+    Notifications,
+};
+use crate::rebase_dialog::{
+    commits_text,
+    short_name,
+};
 use crate::settings_dialog::Field;
-use crate::sidebar::{self, ItemAction};
+use crate::sidebar::{
+    self,
+    ItemAction,
+};
 use crate::touchpad::Touchpad;
-use crate::worker::{Request, Response, SpawnError, Worker};
-use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
+use crate::worker::{
+    Request,
+    Response,
+    SpawnError,
+    Worker,
+};
+use gitkree_core::changes::{
+    ChangeKind,
+    ChangeSet,
+    ChangedFile,
+    FilesError,
+    WorktreeStatus,
+};
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::fetch;
-use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
-use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnapshot};
+use gitkree_core::file_diff::{
+    Context,
+    DiffError,
+    FileDiff,
+    View,
+    Whitespace,
+};
+use gitkree_core::git::{
+    self,
+    CommitRow,
+    Item,
+    LOCAL_PREFIX,
+    LoadError,
+    RepoSnapshot,
+};
 use gitkree_core::graph;
 use gitkree_core::people::Person;
-use gitkree_core::pick::{self, Picked};
-use gitkree_core::rebase::{Plan, Refusal};
-use gitkree_core::reset::{self, Order};
-use gitkree_core::settings::{Change, WriteError};
-use gitkree_core::stage::{self, Action, Files};
+use gitkree_core::pick::{
+    self,
+    Picked,
+};
+use gitkree_core::rebase::{
+    Plan,
+    Refusal,
+};
+use gitkree_core::reset::{
+    self,
+    Order,
+};
+use gitkree_core::settings::{
+    Change,
+    WriteError,
+};
+use gitkree_core::stage::{
+    self,
+    Action,
+    Files,
+};
 use gitkree_core::worktree;
-use gitkree_exit::{OrError as _, OrNone as _};
+use gitkree_exit::{
+    OrError as _,
+    OrNone as _,
+};
 
 /// The space for the number of the other co-authors.
 const COUNTER_W: f32 = 40.0;
@@ -2545,10 +2629,17 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
 #[cfg(test)]
 mod tests {
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::{
+        Duration,
+        Instant,
+    };
 
     use crate::graph_view::branch_color;
-    use gitkree_core::git::{ItemKind, Uncommitted, WorktreeInfo};
+    use gitkree_core::git::{
+        ItemKind,
+        Uncommitted,
+        WorktreeInfo,
+    };
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
 

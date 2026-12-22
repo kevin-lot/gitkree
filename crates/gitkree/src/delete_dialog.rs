@@ -1,9 +1,16 @@
 //! The confirmation of the deletion of a branch whose commits no other place has. It writes nothing:
 //! the worker does it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{
+    self,
+    Key,
+    RichText,
+};
 use git2::Oid;
 use gitkree_core::delete::Unmerged;
 use gitkree_core::git;

@@ -4,14 +4,35 @@
 //! apply. A conflict changes nothing.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{Commit, ErrorCode, Index, Oid, Repository, Signature, Sort, Transaction};
+use git2::{
+    Commit,
+    ErrorCode,
+    Index,
+    Oid,
+    Repository,
+    Signature,
+    Sort,
+    Transaction,
+};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, FilesError};
-use crate::checkout::{self, SwitchError};
-use crate::git::{self, OpenError};
+use crate::changes::{
+    self,
+    FilesError,
+};
+use crate::checkout::{
+    self,
+    SwitchError,
+};
+use crate::git::{
+    self,
+    OpenError,
+};
 use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
@@ -367,7 +388,10 @@ mod tests {
     use std::fs;
 
     use git2::build::CheckoutBuilder;
-    use git2::{BranchType, Time};
+    use git2::{
+        BranchType,
+        Time,
+    };
     use tempfile::TempDir;
 
     use super::*;

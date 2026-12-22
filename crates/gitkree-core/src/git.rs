@@ -2,17 +2,46 @@
 //! each worktree contains. All of this runs in the worker thread, never
 //! in the render loop.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 use std::hash::BuildHasher;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{BranchType, Oid, Reference, Repository, Sort, Worktree, WorktreeLockStatus};
-use gitkree_exit::{OrError as _, OrNone as _};
+use git2::{
+    BranchType,
+    Oid,
+    Reference,
+    Repository,
+    Sort,
+    Worktree,
+    WorktreeLockStatus,
+};
+use gitkree_exit::{
+    OrError as _,
+    OrNone as _,
+};
 
-use crate::changes::{self, WorktreeStatus};
-use crate::graph::{self, Layout};
-use crate::people::{self, Person};
-use crate::settings::{self, Settings};
+use crate::changes::{
+    self,
+    WorktreeStatus,
+};
+use crate::graph::{
+    self,
+    Layout,
+};
+use crate::people::{
+    self,
+    Person,
+};
+use crate::settings::{
+    self,
+    Settings,
+};
 
 /// The prefix of the local branches.
 pub const LOCAL_PREFIX: &str = "refs/heads/";
@@ -733,7 +762,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::{ChangeKind, ChangedFile};
+    use crate::changes::{
+        ChangeKind,
+        ChangedFile,
+    };
 
     fn branch(full: &str, tip: u8) -> Branch {
         let (kind, name) = classify_ref(full).expect("the test gives a branch");
