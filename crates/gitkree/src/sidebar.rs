@@ -135,6 +135,8 @@ struct RowLook {
 /// A row on the screen, and a click on its badge "↓ 5".
 struct RowResponse {
     is_pulled: bool,
+    /// The row and its button: a right-click opens the menu on both.
+    menu: egui::Response,
     row: egui::Response,
 }
 
@@ -242,7 +244,7 @@ fn branch_row(
     }
     return drag::accept(&response, offer)
         .or_else(|| return pull.map(ItemAction::Pull))
-        .or_else(|| return item_action(&response, item));
+        .or_else(|| return item_action(&response, &shown.menu, item));
 }
 
 /// The frame of a card.
@@ -308,14 +310,18 @@ fn divergence_hint(divergence: Divergence) -> String {
 }
 
 /// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
-fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
+fn item_action(
+    response: &egui::Response,
+    menu: &egui::Response,
+    item: &Item,
+) -> Option<ItemAction> {
     let is_switch =
         response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/");
     let switch = is_switch.then(|| return ItemAction::Switch(item.key.clone()));
     let show = response
         .clicked()
         .then(|| return ItemAction::Show(item.tip));
-    return menu_action(response, item).or(switch).or(show);
+    return menu_action(menu, item).or(switch).or(show);
 }
 
 /// Draws one row: the icon, the name, and the badges on the right. The name stops before the badges. During
@@ -375,8 +381,14 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         egui::FontId::proportional(NAME_FONT),
         text_color,
     );
+    let is_pulled = button.as_ref().is_some_and(|found| return found.clicked());
+    let menu = button.map_or_else(
+        || return response.clone(),
+        |found| return response.union(found),
+    );
     return RowResponse {
-        is_pulled: button.is_some_and(|found| return found.clicked()),
+        is_pulled,
+        menu,
         row: response.on_hover_cursor(CursorIcon::PointingHand),
     };
 }
@@ -1232,6 +1244,20 @@ mod tests {
         frame(vec![button(name, true)]);
         let (action, _) = frame(vec![button(name, false)]);
         assert!(matches!(action, Some(ItemAction::Show(_))), "{action:?}");
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(arrow),
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Secondary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos: arrow,
+                    pressed,
+                },
+            ]);
+        }
+        frame(Vec::new());
+        let (_, menu) = frame(Vec::new());
+        assert!(place(&menu, "Rename…").is_some(), "the menu of the branch");
     }
 
     #[test]

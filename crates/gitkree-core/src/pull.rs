@@ -267,6 +267,29 @@ mod tests {
         assert_eq!((found.commits, found.onto_tip), (1, third), "after a fetch");
     }
 
+    #[test]
+    fn a_staged_change_that_the_folder_does_not_have_stops_the_pull() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        let folder = dir.path().join("clone");
+        let mut index = clone.index().unwrap();
+        fs::write(folder.join("b"), "mine").unwrap();
+        index.add_path(Path::new("b")).unwrap();
+        index.write().unwrap();
+        // The folder has the committed text again: only the index has the change
+        fs::write(folder.join("b"), "1").unwrap();
+        commit(&server, "two", &[("a", "1"), ("b", "2")], &[root]);
+        let staged = index.get_path(Path::new("b"), 0).unwrap().id;
+        let refused = pull(&dir, "main").unwrap_err();
+        assert!(
+            matches!(&refused, Refusal::Rebase(rebase::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            "{refused}"
+        );
+        assert_eq!(tip(&clone, MAIN), root);
+        index.read(true).unwrap();
+        assert_eq!(index.get_path(Path::new("b"), 0).unwrap().id, staged);
+    }
+
     /// A commit on the branch `main`, with the files of a worktree when there is one.
     fn commit(repo: &Repository, message: &str, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
