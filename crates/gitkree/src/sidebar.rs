@@ -549,10 +549,13 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let missing = missing_count(snap);
     // Under the name: the background of a drop
     let back = ui.painter().add(egui::Shape::Noop);
+    let offer = drag::current(ui.ctx(), snap).and_then(|dragged| {
+        return drag::worktree_offer(snap, &worktree.path, slot_branch(slot), &dragged);
+    });
+    let end = title_end(ui, offer.as_ref());
     let title = ui.horizontal(|line| {
-        // A long name stops before the button that removes the worktree. The width comes first:
-        // it puts the next widget at the start of the line.
-        line.set_max_width(line.available_width() - REMOVE_W);
+        // The width comes first: it puts the next widget at the start of the line
+        line.set_max_width(line.available_width() - end);
         line.add_space(NAME_LEFT);
         match slot_icon(slot) {
             None => {}
@@ -571,7 +574,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
             .on_hover_text(title_hint(&worktree.path, missing));
         return slot_menu(&header, missing);
     });
-    let dropped = title_drop(ui, snap, slot, title.response.rect, back);
+    let dropped = title_drop(ui, &worktree.path, offer, title.response.rect, back);
     return slot_item(ui, snap, slot).or(title.inner).or(dropped);
 }
 
@@ -686,14 +689,12 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
 /// of its background.
 fn title_drop(
     ui: &egui::Ui,
-    snap: &RepoSnapshot,
-    slot: &Slot<'_>,
+    folder: &Path,
+    offer: Option<Offer>,
     title: egui::Rect,
     back: ShapeIdx,
 ) -> Option<ItemAction> {
-    let dragged = drag::current(ui.ctx(), snap).or_none()?;
-    let folder = &slot.worktree.path;
-    let offer = drag::worktree_offer(snap, folder, slot_branch(slot), &dragged).or_none()?;
+    let offer = offer.or_none()?;
     // The full width of the card, as the rows
     let rect = title.with_max_x(ui.max_rect().right());
     let response = ui.interact(
@@ -714,6 +715,18 @@ fn title_drop(
         offer.color,
     );
     return drag::accept(&response, Some(offer));
+}
+
+/// The width that the title of a slot leaves at its end: for the button that removes the worktree, or for
+/// the name of a drop.
+fn title_end(ui: &egui::Ui, offer: Option<&Offer>) -> f32 {
+    return offer.map_or(REMOVE_W, |shown| {
+        let font = egui::FontId::proportional(BADGE_FONT);
+        let label = ui
+            .painter()
+            .layout_no_wrap(shown.label.to_owned(), font, shown.color);
+        return REMOVE_W.max(label.size().x + END_GAP + BADGE_GAP);
+    });
 }
 
 /// The tooltip of the title of a slot: its folder, and the missing worktrees that its menu prunes.
@@ -1172,6 +1185,47 @@ mod tests {
         assert_eq!(
             title_hint(folder, 2),
             "/project\n2 worktrees have no folder: right-click to prune them."
+        );
+    }
+
+    #[test]
+    fn title_name_stops_before_the_name_of_the_drop() {
+        let long = "a-worktree-with-a-name-that-is-very-long-for-a-sidebar";
+        let mut snap = snapshot();
+        snap.worktrees[1].path = PathBuf::from(format!("/wt/{long}"));
+        let ctx = egui::Context::default();
+        let kind = DragKind::Branch("refs/heads/fix".to_owned());
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            drag::Dragged {
+                kind,
+                project: snap.path.clone(),
+            },
+        );
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let width = content_width(ui, &snap);
+            ui.allocate_ui(egui::vec2(width, 600.0), |list| {
+                project_items(list, &snap);
+            });
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let rects = |start: &str| {
+            return output
+                .shapes
+                .iter()
+                .filter(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().starts_with(start));
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect())
+                .collect::<Vec<_>>();
+        };
+        let (name, label) = (rects("a-work")[0], rects("Switch")[1]);
+        assert!(
+            name.right() < label.left(),
+            "{} {}",
+            name.right(),
+            label.left()
         );
     }
 

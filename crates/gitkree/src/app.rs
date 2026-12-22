@@ -575,6 +575,7 @@ impl GitkreeApp {
             }
         }
     }
+
     /// Opens the dialog of a drop on a zone of the graph.
     fn open_dropped(&mut self, project: &Path, dropped: Option<Topic>) {
         match dropped {
@@ -700,6 +701,11 @@ impl GitkreeApp {
         match plan {
             Err(refusal) => {
                 let text = deleted_text(&branch, &Err(refusal));
+                self.notify(project, Kind::Error, text);
+            }
+            // Enter confirms the deletion: it must not take the Enter of an other dialog
+            Ok(_) if self.dialog.is_some() => {
+                let text = format!("No deletion of {branch}: an other dialog is open");
                 self.notify(project, Kind::Error, text);
             }
             Ok(unmerged) => self.open_dialog(project, Topic::ConfirmDelete { branch, unmerged }),
@@ -3540,6 +3546,27 @@ mod tests {
         );
         let refused = rebase_text(&plan, &Err(Refusal::Moved));
         assert!(refused.starts_with("No rebase of feature: "), "{refused}");
+    }
+
+    #[test]
+    fn receive_delete_plan_does_not_replace_an_open_dialog() {
+        let mut app = empty_app();
+        let project = Path::new("/repo");
+        let ready = RepoState::Ready(empty_snapshot(project));
+        app.repos.insert(project.to_path_buf(), ready);
+        let plan = || {
+            return Ok(delete::Unmerged {
+                count: 0,
+                main: "main".to_owned(),
+                tip: Oid::from_bytes(&[1; 20]).unwrap(),
+            });
+        };
+        app.dialog = Some(Dialog::Options(OptionsDialog::new(&Options::default())));
+        app.receive_delete_plan(project, "fix".to_owned(), plan());
+        assert!(matches!(app.dialog, Some(Dialog::Options(_))));
+        app.dialog = None;
+        app.receive_delete_plan(project, "fix".to_owned(), plan());
+        assert!(matches!(app.dialog, Some(Dialog::Delete(_))));
     }
 
     #[test]
