@@ -23,6 +23,7 @@ mod reset_dialog;
 mod rewrite_dialog;
 mod settings_dialog;
 mod sidebar;
+mod system_theme;
 mod tag_dialog;
 mod theme;
 mod time_marks;

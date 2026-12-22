@@ -132,6 +132,23 @@ impl Dialog {
             Self::Worktree(dialog) => return show_worktree(dialog, ctx),
         }
     }
+
+    /// The theme that the user tries in the options.
+    pub(crate) const fn theme(&self) -> Option<egui::ThemePreference> {
+        match self {
+            Self::Delete(_)
+            | Self::DeleteOnRemote(_)
+            | Self::Push(_)
+            | Self::Rebase(_)
+            | Self::Remove(_)
+            | Self::Reset(_)
+            | Self::Rewrite(_)
+            | Self::Setting(_)
+            | Self::Tag(_)
+            | Self::Worktree(_) => return None,
+            Self::Options(dialog) => return Some(dialog.theme()),
+        }
+    }
 }
 
 /// What the app does after a frame of the dialog.

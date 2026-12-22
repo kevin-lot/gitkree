@@ -23,6 +23,8 @@ use serde::{
     Serialize,
 };
 
+use crate::theme;
+
 const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
 /// The mark of a line that ends with CRLF, as in git.
 const CRLF_MARK: &str = "^M";
@@ -212,7 +214,7 @@ impl SplitView<'_> {
         // The right side of each column, in characters
         let columns = [
             (6.0, number_text(number), weak),
-            (8.5, sign.to_owned(), color),
+            (8.5, sign.to_owned(), theme::readable(ui.visuals(), color)),
         ];
         for (right, text, text_color) in columns {
             let x = shown_rect.left() + right * self.char_width;
@@ -301,7 +303,7 @@ fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
     let columns = [
         (6.0, number_text(line.old_number), weak),
         (13.0, number_text(line.new_number), weak),
-        (15.5, sign.to_owned(), color),
+        (15.5, sign.to_owned(), theme::readable(ui.visuals(), color)),
     ];
     for (right, text, text_color) in columns {
         let position = Pos2::new(rect.left() + right * char_width, rect.center().y);

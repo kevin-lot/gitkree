@@ -22,6 +22,7 @@ use eframe::egui::{
     Frame,
     Margin,
     RichText,
+    ThemePreference,
 };
 use git2::Oid;
 use jiff::{
@@ -77,6 +78,7 @@ use crate::sidebar::{
     ItemAction,
     PullOrder,
 };
+use crate::system_theme::SystemTheme;
 use crate::theme;
 use crate::touchpad::Touchpad;
 use crate::worker::{
@@ -238,6 +240,7 @@ pub(crate) struct GitkreeApp {
     /// The row of the graph to show.
     scroll_to: Option<usize>,
     selected: Option<ChangeSet>,
+    system_theme: SystemTheme,
     touchpad: Touchpad,
     worker: Worker,
 }
@@ -252,6 +255,11 @@ impl GitkreeApp {
             Some(storage) => eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default(),
         };
         theme::set(&cc.egui_ctx);
+        let mut system_theme = SystemTheme::follow(&cc.egui_ctx);
+        if saved.options.theme == ThemePreference::System {
+            system_theme.wait();
+        }
+        theme::choose(&cc.egui_ctx, saved.options.theme);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
         let mut app = Self {
             colors: HashMap::new(),
@@ -274,6 +282,7 @@ impl GitkreeApp {
             files: None,
             followed: None,
             notifications: Notifications::default(),
+            system_theme,
             touchpad: Touchpad::default(),
         };
         for project in app.saved.projects.clone() {
@@ -481,7 +490,7 @@ impl GitkreeApp {
                 masks,
             };
         });
-        let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
+        let uncommitted = uncommitted_rows(snap, ui.visuals());
         let shown = self.selected.as_ref().and_then(graph_view::selected_commit);
         self.marked = commit_menu::valid_marks(
             snap,
@@ -1609,7 +1618,7 @@ impl GitkreeApp {
         ui.add_space(12.0);
         ui.horizontal_wrapped(|line| {
             line.label(RichText::new("Worktree").weak());
-            match uncommitted_rows(snap, line.visuals().weak_text_color())
+            match uncommitted_rows(snap, line.visuals())
                 .iter()
                 .find(|row| return row.folder == folder)
             {
@@ -1712,6 +1721,7 @@ impl eframe::App for GitkreeApp {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.system_theme.correct(raw_input);
         self.touchpad.correct(raw_input);
     }
 
@@ -1795,6 +1805,9 @@ impl eframe::App for GitkreeApp {
             }
         }
         self.show_dialog(ui.ctx());
+        // The open dialog shows the theme before the user saves it
+        let shown = self.dialog.as_ref().and_then(Dialog::theme);
+        theme::choose(ui.ctx(), shown.unwrap_or(self.saved.options.theme));
         self.is_typing = ui.ctx().egui_wants_keyboard_input();
         match self.notifications.show(ui.ctx(), footer_h) {
             None => {}
@@ -1998,14 +2011,21 @@ fn added_text(result: &Result<(String, PathBuf), SwitchError>) -> String {
 }
 
 /// The icon, the name and the color of a kind of change.
-const fn change_label(kind: ChangeKind) -> (&'static str, &'static str, Color32) {
-    let icon = icons::change_icon(kind);
-    match kind {
-        ChangeKind::Added => return (icon, "Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
-        ChangeKind::Deleted => return (icon, "Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
-        ChangeKind::Modified => return (icon, "Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
-        ChangeKind::Renamed => return (icon, "Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
-    }
+fn change_label(
+    visuals: &egui::Visuals,
+    kind: ChangeKind,
+) -> (&'static str, &'static str, Color32) {
+    let (name, color) = match kind {
+        ChangeKind::Added => ("Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
+        ChangeKind::Deleted => ("Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
+        ChangeKind::Modified => ("Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
+        ChangeKind::Renamed => ("Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
+    };
+    return (
+        icons::change_icon(kind),
+        name,
+        theme::readable(visuals, color),
+    );
 }
 
 /// The first co-author, and a counter of the others. Their names are on the counter.
@@ -2062,7 +2082,7 @@ fn commit_files(
 ) -> Option<ChangedFile> {
     match &commit.state {
         FilesState::Error(error) => {
-            ui.colored_label(Color32::LIGHT_RED, error.to_string());
+            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
             return None;
         }
         FilesState::Loading => {
@@ -2252,7 +2272,7 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
 /// Shows the diff of a file in the center, and tells if the user closes it. The buttons change the
 /// mode and the whitespace of the diffs in `saved`.
 fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool {
-    let (icon, name, color) = change_label(diff.file.kind);
+    let (icon, name, color) = change_label(ui.visuals(), diff.file.kind);
     let is_closed = ui
         .horizontal(|line| {
             let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -2305,7 +2325,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool
     ui.separator();
     match &diff.state {
         DiffState::Error(error) => {
-            ui.colored_label(Color32::LIGHT_RED, error.to_string());
+            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
         }
         DiffState::Loading => {
             ui.spinner();
@@ -2342,7 +2362,7 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
             );
         }
         Some(RepoState::Error(error)) => {
-            return center.colored_label(Color32::LIGHT_RED, error.to_string());
+            return center.colored_label(center.visuals().error_fg_color, error.to_string());
         }
         Some(RepoState::Loading) => return center.spinner(),
     });
@@ -2437,7 +2457,7 @@ fn file_row(
     is_open: bool,
     action: Option<Action>,
 ) -> RowResponse {
-    let (icon, name, color) = change_label(file.kind);
+    let (icon, name, color) = change_label(ui.visuals(), file.kind);
     ui.spacing_mut().interact_size.y = FILE_ROW_H;
     let background = ui.painter().add(egui::Shape::Noop);
     let mut button = None;
@@ -3149,7 +3169,10 @@ fn tool_group(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
 
 /// The rows of the worktrees with changes, with the name of their items and the color of their last
 /// commit. `gray` is the color of the main branch.
-fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::UncommittedRow<'_>> {
+fn uncommitted_rows<'snap>(
+    snap: &'snap RepoSnapshot,
+    visuals: &egui::Visuals,
+) -> Vec<graph_view::UncommittedRow<'snap>> {
     return snap
         .uncommitted
         .iter()
@@ -3161,7 +3184,8 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
                 .find(|item| return item.worktree == Some(uncommitted.worktree))
                 .or_none()?;
             return Some(graph_view::UncommittedRow {
-                color: sidebar::item_color(snap, item).unwrap_or(gray),
+                color: sidebar::item_color(visuals, snap, item)
+                    .unwrap_or_else(|| return visuals.weak_text_color()),
                 count: worktree.changes.count(),
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
@@ -3252,7 +3276,7 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
                 .items
                 .iter()
                 .find(|item| return item.worktree == Some(position))
-                .and_then(|item| return sidebar::item_color(snap, item))
+                .and_then(|item| return sidebar::item_color(ui.visuals(), snap, item))
                 .unwrap_or_else(|| return ui.visuals().text_color());
             ui.label(RichText::new(&worktree.name).color(color))
                 .on_hover_text(worktree.path.display().to_string());
@@ -3692,6 +3716,7 @@ mod tests {
             marked_shown: None,
             notifications: Notifications::default(),
             picker: FolderPicker::new(theme::tests::context()),
+            system_theme: SystemTheme::default(),
             touchpad: Touchpad::default(),
             repos: BTreeMap::new(),
             reveal_row: None,
@@ -4029,11 +4054,12 @@ mod tests {
             tip("origin/feature", feature),
         ];
         snap.colors = vec![Some(3), None, None];
-        let color = Some(branch_color(3));
+        let visuals = egui::Visuals::dark();
+        let color = Some(branch_color(&visuals, 3));
         let colors: Vec<_> = snap
             .items
             .iter()
-            .map(|found| return sidebar::item_color(&snap, found))
+            .map(|found| return sidebar::item_color(&visuals, &snap, found))
             .collect();
         // A remote branch on the same commit has the same color
         assert_eq!(colors, [color, None, color]);
@@ -4844,11 +4870,13 @@ mod tests {
     fn uncommitted_rows_have_the_name_of_the_item_and_the_color_of_its_branch() {
         let mut snap = changed_snapshot(Path::new("/project"), vec![changed_file("a")]);
         snap.items.insert(0, item("dev", None));
-        let rows: Vec<_> = uncommitted_rows(&snap, Color32::GRAY)
+        let visuals = egui::Visuals::dark();
+        let rows: Vec<_> = uncommitted_rows(&snap, &visuals)
             .iter()
             .map(|row| return (row.name.to_owned(), row.color, row.count))
             .collect();
         // The last commit of the worktree is not in a branch: gray
-        assert_eq!(rows, [("main".to_owned(), Color32::GRAY, 1)]);
+        let gray = visuals.weak_text_color();
+        assert_eq!(rows, [("main".to_owned(), gray, 1)]);
     }
 }

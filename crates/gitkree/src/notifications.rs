@@ -6,7 +6,6 @@ use std::collections::VecDeque;
 use eframe::egui::{
     self,
     Align2,
-    Color32,
     Frame,
     Order,
     ProgressBar,
@@ -190,7 +189,7 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> (bool, bool) {
                 let notification = &shown.notification;
                 inside.label(RichText::new(&notification.project).small().weak());
                 let color = match notification.kind {
-                    Kind::Error => Color32::LIGHT_RED,
+                    Kind::Error => inside.visuals().error_fg_color,
                     Kind::Info => inside.visuals().text_color(),
                 };
                 inside.add(egui::Label::new(RichText::new(&notification.text).color(color)).wrap());

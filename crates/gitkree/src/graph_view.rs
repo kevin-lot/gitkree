@@ -54,16 +54,13 @@ use crate::drag::{
     self,
     DragKind,
 };
-use crate::{
-    theme,
-    time_marks,
-};
+use crate::time_marks;
 
 /// The bit of a mask for the commits of a branch that a worktree has. The bits of the colors are before it.
 pub(crate) const ACTIVE: u64 = 1 << 63;
 
-/// The colors of the branches (sidebar, lanes, labels). They are soft: the graph stays calm.
-const BRANCH_COLORS: [Color32; COLOR_COUNT] = [
+/// The colors of the branches in the dark mode (sidebar, lanes, labels). They are soft: the graph stays calm.
+const BRANCH_COLORS_DARK: [Color32; COLOR_COUNT] = [
     Color32::from_rgb(0xcd, 0xb0, 0x5f),
     Color32::from_rgb(0x5c, 0xb0, 0x93),
     Color32::from_rgb(0xcf, 0x72, 0x84),
@@ -76,6 +73,21 @@ const BRANCH_COLORS: [Color32; COLOR_COUNT] = [
     Color32::from_rgb(0x6b, 0xb7, 0xbf),
     Color32::from_rgb(0xab, 0x8a, 0x6a),
     Color32::from_rgb(0xb9, 0x6f, 0xb4),
+];
+/// The same colors, darker: they are readable on a light page.
+const BRANCH_COLORS_LIGHT: [Color32; COLOR_COUNT] = [
+    Color32::from_rgb(0x85, 0x6d, 0x2c),
+    Color32::from_rgb(0x32, 0x7c, 0x62),
+    Color32::from_rgb(0xb2, 0x4f, 0x62),
+    Color32::from_rgb(0x34, 0x76, 0x97),
+    Color32::from_rgb(0x7f, 0x60, 0xad),
+    Color32::from_rgb(0xa0, 0x60, 0x33),
+    Color32::from_rgb(0x61, 0x77, 0x2e),
+    Color32::from_rgb(0x59, 0x6c, 0xb1),
+    Color32::from_rgb(0x9e, 0x59, 0x84),
+    Color32::from_rgb(0x38, 0x79, 0x80),
+    Color32::from_rgb(0x8b, 0x69, 0x48),
+    Color32::from_rgb(0xa4, 0x50, 0x9e),
 ];
 /// The width of each branch label. A longer name ends with "…".
 const BRANCH_LABEL_W: f32 = 180.0;
@@ -291,6 +303,7 @@ struct Scene<'view> {
     uncommitted: &'view [UncommittedRow<'view>],
     /// The lane of the line that starts at each uncommitted row.
     uncommitted_lanes: Vec<Option<usize>>,
+    visuals: egui::Visuals,
     weak_color: Color32,
 }
 
@@ -521,7 +534,8 @@ impl<'view> Scene<'view> {
         if color == 0 {
             return self.weak_color;
         }
-        return branch_color(usize::try_from(color.trailing_zeros()).unwrap_or(0));
+        let slot = usize::try_from(color.trailing_zeros()).unwrap_or(0);
+        return branch_color(&self.visuals, slot);
     }
 
     fn mask_segment(&self, mask: u64, start: Pos2, end: Pos2) -> Segment {
@@ -593,6 +607,7 @@ impl<'view> Scene<'view> {
                 .take(uncommitted.len())
                 .map(|row| return row.outgoing.first().copied())
                 .collect(),
+            visuals: visuals.clone(),
             weak_color: visuals.weak_text_color(),
         };
     }
@@ -645,8 +660,11 @@ struct Segment {
 }
 
 /// The color k of the branches.
-pub(crate) fn branch_color(slot: usize) -> Color32 {
-    return palette(&BRANCH_COLORS, slot);
+pub(crate) fn branch_color(visuals: &egui::Visuals, slot: usize) -> Color32 {
+    if visuals.dark_mode {
+        return palette(&BRANCH_COLORS_DARK, slot);
+    }
+    return palette(&BRANCH_COLORS_LIGHT, slot);
 }
 
 /// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
@@ -897,9 +915,7 @@ fn px(count: usize) -> f32 {
 /// The color of a label. `color` is the one of its commit. The tags are gray.
 fn ref_color(visuals: &egui::Visuals, kind: RefKind, color: Color32) -> Color32 {
     match kind {
-        RefKind::LocalBranch | RefKind::RemoteBranch if visuals.dark_mode => return color,
-        // The soft colors are too pale for a text on a light page
-        RefKind::LocalBranch | RefKind::RemoteBranch => return theme::ink(visuals, color),
+        RefKind::LocalBranch | RefKind::RemoteBranch => return color,
         RefKind::Tag => return visuals.weak_text_color(),
     }
 }
@@ -1031,6 +1047,7 @@ mod tests {
         oid,
         snapshot,
     };
+    use crate::theme;
 
     #[test]
     fn an_open_menu_stays_on_its_commit_after_a_load() {
@@ -1117,6 +1134,19 @@ mod tests {
         );
         assert_eq!(branch_at(&[&local], 50.0, 51.0), None, "after the label");
         assert_eq!(branch_at(&[], 0.0, 10.0), None, "no branch");
+    }
+
+    #[test]
+    fn branch_colors_are_readable_in_the_two_modes() {
+        let ctx = theme::tests::context();
+        for mode in [egui::Theme::Dark, egui::Theme::Light] {
+            let visuals = ctx.style_of(mode).visuals.clone();
+            for slot in 0..COLOR_COUNT {
+                let found =
+                    theme::tests::contrast(branch_color(&visuals, slot), visuals.panel_fill);
+                assert!(found >= 4.5, "{mode:?} {slot} {found}");
+            }
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ use eframe::egui::{
     RichText,
     Stroke,
     Theme,
+    ThemePreference,
 };
 use egui_phosphor::Variant;
 
@@ -27,6 +28,7 @@ pub(crate) const RED: Color32 = Color32::from_rgb(226, 75, 74);
 
 const DARK: Grays = Grays {
     button: Color32::from_rgb(0x2a, 0x2a, 0x2e),
+    field: Color32::from_rgb(0x0a, 0x0a, 0x0a),
     hover: Color32::from_rgb(0x30, 0x30, 0x36),
     line: Color32::from_rgb(0x2c, 0x2c, 0x30),
     page: Color32::from_rgb(0x16, 0x16, 0x18),
@@ -40,6 +42,7 @@ const ICONS: &str = "phosphor";
 const INK: f32 = 0.5;
 const LIGHT: Grays = Grays {
     button: Color32::from_rgb(0xec, 0xec, 0xef),
+    field: Color32::from_rgb(0xec, 0xec, 0xef),
     hover: Color32::from_rgb(0xe4, 0xe4, 0xe8),
     line: Color32::from_rgb(0xdf, 0xdf, 0xe3),
     page: Color32::from_rgb(0xf6, 0xf6, 0xf8),
@@ -56,6 +59,8 @@ const TINT: f32 = 0.25;
 /// The colors of a mode that are not the color of a thing.
 struct Grays {
     button: Color32,
+    /// The background of a text field.
+    field: Color32,
     hover: Color32,
     line: Color32,
     page: Color32,
@@ -63,6 +68,15 @@ struct Grays {
     surface: Color32,
     text: Color32,
     weak: Color32,
+}
+
+/// Changes the theme. The next frame shows it.
+pub(crate) fn choose(ctx: &egui::Context, wanted: ThemePreference) {
+    if ctx.options(|options| return options.theme_preference) == wanted {
+        return;
+    }
+    ctx.set_theme(wanted);
+    ctx.request_repaint();
 }
 
 /// The color of a text or of an icon on a [`tint`], or on the page.
@@ -79,6 +93,14 @@ pub(crate) fn modal(ctx: &egui::Context, name: &str) -> egui::Modal {
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(MODAL_MARGIN));
     return egui::Modal::new(egui::Id::unique(name)).frame(frame);
+}
+
+/// The color of a small text or of an icon on the page: the light page needs a darker one.
+pub(crate) fn readable(visuals: &egui::Visuals, color: Color32) -> Color32 {
+    if visuals.dark_mode {
+        return color;
+    }
+    return color.lerp_to_gamma(Color32::BLACK, 0.4);
 }
 
 /// Sets the fonts, the colors and the spaces of the app.
@@ -146,6 +168,7 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
     // A hand on the buttons and on the other widgets that do an action
     visuals.interact_cursor = Some(CursorIcon::PointingHand);
     visuals.panel_fill = grays.page;
+    visuals.text_edit_bg_color = Some(grays.field);
     visuals.window_fill = grays.surface;
     visuals.window_stroke = Stroke::new(1.0, grays.line);
     visuals.window_corner_radius = CornerRadius::same(12);
@@ -187,7 +210,7 @@ pub(crate) mod tests {
     }
 
     /// The contrast of WCAG 2 between two opaque colors, from 1 to 21.
-    fn contrast(first: Color32, second: Color32) -> f32 {
+    pub(crate) fn contrast(first: Color32, second: Color32) -> f32 {
         let light = |color: Color32| {
             let [red, green, blue, _] = egui::Rgba::from(color).to_array();
             return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05;
