@@ -874,12 +874,12 @@ mod tests {
         assert!(matches!(error, SwitchError::NotABranch(_)), "{error}");
     }
 
-    /// Writes a commit with these files on a ref, and gives its id. A commit on the ref of HEAD also
-    /// puts its files in the worktree.
     fn branch(full: &str) -> Start {
         return Start::Branch(full.to_owned());
     }
 
+    /// Writes a commit with these files on a ref, and gives its id. A commit on the ref of HEAD also
+    /// puts its files in the worktree.
     fn commit(repo: &Repository, reference: &str, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
         for (name, text) in files {

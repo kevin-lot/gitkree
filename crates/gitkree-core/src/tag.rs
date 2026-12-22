@@ -38,6 +38,10 @@ pub enum Refusal {
     /// The tag exists in the repository then.
     #[error("the tag is created, but not pushed: {0}")]
     Push(#[from] push::Refusal),
+    #[error(
+        "the tag is created, but not pushed: {0} has a tag with this name at a different commit"
+    )]
+    Taken(String),
 }
 
 /// Creates a lightweight tag. A tag with this name stays as it is.
@@ -66,8 +70,12 @@ pub fn create(project: &Path, order: &Order) -> Result<(), Refusal> {
 pub fn push(project: &Path, name: &str, remote: &str) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let full = format!("{TAG_PREFIX}{name}");
-    push::send(&repo, remote, &[], &format!("{full}:{full}")).or_error()?;
-    return Ok(());
+    match push::send(&repo, remote, &[], &format!("{full}:{full}")) {
+        // For a tag, git refuses only a name that the remote has
+        Err(push::Refusal::Rejected) => return Err(Refusal::Taken(remote.to_owned())),
+        Err(refusal) => return Err(refusal.into()),
+        Ok(()) => return Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -114,5 +122,11 @@ mod tests {
         assert_eq!(server.refname_to_id("refs/tags/v1").unwrap(), at);
         let refused = push(&project, "v2", "origin").unwrap_err();
         assert!(matches!(refused, Refusal::Push(_)), "{refused}");
+        let next = repo.commit(None, &ann, &ann, "two", &tree, &[]).unwrap();
+        let other = repo.find_object(next, None).unwrap();
+        repo.tag_lightweight("v1", &other, true).unwrap();
+        let taken = push(&project, "v1", "origin").unwrap_err();
+        assert!(matches!(taken, Refusal::Taken(_)), "{taken}");
+        assert_eq!(server.refname_to_id("refs/tags/v1").unwrap(), at);
     }
 }

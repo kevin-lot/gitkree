@@ -213,6 +213,14 @@ impl RowKind<'_> {
             ) => return false,
         }
     }
+
+    /// What the row shows, also when its position changes.
+    fn key(self) -> String {
+        match self {
+            Self::Commit(commit) => return commit.oid.to_string(),
+            Self::Uncommitted(changes) => return changes.folder.display().to_string(),
+        }
+    }
 }
 
 /// A row on the screen.
@@ -704,8 +712,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (Some(kind), Some(graph)) => (kind, graph),
                 (None, _) | (_, None) => continue,
             };
-            let (rect, area_response) =
-                list.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click_and_drag());
+            let (_, rect) = list.allocate_space(Vec2::new(width, ROW_H));
+            // The id of the commit, not of the row: an open menu stays on its commit after a load
+            let id = list.scope_id().with(("row", kind.key()));
+            let area_response = list.interact(rect, id, Sense::click_and_drag());
             let response = area_response.on_hover_cursor(egui::CursorIcon::PointingHand);
             // A commit dropped on a branch goes on it
             match &kind {
@@ -1012,7 +1022,93 @@ fn widest_w(painter: &egui::Painter, refs: &[&RefLabel], linked_branches: &HashS
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::epaint::ClippedShape;
+    use gitkree_core::rewrite::{
+        self,
+        Edit,
+    };
+
     use super::*;
+    use crate::commit_menu::tests::{
+        commit,
+        oid,
+        snapshot,
+    };
+
+    #[test]
+    fn an_open_menu_stays_on_its_commit_after_a_load() {
+        let before = laid_out(snapshot());
+        let mut later = snapshot();
+        later.commits.insert(0, commit(7, &[4]));
+        later.items[1].tip = oid(7);
+        let after = laid_out(later);
+        let ctx = theme::tests::context();
+        let frame = |snap: &RepoSnapshot, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                show(
+                    ui,
+                    snap,
+                    ViewState {
+                        action: &mut action,
+                        heads: &[],
+                        lane_masks: &[],
+                        marked: &mut Vec::new(),
+                        masks: &[],
+                        reveal: &mut None,
+                        scroll_to: &mut None,
+                        selected: &mut None,
+                        switch: &mut None,
+                        uncommitted: &[],
+                    },
+                );
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (action, output.shapes.clone());
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+        };
+        let click = |pos: Pos2, button: egui::PointerButton| {
+            return [true, false].map(|pressed| {
+                return egui::Event::PointerButton {
+                    button,
+                    modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                };
+            });
+        };
+        frame(&before, Vec::new());
+        let row = place(&frame(&before, Vec::new()).1, "message 3").unwrap();
+        frame(&before, vec![egui::Event::PointerMoved(row)]);
+        for event in click(row, egui::PointerButton::Secondary) {
+            frame(&before, vec![event]);
+        }
+        frame(&before, Vec::new());
+        frame(&after, Vec::new());
+        let up = place(&frame(&after, Vec::new()).1, "Move up").unwrap();
+        frame(&after, vec![egui::Event::PointerMoved(up)]);
+        let [press, release] = click(up, egui::PointerButton::Primary);
+        frame(&after, vec![press]);
+        let (action, _) = frame(&after, vec![release]);
+        let expected = rewrite::Order {
+            branch: "shop-cart".to_owned(),
+            edit: Edit::MoveUp(oid(3)),
+            tip: oid(7),
+        };
+        assert_eq!(action, Some(CommitAction::Run(expected)));
+    }
 
     #[test]
     fn branch_at_gives_the_full_name_of_the_first_label() {
@@ -1064,6 +1160,18 @@ mod tests {
             name: name.to_owned(),
             kind,
         };
+    }
+
+    /// The snapshot with the rows of its commits.
+    fn laid_out(mut snap: RepoSnapshot) -> RepoSnapshot {
+        snap.graph.rows = vec![Row::default(); snap.commits.len()];
+        snap.index = snap
+            .commits
+            .iter()
+            .enumerate()
+            .map(|(row, found)| return (found.oid, row))
+            .collect();
+        return snap;
     }
 
     #[test]

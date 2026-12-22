@@ -253,7 +253,7 @@ pub(crate) enum Response {
     /// The creation of a tag, and its push, or the refusal.
     Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
     /// A local branch is back where it was, or the refusal.
-    Undone(PathBuf, undo::Order, Result<(), Refusal>),
+    Undone(PathBuf, undo::Order, Result<(), undo::Refusal>),
 }
 
 /// The system refuses the thread of the worker.
@@ -1574,6 +1574,7 @@ mod tests {
         let back = undo::Order {
             branch,
             from: new,
+            is_soft: false,
             to: old,
         };
         project.worker.send(Request::Undo(project.path(), back));

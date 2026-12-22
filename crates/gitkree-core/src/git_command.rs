@@ -296,9 +296,10 @@ pub fn take() -> Vec<GitCommand> {
 #[must_use]
 pub fn undo(project: &Path, order: &undo::Order) -> Vec<GitCommand> {
     let id = order.to.to_string();
+    let mode = undo_mode(order.is_soft);
     match holder(project, &order.branch) {
         None => return equivalent(project, &["branch", "--force"], &[&order.branch, &id]),
-        Some(folder) => return equivalent(&folder, &["reset", "--keep"], &[&id]),
+        Some(folder) => return equivalent(&folder, &["reset", mode], &[&id]),
     }
 }
 
@@ -450,6 +451,14 @@ fn short_word(word: &str) -> String {
 fn target(project: &Path, full: &str) -> Option<Target> {
     let repo = git::open_main(project).ok().or_none()?;
     return checkout::target(&repo, full).ok();
+}
+
+/// The option of `git reset` that undoes an action.
+const fn undo_mode(is_soft: bool) -> &'static str {
+    if is_soft {
+        return "--soft";
+    }
+    return "--keep";
 }
 
 /// The full name of the upstream of a local branch.
@@ -698,18 +707,20 @@ mod tests {
         };
         assert_eq!(shorts(&tag(&shop, &order)), ["git tag v1 01010101"]);
         assert_eq!(short_word("refs/tags/v1:refs/tags/v1"), "v1");
-        let back = |branch: &str| {
+        let back = |branch: &str, is_soft: bool| {
             return shorts(&undo(
                 &shop,
                 &undo::Order {
                     branch: branch.to_owned(),
                     from: id(),
+                    is_soft,
                     to: id(),
                 },
             ));
         };
-        assert_eq!(back("feat/cart"), ["git reset --keep 01010101"]);
-        assert_eq!(back("fix"), ["git branch --force fix 01010101"]);
+        assert_eq!(back("feat/cart", false), ["git reset --keep 01010101"]);
+        assert_eq!(back("feat/cart", true), ["git reset --soft 01010101"]);
+        assert_eq!(back("fix", false), ["git branch --force fix 01010101"]);
         let start = Start::Commit {
             at: id(),
             name: "new".to_owned(),

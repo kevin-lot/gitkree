@@ -19,6 +19,8 @@ Enter or "Create" creates the tag. Esc or "Cancel" closes the dialog.
 | A new name | A lightweight tag at the commit. |
 | A name that a tag has | Refused. The tag stays at its commit. |
 | A name that is not valid, such as `a b` | Refused. |
+| A name that the remote has at a different commit | The tag stays in the repository. The notification gives the reason. |
+| A push during a fetch or a push of the project | Refused. The dialog stays open. |
 | The push fails | The tag stays in the repository. The notification gives the error of git. |
 
 ## Examples

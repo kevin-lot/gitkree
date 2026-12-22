@@ -117,14 +117,17 @@ pub(crate) fn show(
     return chosen;
 }
 
-/// The marked commits that the snapshot still has. A selection of a different commit clears them.
+/// The marked commits that the snapshot still has. They go away when the selected commit is not `shown` any
+/// more, the one of the last frame: the keyboard or a link selects one commit.
 pub(crate) fn valid_marks(
     snap: &RepoSnapshot,
     mut marked: Vec<Oid>,
-    selected: Option<Oid>,
+    [shown, selected]: [Option<Oid>; 2],
 ) -> Vec<Oid> {
     marked.retain(|oid| return snap.index.contains_key(oid));
-    let is_valid = marked.len() > 1 && selected.is_some_and(|oid| return marked.contains(&oid));
+    let is_valid = marked.len() > 1
+        && shown == selected
+        && selected.is_some_and(|oid| return marked.contains(&oid));
     if is_valid {
         return marked;
     }
@@ -433,10 +436,13 @@ pub(crate) mod tests {
     fn marks_go_away_with_the_selection() {
         let snap = snapshot();
         let marked = vec![oid(4), oid(3)];
-        let valid = |marks: Vec<Oid>, shown: u8| return valid_marks(&snap, marks, Some(oid(shown)));
-        assert_eq!(valid(marked.clone(), 3), marked);
-        assert_eq!(valid(marked, 2), []);
-        assert_eq!(valid(vec![oid(4), oid(9)], 4), [], "one is gone");
+        let valid = |marks: Vec<Oid>, [shown, selected]: [u8; 2]| {
+            return valid_marks(&snap, marks, [Some(oid(shown)), Some(oid(selected))]);
+        };
+        assert_eq!(valid(marked.clone(), [3, 3]), marked);
+        assert_eq!(valid(marked.clone(), [4, 3]), [], "the keyboard moved");
+        assert_eq!(valid(marked, [2, 2]), []);
+        assert_eq!(valid(vec![oid(4), oid(9)], [4, 4]), [], "one is gone");
     }
 
     #[test]

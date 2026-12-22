@@ -222,6 +222,8 @@ pub(crate) struct GitkreeApp {
     is_typing: bool,
     /// The commits that the user selected together, the last one first. Empty for one commit.
     marked: Vec<Oid>,
+    /// The selected commit at the end of the last frame of the graph.
+    marked_shown: Option<Oid>,
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
@@ -265,6 +267,7 @@ impl GitkreeApp {
             dialog: None,
             is_typing: false,
             marked: Vec::new(),
+            marked_shown: None,
             drafts: BTreeMap::new(),
             fetching: BTreeSet::new(),
             files: None,
@@ -485,7 +488,11 @@ impl GitkreeApp {
             .collect();
         let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
         let shown = self.selected.as_ref().and_then(graph_view::selected_commit);
-        self.marked = commit_menu::valid_marks(snap, mem::take(&mut self.marked), shown);
+        self.marked = commit_menu::valid_marks(
+            snap,
+            mem::take(&mut self.marked),
+            [self.marked_shown, shown],
+        );
         let (mut switch, mut action) = (None, None);
         graph_view::show(
             ui,
@@ -503,6 +510,7 @@ impl GitkreeApp {
                 uncommitted: &uncommitted,
             },
         );
+        self.marked_shown = self.selected.as_ref().and_then(graph_view::selected_commit);
         match switch {
             None => {}
             Some(full) => self.switch_branch(snap, full),
@@ -1080,12 +1088,13 @@ impl GitkreeApp {
             Ok(()) => Kind::Info,
         };
         let undo = result.as_ref().ok().map(|()| {
-            let back = Order {
+            let back = undo::Order {
                 branch: order.branch.clone(),
-                target: order.tip,
-                tip: order.target,
+                from: order.target,
+                is_soft: true,
+                to: order.tip,
             };
-            return Request::Reset(project.to_path_buf(), back);
+            return Request::Undo(project.to_path_buf(), back);
         });
         self.notify_with(project, kind, reset_text(order, result), undo);
     }
@@ -1202,7 +1211,7 @@ impl GitkreeApp {
         &mut self,
         project: &Path,
         order: &undo::Order,
-        result: &Result<(), Refusal>,
+        result: &Result<(), undo::Refusal>,
     ) {
         let kind = match result {
             Err(_) => Kind::Error,
@@ -1346,13 +1355,9 @@ impl GitkreeApp {
         }
     }
 
-    /// Shows the open dialog, and sends its request to the worker.
-    fn show_dialog(&mut self, ctx: &egui::Context) {
-        let outcome = match &mut self.dialog {
-            None => return,
-            Some(shown) => shown.show(ctx),
-        };
-        match outcome.request {
+    /// Sends the request of a dialog. False when it must wait: the dialog then stays open.
+    fn send_answer(&mut self, request: Option<Request>) -> bool {
+        match request {
             None => {}
             Some(Request::DeleteOnRemote(project, plan)) => {
                 self.fetching.insert(project.clone());
@@ -1362,19 +1367,34 @@ impl GitkreeApp {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::ForcePush(project, plan));
             }
-            Some(Request::Tag(project, order)) => {
-                if order.remote.is_some() {
-                    self.fetching.insert(project.clone());
-                }
-                self.worker.send(Request::Tag(project, order));
+            // One fetch or push of a project at a time
+            Some(Request::Tag(project, order))
+                if order.remote.is_some() && !self.fetching.insert(project.clone()) =>
+            {
+                let text = format!(
+                    "No tag {}: wait for the end of the fetch or push",
+                    order.name
+                );
+                self.notify(&project, Kind::Error, text);
+                return false;
             }
-            Some(request) => self.worker.send(request),
+            Some(other) => self.worker.send(other),
         }
+        return true;
+    }
+
+    /// Shows the open dialog, and sends its request to the worker.
+    fn show_dialog(&mut self, ctx: &egui::Context) {
+        let outcome = match &mut self.dialog {
+            None => return,
+            Some(shown) => shown.show(ctx),
+        };
+        let is_sent = self.send_answer(outcome.request);
         match outcome.options {
             None => {}
             Some(options) => self.saved.options = options,
         }
-        if outcome.closes {
+        if outcome.closes && is_sent {
             self.dialog = None;
         }
     }
@@ -3142,13 +3162,14 @@ fn undo_to(project: &Path, branch: &str, [from, to]: [Oid; 2]) -> Request {
     let order = undo::Order {
         branch: branch.to_owned(),
         from,
+        is_soft: false,
         to,
     };
     return Request::Undo(project.to_path_buf(), order);
 }
 
 /// The text of the result of an undo.
-fn undone_text(order: &undo::Order, result: &Result<(), Refusal>) -> String {
+fn undone_text(order: &undo::Order, result: &Result<(), undo::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No undo on {}: {refusal}", order.branch),
         Ok(()) => return format!("{} is back at {}", order.branch, git::short_id(order.to)),
@@ -3449,6 +3470,47 @@ mod tests {
         assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
     }
 
+    #[test]
+    fn a_tag_push_waits_for_the_end_of_the_fetch() {
+        let mut app = empty_app();
+        let project = PathBuf::from("/repo");
+        let order = |remote: Option<&str>| {
+            let tag = tag::Order {
+                at: Oid::from_bytes(&[1; 20]).unwrap(),
+                name: "v1".to_owned(),
+                remote: remote.map(str::to_owned),
+            };
+            return Some(Request::Tag(project.clone(), tag));
+        };
+        app.fetching.insert(project.clone());
+        assert!(!app.send_answer(order(Some("origin"))), "the dialog stays");
+        assert!(app.send_answer(order(None)), "no network");
+        app.fetching.clear();
+        assert!(app.send_answer(order(Some("origin"))));
+        assert!(app.fetching.contains(&project));
+    }
+
+    #[test]
+    fn an_undo_has_no_undo() {
+        let mut app = empty_app();
+        let project = Path::new("/repo");
+        let [target, tip] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let order = Order {
+            branch: "shop".to_owned(),
+            target,
+            tip,
+        };
+        app.receive_reset(project, &order, &Ok(()));
+        let back = undo::Order {
+            branch: "shop".to_owned(),
+            from: target,
+            is_soft: true,
+            to: tip,
+        };
+        app.receive_undone(project, &back, &Ok(()));
+        assert_eq!(app.notifications.undos(), 1, "only the reset has one");
+    }
+
     fn changed_file(path: &str) -> ChangedFile {
         return ChangedFile {
             kind: ChangeKind::Modified,
@@ -3613,6 +3675,7 @@ mod tests {
             followed: None,
             is_typing: false,
             marked: Vec::new(),
+            marked_shown: None,
             notifications: Notifications::default(),
             picker: FolderPicker::new(theme::tests::context()),
             touchpad: Touchpad::default(),
@@ -4554,7 +4617,6 @@ mod tests {
         assert!((width - SIDEBAR_W).abs() < 2.0, "{width}");
     }
 
-    /// The text of a shape, and the center of its place.
     #[test]
     fn tagged_text_tells_if_the_tag_is_pushed() {
         let mut order = tag::Order {
@@ -4589,6 +4651,7 @@ mod tests {
         assert!(app.repos.is_empty());
     }
 
+    /// The text of a shape, and the center of its place.
     fn text_place(shape: &egui::Shape) -> Option<(String, egui::Pos2)> {
         #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
         match shape {

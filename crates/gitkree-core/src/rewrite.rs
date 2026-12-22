@@ -14,6 +14,7 @@ use git2::{
 };
 use gitkree_exit::OrError as _;
 
+use crate::checkout;
 use crate::git::{
     self,
     LOCAL_PREFIX,
@@ -102,6 +103,11 @@ pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
     }
     rebase::check_branch(&repo, &order.branch, tip).or_error()?;
     let (new_tip, message) = write(&repo, order).or_error()?;
+    // A revert can bring back a filter of files that the last commit does not have
+    match checkout::worktree_of(&repo, &order.branch) {
+        None => {}
+        Some(folder) => rebase::check_state(&folder, new_tip).or_error()?,
+    }
     rebase::finish(&repo, &order.branch, [tip, new_tip], &message).or_error()?;
     return Ok(new_tip);
 }
@@ -365,6 +371,26 @@ mod tests {
     }
 
     #[test]
+    fn a_revert_that_brings_back_a_filter_is_refused() {
+        let (dir, repo, [_, _, three]) = history();
+        let with = [("a", "1"), (".gitattributes", "*.bin filter=demo")];
+        let filtered = commit(&repo, "filter", &with, &[three]);
+        let removed = commit(&repo, "no filter", &[("a", "1")], &[filtered]);
+        let mut config = repo.config().unwrap();
+        config.set_str("filter.demo.smudge", "cat").unwrap();
+        let edit = Edit::Revert {
+            commit: removed,
+            text: "back".to_owned(),
+        };
+        let refused = run(&dir, removed, edit).unwrap_err();
+        assert!(
+            matches!(refused, Refusal::Rebase(RebaseRefusal::Unsupported(_))),
+            "{refused}"
+        );
+        assert_eq!(repo.refname_to_id(MAIN).unwrap(), removed);
+    }
+
+    #[test]
     fn a_squash_makes_one_commit() {
         let (dir, repo, [one, two, three]) = history();
         let squash = |newest: Oid, oldest: Oid| {
@@ -508,6 +534,7 @@ mod tests {
         let order = undo::Order {
             branch: "main".to_owned(),
             from,
+            is_soft: false,
             to,
         };
         undo::apply(dir.path(), &order).unwrap();

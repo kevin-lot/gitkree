@@ -14,6 +14,7 @@ The user prepares a branch before its pull request: the order of the commits, th
 | Click | Selects this commit only. |
 | Ctrl+click (Cmd on macOS) | Adds the commit to the selection, or takes it away. |
 | Shift+click | Selects the commits between the two, when one is after the other in the same line. |
+| Arrow keys, a parent link, or a click in the sidebar | Selects one commit only. |
 | Right-click on a different commit | Selects this commit only, then opens the menu. |
 
 ### Menu of one commit

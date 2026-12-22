@@ -121,6 +121,18 @@ impl Notifications {
             .collect();
     }
 
+    /// The number of the notifications with the button "undo".
+    #[cfg(test)]
+    pub(crate) fn undos(&self) -> usize {
+        return self
+            .shown
+            .iter()
+            .map(|shown| return &shown.notification)
+            .chain(&self.queue)
+            .filter(|notification| return notification.undo.is_some())
+            .count();
+    }
+
     /// Counts the `seconds` of a frame, when the pointer is not on the card. A notification whose
     /// time ends leaves its place to the next one.
     fn tick(&mut self, seconds: f32, is_hovered: bool) {
