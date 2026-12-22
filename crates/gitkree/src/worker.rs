@@ -60,6 +60,10 @@ use gitkree_core::git::{
     LoadError,
     RepoSnapshot,
 };
+use gitkree_core::git_command::{
+    self,
+    GitCommand,
+};
 use gitkree_core::git_program::RunError;
 use gitkree_core::pick::{
     self,
@@ -217,6 +221,8 @@ pub(crate) enum Response {
     /// The push of a local branch of this repository: its short name, and the number of the pushed commits
     /// or the refusal.
     Pushed(PathBuf, String, Result<usize, push::Refusal>),
+    /// The last `git` commands of this repository, or the equivalent of what libgit2 did.
+    Ran(PathBuf, Vec<GitCommand>),
     /// The rebase of a plan, and the number of its new commits.
     Rebased(PathBuf, Plan, Result<usize, Refusal>),
     /// The removal of a linked worktree of this repository: its folder, and the result.
@@ -303,13 +309,15 @@ enum Msg {
     /// A force push is at its end: the project, the plan and the result.
     Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
     FsChanged(PathBuf),
-    /// The fetch of a pull is at its end: the project, the branch and the result.
-    PullFetched(PathBuf, String, Result<(), pull::Refusal>),
+    /// The fetch of a pull is at its end: the project, the branch, its commands and the result.
+    PullFetched(PathBuf, String, Vec<GitCommand>, Result<(), pull::Refusal>),
     /// The fetch and the plan of a pull with a rebase are at their end: the project, the branch, its
     /// upstream and the plan.
     PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
     /// A push is at its end: the project, the branch and the result.
     Pushed(PathBuf, String, Result<usize, push::Refusal>),
+    /// The `git` commands that a thread ran for this project.
+    Ran(PathBuf, Vec<GitCommand>),
     Ui(Request),
 }
 
@@ -337,12 +345,12 @@ struct State {
 impl State {
     /// Does a request of the UI.
     fn answer(&mut self, request: Request) {
+        let commands = equivalents(&request);
         match request {
             Request::AddWorktree(project, full, folder) => {
                 let result = checkout::add_worktree(&project, &full, &folder)
                     .map(|local| return (local, folder));
-                // Also without a watcher: the sidebar shows the new slot
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Added(project, result));
             }
             Request::Commit(project, worktree, message) => {
@@ -350,8 +358,7 @@ impl State {
             }
             Request::DeleteBranch(project, branch, confirmed) => {
                 let result = delete::branch(&project, &branch, confirmed);
-                // Also without a watcher: the sidebar shows one branch less
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Deleted(project, branch, result));
             }
             Request::DeleteOnRemote(project, plan) => self.delete_on_remote(project, plan),
@@ -373,8 +380,7 @@ impl State {
             Request::Load(project) => self.request_load(project),
             Request::Pick(project, oid, branch) => {
                 let result = pick::apply(&project, oid, &branch);
-                // Also without a watcher: the graph shows the new commit
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Picked(project, oid, branch, result));
             }
             Request::PlanDelete(project, branch) => {
@@ -397,46 +403,39 @@ impl State {
             }
             Request::Prune(project) => {
                 let result = worktree::prune(&project);
-                // Also without a watcher: the menu shows no more missing worktree
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Pruned(project, result));
             }
             Request::Pull(project, branch) => self.fetch_for_pull(project, branch),
             Request::Push(project, branch) => self.push(project, branch),
             Request::Rebase(project, plan) => {
                 let result = rebase::apply(&project, &plan);
-                // Also without a watcher: the graph shows the new commits
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Rebased(project, plan, result));
             }
             Request::RemoveWorktree(project, folder) => {
                 let result = worktree::remove(&project, &folder);
-                // Also without a watcher: the sidebar shows one slot less
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Removed(project, folder, result));
             }
             Request::Reset(project, order) => {
                 let result = reset::soft(&project, &order);
-                // Also without a watcher: the graph shows the branch at its new commit
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Reset(project, order, result));
             }
             Request::Set(project, change) => {
                 let result = settings::apply(&project, &change);
-                // Also without a watcher: the sidebar shows the new name
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Set(project, change, result));
             }
             Request::Stage(project, order) => {
                 let result = stage::apply(&order);
-                // Also without a watcher: the lists show the files at their new place
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Staged(project, result));
             }
             Request::Switch(project, worktree, full) => {
                 let result = checkout::switch(&project, &worktree, &full);
-                // Also without a watcher: the history shows the new HEAD
-                self.request_load(project.clone());
+                self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Switched(project, result));
             }
         }
@@ -465,6 +464,7 @@ impl State {
     fn commit(&self, project: PathBuf, worktree: PathBuf, message: String) {
         let (owner, folder) = (project.clone(), worktree.clone());
         self.start(
+            project.clone(),
             "gitkree-commit",
             move || {
                 let result = commit::create(&folder, &message);
@@ -487,6 +487,7 @@ impl State {
     fn delete_on_remote(&self, project: PathBuf, plan: delete_remote_branch::Plan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
         self.start(
+            project.clone(),
             "gitkree-delete",
             move || {
                 let result = delete_remote_branch::branch(&folder, &confirmed);
@@ -503,6 +504,7 @@ impl State {
     fn fetch(&self, project: PathBuf) {
         let folder = project.clone();
         self.start(
+            project.clone(),
             "gitkree-fetch",
             move || {
                 let result = fetch::all(&folder);
@@ -518,6 +520,7 @@ impl State {
     fn fetch_and_plan(&self, project: PathBuf, branch: String, onto: String) {
         let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
         self.start(
+            project.clone(),
             "gitkree-pull",
             move || {
                 let plan = pull::plan(&folder, &name, &upstream);
@@ -535,10 +538,11 @@ impl State {
     fn fetch_for_pull(&self, project: PathBuf, branch: String) {
         let (folder, name) = (project.clone(), branch.clone());
         self.start(
+            project.clone(),
             "gitkree-pull",
             move || {
                 let result = pull::fetch(&folder, &name);
-                return Msg::PullFetched(folder, name, result);
+                return Msg::PullFetched(folder, name, git_command::take(), result);
             },
             |error| {
                 let refusal = pull::Refusal::Fetch(error.into());
@@ -547,10 +551,20 @@ impl State {
         );
     }
 
+    /// Ends an action of libgit2, whose equivalent is `commands`.
+    fn finish(&mut self, project: &Path, is_done: bool, commands: Vec<GitCommand>) {
+        // Also without a watcher: the UI shows the new state
+        self.request_load(project.to_path_buf());
+        if is_done {
+            self.show_commands(project.to_path_buf(), commands);
+        }
+    }
+
     /// Pushes in a thread of its own, as [`State::push`].
     fn force_push(&self, project: PathBuf, plan: ForcePlan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
         self.start(
+            project.clone(),
             "gitkree-push",
             move || {
                 let result = push::force(&folder, &confirmed);
@@ -613,10 +627,18 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
-            Msg::PullFetched(project, branch, fetched) => {
+            Msg::PullFetched(project, branch, mut commands, fetched) => {
+                let forward = git_command::forward(&project, &branch);
                 let result = fetched.and_then(|()| return pull::forward(&project, &branch));
+                if result
+                    .as_ref()
+                    .is_ok_and(|pulled| return pulled.commits > 0)
+                {
+                    commands.extend(forward);
+                }
                 self.request_known_load(&project);
-                self.reply(Response::Pulled(project, branch, result));
+                self.reply(Response::Pulled(project.clone(), branch, result));
+                self.show_commands(project, commands);
             }
             Msg::PullPlanned(project, branch, onto, plan) => {
                 self.request_known_load(&project);
@@ -626,6 +648,7 @@ impl State {
                 self.request_known_load(&project);
                 self.reply(Response::Pushed(project, branch, result));
             }
+            Msg::Ran(project, commands) => self.show_commands(project, commands),
             Msg::Ui(request) => self.answer(request),
         }
     }
@@ -651,6 +674,7 @@ impl State {
     fn plan_delete_on_remote(&self, project: PathBuf, target: delete_remote_branch::Target) {
         let (folder, asked) = (project.clone(), target.clone());
         self.start(
+            project.clone(),
             "gitkree-plan",
             move || {
                 let plan = delete_remote_branch::plan(&folder, &asked);
@@ -667,6 +691,7 @@ impl State {
     fn push(&self, project: PathBuf, branch: String) {
         let (folder, name) = (project.clone(), branch.clone());
         self.start(
+            project.clone(),
             "gitkree-push",
             move || {
                 let result = push::branch(&folder, &name);
@@ -701,17 +726,26 @@ impl State {
         }
     }
 
+    /// Tells the UI the last commands of a project.
+    fn show_commands(&self, project: PathBuf, commands: Vec<GitCommand>) {
+        if !commands.is_empty() {
+            self.reply(Response::Ran(project, commands));
+        }
+    }
+
     /// Runs a job in a thread of its own, which sends its end to the worker. When the thread does not start,
     /// the UI gets the response of `refused`.
-    fn start<F, R>(&self, name: &str, job: F, refused: R)
+    fn start<F, R>(&self, project: PathBuf, name: &str, job: F, refused: R)
     where
         F: FnOnce() -> Msg + Send + 'static,
         R: FnOnce(RunError) -> Response,
     {
         let messages = self.messages.clone();
         let started = thread::Builder::new().name(name.to_owned()).spawn(move || {
+            let message = job();
             // An error is possible only when the worker is stopped
-            drop(messages.send(job()));
+            drop(messages.send(message));
+            drop(messages.send(Msg::Ran(project, git_command::take())));
         });
         match started {
             Err(error) => self.reply(refused(RunError::Start(error))),
@@ -735,6 +769,46 @@ impl State {
                     .entry(folder)
                     .or_insert_with(|| return project.to_path_buf());
             }
+        }
+    }
+}
+
+/// The `git` commands that do the same as a request. None for a read, and for a request that runs `git`.
+fn equivalents(request: &Request) -> Vec<GitCommand> {
+    match request {
+        Request::AddWorktree(project, full, folder) => {
+            return git_command::add_worktree(project, full, folder);
+        }
+        Request::Commit(..)
+        | Request::DeleteOnRemote(..)
+        | Request::Diff(..)
+        | Request::Fetch(_)
+        | Request::Files(..)
+        | Request::Follow(_)
+        | Request::ForcePush(..)
+        | Request::Forget(_)
+        | Request::Load(_)
+        | Request::PlanDelete(..)
+        | Request::PlanDeleteOnRemote(..)
+        | Request::PlanForce(..)
+        | Request::PlanPull(..)
+        | Request::PlanRebase(..)
+        | Request::Pull(..)
+        | Request::Push(..) => return Vec::new(),
+        Request::DeleteBranch(project, branch, _) => {
+            return git_command::delete_branch(project, branch);
+        }
+        Request::Pick(project, oid, branch) => return git_command::pick(project, *oid, branch),
+        Request::Prune(project) => return git_command::prune(project),
+        Request::Rebase(project, plan) => return git_command::rebase(project, plan),
+        Request::RemoveWorktree(project, folder) => {
+            return git_command::remove_worktree(project, folder);
+        }
+        Request::Reset(project, order) => return git_command::reset(project, order),
+        Request::Set(project, change) => return git_command::set(project, change),
+        Request::Stage(_, order) => return git_command::stage(order),
+        Request::Switch(project, worktree, full) => {
+            return git_command::switch(project, worktree, full);
         }
     }
 }
@@ -887,6 +961,43 @@ mod tests {
             self.wait_for_path(self.dir.path(), shows_change);
         }
 
+        /// Waits for the last commands of the project.
+        fn wait_for_commands(&self) -> Vec<GitCommand> {
+            let end = Instant::now().checked_add(TIMEOUT).unwrap();
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                match self.worker.rx.recv_timeout(left).unwrap() {
+                    Response::Added(..)
+                    | Response::Checked(_)
+                    | Response::Committed(..)
+                    | Response::DeletePlanned(..)
+                    | Response::DeletePlannedOnRemote(..)
+                    | Response::Deleted(..)
+                    | Response::DeletedOnRemote(..)
+                    | Response::Diff(..)
+                    | Response::Failed(..)
+                    | Response::Fetched(..)
+                    | Response::Files(..)
+                    | Response::ForcePlanned(..)
+                    | Response::Forced(..)
+                    | Response::Loaded(..)
+                    | Response::Picked(..)
+                    | Response::Planned(..)
+                    | Response::Pruned(..)
+                    | Response::PullPlanned(..)
+                    | Response::Pulled(..)
+                    | Response::Pushed(..)
+                    | Response::Rebased(..)
+                    | Response::Removed(..)
+                    | Response::Reset(..)
+                    | Response::Set(..)
+                    | Response::Staged(..)
+                    | Response::Switched(..) => {}
+                    Response::Ran(_, commands) => return commands,
+                }
+            }
+        }
+
         /// Waits for a snapshot that shows the change: one change can give more than one load.
         fn wait_for_path<F>(&self, path: &Path, shows_change: F)
         where
@@ -921,6 +1032,7 @@ mod tests {
                         | Response::PullPlanned(..)
                         | Response::Pulled(..)
                         | Response::Pushed(..)
+                        | Response::Ran(..)
                         | Response::Rebased(..)
                         | Response::Removed(..)
                         | Response::Reset(..)
@@ -1028,6 +1140,7 @@ mod tests {
                 | Response::PullPlanned(..)
                 | Response::Pulled(..)
                 | Response::Pushed(..)
+                | Response::Ran(..)
                 | Response::Rebased(..)
                 | Response::Removed(..)
                 | Response::Reset(..)
@@ -1179,6 +1292,43 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_shows_its_fetch_and_the_equivalent_of_its_merge() {
+        let project = Project::loaded();
+        let server = TempDir::new().unwrap();
+        let root = project.repo.head().unwrap().target().unwrap();
+        let url = server.path().to_str().unwrap();
+        Repository::init_bare(server.path()).unwrap();
+        let mut origin = project.repo.remote("origin", url).unwrap();
+        commit(&project.repo, &[root]);
+        let next = project.repo.head().unwrap().target().unwrap();
+        origin.push(&["HEAD:refs/heads/dev"], None).unwrap();
+        let tip = project.repo.find_commit(root).unwrap();
+        project.repo.branch("dev", &tip, false).unwrap();
+        let mut config = project.repo.config().unwrap();
+        config.set_str("branch.dev.remote", "origin").unwrap();
+        config
+            .set_str("branch.dev.merge", "refs/heads/dev")
+            .unwrap();
+        project
+            .worker
+            .send(Request::Pull(project.path(), "dev".to_owned()));
+        let commands = project.wait_for_commands();
+        let shown: Vec<(String, bool)> = commands
+            .iter()
+            .map(|command| return (command.short(), command.is_run()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("git fetch --prune origin".to_owned(), true),
+                ("git fetch . origin/dev:dev".to_owned(), false),
+            ]
+        );
+        let dev = project.repo.refname_to_id("refs/heads/dev").unwrap();
+        assert_eq!(dev, next);
+    }
+
+    #[test]
     fn a_push_gives_its_result_then_loads_again() {
         let project = Project::loaded();
         let server = TempDir::new().unwrap();
@@ -1266,6 +1416,7 @@ mod tests {
             | Response::PullPlanned(..)
             | Response::Pulled(..)
             | Response::Pushed(..)
+            | Response::Ran(..)
             | Response::Rebased(..)
             | Response::Removed(..)
             | Response::Reset(..)
@@ -1359,6 +1510,9 @@ mod tests {
             project.path(),
             "refs/heads/other".to_owned(),
         ));
+        let commands = project.wait_for_commands();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].short(), "git switch other");
         let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         assert!(matches!(response, Response::Switched(_, Ok(local)) if local == "other"));
         project.wait_for(|snap| return snap.worktrees[0].branch.as_deref() == Some("other"));
@@ -1424,6 +1578,7 @@ mod tests {
                     | Response::PullPlanned(..)
                     | Response::Pulled(..)
                     | Response::Pushed(..)
+                    | Response::Ran(..)
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)

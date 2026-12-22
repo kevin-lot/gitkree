@@ -18,6 +18,8 @@ use gitkree_exit::{
     OrNone as _,
 };
 
+use crate::git_command;
+
 /// The number of the lines of `git` that an error shows.
 const MAX_LINES: usize = 3;
 /// The app has no terminal: ssh must fail and not ask, and a dead connection must end.
@@ -97,6 +99,11 @@ pub(crate) fn network_command(repo: &Repository) -> Command {
 
 /// Runs the command and waits for its end.
 pub(crate) fn run(command: &mut Command) -> Result<Ended, RunError> {
+    return run_as(command, None);
+}
+
+/// Runs the command as [`run`]. The user sees `words` in place of its words after the folder.
+pub(crate) fn run_as(command: &mut Command, words: Option<Vec<String>>) -> Result<Ended, RunError> {
     // Not a pipe: a program that stays in the background would keep it open
     let mut messages = tempfile::tempfile().map_err(RunError::Output).or_error()?;
     let stdout = messages.try_clone().map_err(RunError::Output).or_error()?;
@@ -107,6 +114,7 @@ pub(crate) fn run(command: &mut Command) -> Result<Ended, RunError> {
         .status()
         .map_err(RunError::Start)
         .or_error()?;
+    git_command::record(command, words);
     let mut bytes = Vec::new();
     messages.rewind().map_err(RunError::Output).or_error()?;
     BufReader::new(messages)
@@ -117,6 +125,19 @@ pub(crate) fn run(command: &mut Command) -> Result<Ended, RunError> {
         is_success: status.success(),
         messages: String::from_utf8_lossy(&bytes).into_owned(),
     });
+}
+
+/// Removes the user and the password of a URL.
+pub(crate) fn without_password(word: &str) -> String {
+    let (start, rest) = match word.split_once("://") {
+        None => return word.to_owned(),
+        Some(parts) => parts,
+    };
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let place = host
+        .rsplit_once('@')
+        .map_or(host, |(_, place)| return place);
+    return format!("{start}://{place}{path}");
 }
 
 /// The SSH command that the user chose. `git` reads its config itself: libgit2 does not know all the
@@ -142,19 +163,6 @@ fn is_end(line: &str) -> bool {
 /// The SSH command of the user, with the options that stop the questions.
 fn ssh_command(configured: Option<&str>) -> String {
     return format!("{} {SSH_OPTIONS}", configured.unwrap_or("ssh"));
-}
-
-/// Removes the user and the password of a URL.
-fn without_password(word: &str) -> String {
-    let (start, rest) = match word.split_once("://") {
-        None => return word.to_owned(),
-        Some(parts) => parts,
-    };
-    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let place = host
-        .rsplit_once('@')
-        .map_or(host, |(_, place)| return place);
-    return format!("{start}://{place}{path}");
 }
 
 #[cfg(test)]

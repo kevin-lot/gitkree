@@ -65,10 +65,10 @@ pub enum SwitchError {
 }
 
 /// The local branch to check out.
-struct Target {
+pub(crate) struct Target {
     /// The name of the branch to create from a remote branch, and its upstream.
-    create: Option<String>,
-    local: String,
+    pub create: Option<String>,
+    pub local: String,
 }
 
 /// Creates a linked worktree for a branch in `folder`, and gives the local branch. The parent of the
@@ -260,6 +260,45 @@ pub fn switch(project: &Path, worktree: &Path, full: &str) -> Result<String, Swi
         .map_err(SwitchError::Git)
         .or_error()?;
     return Ok(target.local);
+}
+
+/// The branches of a switch to `full`, the full name of a local or of a remote branch.
+pub(crate) fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
+    match full.strip_prefix(LOCAL_PREFIX) {
+        None => {}
+        Some(local) => {
+            return Ok(Target {
+                create: None,
+                local: local.to_owned(),
+            });
+        }
+    }
+    let not_a_branch = || return SwitchError::NotABranch(full.to_owned());
+    let short = full
+        .strip_prefix(REMOTE_PREFIX)
+        .ok_or_else(not_a_branch)
+        .or_error()?;
+    let remote = repo
+        .branch_remote_name(full)
+        .map_err(SwitchError::Git)
+        .or_error()?;
+    let remote_name = remote
+        .as_str()
+        .map_err(|_not_utf8| return not_a_branch())
+        .or_error()?;
+    let local = short
+        .strip_prefix(remote_name)
+        .and_then(|rest| return rest.strip_prefix('/'))
+        .ok_or_else(not_a_branch)
+        .or_error()?;
+    let create = repo
+        .find_branch(local, BranchType::Local)
+        .is_err()
+        .then(|| return short.to_owned());
+    return Ok(Target {
+        create,
+        local: local.to_owned(),
+    });
 }
 
 /// True when a `.gitattributes` of HEAD or of the commit, or `info/attributes`, gives a file a filter
@@ -494,44 +533,6 @@ fn staged_conflicts(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<String
         .into_iter()
         .map(|path| return path.display().to_string())
         .collect());
-}
-
-fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
-    match full.strip_prefix(LOCAL_PREFIX) {
-        None => {}
-        Some(local) => {
-            return Ok(Target {
-                create: None,
-                local: local.to_owned(),
-            });
-        }
-    }
-    let not_a_branch = || return SwitchError::NotABranch(full.to_owned());
-    let short = full
-        .strip_prefix(REMOTE_PREFIX)
-        .ok_or_else(not_a_branch)
-        .or_error()?;
-    let remote = repo
-        .branch_remote_name(full)
-        .map_err(SwitchError::Git)
-        .or_error()?;
-    let remote_name = remote
-        .as_str()
-        .map_err(|_not_utf8| return not_a_branch())
-        .or_error()?;
-    let local = short
-        .strip_prefix(remote_name)
-        .and_then(|rest| return rest.strip_prefix('/'))
-        .ok_or_else(not_a_branch)
-        .or_error()?;
-    let create = repo
-        .find_branch(local, BranchType::Local)
-        .is_err()
-        .then(|| return short.to_owned());
-    return Ok(Target {
-        create,
-        local: local.to_owned(),
-    });
 }
 
 #[cfg(test)]

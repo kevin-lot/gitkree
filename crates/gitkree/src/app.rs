@@ -103,6 +103,7 @@ use gitkree_core::git::{
     LoadError,
     RepoSnapshot,
 };
+use gitkree_core::git_command::GitCommand;
 use gitkree_core::graph;
 use gitkree_core::people::Person;
 use gitkree_core::pick::{
@@ -137,6 +138,8 @@ use gitkree_exit::{
     OrNone as _,
 };
 
+/// The width of the full command in its tooltip.
+const COMMAND_HINT_W: f32 = 700.0;
 /// The space for the number of the other co-authors.
 const COUNTER_W: f32 = 40.0;
 /// The first height of the description of a commit.
@@ -184,6 +187,8 @@ const TOOL_ICON_SIZE: f32 = 16.0;
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
     colors: HashMap<PathBuf, Colors>,
+    /// project -> its last `git` commands, or the equivalent of what libgit2 did.
+    commands: HashMap<PathBuf, Vec<GitCommand>>,
     /// The dialog that is open.
     dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
@@ -230,6 +235,7 @@ impl GitkreeApp {
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
         let mut app = Self {
             colors: HashMap::new(),
+            commands: HashMap::new(),
             saved,
             repos: BTreeMap::new(),
             picker: FolderPicker::new(cc.egui_ctx.clone()),
@@ -410,14 +416,24 @@ impl GitkreeApp {
             }
             Some(RepoState::Ready(snap)) => snap,
         };
+        let commands = self.commands.get(&snap.path).map_or_default(Vec::as_slice);
         let mut action = None;
+        let mut is_copied = false;
         ui.horizontal(|line| {
             line.label(RichText::new(footer_text(snap)).weak());
+            is_copied = last_command(line, commands);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |folder| {
                 action = folder_link(folder, &snap.path);
             });
         });
+        if is_copied {
+            ui.ctx().copy_text(copied_commands(commands));
+            let text = "Copied the git command".to_owned();
+            let name = snap.name.clone();
+            self.notifications
+                .push(Notification::new(Kind::Info, name, text));
+        }
         let result = match action {
             None => return,
             Some(FolderAction::Copy) => {
@@ -722,6 +738,11 @@ impl GitkreeApp {
             }
             Response::Pushed(project, branch, result) => {
                 self.receive_pushed(&project, &result, pushed_text(&branch, &result));
+            }
+            Response::Ran(project, commands) => {
+                if self.saved.projects.contains(&project) {
+                    self.commands.insert(project, commands);
+                }
             }
             Response::Rebased(project, plan, result) => {
                 self.receive_rebase(&project, &plan, &result);
@@ -1130,6 +1151,7 @@ impl GitkreeApp {
     fn remove_project(&mut self, path: &Path) {
         self.saved.projects.retain(|project| return project != path);
         self.colors.remove(path);
+        self.commands.remove(path);
         self.repos.remove(path);
         self.worker.send(Request::Forget(path.to_path_buf()));
         if self.saved.active.as_deref() == Some(path) {
@@ -1854,6 +1876,22 @@ fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
         .on_hover_text(names.join("\n"));
 }
 
+/// The full commands, and who did the work.
+fn command_hint(ui: &mut egui::Ui, commands: &[GitCommand]) {
+    ui.set_max_width(COMMAND_HINT_W);
+    for command in commands {
+        ui.label(RichText::new(command.full()).monospace());
+        ui.label(RichText::new(command_origin(command)).weak());
+    }
+}
+
+const fn command_origin(command: &GitCommand) -> &'static str {
+    if command.is_run() {
+        return "run by git";
+    }
+    return "equivalent command: gitkree did it with libgit2";
+}
+
 /// The files of a commit with their change set, when the worker read them.
 fn commit_file_list(commit: &CommitFiles) -> Vec<(ChangeSet, ChangedFile)> {
     match &commit.state {
@@ -1950,6 +1988,15 @@ const fn context_hint(shows_file: bool) -> &'static str {
         return "Show only the lines near the changes";
     }
     return "Show all the lines of the file";
+}
+
+/// The commands on one line for a shell: nothing runs before the user presses Enter.
+fn copied_commands(commands: &[GitCommand]) -> String {
+    let lines: Vec<String> = commands
+        .iter()
+        .map(|command| return command.full())
+        .collect();
+    return lines.join(" && ");
 }
 
 /// The time of a commit, then its day. Empty when the time is out of range.
@@ -2379,6 +2426,36 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
             });
         }
     }
+}
+
+/// Draws the last `git` command of the project, and tells if the user copies it. The full command is in the
+/// tooltip.
+fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
+    let last = match commands.last() {
+        None => return false,
+        Some(last) => last,
+    };
+    let mut text = last.short();
+    let others = commands.len().saturating_sub(1);
+    if others > 0 {
+        text = format!("{text}  +{others}");
+    }
+    ui.label(RichText::new("·").weak());
+    // The folder of the project keeps the other half
+    let limit = ui.available_width() / 2.0;
+    ui.scope(|part| {
+        part.set_max_width(limit);
+        let label = egui::Label::new(RichText::new(text).monospace())
+            .selectable(false)
+            .show_tooltip_when_elided(false)
+            .truncate();
+        part.add(label)
+            .on_hover_ui(|hint| command_hint(hint, commands));
+    });
+    return ui
+        .add(egui::Button::new(icons::COPY).frame_when_inactive(false))
+        .on_hover_text("Copy the full command")
+        .clicked();
 }
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
@@ -2955,6 +3032,7 @@ mod tests {
         Uncommitted,
         WorktreeInfo,
     };
+    use gitkree_core::git_command;
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
 
@@ -3318,6 +3396,7 @@ mod tests {
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             colors: HashMap::new(),
+            commands: HashMap::new(),
             diff: None,
             dialog: None,
             drafts: BTreeMap::new(),
@@ -3557,6 +3636,53 @@ mod tests {
         assert_eq!(app.followed, app.saved.active);
         app.follow_active(false);
         assert_eq!(app.followed, None);
+    }
+
+    #[test]
+    fn footer_shows_the_last_command_and_copies_all_of_them() {
+        let project = PathBuf::from("/project");
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.repos
+            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+        let mut commands = git_command::prune(&project);
+        commands.extend(git_command::delete_branch(&project, "fix"));
+        app.receive(Response::Ran(project, commands));
+        let ctx = theme::tests::context();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.footer(ui));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let places: HashMap<String, egui::Pos2> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| return text_place(&clipped.shape))
+                .collect();
+            return (places, output.platform_output.commands.clone());
+        };
+        let (places, _) = frame(Vec::new());
+        assert!(
+            places.contains_key("git branch -D fix  +1"),
+            "the last one: {places:?}"
+        );
+        let pos = places[icons::COPY];
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+        let (_, copied) = frame(vec![click(false)]);
+        let text = "git -C /project worktree prune && git -C /project branch -D fix";
+        assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
     }
 
     #[test]

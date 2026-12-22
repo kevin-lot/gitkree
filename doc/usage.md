@@ -297,6 +297,10 @@ The line at the bottom of the window shows the active project, the branch of its
 ("detached HEAD" without a branch) and the number of its commits. Its folder is on the right: click
 it to open it in the file manager, or right-click it, then "Copy path".
 
+After an action, the line also shows its `git` command, such as `git push origin feat/cart`. Put the mouse on it to
+see the full command, and click the copy icon to copy it. gitkree does some actions without the `git` program,
+such as a switch or a rebase: the command is then the equivalent one, and the tooltip tells it.
+
 ### Notifications
 A card at the bottom right gives the result of an action, such as a switch. It shows the name of the
 project, and an error in red. A bar shows the time that is left: 5 s, or 10 s for an error. Put the

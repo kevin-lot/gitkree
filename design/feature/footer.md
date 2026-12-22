@@ -15,12 +15,28 @@ A thin line at the bottom of the window, over its full width, shows the active p
 | Left | The name of the project. |
 | Left | The branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
 | Left | The number of commits, and "(limited to N)" when the history is cut. |
+| Left | The last `git` command of the project, and a button that copies it. |
 | Right | The folder of the project, as a link. A long path is cut with "…". |
 
 - The parts on the left have a "·" between them.
 - The text is gray, with the size of the other texts.
 - Without a project that is ready, the line is empty and keeps its height.
 - The button "Add repository…" is not here: it is at the bottom of the [sidebar](sidebar-items.md).
+
+### Last git command
+The footer shows the last command of the active project, such as `git push origin feat/cart`. The reason is in
+[0024](../decision/0024-show-the-last-git-command.md).
+
+- The text is short: without the folder and the options for the app. A long command is cut with "…".
+- An action with more than one command shows the last one, and `+1` for the others. A pull shows its `git merge`,
+  and its `git fetch` is in the tooltip.
+- The tooltip shows each full command, and under it "run by git" or "equivalent command: gitkree did it with
+  libgit2".
+- The copy button copies the full commands, with `&&` between them. They work in any folder.
+- A command that ran also shows when it failed. The equivalent of a refused action does not show.
+- Nothing shows before the first action. The app does not save the commands.
+- The message of a commit goes to `git` through its input. The command shows it with `--message`.
+- The commands of the background, such as the read of the worktrees, do not show.
 
 ### Folder
 The folder on the right is a link: when the pointer is on it, the pointer is a hand and a line is
