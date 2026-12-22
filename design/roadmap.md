@@ -13,10 +13,9 @@ The next steps, in this order. A write of the repository needs a decision record
 4. **Create tag… and Delete tag…** in the menu of a commit.
 5. **Revert** of a commit, in memory, as the rebase
     ([0005](decision/0005-rebase-a-branch-in-memory.md)).
-6. **Copy id** in the menu of a commit.
-7. **Stash**: the list of the stashes and their diff. Read only.
-8. **Find a deleted worktree** without a change in the `.git` folder ([limits](limits.md)).
-9. **Release the app for macOS**: a CI job that makes the [package](architecture.md#packages),
+6. **Stash**: the list of the stashes and their diff. Read only.
+7. **Find a deleted worktree** without a change in the `.git` folder ([limits](limits.md)).
+8. **Release the app for macOS**: a CI job that makes the [package](architecture.md#packages),
     signed and notarized.
 
 ## To discuss first

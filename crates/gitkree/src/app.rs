@@ -6,10 +6,7 @@ use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{
-    self, Color32, CursorIcon, Frame, Margin, RichText, collapsing_header::CollapsingState,
-    style::ScrollStyle,
-};
+use eframe::egui::{self, Color32, CursorIcon, Frame, Margin, RichText, style::ScrollStyle};
 use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -65,6 +62,14 @@ const HANDLE_H: f32 = 8.0;
 const MAX_COMMITS: usize = 20_000;
 /// The inner margin of the side panels and of the toolbar.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
+/// The height of the title of a project.
+const PROJECT_H: f32 = 32.0;
+/// The largest width that the sidebar takes by itself. The user can make it larger.
+const SIDEBAR_FIT_W: f32 = 520.0;
+/// The lowest width of the sidebar.
+const SIDEBAR_MIN_W: f32 = 320.0;
+/// The first width of the sidebar.
+const SIDEBAR_W: f32 = 380.0;
 /// The width of a tool button: an icon with a margin.
 const TOOL_BUTTON_W: f32 = 30.0;
 const TOOL_ICON_SIZE: f32 = 16.0;
@@ -953,60 +958,14 @@ impl GitkreeApp {
             for project in &self.saved.projects {
                 let is_active = self.saved.active.as_ref() == Some(project);
                 let state = self.repos.get(project);
-                let id = list.make_persistent_id(project);
-                CollapsingState::load_with_default_open(list.ctx(), id, true)
-                    .show_header(list, |header| {
-                        match project_header(header, project, state, is_active) {
-                            None => {}
-                            Some(asked) => {
-                                action = Some(asked);
-                            }
-                        }
-                    })
-                    .body(|body| match state {
-                        None | Some(RepoState::Loading) => {
-                            body.horizontal(|line| {
-                                line.spinner();
-                                line.label("Loading…");
-                            });
-                        }
-                        Some(RepoState::Error(error)) => {
-                            body.colored_label(Color32::LIGHT_RED, error.to_string());
-                            if body.button("Retry").clicked() {
-                                action = Some(ProjectAction::Retry(project.clone()));
-                            }
-                        }
-                        Some(RepoState::Ready(snap)) => {
-                            let asked = sidebar::project_items(body, snap).map(|item_action| {
-                                return match item_action {
-                                    ItemAction::AddWorktree(full) => {
-                                        ProjectAction::AddWorktree(project.clone(), full)
-                                    }
-                                    ItemAction::Land(branch) => {
-                                        ProjectAction::Land(project.clone(), branch)
-                                    }
-                                    ItemAction::Open(topic) => {
-                                        ProjectAction::Open(project.clone(), topic)
-                                    }
-                                    ItemAction::Pick(oid, branch) => {
-                                        ProjectAction::Pick(project.clone(), oid, branch)
-                                    }
-                                    ItemAction::Prune => ProjectAction::Prune(project.clone()),
-                                    ItemAction::Show(tip) => {
-                                        ProjectAction::Show(project.clone(), tip)
-                                    }
-                                    ItemAction::Switch(full) => {
-                                        ProjectAction::Switch(project.clone(), full)
-                                    }
-                                    ItemAction::SwitchIn(worktree, full) => {
-                                        ProjectAction::SwitchIn(project.clone(), worktree, full)
-                                    }
-                                };
-                            });
-                            action = asked.or_else(|| return action.take());
-                        }
-                    });
-                list.add_space(12.0);
+                action = project_header(list, project, state, is_active)
+                    .or_else(|| return action.take());
+                // An accordion: only the active project is open
+                if is_active {
+                    list.add_space(4.0);
+                    action = project_body(list, project, state).or_else(|| return action.take());
+                    list.add_space(8.0);
+                }
             }
         });
 
@@ -1037,6 +996,22 @@ impl GitkreeApp {
                 self.worker.send(Request::Switch(project, worktree, full));
             }
         }
+    }
+
+    /// The lowest width of the sidebar: it shows the names of the active project without a cut, up to
+    /// a limit.
+    fn sidebar_width(&self, ui: &egui::Ui) -> f32 {
+        let state = self
+            .saved
+            .active
+            .as_ref()
+            .and_then(|project| return self.repos.get(project));
+        let content = match state {
+            None | Some(RepoState::Error(_) | RepoState::Loading) => 0.0,
+            Some(RepoState::Ready(snap)) => sidebar::content_width(ui, snap),
+        };
+        let sides = PANEL_MARGIN.sum().x + ui.spacing().scroll.allocated_width();
+        return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
     /// Asks the worker to switch the main worktree to a branch. The branch of the main worktree needs
@@ -1247,9 +1222,11 @@ impl eframe::App for GitkreeApp {
             .rect
             .height();
 
+        let sidebar_w = self.sidebar_width(ui);
         egui::Panel::left("projects")
             .frame(panel_frame)
-            .default_size(300.0)
+            .default_size(SIDEBAR_W.max(sidebar_w))
+            .min_size(sidebar_w)
             .resizable(true)
             .show(ui, |panel| self.sidebar(panel));
 
@@ -1922,10 +1899,9 @@ fn footer_text(snap: &RepoSnapshot) -> String {
     let count = snap.commits.len();
     let limit = commit_limit(snap.truncated);
     return format!(
-        "{} {}   ·   {} {branch}   ·   {count} commits{limit}",
-        icons::WORKTREE,
+        "{}   ·   {} {branch}   ·   {count} commits{limit}",
         snap.name,
-        icons::LOCAL_BRANCH,
+        icons::WORKTREE,
     );
 }
 
@@ -2107,7 +2083,52 @@ fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
     }
 }
 
-/// Shows the title of a project, and gives what the user asks for.
+/// Adds the project to what the user asks for with one of its items.
+fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
+    match asked {
+        ItemAction::AddWorktree(full) => return ProjectAction::AddWorktree(project, full),
+        ItemAction::Land(branch) => return ProjectAction::Land(project, branch),
+        ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
+        ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
+        ItemAction::Prune => return ProjectAction::Prune(project),
+        ItemAction::Show(tip) => return ProjectAction::Show(project, tip),
+        ItemAction::Switch(full) => return ProjectAction::Switch(project, full),
+        ItemAction::SwitchIn(worktree, full) => {
+            return ProjectAction::SwitchIn(project, worktree, full);
+        }
+    }
+}
+
+/// Shows the items of a project, its error or its load, and gives what the user asks for.
+fn project_body(
+    ui: &mut egui::Ui,
+    project: &Path,
+    state: Option<&RepoState>,
+) -> Option<ProjectAction> {
+    match state {
+        None | Some(RepoState::Loading) => {
+            ui.horizontal(|line| {
+                line.spinner();
+                line.label("Loading…");
+            });
+            return None;
+        }
+        Some(RepoState::Error(error)) => {
+            ui.colored_label(Color32::LIGHT_RED, error.to_string());
+            return ui
+                .button("Retry")
+                .clicked()
+                .then(|| return ProjectAction::Retry(project.to_path_buf()));
+        }
+        Some(RepoState::Ready(snap)) => {
+            return sidebar::project_items(ui, snap)
+                .map(|asked| return project_action(project.to_path_buf(), asked));
+        }
+    }
+}
+
+/// Shows the title of a project over the full width, and gives what the user asks for. A click opens
+/// the project, and closes the others.
 fn project_header(
     ui: &mut egui::Ui,
     project: &Path,
@@ -2120,7 +2141,16 @@ fn project_header(
             .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
         Some(RepoState::Ready(snap)) => snap.name.clone(),
     };
-    let response = ui.selectable_label(is_active, RichText::new(title).strong());
+    let mut text = RichText::new(title).strong();
+    // The error itself shows only when the project is open
+    if matches!(state, Some(RepoState::Error(_))) {
+        text = text.color(ui.visuals().error_fg_color);
+    }
+    let button = egui::Button::selectable(is_active, text)
+        .frame_when_inactive(true)
+        .truncate();
+    // The size of the place centers the text
+    let response = ui.add_sized([ui.available_width(), PROJECT_H], button);
     let mut action = response
         .clicked()
         .then(|| return ProjectAction::Activate(project.to_path_buf()));
@@ -3280,6 +3310,68 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_opens_only_the_active_project() {
+        let [first, second] = ["/first", "/second"].map(PathBuf::from);
+        let mut app = empty_app();
+        app.saved.projects = vec![first.clone(), second.clone()];
+        app.saved.active = Some(first.clone());
+        for project in [&first, &second] {
+            let mut snap = empty_snapshot(project);
+            let name = project.file_name().unwrap().to_string_lossy();
+            snap.name = format!("title-{name}");
+            snap.items = vec![Item {
+                divergence: None,
+                key: format!("refs/heads/branch-{name}"),
+                kind: ItemKind::LocalBranch,
+                name: format!("branch-{name}"),
+                tip: Oid::from_bytes(&[1; 20]).unwrap(),
+                worktree: None,
+            }];
+            app.repos.insert(project.clone(), RepoState::Ready(snap));
+        }
+        let ctx = egui::Context::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut width = 0.0;
+            let mut output = ctx.run_ui(input, |ui| {
+                width = ui.max_rect().center().x;
+                app.sidebar(ui);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let places: HashMap<String, egui::Pos2> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| return text_place(&clipped.shape))
+                .collect();
+            return (places, width);
+        };
+        let (places, middle) = frame(Vec::new());
+        assert!(places.contains_key("branch-first"), "open");
+        assert!(!places.contains_key("branch-second"), "closed");
+        let title = places["title-second"];
+        assert!((title.x - middle).abs() < 10.0, "the title is centered");
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                // Far from the text: the title takes the full width
+                pos: egui::pos2(20.0, title.y),
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(egui::pos2(20.0, title.y))]);
+        frame(vec![click(true)]);
+        frame(vec![click(false)]);
+        let (after, _) = frame(Vec::new());
+        assert!(after.contains_key("branch-second"), "the click opens it");
+        assert!(!after.contains_key("branch-first"), "the other one closes");
+    }
+
+    #[test]
     fn take_active_snapshot_takes_only_a_loaded_project() {
         let project = PathBuf::from("/project");
         let mut app = empty_app();
@@ -3293,6 +3385,18 @@ mod tests {
             .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
         assert!(app.take_active_snapshot().is_some());
         assert!(app.repos.is_empty());
+    }
+
+    /// The text of a shape, and the center of its place.
+    fn text_place(shape: &egui::Shape) -> Option<(String, egui::Pos2)> {
+        #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
+        match shape {
+            egui::Shape::Text(text) => {
+                let center = shape.visual_bounding_rect().center();
+                return Some((text.galley.text().to_owned(), center));
+            }
+            _ => return None,
+        }
     }
 
     #[test]

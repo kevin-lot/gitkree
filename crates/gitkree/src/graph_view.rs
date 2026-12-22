@@ -794,34 +794,28 @@ fn px(count: usize) -> f32 {
     return f32::from(u16::try_from(count).unwrap_or(u16::MAX));
 }
 
-/// The background and text colors of a ref label. The tags are discreet: a background near the
-/// panel color, and a muted text.
+/// The background and text colors of a ref label. The local branches stand out: the remote branches
+/// and the tags have a background near the panel color, and a muted text.
 fn ref_colors(painter: &egui::Painter, kind: RefKind) -> (Color32, Color32) {
     let dark = painter.ctx().global_style().visuals.dark_mode;
-    match kind {
-        RefKind::LocalBranch => return (Color32::from_rgb(0x2d, 0x5a, 0x8c), Color32::WHITE),
-        RefKind::RemoteBranch => return (Color32::from_rgb(0x44, 0x48, 0x50), Color32::LIGHT_GRAY),
-        RefKind::Tag if dark => {
-            return (
-                Color32::from_rgb(0x36, 0x33, 0x2c),
-                Color32::from_rgb(0xc9, 0xbc, 0x9c),
-            );
-        }
-        RefKind::Tag => {
-            return (
-                Color32::from_rgb(0xf2, 0xee, 0xe4),
-                Color32::from_rgb(0x6e, 0x60, 0x44),
-            );
-        }
-    }
+    let (fill, text) = match (kind, dark) {
+        (RefKind::LocalBranch, false) => ([0x4a, 0x73, 0x9f], [0xff, 0xff, 0xff]),
+        (RefKind::LocalBranch, true) => ([0x2c, 0x4d, 0x72], [0xe2, 0xe8, 0xef]),
+        (RefKind::RemoteBranch, false) => ([0xe6, 0xe8, 0xeb], [0x5a, 0x5f, 0x67]),
+        (RefKind::RemoteBranch, true) => ([0x33, 0x36, 0x3b], [0xa8, 0xab, 0xb0]),
+        (RefKind::Tag, false) => ([0xf4, 0xf1, 0xe9], [0x74, 0x67, 0x4c]),
+        (RefKind::Tag, true) => ([0x31, 0x2f, 0x2a], [0xb8, 0xad, 0x92]),
+    };
+    let color = |[red, green, blue]: [u8; 3]| return Color32::from_rgb(red, green, blue);
+    return (color(fill), color(text));
 }
 
-/// The text of a label: the icon of its kind, then the name. A local branch that a worktree has
-/// gets the worktree icon. `worktree_branches` gives the names of these branches.
+/// The text of a label: its icon, then the name. A local branch has an icon only when it is checked
+/// out in a worktree. `worktree_branches` gives the names of these branches.
 fn ref_text(label: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
     let icon = match label.kind {
         RefKind::LocalBranch if worktree_branches.contains(label.name.as_str()) => icons::WORKTREE,
-        RefKind::LocalBranch => icons::LOCAL_BRANCH,
+        RefKind::LocalBranch => return label.name.clone(),
         RefKind::RemoteBranch => icons::REMOTE_BRANCH,
         RefKind::Tag => icons::TAG,
     };
@@ -988,12 +982,13 @@ mod tests {
     }
 
     #[test]
-    fn ref_text_puts_the_icon_of_the_kind_before_the_name() {
+    fn ref_text_puts_the_icon_before_the_name() {
         let worktrees = HashSet::from(["feature"]);
         let text = |name, kind| return ref_text(&label(name, kind), &worktrees);
         assert_eq!(
             text("main", RefKind::LocalBranch),
-            format!("{} main", icons::LOCAL_BRANCH)
+            "main",
+            "not checked out"
         );
         assert_eq!(
             text("feature", RefKind::LocalBranch),
