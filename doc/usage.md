@@ -51,6 +51,11 @@ branch.
 The sidebar becomes wider by itself to show the names of the active project, up to 520 px. Drag its
 border to make it wider.
 
+### Theme
+Click the gear at the bottom of the sidebar, then choose `Auto`, `Light` or `Dark`. `Auto` follows the theme of the
+system. A click shows the theme at once: click `Save` to keep it. On Linux, `Auto` needs the XDG desktop portal, which
+GNOME and KDE have. Without it, `Auto` is dark.
+
 ### Drag a branch
 Drag a branch of the sidebar. Each place that accepts it shows what the drop does:
 

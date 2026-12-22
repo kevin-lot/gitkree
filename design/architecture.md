@@ -37,6 +37,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
 | `gitkree/src/diff_view.rs` | Draws the lines of a diff. |
 | `gitkree/src/graph_view.rs` | Draws the rows: branch labels, graph, text, tag labels. |
+| `gitkree/src/system_theme.rs` | Reads the theme of the system on Linux, in a thread. |
 | `gitkree/src/theme.rs` | The fonts, the colors and the margins of the app. |
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |

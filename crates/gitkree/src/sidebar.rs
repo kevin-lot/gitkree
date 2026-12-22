@@ -240,9 +240,15 @@ pub(crate) fn folder_name(path: &Path) -> String {
 
 /// The color of an item: the color of the branch of its last commit. An item on the main branch
 /// has none.
-pub(crate) fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
+pub(crate) fn item_color(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    item: &Item,
+) -> Option<Color32> {
     let commit = snap.commit(item.tip).or_none()?;
-    return snap.color(commit).map(branch_color);
+    return snap
+        .color(commit)
+        .map(|slot| return branch_color(visuals, slot));
 }
 
 /// The frame of the open project: from its name to its last remote.
@@ -438,7 +444,7 @@ fn divergence_hint(divergence: Divergence) -> String {
 
 /// The color of the dot of an item. An item on the main branch is gray, as in the graph.
 fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Color32 {
-    return item_color(snap, item).unwrap_or_else(|| return visuals.weak_text_color());
+    return item_color(visuals, snap, item).unwrap_or_else(|| return visuals.weak_text_color());
 }
 
 /// The badge that changes the URL of `origin`.
