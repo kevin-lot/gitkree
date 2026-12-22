@@ -1002,6 +1002,24 @@ impl GitkreeApp {
         }
     }
 
+    /// Shows the sidebar in its panel, and gives the width of the panel.
+    fn sidebar_panel(&mut self, ui: &mut egui::Ui, frame: Frame) -> f32 {
+        let lowest = self.sidebar_width(ui);
+        return egui::Panel::left("projects")
+            .frame(frame)
+            .default_size(SIDEBAR_W.max(lowest))
+            .min_size(lowest)
+            .resizable(true)
+            .show(ui, |panel| {
+                // The panel takes the width of its content: a short text must not change it
+                panel.take_available_width();
+                self.sidebar(panel);
+            })
+            .response
+            .rect
+            .width();
+    }
+
     /// The lowest width of the sidebar: it shows the names of the active project without a cut, up to
     /// a limit.
     fn sidebar_width(&self, ui: &egui::Ui) -> f32 {
@@ -1226,13 +1244,7 @@ impl eframe::App for GitkreeApp {
             .rect
             .height();
 
-        let sidebar_w = self.sidebar_width(ui);
-        egui::Panel::left("projects")
-            .frame(panel_frame)
-            .default_size(SIDEBAR_W.max(sidebar_w))
-            .min_size(sidebar_w)
-            .resizable(true)
-            .show(ui, |panel| self.sidebar(panel));
+        self.sidebar_panel(ui, panel_frame);
 
         // Take the active snapshot out for a short time, so that the panels
         // can borrow `self` as mutable.
@@ -3379,6 +3391,24 @@ mod tests {
         let (after, _) = frame(Vec::new());
         assert!(after.contains_key("branch-second"), "the click opens it");
         assert!(!after.contains_key("branch-first"), "the other one closes");
+    }
+
+    #[test]
+    fn sidebar_panel_keeps_its_first_width_without_a_project() {
+        let mut app = empty_app();
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            let mut width = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                width = app.sidebar_panel(ui, Frame::new());
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return width;
+        };
+        frame();
+        let width = frame();
+        assert!((width - SIDEBAR_W).abs() < 2.0, "{width}");
     }
 
     #[test]
