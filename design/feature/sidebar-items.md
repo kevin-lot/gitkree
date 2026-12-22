@@ -1,5 +1,5 @@
 # Sidebar items
-- Date: 2026-12-21
+- Date: 2026-12-22
 - Status: accepted
 
 ## Context
@@ -12,53 +12,63 @@ now. A flat list hid that a worktree has one branch, and that a branch is in one
 The sidebar is an accordion: only the active project is open. A click on the title of a project makes
 it active, and closes the others. A click on the title of the open project does not close it.
 
-- The title takes the full width of the sidebar, and its text is in the center.
+- The title takes the width of the sidebar, and its text is in the center. On the open project, the
+  button ["Fetch"](remote-fetch.md) is on its right.
 - The title of a project with an error has the error color: the error shows when the project is open.
 - The first width of the sidebar is 380 px. Its lowest width shows the names of the active project
   without a cut, between 320 px and 520 px. The user can make it wider.
-
-The sidebar shows, for the active project, the worktrees, then the local branches, then the remote
-branches.
+- The button "Add repository…" is at the bottom of the sidebar, and stays there when the list scrolls.
+  The window has no toolbar.
 
 ### Items
-The sidebar of a project has three parts. Each part keeps the order by name (case does not
-count). The [worktree slots](worktree-slots.md) give the reason of this layout.
+The open project shows cards, in this order. In a card, the items have the order by name (case does
+not count). The [worktree slots](worktree-slots.md) give the reason of this layout.
 
-| Part | Items | Icon |
+| Card | Content | Icon |
 |---|---|---|
-| Worktrees | A card for each worktree whose folder exists, the main one first: its folder, its changes, its branch. | tree (Phosphor `tree`) in the title, none for the branch |
-| Branches | Each local branch. A branch that is checked out in a worktree has "in <worktree>". | tree when it is checked out, else none |
-| Remote | Each remote branch. | cloud (Phosphor `cloud`) |
+| Main worktree | The name of its folder, underlined, then its branch. | none |
+| Each linked worktree | The same. | Phosphor `link` before the name of the folder |
+| Local branches | The local branches that no worktree has. | Phosphor `laptop` on each row |
+| Remote branches | Each remote branch. A branch of `origin` shows without "origin/". | Phosphor `cloud` on each row |
 
-A worktree without a branch shows "detached at <short id>", with the Phosphor `warning` icon in the
-warning color. The tags are not items. A missing worktree has no card.
-
-The tree has one meaning: a worktree, or a branch that is checked out in a worktree. There is no icon
-for "branch": almost all the rows are branches.
+- The cards have no title: the icon of each row tells what it is.
+- A card without an item does not show. A worktree whose folder is missing has no card.
+- A worktree without a branch shows "detached at <short id>", with the Phosphor `warning` icon in the
+  warning color. A worktree without a commit shows "no commit".
+- The tags are not items.
 
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
-A row shows the icon and the name. A local branch with an upstream also shows its distance to it:
-see [branch divergence](branch-divergence.md). The branch of a linked worktree shows its distance to
-the branch of the main worktree, such as "↑1 ↓2 main". The icon and the name have the color of the
-branch of the item: see [branch colors](branch-colors.md). A click on the row shows the last commit
-of the item.
-- The tooltip gives the kind of the item, the folder of a worktree, and the distance.
+A row shows the name of the branch, in the color of the branch in the graph: see
+[branch colors](branch-colors.md). On its right, it shows these counts. A count of zero does not show.
+
+| Count | Rows | Meaning |
+|---|---|---|
+| pencil (Phosphor `pencil-simple`) | The branch of a worktree | The files that are not committed. |
+| `↑` | A local branch with an upstream | The commits to push: see [branch divergence](branch-divergence.md). |
+| `↓` | A local branch with an upstream | The commits to pull. |
+
+- The arrows compare with the upstream in all the cards. The distance to the main worktree is in the
+  tooltip of the branch of a linked worktree.
+- The tooltip also gives the kind of the item, the folder of a worktree, and the counts in words.
+- A click on the row shows the last commit of the item.
 - A right-click on a local branch gives ["Rebase onto…"](branch-rebase.md),
-  ["Rename…"](branch-rename.md) and ["Set upstream…"](branch-upstream.md). The other rows have no menu.
+  ["Rename…"](branch-rename.md) and ["Set upstream…"](branch-upstream.md). A remote branch has no menu.
+- The menu has no entry for an action that a drag and drop does, such as a new worktree.
 - The folder of the project opens from the [footer](footer.md).
 
 ### Labels of the graph
-The labels of the graph have the same icons, before the name. A tag label has the Phosphor `tag` icon.
+The labels of the graph have the icons `link` and `cloud` before the name. A local branch in no linked
+worktree has no icon. A tag label has the Phosphor `tag` icon.
 The colors of the labels are soft. The remote branches are softer than the local ones.
 
 ## Examples
-Good: the card of the worktree `gitkree-search` shows `feat/history-search` and "↑1 ↓2 main". In
-the branches, `feat/history-search` has a tree and "in gitkree-search".
+Good: the card of the linked worktree `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`.
+`feat/cart` is not in the card of the local branches: it is in one place only.
 
-Bad: `main` has a branch icon in one project and a folder in a different one. The user does not see
-that the folder means "checked out".
+Bad: the same icon shows a worktree and a branch. The user does not see that the two are different
+things.
 
-Bad: the branches of the worktrees are only in the cards. The user does not see that a branch on
-the list cannot go to a second worktree.
+Bad: a clean worktree shows "clean", and a branch that is up to date shows `↑ 0`. The user reads texts
+that ask for nothing.

@@ -10,7 +10,6 @@ pub mod file_diff;
 pub mod git;
 pub mod git_program;
 pub mod graph;
-pub mod land;
 pub mod people;
 pub mod pick;
 pub mod rebase;

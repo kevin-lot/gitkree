@@ -1,6 +1,6 @@
 # 0011. Land a branch in the main branch, fast-forward only
 - Date: 2026-12-21
-- Status: accepted
+- Status: replaced by [0016](0016-land-with-a-rebase.md)
 
 ## Context
 A linked worktree holds the work on one branch. When the work is done, the branch goes into the

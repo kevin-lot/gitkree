@@ -16,6 +16,7 @@
 - [decision/0013-delete-a-branch.md](decision/0013-delete-a-branch.md)
 - [decision/0014-run-git-for-the-network.md](decision/0014-run-git-for-the-network.md)
 - [decision/0015-commit-the-staged-files.md](decision/0015-commit-the-staged-files.md)
+- [decision/0016-land-with-a-rebase.md](decision/0016-land-with-a-rebase.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-divergence.md](feature/branch-divergence.md)

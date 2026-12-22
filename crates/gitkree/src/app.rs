@@ -1,5 +1,4 @@
-//! Application state and panels: toolbar, projects/worktrees,
-//! commit details.
+//! Application state and panels: projects/worktrees, graph, commit details.
 
 use std::collections::{
     BTreeMap,
@@ -97,10 +96,6 @@ use gitkree_core::git::{
     RepoSnapshot,
 };
 use gitkree_core::graph;
-use gitkree_core::land::{
-    self,
-    Landed,
-};
 use gitkree_core::people::Person;
 use gitkree_core::pick::{
     self,
@@ -143,6 +138,8 @@ const DETAIL_GAP: f32 = 2.0;
 const DETAIL_ROW_H: f32 = 20.0;
 /// The width of the names of the details.
 const DETAIL_W: f32 = 80.0;
+/// The width of the button that fetches a project.
+const FETCH_W: f32 = 80.0;
 /// The height of a row of the file list.
 const FILE_ROW_H: f32 = 22.0;
 /// The inner margin of the footer: it is a thin line.
@@ -150,10 +147,17 @@ const FOOTER_MARGIN: Margin = Margin::symmetric(16, 4);
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = 8.0;
 const MAX_COMMITS: usize = 20_000;
-/// The inner margin of the side panels and of the toolbar.
+/// The inner margin of the side panels.
 const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
 /// The height of the title of a project.
 const PROJECT_H: f32 = 32.0;
+/// The space around the bottom of the sidebar: the panel already has the margin of its sides.
+const SIDEBAR_BOTTOM_MARGIN: Margin = Margin {
+    bottom: 0,
+    left: 0,
+    right: 0,
+    top: 8,
+};
 /// The largest width that the sidebar takes by itself. The user can make it larger.
 const SIDEBAR_FIT_W: f32 = 520.0;
 /// The lowest width of the sidebar.
@@ -618,9 +622,6 @@ impl GitkreeApp {
             }
             Response::Fetched(project, result) => self.receive_fetched(&project, &result),
             Response::Files(project, oid, result) => self.receive_files(&project, oid, result),
-            Response::Landed(project, branch, result) => {
-                self.receive_landed(&project, &branch, &result);
-            }
             Response::Loaded(requested, snap) => {
                 if self.saved.projects.contains(&requested) {
                     self.receive_snapshot(&requested, snap);
@@ -750,20 +751,6 @@ impl GitkreeApp {
             }
             None | Some(_) => {}
         }
-    }
-
-    /// Shows the result of the landing of a branch.
-    fn receive_landed(
-        &mut self,
-        project: &Path,
-        branch: &str,
-        result: &Result<Landed, land::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, landed_text(branch, result));
     }
 
     /// Shows the result of a cherry-pick.
@@ -1078,6 +1065,10 @@ impl GitkreeApp {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
+        // The bottom takes its place first: the list scrolls above it
+        egui::Panel::bottom("sidebar_bottom")
+            .frame(Frame::new().inner_margin(SIDEBAR_BOTTOM_MARGIN))
+            .show(ui, |bottom| self.sidebar_bottom(bottom));
         if self.saved.projects.is_empty() {
             ui.label(RichText::new("Add a repository, or drop a folder into the window.").weak());
         }
@@ -1087,14 +1078,15 @@ impl GitkreeApp {
             for project in &self.saved.projects {
                 let is_active = self.saved.active.as_ref() == Some(project);
                 let state = self.repos.get(project);
-                action = project_header(list, project, state, is_active)
+                let is_fetching = self.fetching.contains(project);
+                action = project_title(list, project, state, (is_active, is_fetching))
                     .or_else(|| return action.take());
                 // An accordion: only the active project is open
                 if is_active {
                     list.add_space(4.0);
                     // Its own ids and spacing: the titles below do not change with its rows
                     let body = list.push_id(project, |body| {
-                        return project_body(body, project, state, self.fetching.contains(project));
+                        return project_body(body, project, state);
                     });
                     action = body.inner.or_else(|| return action.take());
                     list.add_space(8.0);
@@ -1117,9 +1109,6 @@ impl GitkreeApp {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::Fetch(project));
             }
-            Some(ProjectAction::Land(project, branch)) => {
-                self.worker.send(Request::Land(project, branch));
-            }
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
             Some(ProjectAction::Pick(project, oid, branch)) => {
                 self.worker.send(Request::Pick(project, oid, branch));
@@ -1133,6 +1122,16 @@ impl GitkreeApp {
                 self.worker.send(Request::Switch(project, worktree, full));
             }
         }
+    }
+
+    /// The bottom of the sidebar: the button that adds a repository.
+    fn sidebar_bottom(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|line| {
+            let add = egui::Button::new(format!("{} Add repository…", icons::ADD));
+            if line.add_enabled(!self.picker.is_open(), add).clicked() {
+                self.picker.open();
+            }
+        });
     }
 
     /// Shows the sidebar in its panel, and gives the width of the panel.
@@ -1248,15 +1247,6 @@ impl GitkreeApp {
                 }
             }
         }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|bar| {
-            let add = egui::Button::new("➕ Add repository…");
-            if bar.add_enabled(!self.picker.is_open(), add).clicked() {
-                self.picker.open();
-            }
-        });
     }
 
     /// The details of the changes of a worktree that are not committed.
@@ -1388,9 +1378,6 @@ impl eframe::App for GitkreeApp {
             self.navigate_active(navigation_key(ui.ctx()));
         }
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
-        egui::Panel::top("toolbar")
-            .frame(panel_frame)
-            .show(ui, |panel| self.toolbar(panel));
         // The footer takes the full width of the window
         let footer_h = egui::Panel::bottom("footer")
             .frame(Frame::side_top_panel(ui.style()).inner_margin(FOOTER_MARGIN))
@@ -1578,8 +1565,6 @@ enum ProjectAction {
     AddWorktree(PathBuf, String),
     /// Fetch `origin` of a project.
     Fetch(PathBuf),
-    /// Move the branch of the main worktree of a project forward to a branch: its short name.
-    Land(PathBuf, String),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
     /// Apply a commit of a project on a local branch: its short name.
@@ -1930,6 +1915,21 @@ fn escapes_diff(ctx: &egui::Context) -> bool {
         && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
+/// Shows the button that fetches `origin`, and tells if the user clicks it. A spinner replaces it during
+/// a fetch, with the same width.
+fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
+    let size = [FETCH_W, PROJECT_H];
+    if is_fetching {
+        ui.add_sized(size, egui::Spinner::new())
+            .on_hover_text("git fetch is in progress");
+        return false;
+    }
+    return ui
+        .add_sized(size, egui::Button::new(format!("{} Fetch", icons::FETCH)))
+        .on_hover_text("git fetch --prune origin")
+        .clicked();
+}
+
 /// The text of the result of a fetch.
 fn fetched_text(result: &Result<usize, fetch::Refusal>) -> String {
     match result {
@@ -2098,11 +2098,7 @@ fn footer_text(snap: &RepoSnapshot) -> String {
         .unwrap_or("no commit");
     let count = snap.commits.len();
     let limit = commit_limit(snap.truncated);
-    return format!(
-        "{}   ·   {} {branch}   ·   {count} commits{limit}",
-        snap.name,
-        icons::WORKTREE,
-    );
+    return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
 }
 
 /// Tells if the snapshot still has these changes.
@@ -2123,20 +2119,6 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
 }
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
-/// The text of the result of a landing. It gives the old commit, to undo it.
-fn landed_text(branch: &str, result: &Result<Landed, land::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No landing of {branch}: {refusal}"),
-        Ok(landed) => {
-            return format!(
-                "Landed {branch} in {}. It was at {}",
-                landed.main,
-                git::short_id(landed.old_tip)
-            );
-        }
-    }
-}
-
 fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
     let has_modifier = ctx.input(|input| return !input.modifiers.is_none());
     if has_modifier || egui::Popup::is_any_open(ctx) || ctx.egui_wants_keyboard_input() {
@@ -2287,8 +2269,6 @@ fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
 fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
     match asked {
         ItemAction::AddWorktree(full) => return ProjectAction::AddWorktree(project, full),
-        ItemAction::Fetch => return ProjectAction::Fetch(project),
-        ItemAction::Land(branch) => return ProjectAction::Land(project, branch),
         ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
         ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
         ItemAction::Prune => return ProjectAction::Prune(project),
@@ -2305,7 +2285,6 @@ fn project_body(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
-    is_fetching: bool,
 ) -> Option<ProjectAction> {
     match state {
         None | Some(RepoState::Loading) => {
@@ -2323,13 +2302,13 @@ fn project_body(
                 .then(|| return ProjectAction::Retry(project.to_path_buf()));
         }
         Some(RepoState::Ready(snap)) => {
-            return sidebar::project_items(ui, snap, is_fetching)
+            return sidebar::project_items(ui, snap)
                 .map(|asked| return project_action(project.to_path_buf(), asked));
         }
     }
 }
 
-/// Shows the title of a project over the full width, and gives what the user asks for. A click opens
+/// Shows the name of a project over the available width, and gives what the user asks for. A click opens
 /// the project, and closes the others.
 fn project_header(
     ui: &mut egui::Ui,
@@ -2373,6 +2352,30 @@ fn project_header(
             }
         });
     return action;
+}
+
+/// Shows the line of a project: its name, then the button that fetches `origin` when it is open.
+fn project_title(
+    ui: &mut egui::Ui,
+    project: &Path,
+    state: Option<&RepoState>,
+    (is_active, is_fetching): (bool, bool),
+) -> Option<ProjectAction> {
+    let has_origin =
+        matches!(state, Some(RepoState::Ready(snap)) if snap.settings.origin.is_some());
+    if !is_active || !has_origin {
+        return project_header(ui, project, state, is_active);
+    }
+    let size = egui::vec2(ui.available_width(), PROJECT_H);
+    // From the right: the name takes the width that the button leaves
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    return ui
+        .allocate_ui_with_layout(size, layout, |line| {
+            let fetch = fetch_button(line, is_fetching)
+                .then(|| return ProjectAction::Fetch(project.to_path_buf()));
+            return project_header(line, project, state, is_active).or(fetch);
+        })
+        .inner;
 }
 
 /// The text of the result of the prune of the worktrees.
@@ -2545,6 +2548,7 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
                 color: sidebar::item_color(snap, item).unwrap_or(gray),
                 count: worktree.changes.count(),
                 folder: &worktree.path,
+                is_linked: uncommitted.worktree != 0,
                 line_end: uncommitted.line_end,
                 name: &item.name,
             });
@@ -3312,24 +3316,6 @@ mod tests {
     }
 
     #[test]
-    fn landed_text_gives_the_old_commit() {
-        let landed = Landed {
-            main: "main".to_owned(),
-            new_tip: Oid::from_bytes(&[2; 20]).unwrap(),
-            old_tip: Oid::from_bytes(&[1; 20]).unwrap(),
-        };
-        assert_eq!(
-            landed_text("feature", &Ok(landed)),
-            "Landed feature in main. It was at 01010101"
-        );
-        let refused = landed_text("feature", &Err(land::Refusal::Uncommitted));
-        assert_eq!(
-            refused,
-            "No landing of feature: the main worktree has changes that are not committed"
-        );
-    }
-
-    #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
         let ctx = egui::Context::default();
         let key = |modifiers: egui::Modifiers| {
@@ -3425,6 +3411,64 @@ mod tests {
         assert_eq!(
             picked_text(oid, "feature", &Err(pick::Refusal::Merge)),
             "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
+        );
+    }
+
+    #[test]
+    fn project_title_has_a_fetch_button_only_with_an_origin_and_no_fetch() {
+        let project = PathBuf::from("/project");
+        let ctx = egui::Context::default();
+        let frame = |state: &RepoState, flags: (bool, bool), events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                action = project_title(ui, &project, Some(state), flags);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let button = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| return text_place(&clipped.shape))
+                .find(|(text, _)| return text.ends_with("Fetch"))
+                .map(|(_, place)| return place);
+            return (action, button);
+        };
+        let local = RepoState::Ready(empty_snapshot(&project));
+        let mut snap = empty_snapshot(&project);
+        snap.settings.origin = Some("git@example.invalid:a.git".to_owned());
+        let remote = RepoState::Ready(snap);
+        let open = (true, false);
+        assert!(frame(&local, open, Vec::new()).1.is_none(), "no origin");
+        assert!(
+            frame(&remote, (true, true), Vec::new()).1.is_none(),
+            "in progress"
+        );
+        assert!(
+            frame(&remote, (false, false), Vec::new()).1.is_none(),
+            "closed"
+        );
+        let pos = frame(&remote, open, Vec::new()).1.unwrap();
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(
+            &remote,
+            open,
+            vec![egui::Event::PointerMoved(pos), click(true)],
+        );
+        let (action, _) = frame(&remote, open, vec![click(false)]);
+        assert!(
+            matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
+            "a click fetches"
         );
     }
 
