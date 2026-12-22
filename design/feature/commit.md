@@ -18,12 +18,22 @@ staged.
 - Each worktree has its own message. It stays when the user selects something else, but not after a
   restart.
 
+### Amend
+The box "amend", next to the button, adds the staged files to the last commit, as `git commit --amend`.
+
+- The field gets the message of the last commit, and the button becomes "Amend". Without the box, the message
+  of the new commit comes back.
+- A warning shows when a remote has the commit.
+- The notification has the button "undo": the old commit comes back, and the files are staged again.
+- A branch without a commit does not have the box.
+
 ### Refusals
 | Case | Result |
 |---|---|
 | An empty message | The button is off. |
 | A worktree without a branch | The button is off. |
 | A merge or a rebase in progress | Refused: "finish it with git". |
+| An amend, when the last commit is a different one now | Refused: the user checks the box again. |
 | A staged submodule | Refused: the list does not show it. |
 | A hook fails, or git cannot sign | The messages show under the button. The message of the commit stays. |
 

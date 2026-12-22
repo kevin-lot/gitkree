@@ -9,7 +9,6 @@ use git2::{
     DiffFindOptions,
     DiffLineType,
     DiffOptions,
-    Oid,
     Patch,
     Repository,
 };
@@ -19,6 +18,7 @@ use crate::changes::{
     self,
     ChangeSet,
     ChangedFile,
+    CommitRange,
     FilesError,
 };
 use crate::git;
@@ -133,7 +133,10 @@ pub fn read(
     view: View,
 ) -> Result<FileDiff, DiffError> {
     let found = match change_set {
-        ChangeSet::Commit(oid) => read_commit(path, *oid, file, view).or_error()?,
+        ChangeSet::Commit(oid) => {
+            read_commits(path, CommitRange::one(*oid), file, view).or_error()?
+        }
+        ChangeSet::Commits(range) => read_commits(path, *range, file, view).or_error()?,
         ChangeSet::Staged(folder) => {
             read_worktree(folder, file, view, changes::staged_diff).or_error()?
         }
@@ -285,15 +288,15 @@ fn line_text(content: &[u8]) -> String {
     return shown;
 }
 
-fn read_commit(
+fn read_commits(
     path: &Path,
-    oid: Oid,
+    range: CommitRange,
     file: &ChangedFile,
     view: View,
 ) -> Result<FileDiff, DiffError> {
     let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
     let mut options = file_options(file, view).or_error()?;
-    let mut diff = changes::parent_diff(&repo, oid, &mut options).or_error()?;
+    let mut diff = changes::range_diff(&repo, range, &mut options).or_error()?;
     return diff_of_file(&repo, &mut diff, file, view.whitespace);
 }
 
@@ -415,6 +418,7 @@ mod tests {
     use std::path::PathBuf;
 
     use git2::{
+        Oid,
         ResetType,
         Signature,
     };
@@ -759,6 +763,22 @@ mod tests {
         let script = diff_of(Some((b"a\n", FILE)), Some((b"a\n", 0o100_755_i32)));
         assert_eq!(script, FileDiff::SameText);
         assert_eq!(diff_of(None, Some((b"", FILE))), FileDiff::SameText);
+    }
+
+    #[test]
+    fn a_range_gives_one_diff_for_its_commits() {
+        let (dir, repo) = repository();
+        let root = commit(&repo, &[("a", b"1\n", FILE)], None);
+        let oldest = commit(&repo, &[("a", b"2\n", FILE)], Some(root));
+        let newest = commit(&repo, &[("a", b"3\n", FILE)], Some(oldest));
+        let change_set = ChangeSet::Commits(CommitRange { newest, oldest });
+        let diff = read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap();
+        let changed: Vec<&str> = lines(&diff)
+            .iter()
+            .filter(|line| return line.kind != LineKind::Hunk)
+            .map(|line| return line.text.as_str())
+            .collect();
+        assert_eq!(changed, ["1", "3"], "2 does not show");
     }
 
     #[test]

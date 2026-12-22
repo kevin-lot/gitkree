@@ -26,6 +26,16 @@ From the top to the bottom:
 4. The people of the commit and the worktrees, in one block of close lines.
 5. The [files](commit-files.md).
 
+### Change the message
+The button "edit", on the right of the summary, puts the message in a text field. "Save" or Ctrl+Enter writes the
+commit again, and "Cancel" forgets the text.
+
+- The button shows when a checked out branch has the commit, and when no merge is after it.
+- The field gives the name of the branch. When more than one checked out branch has the commit, the user chooses one.
+- A warning shows when a remote has the commit or one after it.
+- After the write, the new commit is selected, and the notification has the button "undo".
+- The refusals are the ones of the [other actions](commit-actions.md#refusals). The text stays for the next try.
+
 ### People
 | Line | Content |
 |---|---|

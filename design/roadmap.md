@@ -19,4 +19,3 @@ The next steps, in this order. A write of the repository needs a decision record
 ## To discuss first
 These items change the role of the app.
 
-- **Amend** the last commit, when it is not pushed.

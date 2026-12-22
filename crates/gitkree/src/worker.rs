@@ -38,6 +38,7 @@ use gitkree_core::changes::{
     self,
     ChangeSet,
     ChangedFile,
+    CommitRange,
     FilesError,
     WorktreeStatus,
 };
@@ -109,8 +110,8 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) enum Request {
     /// Create a worktree of this repository: where it starts, and the folder.
     AddWorktree(PathBuf, Start, PathBuf),
-    /// Commit the staged files of a worktree of this repository, with this message.
-    Commit(PathBuf, PathBuf, String),
+    /// Commit the staged files of a worktree of this repository.
+    Commit(PathBuf, PathBuf, commit::Order),
     /// Delete a local branch of this repository: its short name, and the last commit that the user
     /// confirmed.
     DeleteBranch(PathBuf, String, Oid),
@@ -120,8 +121,8 @@ pub(crate) enum Request {
     Diff(PathBuf, ChangeSet, ChangedFile, View),
     /// Fetch the remotes of this repository.
     Fetch(PathBuf),
-    /// Read the files that a commit of this repository changes.
-    Files(PathBuf, Oid),
+    /// Read the files that commits of this repository change together.
+    Files(PathBuf, CommitRange),
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
     /// before.
     Follow(Option<PathBuf>),
@@ -210,8 +211,8 @@ pub(crate) enum Response {
     /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
-    /// The files that a commit of this repository changes, or the error.
-    Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
+    /// The files that commits of this repository change together, or the error.
+    Files(PathBuf, CommitRange, Result<Vec<ChangedFile>, FilesError>),
     /// What the force push of a local branch replaces, or why it is refused.
     ForcePlanned(PathBuf, String, Result<ForcePlan, push::Refusal>),
     /// The force push of the plan is done, or is refused.
@@ -372,9 +373,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Added(project, result));
             }
-            Request::Commit(project, worktree, message) => {
-                self.commit(project, worktree, message);
-            }
+            Request::Commit(project, worktree, order) => self.commit(project, worktree, order),
             Request::DeleteBranch(project, branch, confirmed) => {
                 let result = delete::branch(&project, &branch, confirmed);
                 self.finish(&project, result.is_ok(), commands);
@@ -386,9 +385,9 @@ impl State {
                 self.reply(Response::Diff(project, change_set, file, view, diff));
             }
             Request::Fetch(project) => self.fetch(project),
-            Request::Files(project, oid) => {
-                let changed = changes::changed_files(&project, oid);
-                self.reply(Response::Files(project, oid, changed));
+            Request::Files(project, range) => {
+                let changed = changes::changed_files(&project, range);
+                self.reply(Response::Files(project, range, changed));
             }
             Request::Follow(followed) => {
                 self.check_at = followed.as_ref().map(|_| return Instant::now());
@@ -483,13 +482,13 @@ impl State {
     }
 
     /// Commits in a thread of its own: a hook can take minutes, and the worker must not wait.
-    fn commit(&self, project: PathBuf, worktree: PathBuf, message: String) {
+    fn commit(&self, project: PathBuf, worktree: PathBuf, order: commit::Order) {
         let (owner, folder) = (project.clone(), worktree.clone());
         self.start(
             project.clone(),
             "gitkree-commit",
             move || {
-                let result = commit::create(&folder, &message);
+                let result = commit::create(&folder, &order);
                 return Msg::Committed(owner, folder, result);
             },
             |error| {
@@ -1179,7 +1178,10 @@ mod tests {
         project.worker.send(Request::Commit(
             project.path(),
             project.path(),
-            "feat: new".to_owned(),
+            commit::Order {
+                amended: None,
+                message: "feat: new".to_owned(),
+            },
         ));
         let committed = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
@@ -1745,15 +1747,17 @@ mod tests {
         let head = project.repo.head().unwrap().target().unwrap();
         let missing = Oid::from_bytes(&[1; 20]).unwrap();
         for oid in [head, missing] {
-            project.worker.send(Request::Files(project.path(), oid));
+            project
+                .worker
+                .send(Request::Files(project.path(), CommitRange::one(oid)));
         }
         let first = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         assert!(
-            matches!(first, Response::Files(_, oid, Ok(files)) if oid == head && files.is_empty())
+            matches!(first, Response::Files(_, range, Ok(files)) if range == CommitRange::one(head) && files.is_empty())
         );
         let second = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         assert!(
-            matches!(second, Response::Files(_, oid, Err(FilesError::ReadCommit(_))) if oid == missing)
+            matches!(second, Response::Files(_, range, Err(FilesError::ReadCommit(_))) if range == CommitRange::one(missing))
         );
     }
 

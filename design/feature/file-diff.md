@@ -21,6 +21,8 @@ on the right: a click on another file shows its diff. The row of the selected fi
   git. A copy does not take this mark.
 - The comparison is the same as in [Commit files](commit-files.md): the first parent, and the old
   path for a renamed file.
+- With [several commits](commit-actions.md#changes-of-several-commits), the diff shows their changes together. Their
+  number is before the path.
 - The worker reads the diff when the user selects the file. A spinner shows until then.
 
 A message takes the place of the text in these cases:

@@ -209,6 +209,22 @@ impl RepoSnapshot {
         }
     }
 
+    /// The commits from `tip` to `oldest` by the first parents, the last one first. A merge can be one of them.
+    /// None when `oldest` is not in this line.
+    #[must_use]
+    pub fn first_parent_line(&self, tip: Oid, oldest: Oid) -> Option<Vec<&CommitRow>> {
+        let mut line = Vec::new();
+        let mut next = tip;
+        loop {
+            let commit = self.commit(next).or_none()?;
+            line.push(commit);
+            if next == oldest {
+                return Some(line);
+            }
+            next = *commit.parents.first().or_none()?;
+        }
+    }
+
     /// The row of a commit in the graph.
     #[must_use]
     pub fn graph_row(&self, oid: Oid) -> Option<usize> {
@@ -958,6 +974,19 @@ mod tests {
         assert_eq!(ids(4, 3), None, "not in the line");
         assert_eq!(ids(4, 1), None, "the first commit has no parent");
         assert_eq!(ids(5, 3), None, "a merge");
+    }
+
+    #[test]
+    fn first_parent_line_goes_through_a_merge_to_the_first_commit() {
+        let snap = forked();
+        let ids = |tip: u8, oldest: u8| {
+            return snap.first_parent_line(oid(tip), oid(oldest)).map(|line| {
+                return line.iter().map(|commit| return commit.oid).collect();
+            });
+        };
+        assert_eq!(ids(5, 1), Some(vec![oid(5), oid(3), oid(1)]));
+        assert_eq!(ids(4, 4), Some(vec![oid(4)]));
+        assert_eq!(ids(5, 2), None, "the second parent of the merge");
     }
 
     #[test]

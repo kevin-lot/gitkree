@@ -1,5 +1,6 @@
 //! The form under the staged files: the message of the commit and its button.
 
+use std::mem;
 use std::path::Path;
 
 use eframe::egui::{
@@ -9,6 +10,10 @@ use eframe::egui::{
     RichText,
     TextEdit,
 };
+use git2::Oid;
+use gitkree_core::commit::Order;
+
+use crate::rebase_dialog::pushed_warning;
 
 /// The most height of the messages of a commit that fails.
 const ERROR_H: f32 = 96.0;
@@ -18,17 +23,25 @@ const FIELD_H: f32 = 76.0;
 /// The commit that the user writes for a worktree.
 #[derive(Debug, Default)]
 pub(crate) struct Draft {
+    /// The last commit, when the new one replaces it.
+    amended: Option<Oid>,
     /// All the messages of the last try, when it failed.
     error: Option<String>,
     is_running: bool,
     message: String,
+    /// The message of the new commit, during an amend.
+    put_aside: String,
 }
 
 impl Draft {
-    /// The end of the commit. A commit that fails keeps its message for the next try.
+    /// The end of the commit. A commit that fails keeps its message for the next try, and an amend gives back
+    /// the message of the new commit.
     pub(crate) fn finish(&mut self, error: Option<String>) {
         if error.is_none() {
-            *self = Self::default();
+            *self = Self {
+                message: mem::take(&mut self.put_aside),
+                ..Self::default()
+            };
             return;
         }
         self.error = error;
@@ -36,10 +49,25 @@ impl Draft {
     }
 
     /// The most height that the form takes.
-    pub(crate) fn height(&self, ui: &egui::Ui) -> f32 {
+    pub(crate) fn height(&self, ui: &egui::Ui, place: &Place<'_>) -> f32 {
         let gap = ui.spacing().item_spacing.y;
         let form_h = FIELD_H + ui.spacing().interact_size.y + gap * 3.0;
-        return form_h + self.error.as_ref().map_or(0.0, |_| return ERROR_H + gap);
+        let warning_h = self.warning(place).map_or(0.0, |text| {
+            let wrap = Some(egui::TextWrapMode::Wrap);
+            let galley = egui::WidgetText::from(text).into_galley(
+                ui,
+                wrap,
+                ui.available_width(),
+                egui::TextStyle::Body,
+            );
+            return galley.size().y + gap;
+        });
+        let error_h = self.error.as_ref().map_or(0.0, |_| return ERROR_H + gap);
+        return form_h + warning_h + error_h;
+    }
+
+    pub(crate) const fn is_amend(&self) -> bool {
+        return self.amended.is_some();
     }
 
     /// git reads the index again after the hooks: a file staged during them goes in the commit.
@@ -56,14 +84,14 @@ impl Draft {
         };
     }
 
-    /// Shows the form, and gives the message when the user commits. `branch` is the branch of the
-    /// worktree: without one, no commit is possible.
+    /// Shows the form, and gives the order when the user commits. Without a branch, no commit is possible.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         worktree: &Path,
-        branch: Option<&str>,
-    ) -> Option<String> {
+        place: &Place<'_>,
+    ) -> Option<Order> {
+        let branch = place.branch;
         let id = egui::Id::unique(("commit message", worktree));
         let can_commit = branch.is_some() && !self.is_running && !self.message.trim().is_empty();
         // Before the field: it would add a line
@@ -83,22 +111,30 @@ impl Draft {
                 );
             });
         let mut is_clicked = false;
+        let (button, hint) = button_text(self.is_amend());
         ui.horizontal(|line| {
             is_clicked = line
-                .add_enabled(can_commit, egui::Button::new("Commit"))
-                .on_hover_text("Commit the staged files (Ctrl+Enter)")
+                .add_enabled(can_commit, egui::Button::new(button))
+                .on_hover_text(hint)
                 .on_disabled_hover_text(disabled_hint(branch, self.is_running))
                 .clicked();
             if self.is_running {
                 line.spinner();
             }
-            let place = branch.map_or_else(
+            self.amend_choice(line, place);
+            let on_branch = branch.map_or_else(
                 || return "no branch".to_owned(),
                 |name| return format!("on {name}"),
             );
             // A long name must not make the panel wider
-            line.add(egui::Label::new(RichText::new(place).weak()).truncate());
+            line.add(egui::Label::new(RichText::new(on_branch).weak()).truncate());
         });
+        match self.warning(place) {
+            None => {}
+            Some(text) => {
+                ui.label(text);
+            }
+        }
         match &self.error {
             None => {}
             Some(error) => {
@@ -119,8 +155,78 @@ impl Draft {
         }
         self.error = None;
         self.is_running = true;
-        return Some(self.message.clone());
+        return Some(Order {
+            amended: self.amended,
+            message: self.message.clone(),
+        });
     }
+
+    /// The box that replaces the last commit. A branch without a commit does not have it.
+    fn amend_choice(&mut self, ui: &mut egui::Ui, place: &Place<'_>) {
+        let last = match &place.last {
+            None => return,
+            Some(last) => last,
+        };
+        let mut is_amend = self.is_amend();
+        let response = ui
+            .add_enabled(
+                !self.is_running,
+                egui::Checkbox::new(&mut is_amend, "amend"),
+            )
+            .on_hover_text("Add the staged files to the last commit, in place of a new commit");
+        if response.changed() {
+            self.set_amend(is_amend.then_some(last));
+        }
+    }
+
+    /// Starts an amend with the message of the last commit, or goes back to the new commit.
+    fn set_amend(&mut self, last: Option<&Last<'_>>) {
+        self.amended = last.map(|commit| return commit.oid);
+        match last {
+            None => self.message = mem::take(&mut self.put_aside),
+            Some(commit) => {
+                let old = commit.message.trim_end().to_owned();
+                self.put_aside = mem::replace(&mut self.message, old);
+            }
+        }
+    }
+
+    /// The warning of an amend of a commit that a remote has.
+    fn warning(&self, place: &Place<'_>) -> Option<String> {
+        let is_pushed = self.is_amend()
+            && place
+                .last
+                .as_ref()
+                .is_some_and(|last| return last.is_pushed);
+        return is_pushed.then(|| return pushed_warning(1));
+    }
+}
+
+/// The last commit of the branch.
+pub(crate) struct Last<'snap> {
+    /// A remote has the commit.
+    pub is_pushed: bool,
+    pub message: &'snap str,
+    pub oid: Oid,
+}
+
+/// Where the commit goes.
+#[derive(Default)]
+pub(crate) struct Place<'snap> {
+    pub branch: Option<&'snap str>,
+    /// None before the first commit.
+    pub last: Option<Last<'snap>>,
+}
+
+/// The text of the button, and its tooltip.
+const fn button_text(is_amend: bool) -> (&'static str, &'static str) {
+    if is_amend {
+        return (
+            "Amend",
+            "Replace the last commit: git commit --amend (Ctrl+Enter)",
+        );
+    }
+    return ("Commit", "Commit the staged files (Ctrl+Enter)");
 }
 
 /// Why the button does nothing.
@@ -147,7 +253,7 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_max_width(300.0);
                 let block = ui.scope(|form| {
-                    return Draft::default().show(form, Path::new("/a"), Some(&branch));
+                    return Draft::default().show(form, Path::new("/a"), &on(Some(&branch)));
                 });
                 widths.push(block.response.rect.width());
             });
@@ -158,6 +264,42 @@ mod tests {
             widths.iter().all(|width| return *width <= 300.5),
             "{widths:?}"
         );
+    }
+
+    #[test]
+    fn an_amend_has_the_last_message_and_gives_the_new_one_back() {
+        let oid = Oid::from_bytes(&[1; 20]).unwrap();
+        let place = Place {
+            branch: Some("main"),
+            last: Some(Last {
+                is_pushed: true,
+                message: "feat: old\n",
+                oid,
+            }),
+        };
+        let mut draft = Draft {
+            message: "feat: next".to_owned(),
+            ..Draft::default()
+        };
+        assert_eq!(draft.warning(&place), None);
+        draft.set_amend(place.last.as_ref());
+        assert_eq!(draft.message, "feat: old");
+        assert!(draft.warning(&place).is_some(), "a remote has it");
+        draft.set_amend(None);
+        assert_eq!(draft.message, "feat: next");
+        draft.set_amend(place.last.as_ref());
+        let ctx = theme::tests::context();
+        frame(&ctx, &mut draft, &place, Vec::new());
+        ctx.memory_mut(|memory| {
+            memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
+        });
+        let given = frame(&ctx, &mut draft, &place, enter()).1.unwrap();
+        assert_eq!(
+            (given.amended, given.message.as_str()),
+            (Some(oid), "feat: old")
+        );
+        draft.finish(None);
+        assert!(!draft.is_amend() && draft.message == "feat: next");
     }
 
     fn enter() -> Vec<egui::Event> {
@@ -173,9 +315,9 @@ mod tests {
     #[test]
     fn finish_keeps_the_message_of_a_commit_that_fails() {
         let mut draft = Draft {
-            error: None,
             is_running: true,
             message: "feat: a".to_owned(),
+            ..Draft::default()
         };
         draft.finish(Some("no key".to_owned()));
         assert_eq!(draft.message, "feat: a");
@@ -188,9 +330,9 @@ mod tests {
     fn frame(
         ctx: &egui::Context,
         draft: &mut Draft,
-        branch: Option<&str>,
+        place: &Place<'_>,
         events: Vec<egui::Event>,
-    ) -> (f32, Option<String>) {
+    ) -> (f32, Option<Order>) {
         let input = egui::RawInput {
             events,
             ..Default::default()
@@ -198,15 +340,19 @@ mod tests {
         let mut shown = (0.0, None);
         let mut output = ctx.run_ui(input, |ui| {
             let top = ui.next_widget_position().y;
-            let limit = draft.height(ui);
-            let message = draft.show(ui, Path::new("/a"), branch);
+            let limit = draft.height(ui, place);
+            let order = draft.show(ui, Path::new("/a"), place);
             let used = ui.next_widget_position().y - top;
             assert!(used <= limit, "{used} is more than {limit}");
-            shown = (used, message);
+            shown = (used, order);
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
         return shown;
+    }
+
+    fn on(branch: Option<&str>) -> Place<'_> {
+        return Place { branch, last: None };
     }
 
     #[test]
@@ -214,19 +360,27 @@ mod tests {
         let ctx = theme::tests::context();
         let mut draft = Draft {
             error: Some("line\n".repeat(40)),
-            is_running: false,
             message: "long\n".repeat(40),
+            ..Draft::default()
         };
-        frame(&ctx, &mut draft, None, Vec::new());
+        frame(&ctx, &mut draft, &on(None), Vec::new());
         ctx.memory_mut(|memory| {
             memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
         });
-        assert_eq!(frame(&ctx, &mut draft, None, enter()).1, None, "no branch");
+        assert_eq!(
+            frame(&ctx, &mut draft, &on(None), enter()).1,
+            None,
+            "no branch"
+        );
         let message = draft.message.clone();
-        let given = frame(&ctx, &mut draft, Some("main"), enter()).1;
-        assert_eq!(given.as_deref(), Some(message.as_str()), "no line is added");
+        let given = frame(&ctx, &mut draft, &on(Some("main")), enter()).1;
+        let expected = Order {
+            amended: None,
+            message,
+        };
+        assert_eq!(given, Some(expected), "no line is added");
         assert!(draft.is_running && draft.error.is_none());
-        let again = frame(&ctx, &mut draft, Some("main"), enter()).1;
+        let again = frame(&ctx, &mut draft, &on(Some("main")), enter()).1;
         assert_eq!(again, None, "in progress");
     }
 }
