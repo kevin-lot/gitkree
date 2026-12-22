@@ -1206,8 +1206,8 @@ impl GitkreeApp {
         self.diff = Some(diff);
     }
 
-    /// The files of the selection, in the order of the details: the files of a commit, or the staged
-    /// then the unstaged files of a worktree. The files of a commit come when the worker read them.
+    /// The files of the selection, in the order of the details: the files of a commit, or the unstaged
+    /// then the staged files of a worktree. The files of a commit come when the worker read them.
     fn selection_files(&self, snap: &RepoSnapshot) -> Vec<(ChangeSet, ChangedFile)> {
         match &self.selected {
             None => return Vec::new(),
@@ -1231,7 +1231,7 @@ impl GitkreeApp {
                     .unstaged
                     .into_iter()
                     .map(|file| return (ChangeSet::Unstaged(folder.clone()), file));
-                return staged.chain(unstaged).collect();
+                return unstaged.chain(staged).collect();
             }
         }
     }
@@ -1501,25 +1501,22 @@ impl GitkreeApp {
         let form_h = draft.height(ui);
         // A change of the index during the hooks would go in the commit
         let can_stage = !draft.is_running();
-        // Two lists share the height: the first one takes half of it at most
-        let has_two = !changes.staged.is_empty() && !changes.unstaged.is_empty();
+        // The order of the work: stage the files, then commit them
         let lists = [
-            (
-                ChangeSet::Staged(folder.to_path_buf()),
-                "Staged",
-                first_list_height(has_two, ui, changes.staged.len(), form_h),
-                Action::Unstage,
-            ),
             (
                 ChangeSet::Unstaged(folder.to_path_buf()),
                 "Not staged",
-                f32::INFINITY,
                 Action::Stage,
+            ),
+            (
+                ChangeSet::Staged(folder.to_path_buf()),
+                "Staged",
+                Action::Unstage,
             ),
         ];
         let mut clicked = None;
         let mut message = None;
-        for (change_set, title, max_height, action) in lists {
+        for (change_set, title, action) in lists {
             let files = changes.of(&change_set);
             if files.is_empty() {
                 continue;
@@ -1533,7 +1530,7 @@ impl GitkreeApp {
                 action: can_stage.then_some(action),
                 change_set: &change_set,
                 files,
-                max_height,
+                max_height: list_height(ui, &changes, action, form_h),
                 reveals_open: self.reveals_file,
                 title,
             };
@@ -2339,20 +2336,6 @@ fn file_text(file: &ChangedFile) -> String {
     );
 }
 
-/// The most height of the first of the lists of a worktree. The commit form is under it, with the
-/// height `form_h`. With two lists, it has the height of its `rows`, and half of the space at most.
-fn first_list_height(has_two: bool, ui: &egui::Ui, rows: usize, form_h: f32) -> f32 {
-    let space = (ui.available_height() - form_h).max(0.0);
-    if has_two {
-        let rows_h = f32::from(u16::try_from(rows).unwrap_or(u16::MAX)) * FILE_ROW_H;
-        // A long path adds a horizontal bar, which takes its own height
-        let bar_h = ui.spacing().scroll.allocated_width();
-        return (rows_h + bar_h).min(space / 2.0);
-    }
-    let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
-    return (space - title_h).max(FILE_ROW_H);
-}
-
 /// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
 /// in the file manager, and the menu of a right-click copies its path.
 fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
@@ -2456,6 +2439,24 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
         .add(egui::Button::new(icons::COPY).frame_when_inactive(false))
         .on_hover_text("Copy the full command")
         .clicked();
+}
+
+/// The most height of a list of a worktree, from the space that is left. The commit form is under the staged
+/// files, with the height `form_h`. Above them, the unstaged files take half of the space at most.
+fn list_height(ui: &egui::Ui, changes: &WorktreeStatus, action: Action, form_h: f32) -> f32 {
+    let space = (ui.available_height() - form_h).max(0.0);
+    if action == Action::Unstage {
+        let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
+        return (space - title_h).max(FILE_ROW_H);
+    }
+    // Without a staged file, there is no form
+    if changes.staged.is_empty() {
+        return f32::INFINITY;
+    }
+    let rows_h = f32::from(u16::try_from(changes.unstaged.len()).unwrap_or(u16::MAX)) * FILE_ROW_H;
+    // A long path adds a horizontal bar, which takes its own height
+    let bar_h = ui.spacing().scroll.allocated_width();
+    return (rows_h + bar_h).min(space / 2.0);
 }
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
@@ -3570,30 +3571,6 @@ mod tests {
     }
 
     #[test]
-    fn first_list_height_is_its_rows_and_half_of_the_space_at_most() {
-        let ctx = theme::tests::context();
-        let mut heights = Vec::new();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let bar_h = ui.spacing().scroll.allocated_width();
-            heights = vec![
-                (
-                    first_list_height(true, ui, 2, 100.0),
-                    2.0 * FILE_ROW_H + bar_h,
-                ),
-                (
-                    first_list_height(true, ui, 1000, 100.0),
-                    (ui.available_height() - 100.0) / 2.0,
-                ),
-            ];
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        for (height, expected) in heights {
-            assert!((height - expected).abs() < 0.01, "{height} {expected}");
-        }
-    }
-
-    #[test]
     fn folder_link_opens_with_a_click() {
         let ctx = theme::tests::context();
         let path = Path::new("/project");
@@ -3778,6 +3755,39 @@ mod tests {
     }
 
     #[test]
+    fn list_height_leaves_space_for_the_staged_files_and_for_the_form() {
+        let ctx = theme::tests::context();
+        let changes = |unstaged: usize, staged: usize| {
+            return WorktreeStatus {
+                staged: vec![changed_file("a"); staged],
+                unstaged: vec![changed_file("a"); unstaged],
+            };
+        };
+        let mut heights = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let bar_h = ui.spacing().scroll.allocated_width();
+            let height = |status: &WorktreeStatus, action: Action| {
+                return list_height(ui, status, action, 100.0);
+            };
+            let space = ui.available_height() - 100.0;
+            assert!(height(&changes(2, 0), Action::Stage).is_infinite());
+            assert!(height(&changes(2, 1), Action::Unstage) < space);
+            heights = vec![
+                (
+                    height(&changes(2, 1), Action::Stage),
+                    2.0 * FILE_ROW_H + bar_h,
+                ),
+                (height(&changes(1000, 1), Action::Stage), space / 2.0),
+            ];
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        for (height, expected) in heights {
+            assert!((height - expected).abs() < 0.01, "{height} {expected}");
+        }
+    }
+
+    #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
         let ctx = theme::tests::context();
         let key = |modifiers: egui::Modifiers| {
@@ -3812,12 +3822,12 @@ mod tests {
     }
 
     #[test]
-    fn neighbor_file_goes_from_the_staged_files_to_the_unstaged_ones() {
+    fn neighbor_file_goes_from_the_unstaged_files_to_the_staged_ones() {
         let folder = PathBuf::from("/project");
         let files = [
-            (ChangeSet::Staged(folder.clone()), changed_file("a")),
             (ChangeSet::Unstaged(folder.clone()), changed_file("a")),
-            (ChangeSet::Unstaged(folder), changed_file("b")),
+            (ChangeSet::Staged(folder.clone()), changed_file("a")),
+            (ChangeSet::Staged(folder), changed_file("b")),
         ];
         let at = |position: usize| {
             return files.get(position).map(|(set, file)| return (set, file));
@@ -4377,6 +4387,7 @@ mod tests {
             .collect();
         for unstaged in [Vec::new(), many.clone()] {
             let mut app = empty_app();
+            let is_alone = unstaged.is_empty();
             let mut snap = changed_snapshot(&folder, unstaged);
             let ctx = theme::tests::context();
             let input = egui::RawInput {
@@ -4403,7 +4414,12 @@ mod tests {
             let (_, place) = find(&mut app, &snap, "Commit").unwrap();
             assert!(place.y < 680.0, "{place}");
             let unstage_all = icons::stage_all(Action::Unstage);
-            assert!(find(&mut app, &snap, unstage_all).is_some());
+            let (_, staged) = find(&mut app, &snap, unstage_all).unwrap();
+            assert!(staged.y < place.y, "above the form");
+            match find(&mut app, &snap, icons::stage_all(Action::Stage)) {
+                None => assert!(is_alone, "the unstaged files show"),
+                Some((_, first)) => assert!(first.y < staged.y, "the unstaged files are first"),
+            }
             app.drafts.insert(folder.clone(), Draft::running());
             assert!(find(&mut app, &snap, unstage_all).is_none(), "in progress");
         }

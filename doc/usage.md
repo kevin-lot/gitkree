@@ -261,8 +261,8 @@ the whitespace changes and the blank lines; click it again to show them. The ico
 shows all the lines of the file; click it again to see only the lines near the changes.
 
 Click "Uncommitted changes" to see the files of the worktree that are not committed, in two lists:
-"Staged" (the index compared to the last commit) and "Not staged" (the disk compared to the index,
-with the new files). Click a file to see its diff. A file that is staged, then changed again, is in
+"Not staged" (the disk compared to the index, with the new files), then "Staged" (the index compared to
+the last commit). Click a file to see its diff. A file that is staged, then changed again, is in
 the two lists.
 
 The ⊕ button of a file in "Not staged" stages it, and the ⊖ button of a file in "Staged" unstages it.
@@ -289,7 +289,7 @@ the staged files. It needs the `git` program: your hooks run, and git signs if y
 | Enter | Show the diff of the selected file, or hide it. |
 | Esc | Hide the diff. The file stays selected. |
 
-In the uncommitted changes, → goes from the last staged file to the first file that is not staged.
+In the uncommitted changes, → goes from the last file that is not staged to the first staged file.
 The keys do nothing when a menu or a dialog is open.
 
 ### Footer

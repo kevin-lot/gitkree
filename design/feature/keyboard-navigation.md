@@ -26,8 +26,8 @@ thing: the diff is the view of the selected file, shown or hidden.
 ### Files
 - Without a selected file, → selects the first file. ← does nothing.
 - The files do not go round.
-- In the uncommitted changes, the staged files then the files that are not staged make one list: →
-  on the last staged file selects the first file that is not staged.
+- In the uncommitted changes, the files that are not staged then the staged files make one list: →
+  on the last file that is not staged selects the first staged file.
 - The file list scrolls the least to show the selected file.
 - The files of a commit come from the worker: before they come, ← and → do nothing.
 
