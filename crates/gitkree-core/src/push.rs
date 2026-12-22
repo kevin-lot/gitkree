@@ -99,7 +99,8 @@ pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
     if target.ahead == 0 {
         return Ok(0);
     }
-    run(&repo, branch, &[], target.tip).or_error()?;
+    // The commit and not the branch: the branch can get an other one during the push
+    run(&repo, branch, &[], &target.tip.to_string()).or_error()?;
     return Ok(target.ahead);
 }
 
@@ -115,11 +116,14 @@ pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
     if make_plan(&repo, branch).or_error()? != *confirmed {
         return Err(Refusal::Moved);
     }
-    let lease = format!(
-        "--force-with-lease={LOCAL_PREFIX}{branch}:{}",
-        confirmed.old
-    );
-    return run(&repo, branch, &[&lease], confirmed.tip);
+    let lease = lease(branch, confirmed.old);
+    return run(&repo, branch, &[&lease], &confirmed.tip.to_string());
+}
+
+/// True for the default branch of `origin`, and for the usual names of a main branch.
+pub(crate) fn is_main(repo: &Repository, branch: &str) -> bool {
+    return git::MAIN_NAMES.contains(&branch)
+        || origin_default(repo).is_some_and(|name| return name == branch);
 }
 
 /// True when the branch had the last commit of its upstream, and lost it: a rebase or a reset wrote its
@@ -129,6 +133,11 @@ pub(crate) fn is_rewritten(repo: &Repository, branch: &str) -> bool {
         && target(repo, branch).is_ok_and(|found| {
             return found.ahead > 0 && found.behind > 0 && had_commit(repo, branch, found.old);
         });
+}
+
+/// The option that makes the server refuse the push when its branch is not at the commit `old` any more.
+pub(crate) fn lease(branch: &str, old: Oid) -> String {
+    return format!("--force-with-lease={LOCAL_PREFIX}{branch}:{old}");
 }
 
 /// Tells what the force push of the local branch `branch`, a short name, replaces.
@@ -141,6 +150,35 @@ pub fn plan(project: &Path, branch: &str) -> Result<ForcePlan, Refusal> {
     return make_plan(&repo, branch);
 }
 
+/// Pushes a commit to the branch of `origin`, and waits for the end. An empty `source` deletes the branch.
+/// It runs in the worktree of the branch: the hook `pre-push` can test its files.
+pub(crate) fn run(
+    repo: &Repository,
+    branch: &str,
+    options: &[&str],
+    source: &str,
+) -> Result<(), Refusal> {
+    let linked = linked_worktree(repo, branch);
+    let mut command = git_program::network_command(linked.as_ref().unwrap_or(repo));
+    let spec = format!("{source}:{LOCAL_PREFIX}{branch}");
+    command
+        .args(["push", "--quiet"])
+        .args(options)
+        .args([ORIGIN, &spec]);
+    let ended = git_program::run(&mut command).or_error()?;
+    if ended.is_success {
+        return Ok(());
+    }
+    // git refuses with "[rejected]", and the server with "[remote rejected]": a fetch does not help then
+    if ended.messages.contains("! [rejected]") {
+        return Err(Refusal::Rejected);
+    }
+    return Err(Refusal::Failed(git_program::error_text(
+        &ended.messages,
+        "git push failed, without a message",
+    )));
+}
+
 /// True when the reflog of the branch has the commit.
 fn had_commit(repo: &Repository, branch: &str, commit: Oid) -> bool {
     return repo
@@ -150,12 +188,6 @@ fn had_commit(repo: &Repository, branch: &str, commit: Oid) -> bool {
                 .iter()
                 .any(|entry| return entry.id_new() == commit || entry.id_old() == commit);
         });
-}
-
-/// True for the default branch of `origin`, and for the usual names of a main branch.
-fn is_main(repo: &Repository, branch: &str) -> bool {
-    return git::MAIN_NAMES.contains(&branch)
-        || origin_default(repo).is_some_and(|name| return name == branch);
 }
 
 /// The linked worktree of the branch. None for the main worktree, or when its folder is missing.
@@ -192,31 +224,6 @@ fn origin_default(repo: &Repository) -> Option<String> {
         .or_none()?;
     let full = head.symbolic_target().ok().flatten().or_none()?;
     return full.strip_prefix(ORIGIN_PREFIX).map(str::to_owned);
-}
-
-/// Pushes the commit `tip` to the branch of `origin`, and waits for the end. It runs in the worktree of the
-/// branch: the hook `pre-push` can test its files.
-fn run(repo: &Repository, branch: &str, options: &[&str], tip: Oid) -> Result<(), Refusal> {
-    let linked = linked_worktree(repo, branch);
-    let mut command = git_program::network_command(linked.as_ref().unwrap_or(repo));
-    // The commit and not the branch: the branch can get an other one during the push
-    let spec = format!("{tip}:{LOCAL_PREFIX}{branch}");
-    command
-        .args(["push", "--quiet"])
-        .args(options)
-        .args([ORIGIN, &spec]);
-    let ended = git_program::run(&mut command).or_error()?;
-    if ended.is_success {
-        return Ok(());
-    }
-    // git refuses with "[rejected]", and the server with "[remote rejected]": a fetch does not help then
-    if ended.messages.contains("! [rejected]") {
-        return Err(Refusal::Rejected);
-    }
-    return Err(Refusal::Failed(git_program::error_text(
-        &ended.messages,
-        "git push failed, without a message",
-    )));
 }
 
 fn target(repo: &Repository, branch: &str) -> Result<Target, Refusal> {

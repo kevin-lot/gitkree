@@ -26,6 +26,7 @@ use crate::sidebar::folder_name;
 /// The space between two zones.
 const GAP: f32 = 10.0;
 const NEW_BRANCH_COLOR: Color32 = Color32::from_rgb(55, 138, 221);
+const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
 /// The size of the text that tells why a zone is off.
 const REASON_FONT: f32 = 12.0;
 /// The space between the zones and the border of the graph.
@@ -64,6 +65,31 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
                 .inner;
         })
         .inner;
+}
+
+/// The zone that deletes the branch. `taken` tells which worktree has a local branch: a branch of `origin` can
+/// go away also then.
+fn deletion_zone(color: Color32, full: &str, taken: Option<String>) -> Zone {
+    let on_origin = full.strip_prefix(ORIGIN_PREFIX).map(|branch| {
+        return Zone {
+            color,
+            icon: icons::TRASH,
+            label: "Delete on origin",
+            state: Ok(Topic::DeleteOnOrigin(branch.to_owned())),
+        };
+    });
+    return on_origin.unwrap_or_else(|| {
+        let topic = full
+            .strip_prefix(LOCAL_PREFIX)
+            .ok_or_else(|| return "Not a branch of origin".to_owned())
+            .map(|branch| return Topic::DeleteBranch(branch.to_owned()));
+        return Zone {
+            color,
+            icon: icons::TRASH,
+            label: "Delete branch",
+            state: topic.and_then(|found| return taken.map_or(Ok(found), Err)),
+        };
+    });
 }
 
 /// Draws one zone, and gives its dialog when the user drops the branch on it.
@@ -141,10 +167,6 @@ fn zones(visuals: &egui::Visuals, snap: &RepoSnapshot, full: &str) -> Option<[Zo
             folder_name(&worktree.path)
         );
     });
-    let deletion = full
-        .strip_prefix(LOCAL_PREFIX)
-        .ok_or_else(|| return "Only a local branch".to_owned())
-        .map(|branch| return Topic::DeleteBranch(branch.to_owned()));
     return Some([
         Zone {
             color: NEW_BRANCH_COLOR,
@@ -163,12 +185,7 @@ fn zones(visuals: &egui::Visuals, snap: &RepoSnapshot, full: &str) -> Option<[Zo
                 .clone()
                 .map_or_else(|| return Ok(Topic::NewWorktree(full.to_owned())), Err),
         },
-        Zone {
-            color: visuals.error_fg_color,
-            icon: icons::TRASH,
-            label: "Delete branch",
-            state: deletion.and_then(|topic| return taken.map_or(Ok(topic), Err)),
-        },
+        deletion_zone(visuals.error_fg_color, full, taken),
     ]);
 }
 
@@ -188,8 +205,6 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-
-    const LABELS: [&str; 3] = ["New branch", "New worktree", "Delete branch"];
 
     /// Drags a branch, drops it on each zone in turn, and gives what each drop opens.
     fn drops(full: &str) -> [Option<Topic>; 3] {
@@ -219,7 +234,10 @@ mod tests {
                 pressed,
             };
         };
-        return LABELS.map(|label| {
+        let labels = zones(&egui::Visuals::dark(), &snap, full)
+            .unwrap()
+            .map(|zone| return zone.label);
+        return labels.map(|label| {
             let start = egui::pos2(10.0, 10.0);
             frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
             egui::DragAndDrop::set_payload(
@@ -273,6 +291,7 @@ mod tests {
             items: vec![
                 item("refs/heads/feat/cart", Some(0)),
                 item("refs/heads/fix", None),
+                item("refs/remotes/fork/new", None),
                 item("refs/remotes/origin/feat/cart", None),
                 item("refs/remotes/origin/new", None),
             ],
@@ -316,14 +335,17 @@ mod tests {
             [
                 Some(new_branch("origin/new")),
                 Some(Topic::NewWorktree(remote.to_owned())),
-                None,
-            ],
-            "only a local branch can be deleted"
+                Some(Topic::DeleteOnOrigin("new".to_owned())),
+            ]
         );
         assert_eq!(
             drops("refs/remotes/origin/feat/cart"),
-            [Some(new_branch("origin/feat/cart")), None, None],
-            "a worktree has its local branch"
+            [
+                Some(new_branch("origin/feat/cart")),
+                None,
+                Some(Topic::DeleteOnOrigin("feat/cart".to_owned())),
+            ],
+            "a worktree has its local branch, which stays"
         );
     }
 
@@ -339,8 +361,8 @@ mod tests {
             [None, taken.clone(), taken]
         );
         assert_eq!(
-            reasons("refs/remotes/origin/new"),
-            [None, None, Some("Only a local branch".to_owned())]
+            reasons("refs/remotes/fork/new"),
+            [None, None, Some("Not a branch of origin".to_owned())]
         );
         assert!(zones(&egui::Visuals::dark(), &snapshot(), "refs/heads/gone").is_none());
     }

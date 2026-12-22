@@ -17,6 +17,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
 | `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch. |
+| `gitkree-core/src/delete_origin.rs` | Deletes a branch of `origin`: the plan, then the push. |
 | `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
 | `gitkree-core/src/push.rs` | Pushes a branch to `origin`: the normal push, and the force push with its plan. |
 | `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, the new commits in memory, then the move of the branch. |
@@ -34,6 +35,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
+| `gitkree/src/delete_origin_dialog.rs` | The confirmation of the deletion of a branch of `origin`: its name. |
 | `gitkree/src/dialog.rs` | The dialog that is open, and the menu of a branch. |
 | `gitkree/src/drag.rs` | The drag of a branch or of a commit: what a drop does in each place of the sidebar. |
 | `gitkree/src/drop_zones.rs` | The three zones over the graph during the drag of a branch. |
@@ -63,7 +65,8 @@ The app reads the local repositories, and it writes only to switch the branch of
 ([0012](decision/0012-cherry-pick-a-commit-on-a-slot.md)), and to delete a local branch
 ([0013](decision/0013-delete-a-branch.md)).
 
-Three actions run the `git` program (`git_program.rs`): the fetch of `origin` and the push, for the SSH
+Three actions run the `git` program (`git_program.rs`): the fetch of `origin` and the push, which also
+deletes a branch of `origin` ([0020](decision/0020-delete-a-branch-of-origin.md)), for the SSH
 config and the credentials of the user ([0014](decision/0014-run-git-for-the-network.md),
 [0019](decision/0019-push-a-branch.md)), and the commit, for the hooks and the signature
 ([0015](decision/0015-commit-the-staged-files.md)).
@@ -104,6 +107,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `DiffError` (`file_diff.rs`) | Why the diff of a file cannot be read. |
 | `SwitchError` (`checkout.rs`) | Why the switch of a branch is refused. |
 | `Refusal` (`commit.rs`) | Why there is no commit. |
+| `Refusal` (`delete_origin.rs`) | Why a branch of `origin` is not deleted. |
 | `Refusal` (`fetch.rs`) | Why a fetch fails. |
 | `RunError` (`git_program.rs`) | Why the `git` program gives no result. |
 | `Refusal` (`pull.rs`) | Why a pull is refused. |

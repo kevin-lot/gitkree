@@ -85,6 +85,7 @@ use gitkree_core::changes::{
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
+use gitkree_core::delete_origin;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{
     Context,
@@ -583,6 +584,13 @@ impl GitkreeApp {
     fn open_dropped(&mut self, project: &Path, dropped: Option<Topic>) {
         match dropped {
             None => {}
+            // One fetch or push of a project at a time
+            Some(Topic::DeleteOnOrigin(branch)) if self.fetching.contains(project) => {
+                let text = format!(
+                    "No deletion of origin/{branch}: wait for the end of the fetch or push"
+                );
+                self.notify(project, Kind::Error, text);
+            }
             Some(topic) => self.open_dialog(project, topic),
         }
     }
@@ -649,8 +657,14 @@ impl GitkreeApp {
             Response::DeletePlanned(project, branch, plan) => {
                 self.receive_delete_plan(&project, &branch, plan);
             }
+            Response::DeletePlannedOnOrigin(project, branch, plan) => {
+                self.receive_origin_plan(&project, &branch, plan);
+            }
             Response::Deleted(project, branch, result) => {
                 self.receive_deleted(&project, &branch, &result);
+            }
+            Response::DeletedOnOrigin(project, plan, result) => {
+                self.receive_pushed(&project, &result, deleted_on_origin_text(&plan, &result));
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, (&file, shown_view), result);
@@ -745,7 +759,8 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::Options(_)
+                Dialog::DeleteOnOrigin(_)
+                | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
@@ -834,6 +849,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
+                | Dialog::DeleteOnOrigin(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
@@ -842,6 +858,29 @@ impl GitkreeApp {
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::Push(shown)) => shown.receive(project, branch, plan),
+        }
+    }
+
+    /// Gives the plan of a deletion on `origin` to its dialog, if the user did not close it.
+    fn receive_origin_plan(
+        &mut self,
+        project: &Path,
+        branch: &str,
+        plan: Result<delete_origin::Plan, delete_origin::Refusal>,
+    ) {
+        match &mut self.dialog {
+            None
+            | Some(
+                Dialog::Delete(_)
+                | Dialog::Options(_)
+                | Dialog::Push(_)
+                | Dialog::Rebase(_)
+                | Dialog::Remove(_)
+                | Dialog::Reset(_)
+                | Dialog::Setting(_)
+                | Dialog::Worktree(_),
+            ) => {}
+            Some(Dialog::DeleteOnOrigin(shown)) => shown.receive(project, branch, plan),
         }
     }
 
@@ -872,6 +911,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
+                | Dialog::DeleteOnOrigin(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Remove(_)
@@ -907,13 +947,8 @@ impl GitkreeApp {
         self.notify(project, kind, pulled_text(branch, result));
     }
 
-    /// Shows the result of a push, and gives the button of the fetch back.
-    fn receive_pushed<T>(
-        &mut self,
-        project: &Path,
-        result: &Result<T, push::Refusal>,
-        text: String,
-    ) {
+    /// Shows the result of a push or of a deletion on `origin`, and gives the button of the fetch back.
+    fn receive_pushed<T, E>(&mut self, project: &Path, result: &Result<T, E>, text: String) {
         self.fetching.remove(project);
         let kind = match result {
             Err(_) => Kind::Error,
@@ -1173,6 +1208,10 @@ impl GitkreeApp {
         };
         match outcome.request {
             None => {}
+            Some(Request::DeleteOnOrigin(project, plan)) => {
+                self.fetching.insert(project.clone());
+                self.worker.send(Request::DeleteOnOrigin(project, plan));
+            }
             Some(Request::ForcePush(project, plan)) => {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::ForcePush(project, plan));
@@ -1912,6 +1951,24 @@ fn date_text(seconds: i64) -> String {
             .strftime("%H:%M, %Y-%m-%d")
             .to_string();
     });
+}
+
+/// The text of a deletion on `origin`. It gives the command that brings the branch back.
+fn deleted_on_origin_text(
+    plan: &delete_origin::Plan,
+    result: &Result<(), delete_origin::Refusal>,
+) -> String {
+    let branch = &plan.branch;
+    match result {
+        Err(refusal) => return format!("No deletion of origin/{branch}: {refusal}"),
+        Ok(()) => {
+            let id = git::short_id(plan.tip);
+            return format!(
+                "Deleted origin/{branch}. It was at {id}: git push origin {id}:refs/heads/{branch} \
+                 brings it back"
+            );
+        }
+    }
 }
 
 /// The text of a deletion. It gives the command that brings the branch back.
@@ -3151,6 +3208,25 @@ mod tests {
     }
 
     #[test]
+    fn deleted_on_origin_text_gives_the_command_that_brings_the_branch_back() {
+        let plan = delete_origin::Plan {
+            branch: "feat/cart".to_owned(),
+            keeper: None,
+            lost: 1,
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+        };
+        assert_eq!(
+            deleted_on_origin_text(&plan, &Ok(())),
+            "Deleted origin/feat/cart. It was at 01010101: git push origin \
+             01010101:refs/heads/feat/cart brings it back"
+        );
+        assert_eq!(
+            deleted_on_origin_text(&plan, &Err(delete_origin::Refusal::MainBranch)),
+            "No deletion of origin/feat/cart: gitkree never deletes the main branch of origin"
+        );
+    }
+
+    #[test]
     fn deleted_text_gives_the_command_that_brings_the_branch_back() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         assert_eq!(
@@ -3576,6 +3652,23 @@ mod tests {
             "no round"
         );
         assert_eq!(neighbor_file(&[], None, Step::Forward), None);
+    }
+
+    #[test]
+    fn open_dropped_deletes_on_origin_only_after_the_fetch() {
+        let mut app = empty_app();
+        let project = Path::new("/project");
+        app.repos.insert(
+            project.to_path_buf(),
+            RepoState::Ready(changed_snapshot(project, Vec::new())),
+        );
+        let topic = || return Some(Topic::DeleteOnOrigin("fix".to_owned()));
+        app.fetching.insert(project.to_path_buf());
+        app.open_dropped(project, topic());
+        assert!(app.dialog.is_none());
+        app.fetching.clear();
+        app.open_dropped(project, topic());
+        assert!(matches!(app.dialog, Some(Dialog::DeleteOnOrigin(_))));
     }
 
     #[test]
