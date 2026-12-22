@@ -15,13 +15,14 @@ dialog. The decision is [0020](../decision/0020-delete-a-branch-of-origin.md).
 | "No commit is lost" | The other branches of `origin` have all the commits. |
 | The number of the lost commits, and the local branch that keeps them | A local branch has the last commit. |
 | The number of the lost commits, and "No local branch keeps them" | Only this branch has them. |
-| Why the deletion is refused | It is the main branch, or `origin` does not have the branch any more. |
+| Why the deletion is refused | It is the main branch, `origin` does not have the branch any more, or the fetch fails. |
 
 - "Delete on origin" is off until the user types the name of the branch, without `origin/`.
 - The local branch stays, also in a worktree.
-- The spinner of [Fetch](remote-fetch.md) shows during the deletion.
+- The dialog fetches `origin` first. The spinner of [Fetch](remote-fetch.md) shows during this fetch and
+  during the deletion.
 - A drop during a fetch or a push opens no dialog: a notification tells to wait.
-- When a person pushed on the branch since the last fetch, the deletion is refused and nothing changes.
+- When a person pushed on the branch since this fetch, the deletion is refused and nothing changes.
 - A branch of a different remote cannot be deleted: its zone is off.
 
 ## Examples

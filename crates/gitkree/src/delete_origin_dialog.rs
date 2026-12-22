@@ -24,7 +24,7 @@ const WIDTH: f32 = 420.0;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Close,
-    /// Read what the deletion loses.
+    /// Fetch, then read what the deletion loses.
     Plan,
     /// Do the deletion of the plan.
     Run(Plan),
@@ -122,7 +122,7 @@ impl DeleteOriginDialog {
     fn summary(&self, ui: &mut egui::Ui) {
         match &self.plan {
             None => {
-                ui.label(RichText::new("Reading the commits…").weak());
+                ui.label(RichText::new("Fetching origin…").weak());
             }
             Some(Err(refusal)) => {
                 let color = ui.visuals().error_fg_color;

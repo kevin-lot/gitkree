@@ -14,6 +14,7 @@ use gitkree_exit::{
     OrNone as _,
 };
 
+use crate::fetch;
 use crate::git::{
     self,
     LOCAL_PREFIX,
@@ -39,6 +40,8 @@ pub struct Plan {
 /// Why a branch of `origin` stays.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
+    #[error(transparent)]
+    Fetch(#[from] fetch::Refusal),
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
     #[error("origin does not have the branch any more")]
@@ -74,12 +77,18 @@ pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
     }
 }
 
-/// Tells what the deletion of a branch of `origin` loses: its short name, without `origin/`.
+/// Fetches `origin`, then tells what the deletion of one of its branches loses: its short name, without
+/// `origin/`. It blocks until the end of the fetch.
 ///
 /// # Errors
-/// When it is the main branch, or when `origin` does not have it.
+/// When it is the main branch, when `origin` does not have it, or when the fetch fails.
 pub fn plan(project: &Path, branch: &str) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
+    if push::is_main(&repo, branch) {
+        return Err(Refusal::MainBranch);
+    }
+    // The other branches can be gone on the server: they do not keep the commits then
+    fetch::origin(project).or_error()?;
     let tip = deletable(&repo, branch).or_error()?;
     let lost = lost(&repo, branch, tip).map_err(Refusal::Git).or_error()?;
     return Ok(Plan {
@@ -232,8 +241,9 @@ mod tests {
         commit(&clone, "refs/heads/other", "other", &[tip]);
         assert_eq!(places(), (1, Some("other".to_owned())));
         commit(&server, SHOP, "merged", &[tip]);
-        fetch::origin(&project(&dir)).unwrap();
         assert_eq!(places().0, 0, "an other branch of origin");
+        server.find_reference(SHOP).unwrap().delete().unwrap();
+        assert_eq!(places().0, 2, "the server lost the other branch");
     }
 
     fn project(dir: &TempDir) -> PathBuf {

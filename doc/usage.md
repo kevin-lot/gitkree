@@ -140,9 +140,9 @@ Drag a branch of `origin` onto "Delete on origin", over the graph. The branch go
 its open pull request closes. The dialog gives the number of the commits that no other branch of `origin` has.
 Type the name of the branch, then click "Delete on origin".
 
-Your local branch stays. The notification gives the command that brings the branch back. gitkree refuses the
-deletion, and changes nothing, for the main branch, or when a person pushed on the branch since your last
-[fetch](#fetch).
+The dialog [fetches](#fetch) `origin` first. Your local branch stays. The notification gives the command that brings the branch back. gitkree refuses the
+deletion, and changes nothing, for the main branch, or when a person pushed on the branch since this
+fetch.
 
 ### Fetch
 Click "Fetch", on the right of the name of the project, to get the new commits of `origin`. It runs

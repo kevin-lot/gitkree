@@ -126,7 +126,7 @@ pub(crate) enum Request {
     Pick(PathBuf, Oid, String),
     /// Tell what the deletion of a local branch of this repository loses: its short name.
     PlanDelete(PathBuf, String),
-    /// Tell what the deletion of a branch of `origin` loses: its short name, without `origin/`.
+    /// Fetch `origin`, then tell what the deletion of one of its branches loses: its short name, without `origin/`.
     PlanDeleteOnOrigin(PathBuf, String),
     /// Tell what the force push of a local branch of this repository replaces: its short name.
     PlanForce(PathBuf, String),
@@ -284,6 +284,13 @@ impl Worker {
 enum Msg {
     /// A commit is at its end: the project, the worktree and the result.
     Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
+    /// The fetch and the plan of a deletion on `origin` are at their end: the project, the branch and the
+    /// plan.
+    DeletePlannedOnOrigin(
+        PathBuf,
+        String,
+        Result<delete_origin::Plan, delete_origin::Refusal>,
+    ),
     /// A deletion on `origin` is at its end: the project, the plan and the result.
     DeletedOnOrigin(
         PathBuf,
@@ -375,8 +382,7 @@ impl State {
                 self.reply(Response::DeletePlanned(project, branch, plan));
             }
             Request::PlanDeleteOnOrigin(project, branch) => {
-                let plan = delete_origin::plan(&project, &branch);
-                self.reply(Response::DeletePlannedOnOrigin(project, branch, plan));
+                self.plan_delete_on_origin(project, branch);
             }
             Request::PlanForce(project, branch) => {
                 let plan = push::plan(&project, &branch);
@@ -577,6 +583,10 @@ impl State {
                 self.request_known_load(&project);
                 self.reply(Response::Committed(project, worktree, result));
             }
+            Msg::DeletePlannedOnOrigin(project, branch, plan) => {
+                self.request_known_load(&project);
+                self.reply(Response::DeletePlannedOnOrigin(project, branch, plan));
+            }
             Msg::DeletedOnOrigin(project, plan, result) => {
                 self.request_known_load(&project);
                 self.reply(Response::DeletedOnOrigin(project, plan, result));
@@ -630,6 +640,26 @@ impl State {
                 self.changes.insert(project.clone(), worktrees);
                 return Response::Loaded(project, Box::new(snap));
             }
+        }
+    }
+
+    /// Fetches, then makes the plan of a deletion on `origin`, in a thread of its own.
+    fn plan_delete_on_origin(&self, project: PathBuf, branch: String) {
+        let (folder, name) = (project.clone(), branch.clone());
+        let started = self.start("gitkree-plan", move || {
+            let plan = delete_origin::plan(&folder, &name);
+            return Msg::DeletePlannedOnOrigin(folder, name, plan);
+        });
+        match started {
+            Err(error) => {
+                let refusal = fetch::Refusal::from(error).into();
+                self.reply(Response::DeletePlannedOnOrigin(
+                    project,
+                    branch,
+                    Err(refusal),
+                ));
+            }
+            Ok(()) => {}
         }
     }
 

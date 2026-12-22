@@ -18,11 +18,12 @@ stop it: the local branch stays.
 - The branch goes away for the whole team: the user types its name, then clicks. Enter does not delete.
 - The dialog gives the number of the commits that no other branch of `origin` has, and the local branch that
   keeps them, if there is one.
+- The dialog fetches `origin` first: a branch that is gone on the server does not keep the commits.
 
 ### The deletion
 - The command is `git push --quiet --force-with-lease=<branch>:<commit> origin :refs/heads/<branch>`, with
   the hook `pre-push` and the SSH config of the user.
-- The commit is the one of the dialog. The server refuses the deletion when a person pushed since the last
+- The commit is the one of the dialog. The server refuses the deletion when a person pushed since this
   fetch.
 - The default branch of `origin`, `main` and `master` are never deleted.
 - One fetch, push or deletion on `origin` at a time for each project.

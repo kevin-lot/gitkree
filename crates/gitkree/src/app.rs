@@ -584,8 +584,8 @@ impl GitkreeApp {
     fn open_dropped(&mut self, project: &Path, dropped: Option<Topic>) {
         match dropped {
             None => {}
-            // One fetch or push of a project at a time
-            Some(Topic::DeleteOnOrigin(branch)) if self.fetching.contains(project) => {
+            // One fetch or push of a project at a time: this dialog starts with a fetch
+            Some(Topic::DeleteOnOrigin(branch)) if !self.fetching.insert(project.to_path_buf()) => {
                 let text = format!(
                     "No deletion of origin/{branch}: wait for the end of the fetch or push"
                 );
@@ -658,6 +658,7 @@ impl GitkreeApp {
                 self.receive_delete_plan(&project, &branch, plan);
             }
             Response::DeletePlannedOnOrigin(project, branch, plan) => {
+                self.fetching.remove(&project);
                 self.receive_origin_plan(&project, &branch, plan);
             }
             Response::Deleted(project, branch, result) => {
@@ -3669,6 +3670,13 @@ mod tests {
         app.fetching.clear();
         app.open_dropped(project, topic());
         assert!(matches!(app.dialog, Some(Dialog::DeleteOnOrigin(_))));
+        assert!(app.fetching.contains(project), "the plan does a fetch");
+        app.receive(Response::DeletePlannedOnOrigin(
+            project.to_path_buf(),
+            "fix".to_owned(),
+            Err(delete_origin::Refusal::Gone),
+        ));
+        assert!(app.fetching.is_empty(), "also after a refusal");
     }
 
     #[test]
