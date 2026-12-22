@@ -106,8 +106,8 @@ pub fn apply(project: &Path, confirmed: &Plan) -> Result<usize, Refusal> {
     return Ok(count);
 }
 
-/// Refuses a worktree that the rebase cannot write without a loss.
-pub(crate) fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
+/// Refuses a worktree whose state does not permit a write of its files.
+pub(crate) fn check_state(folder: &Path, onto: Oid) -> Result<(), Refusal> {
     let repo = git::open(folder).or_error()?;
     match checkout::operation(repo.state()) {
         None => {}
@@ -120,6 +120,12 @@ pub(crate) fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
     if checkout::uses_filter(&repo, &commit) {
         return Err(Refusal::Unsupported("a filter of files, such as Git LFS"));
     }
+    return Ok(());
+}
+
+/// Refuses a worktree that the rebase cannot write without a loss.
+pub(crate) fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
+    check_state(folder, onto).or_error()?;
     if !changes::uncommitted_files(folder).or_error()?.is_empty() {
         return Err(Refusal::Uncommitted(folder.to_path_buf()));
     }
@@ -200,6 +206,16 @@ pub(crate) fn signs(repo: &Repository) -> bool {
         .config()
         .and_then(|config| return config.get_bool("commit.gpgsign"))
         .unwrap_or(false);
+}
+
+/// The last commits of the two branches.
+pub(crate) fn tips(repo: &Repository, branch: &str, onto: &str) -> Result<[Oid; 2], git2::Error> {
+    let local = repo.find_reference(&full_name(branch)).or_error()?;
+    let other = repo.find_reference(onto).or_error()?;
+    return Ok([
+        local.peel_to_commit().or_error()?.id(),
+        other.peel_to_commit().or_error()?.id(),
+    ]);
 }
 
 /// The files in conflict of an index.
@@ -337,16 +353,6 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
         }
     }
     return Ok((last.id(), count));
-}
-
-/// The last commits of the two branches.
-fn tips(repo: &Repository, branch: &str, onto: &str) -> Result<[Oid; 2], git2::Error> {
-    let local = repo.find_reference(&full_name(branch)).or_error()?;
-    let other = repo.find_reference(onto).or_error()?;
-    return Ok([
-        local.peel_to_commit().or_error()?.id(),
-        other.peel_to_commit().or_error()?.id(),
-    ]);
 }
 
 /// The short id and the summary of a commit.

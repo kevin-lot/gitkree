@@ -41,7 +41,7 @@ pub enum SwitchError {
     /// The branch, and the folder of the worktree that has it.
     #[error("{0} is checked out in the worktree {folder}", folder = .1.display())]
     CheckedOut(String, PathBuf),
-    #[error("the switch would lose the changes of: {}", .0.join(", "))]
+    #[error("the changes that are not committed would be lost in: {}", .0.join(", "))]
     Conflicts(Vec<String>),
     /// The folder of a new worktree.
     #[error("cannot create the worktree {}: the folder exists, or it has no name", .0.display())]

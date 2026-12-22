@@ -66,6 +66,7 @@ use crate::settings_dialog::Field;
 use crate::sidebar::{
     self,
     ItemAction,
+    PullOrder,
 };
 use crate::touchpad::Touchpad;
 use crate::worker::{
@@ -106,6 +107,7 @@ use gitkree_core::pick::{
     self,
     Picked,
 };
+use gitkree_core::pull;
 use gitkree_core::rebase::{
     Plan,
     Refusal,
@@ -611,6 +613,19 @@ impl GitkreeApp {
         }
     }
 
+    /// Pulls a branch: the worker moves it forward, or a dialog asks to confirm the rebase. One fetch of a
+    /// project at a time.
+    fn pull(&mut self, project: PathBuf, order: PullOrder) {
+        if !self.fetching.insert(project.clone()) {
+            return;
+        }
+        let branch = order.branch;
+        match order.rebase_onto {
+            None => self.worker.send(Request::Pull(project, branch)),
+            Some(onto) => self.open_dialog(&project, Topic::Pull { branch, onto }),
+        }
+    }
+
     /// Keeps the result of a load. The user can remove a project during its load: its result is then
     /// ignored.
     fn receive(&mut self, response: Response) {
@@ -645,9 +660,21 @@ impl GitkreeApp {
                 self.receive_picked(&project, oid, &branch, &result);
             }
             Response::Planned(project, branch, onto, plan) => {
-                self.receive_plan(&project, &branch, &onto, plan);
+                self.receive_plan(
+                    &project,
+                    &branch,
+                    &onto,
+                    plan.map_err(pull::Refusal::Rebase),
+                );
             }
             Response::Pruned(project, result) => self.receive_pruned(&project, &result),
+            Response::PullPlanned(project, branch, onto, plan) => {
+                self.fetching.remove(&project);
+                self.receive_plan(&project, &branch, &onto, plan);
+            }
+            Response::Pulled(project, branch, result) => {
+                self.receive_pulled(&project, &branch, &result);
+            }
             Response::Rebased(project, plan, result) => {
                 self.receive_rebase(&project, &plan, &result);
             }
@@ -796,7 +823,7 @@ impl GitkreeApp {
         project: &Path,
         branch: &str,
         onto: &str,
-        plan: Result<Plan, Refusal>,
+        plan: Result<Plan, pull::Refusal>,
     ) {
         match &mut self.dialog {
             None
@@ -819,6 +846,21 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, pruned_text(result));
+    }
+
+    /// Shows the result of a pull, and gives the button of the fetch back.
+    fn receive_pulled(
+        &mut self,
+        project: &Path,
+        branch: &str,
+        result: &Result<pull::Pulled, pull::Refusal>,
+    ) {
+        self.fetching.remove(project);
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, pulled_text(branch, result));
     }
 
     /// Shows the result of a rebase.
@@ -1143,6 +1185,7 @@ impl GitkreeApp {
                 self.worker.send(Request::Pick(project, oid, branch));
             }
             Some(ProjectAction::Prune(project)) => self.worker.send(Request::Prune(project)),
+            Some(ProjectAction::Pull(project, order)) => self.pull(project, order),
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
@@ -1615,6 +1658,8 @@ enum ProjectAction {
     Pick(PathBuf, Oid, String),
     /// Forget the worktrees of a project whose folder is missing.
     Prune(PathBuf),
+    /// Pull a branch of a project.
+    Pull(PathBuf, PullOrder),
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
@@ -2314,6 +2359,7 @@ fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
         ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
         ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
         ItemAction::Prune => return ProjectAction::Prune(project),
+        ItemAction::Pull(order) => return ProjectAction::Pull(project, order),
         ItemAction::Show(tip) => return ProjectAction::Show(project, tip),
         ItemAction::Switch(full) => return ProjectAction::Switch(project, full),
         ItemAction::SwitchIn(worktree, full) => {
@@ -2425,6 +2471,21 @@ fn pruned_text(result: &Result<usize, worktree::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No prune: {refusal}"),
         Ok(count) => return format!("Pruned {count} missing worktrees"),
+    }
+}
+
+/// The text of the result of a pull. It gives the old commit, to undo it.
+fn pulled_text(branch: &str, result: &Result<pull::Pulled, pull::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No pull of {branch}: {refusal}"),
+        Ok(pulled) if pulled.commits == 0 => return format!("Pulled {branch}: nothing new"),
+        Ok(pulled) => {
+            return format!(
+                "Pulled {branch}: {}. It was at {}",
+                commits_text(pulled.commits),
+                git::short_id(pulled.old)
+            );
+        }
     }
 }
 
@@ -3515,6 +3576,60 @@ mod tests {
         assert!(
             matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
             "a click fetches"
+        );
+    }
+
+    #[test]
+    fn pull_asks_the_worker_or_opens_the_dialog_and_waits_for_the_fetch() {
+        let mut app = empty_app();
+        let project = PathBuf::from("/repo");
+        let ready = RepoState::Ready(empty_snapshot(&project));
+        app.repos.insert(project.clone(), ready);
+        let order = |rebase_onto: Option<&str>| {
+            return PullOrder {
+                branch: "feature".to_owned(),
+                rebase_onto: rebase_onto.map(str::to_owned),
+            };
+        };
+        app.pull(project.clone(), order(None));
+        assert!(app.dialog.is_none(), "no question to move forward");
+        assert!(app.fetching.contains(&project));
+        let upstream = "refs/remotes/origin/feature";
+        app.pull(project.clone(), order(Some(upstream)));
+        assert!(app.dialog.is_none(), "a fetch is in progress");
+        app.receive(Response::Pulled(
+            project.clone(),
+            "feature".to_owned(),
+            Err(pull::Refusal::OwnCommits),
+        ));
+        assert!(app.fetching.is_empty());
+        app.pull(project.clone(), order(Some(upstream)));
+        assert!(matches!(app.dialog, Some(Dialog::Rebase(_))));
+        assert!(app.fetching.contains(&project));
+        app.receive(Response::PullPlanned(
+            project,
+            "feature".to_owned(),
+            upstream.to_owned(),
+            Err(pull::Refusal::NoUpstream),
+        ));
+        assert!(app.fetching.is_empty(), "also after a refusal");
+    }
+
+    #[test]
+    fn pulled_text_gives_the_count_and_the_old_commit() {
+        let old = Oid::from_bytes(&[1; 20]).unwrap();
+        let text = |commits: usize| {
+            return pulled_text("feature", &Ok(pull::Pulled { commits, old }));
+        };
+        assert_eq!(text(0), "Pulled feature: nothing new");
+        assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
+        let refused = pulled_text(
+            "feature",
+            &Err(pull::Refusal::OtherRemote("fork".to_owned())),
+        );
+        assert_eq!(
+            refused,
+            "No pull of feature: its upstream is on fork: gitkree fetches only origin"
         );
     }
 

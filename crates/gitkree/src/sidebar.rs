@@ -40,7 +40,10 @@ use crate::graph_view::{
     color_slot,
 };
 use crate::icons;
-use crate::rebase_dialog::commits_text;
+use crate::rebase_dialog::{
+    commits_text,
+    short_name,
+};
 
 /// The size of the text of a badge.
 const BADGE_FONT: f32 = 12.0;
@@ -62,6 +65,7 @@ const NAME_FONT: f32 = 14.0;
 const NAME_LEFT: f32 = 8.0;
 /// The start of the names of the branches of `origin`: their icon already tells it.
 const ORIGIN_PREFIX: &str = "origin/";
+const PULL_COLOR: Color32 = Color32::from_rgb(55, 138, 221);
 /// The size of the button that removes a worktree.
 const REMOVE_W: f32 = 24.0;
 /// How strong the background of a drop target is under the pointer.
@@ -76,12 +80,23 @@ pub(crate) enum ItemAction {
     Pick(Oid, String),
     /// Forget the worktrees whose folder is missing.
     Prune,
+    /// Bring the new commits of the upstream of a branch.
+    Pull(PullOrder),
     /// Show its last commit.
     Show(Oid),
     /// Switch the main worktree to the branch: its full name.
     Switch(String),
     /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
     SwitchIn(PathBuf, String),
+}
+
+/// The pull of a local branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PullOrder {
+    /// The short name of the branch.
+    pub branch: String,
+    /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
+    pub rebase_onto: Option<String>,
 }
 
 /// The items of a project, in the order of the screen.
@@ -113,6 +128,14 @@ struct RowLook {
     /// None for the branch of a worktree: the title of the card has the icon.
     icon: Option<&'static str>,
     name: String,
+    /// What a click on the last badge, "↓ 5", asks for.
+    pull: Option<PullOrder>,
+}
+
+/// A row on the screen, and a click on its badge "↓ 5".
+struct RowResponse {
+    is_pulled: bool,
+    row: egui::Response,
 }
 
 /// A worktree, and the item of its HEAD: its branch, or the worktree without a branch.
@@ -210,12 +233,16 @@ fn branch_row(
         .as_ref()
         .and_then(|kind| return drag::branch_offer(item, kind));
     let state = row_drag(item, dragged.as_ref(), offer.as_ref());
-    let response = item_row(ui, look, &state).on_hover_text(hint);
+    let shown = item_row(ui, look, &state);
+    let response = shown.row.on_hover_text(hint);
+    let pull = look.pull.clone().filter(|_| return shown.is_pulled);
     // A detached HEAD has no branch to drag
     if item.key.starts_with("refs/") {
         drag::start(&response, DragKind::Branch(item.key.clone()), &snap.path);
     }
-    return drag::accept(&response, offer).or_else(|| return item_action(&response, item));
+    return drag::accept(&response, offer)
+        .or_else(|| return pull.map(ItemAction::Pull))
+        .or_else(|| return item_action(&response, item));
 }
 
 /// The frame of a card.
@@ -292,8 +319,8 @@ fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
 }
 
 /// Draws one row: the icon, the name, and the badges on the right. The name stops before the badges. During
-/// a drag, the name of the drop takes the place of the badges.
-fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> egui::Response {
+/// a drag, the name of the drop takes the place of the badges. Under the pointer, "↓ 5" becomes "Pull ↓ 5".
+fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -317,8 +344,20 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> egui::Respons
         icon_color,
     );
     let mut right = rect.right() - END_GAP;
+    let button = pull_button(ui, &response, look, state);
+    let is_pull = button.as_ref().is_some_and(|found| return found.hovered());
+    if is_pull {
+        let badge = painter.text(
+            egui::pos2(right, middle),
+            egui::Align2::RIGHT_CENTER,
+            format!("Pull {}", look.badges.last().map_or("", String::as_str)),
+            egui::FontId::proportional(BADGE_FONT),
+            PULL_COLOR,
+        );
+        right = badge.left() - BADGE_GAP;
+    }
     let (badges, badge_color) = row_badges(visuals, look, state);
-    for text in badges.iter().rev() {
+    for text in badges.iter().rev().skip(usize::from(is_pull)) {
         let badge = painter.text(
             egui::pos2(right, middle),
             egui::Align2::RIGHT_CENTER,
@@ -336,7 +375,10 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> egui::Respons
         egui::FontId::proportional(NAME_FONT),
         text_color,
     );
-    return response.on_hover_cursor(CursorIcon::PointingHand);
+    return RowResponse {
+        is_pulled: button.is_some_and(|found| return found.clicked()),
+        row: response.on_hover_cursor(CursorIcon::PointingHand),
+    };
 }
 
 /// The dialog that the user chooses in the menu of a local branch.
@@ -397,6 +439,67 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     };
 }
 
+/// The button over the last badge of a row, "↓ 5". It keeps its place when the word "Pull" shows: the
+/// pointer can go to the badge on its left.
+fn pull_button(
+    ui: &egui::Ui,
+    row: &egui::Response,
+    look: &RowLook,
+    state: &RowDrag,
+) -> Option<egui::Response> {
+    let badge = look
+        .badges
+        .last()
+        .filter(|_| return look.pull.is_some() && matches!(state, RowDrag::Idle))
+        .or_none()?;
+    let width = END_GAP + text_width(ui, badge, BADGE_FONT) + BADGE_GAP / 2.0;
+    let rect = row.rect.with_min_x(row.rect.right() - width);
+    let button = ui.interact(rect, row.id.with("pull"), egui::Sense::click());
+    return Some(
+        button
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(look.pull.as_ref().map_or_default(pull_hint)),
+    );
+}
+
+/// The tooltip of the button of a pull.
+fn pull_hint(order: &PullOrder) -> String {
+    return order.rebase_onto.as_ref().map_or_else(
+        || return "Fetch origin, then move the branch forward to its upstream".to_owned(),
+        |onto| {
+            return format!(
+                "Fetch origin, then rebase the branch onto {}, after a confirmation",
+                short_name(onto)
+            );
+        },
+    );
+}
+
+/// The pull of a local branch, when its upstream has commits that it does not have.
+fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
+    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let divergence = item
+        .divergence
+        .filter(|distance| return distance.behind > 0)
+        .or_none()?;
+    if divergence.ahead == 0 {
+        return Some(PullOrder {
+            branch: branch.to_owned(),
+            rebase_onto: None,
+        });
+    }
+    let upstream = snap.settings.upstreams.get(branch).or_none()?;
+    let onto = snap
+        .items
+        .iter()
+        .find(|other| return other.key.starts_with("refs/") && other.name == *upstream)
+        .or_none()?;
+    return Some(PullOrder {
+        branch: branch.to_owned(),
+        rebase_onto: Some(onto.key.clone()),
+    });
+}
+
 /// How a remote branch looks. A branch of `origin` shows without "origin/".
 fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
     let name = item.name.strip_prefix(ORIGIN_PREFIX).unwrap_or(&item.name);
@@ -405,6 +508,7 @@ fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
         color: item_color(snap, item),
         icon: Some(icons::REMOTE_BRANCH),
         name: name.to_owned(),
+        pull: None,
     };
 }
 
@@ -517,6 +621,7 @@ fn shelf_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
         color: item_color(snap, item),
         icon: Some(icons::LOCAL_BRANCH),
         name: item.name.clone(),
+        pull: pull_order(snap, item),
     };
 }
 
@@ -608,7 +713,7 @@ fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
     let hint = slot_hint(slot);
     match slot.item {
         None => {
-            item_row(ui, &look, &RowDrag::Idle).on_hover_text(hint);
+            item_row(ui, &look, &RowDrag::Idle).row.on_hover_text(hint);
             return None;
         }
         Some(item) => return branch_row(ui, snap, item, &look, &hint),
@@ -625,6 +730,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 color: Some(visuals.weak_text_color()),
                 icon: None,
                 name: "no commit".to_owned(),
+                pull: None,
             };
         }
         Some(item) if item.key.starts_with(LOCAL_PREFIX) => {
@@ -633,6 +739,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 color: item_color(snap, item),
                 icon: None,
                 name: item.name.clone(),
+                pull: pull_order(snap, item),
             };
         }
         Some(item) => {
@@ -641,6 +748,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 color: Some(visuals.warn_fg_color),
                 icon: Some(icons::DETACHED),
                 name: format!("detached at {}", git::short_id(item.tip)),
+                pull: None,
             };
         }
     }
@@ -1043,6 +1151,87 @@ mod tests {
         ] {
             assert_eq!(count(&wanted), times, "{wanted}");
         }
+    }
+
+    #[test]
+    fn pull_order_asks_for_a_rebase_only_with_commits_of_its_own() {
+        let mut snap = snapshot();
+        let main = Some("origin/main".to_owned());
+        snap.settings.upstreams = main
+            .map(|upstream| return ("fix".to_owned(), upstream))
+            .into_iter()
+            .collect();
+        let mut order = |ahead: usize, behind: usize| {
+            snap.items[0].divergence = Some(Divergence { ahead, behind });
+            return pull_order(&snap, &snap.items[0]).map(|found| return found.rebase_onto);
+        };
+        assert_eq!(order(2, 0), None, "nothing to pull");
+        assert_eq!(order(0, 5), Some(None));
+        let upstream = "refs/remotes/origin/main".to_owned();
+        assert_eq!(order(2, 5), Some(Some(upstream)));
+        assert_eq!(pull_order(&snap, &snap.items[2]), None, "a remote branch");
+    }
+
+    #[test]
+    fn pull_shows_under_the_pointer_and_takes_the_clicks() {
+        let mut snap = snapshot();
+        snap.items[0].divergence = Some(Divergence {
+            ahead: 0,
+            behind: 5,
+        });
+        let ctx = egui::Context::default();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (action, output.shapes.clone());
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+        };
+        let button = |pos: egui::Pos2, pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        let badge = format!("{} 5", icons::BEHIND);
+        let word = format!("Pull {badge}");
+        let (_, rest) = frame(Vec::new());
+        let (arrow, name) = (place(&rest, &badge).unwrap(), place(&rest, "fix").unwrap());
+        assert_eq!(place(&rest, &word), None, "only under the pointer");
+        frame(vec![egui::Event::PointerMoved(arrow)]);
+        let (_, hovered) = frame(Vec::new());
+        assert!(place(&hovered, &word).is_some());
+        assert_eq!(place(&hovered, &badge), None, "one time");
+        let pull = ItemAction::Pull(PullOrder {
+            branch: "fix".to_owned(),
+            rebase_onto: None,
+        });
+        // The second click must not switch the main worktree
+        for click in ["first", "second"] {
+            frame(vec![button(arrow, true)]);
+            let (action, _) = frame(vec![button(arrow, false)]);
+            assert_eq!(action.as_ref(), Some(&pull), "{click}");
+        }
+        frame(vec![egui::Event::PointerMoved(name)]);
+        let (_, left) = frame(Vec::new());
+        assert_eq!(place(&left, &word), None);
+        frame(vec![button(name, true)]);
+        let (action, _) = frame(vec![button(name, false)]);
+        assert!(matches!(action, Some(ItemAction::Show(_))), "{action:?}");
     }
 
     #[test]

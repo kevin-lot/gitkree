@@ -64,6 +64,7 @@ use gitkree_core::pick::{
     self,
     Picked,
 };
+use gitkree_core::pull;
 use gitkree_core::rebase::{
     self,
     Plan,
@@ -116,11 +117,17 @@ pub(crate) enum Request {
     Pick(PathBuf, Oid, String),
     /// Tell what the deletion of a local branch of this repository loses: its short name.
     PlanDelete(PathBuf, String),
+    /// Fetch `origin` of this repository, then tell what the rebase of a local branch onto its upstream
+    /// does: the short name of the branch, and the full name of the upstream.
+    PlanPull(PathBuf, String, String),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
     PlanRebase(PathBuf, String, String),
     /// Forget the linked worktrees of this repository whose folder is missing.
     Prune(PathBuf),
+    /// Fetch `origin` of this repository, then move a local branch forward to its upstream: its short
+    /// name.
+    Pull(PathBuf, String),
     /// Do the rebase that the user confirmed.
     Rebase(PathBuf, Plan),
     /// Remove a linked worktree of this repository: its folder.
@@ -171,6 +178,11 @@ pub(crate) enum Response {
     Planned(PathBuf, String, String, Result<Plan, Refusal>),
     /// The prune of the worktrees of this repository: their number, or the refusal.
     Pruned(PathBuf, Result<usize, worktree::Refusal>),
+    /// The plan of a pull with a rebase: the project, the branch, its upstream, and the plan or the
+    /// refusal.
+    PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
+    /// The pull of a local branch of this repository: its short name, and what it did or the refusal.
+    Pulled(PathBuf, String, Result<pull::Pulled, pull::Refusal>),
     /// The rebase of a plan, and the number of its new commits.
     Rebased(PathBuf, Plan, Result<usize, Refusal>),
     /// The removal of a linked worktree of this repository: its folder, and the result.
@@ -242,6 +254,11 @@ enum Msg {
     /// A fetch is at its end: the project and the result.
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
     FsChanged(PathBuf),
+    /// The fetch of a pull is at its end: the project, the branch and the result.
+    PullFetched(PathBuf, String, Result<(), pull::Refusal>),
+    /// The fetch and the plan of a pull with a rebase are at their end: the project, the branch, its
+    /// upstream and the plan.
+    PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
     Ui(Request),
 }
 
@@ -267,6 +284,103 @@ struct State {
 }
 
 impl State {
+    /// Does a request of the UI.
+    fn answer(&mut self, request: Request) {
+        match request {
+            Request::AddWorktree(project, full, folder) => {
+                let result = checkout::add_worktree(&project, &full, &folder)
+                    .map(|local| return (local, folder));
+                // Also without a watcher: the sidebar shows the new slot
+                self.request_load(project.clone());
+                self.reply(Response::Added(project, result));
+            }
+            Request::Commit(project, worktree, message) => {
+                self.commit(project, worktree, message);
+            }
+            Request::DeleteBranch(project, branch, confirmed) => {
+                let result = delete::branch(&project, &branch, confirmed);
+                // Also without a watcher: the sidebar shows one branch less
+                self.request_load(project.clone());
+                self.reply(Response::Deleted(project, branch, result));
+            }
+            Request::Diff(project, change_set, file, view) => {
+                let diff = file_diff::read(&project, &change_set, &file, view);
+                self.reply(Response::Diff(project, change_set, file, view, diff));
+            }
+            Request::Fetch(project) => self.fetch(project),
+            Request::Files(project, oid) => {
+                let changed = changes::changed_files(&project, oid);
+                self.reply(Response::Files(project, oid, changed));
+            }
+            Request::Follow(followed) => {
+                self.check_at = followed.as_ref().map(|_| return Instant::now());
+                self.followed = followed;
+            }
+            Request::Forget(project) => self.forget(&project),
+            Request::Load(project) => self.request_load(project),
+            Request::Pick(project, oid, branch) => {
+                let result = pick::apply(&project, oid, &branch);
+                // Also without a watcher: the graph shows the new commit
+                self.request_load(project.clone());
+                self.reply(Response::Picked(project, oid, branch, result));
+            }
+            Request::PlanDelete(project, branch) => {
+                let plan = delete::plan(&project, &branch);
+                self.reply(Response::DeletePlanned(project, branch, plan));
+            }
+            Request::PlanPull(project, branch, onto) => {
+                self.fetch_and_plan(project, branch, onto);
+            }
+            Request::PlanRebase(project, branch, onto) => {
+                let plan = rebase::plan(&project, &branch, &onto);
+                self.reply(Response::Planned(project, branch, onto, plan));
+            }
+            Request::Prune(project) => {
+                let result = worktree::prune(&project);
+                // Also without a watcher: the menu shows no more missing worktree
+                self.request_load(project.clone());
+                self.reply(Response::Pruned(project, result));
+            }
+            Request::Pull(project, branch) => self.fetch_for_pull(project, branch),
+            Request::Rebase(project, plan) => {
+                let result = rebase::apply(&project, &plan);
+                // Also without a watcher: the graph shows the new commits
+                self.request_load(project.clone());
+                self.reply(Response::Rebased(project, plan, result));
+            }
+            Request::RemoveWorktree(project, folder) => {
+                let result = worktree::remove(&project, &folder);
+                // Also without a watcher: the sidebar shows one slot less
+                self.request_load(project.clone());
+                self.reply(Response::Removed(project, folder, result));
+            }
+            Request::Reset(project, order) => {
+                let result = reset::soft(&project, &order);
+                // Also without a watcher: the graph shows the branch at its new commit
+                self.request_load(project.clone());
+                self.reply(Response::Reset(project, order, result));
+            }
+            Request::Set(project, change) => {
+                let result = settings::apply(&project, &change);
+                // Also without a watcher: the sidebar shows the new name
+                self.request_load(project.clone());
+                self.reply(Response::Set(project, change, result));
+            }
+            Request::Stage(project, order) => {
+                let result = stage::apply(&order);
+                // Also without a watcher: the lists show the files at their new place
+                self.request_load(project.clone());
+                self.reply(Response::Staged(project, result));
+            }
+            Request::Switch(project, worktree, full) => {
+                let result = checkout::switch(&project, &worktree, &full);
+                // Also without a watcher: the history shows the new HEAD
+                self.request_load(project.clone());
+                self.reply(Response::Switched(project, result));
+            }
+        }
+    }
+
     /// Reads the worktrees of the followed project, and loads the project when a change is new.
     fn check(&mut self) {
         self.check_at = None;
@@ -321,6 +435,39 @@ impl State {
         }
     }
 
+    /// Reads the plan of a pull in the thread of its fetch: it writes only the remote branches.
+    fn fetch_and_plan(&self, project: PathBuf, branch: String, onto: String) {
+        let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
+        let started = self.start("gitkree-pull", move || {
+            let plan = pull::plan(&folder, &name, &upstream);
+            return Msg::PullPlanned(folder, name, upstream, plan);
+        });
+        match started {
+            Err(error) => {
+                let refusal = pull::Refusal::Fetch(error.into());
+                self.reply(Response::PullPlanned(project, branch, onto, Err(refusal)));
+            }
+            Ok(()) => {}
+        }
+    }
+
+    /// Does the fetch of a pull in a thread of its own. The worker then moves the branch: it does all the
+    /// writes, one after the other.
+    fn fetch_for_pull(&self, project: PathBuf, branch: String) {
+        let (folder, name) = (project.clone(), branch.clone());
+        let started = self.start("gitkree-pull", move || {
+            let result = pull::fetch(&folder, &name);
+            return Msg::PullFetched(folder, name, result);
+        });
+        match started {
+            Err(error) => {
+                let refusal = pull::Refusal::Fetch(error.into());
+                self.reply(Response::Pulled(project, branch, Err(refusal)));
+            }
+            Ok(()) => {}
+        }
+    }
+
     fn forget(&mut self, project: &Path) {
         self.changes.remove(project);
         self.pending.remove(project);
@@ -360,93 +507,16 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
-            Msg::Ui(Request::AddWorktree(project, full, folder)) => {
-                let result = checkout::add_worktree(&project, &full, &folder)
-                    .map(|local| return (local, folder));
-                // Also without a watcher: the sidebar shows the new slot
-                self.request_load(project.clone());
-                self.reply(Response::Added(project, result));
+            Msg::PullFetched(project, branch, fetched) => {
+                let result = fetched.and_then(|()| return pull::forward(&project, &branch));
+                self.request_known_load(&project);
+                self.reply(Response::Pulled(project, branch, result));
             }
-            Msg::Ui(Request::Commit(project, worktree, message)) => {
-                self.commit(project, worktree, message);
+            Msg::PullPlanned(project, branch, onto, plan) => {
+                self.request_known_load(&project);
+                self.reply(Response::PullPlanned(project, branch, onto, plan));
             }
-            Msg::Ui(Request::DeleteBranch(project, branch, confirmed)) => {
-                let result = delete::branch(&project, &branch, confirmed);
-                // Also without a watcher: the sidebar shows one branch less
-                self.request_load(project.clone());
-                self.reply(Response::Deleted(project, branch, result));
-            }
-            Msg::Ui(Request::Diff(project, change_set, file, view)) => {
-                let diff = file_diff::read(&project, &change_set, &file, view);
-                self.reply(Response::Diff(project, change_set, file, view, diff));
-            }
-            Msg::Ui(Request::Fetch(project)) => self.fetch(project),
-            Msg::Ui(Request::Files(project, oid)) => {
-                let changed = changes::changed_files(&project, oid);
-                self.reply(Response::Files(project, oid, changed));
-            }
-            Msg::Ui(Request::Follow(followed)) => {
-                self.check_at = followed.as_ref().map(|_| return Instant::now());
-                self.followed = followed;
-            }
-            Msg::Ui(Request::Forget(project)) => self.forget(&project),
-            Msg::Ui(Request::Load(project)) => self.request_load(project),
-            Msg::Ui(Request::PlanDelete(project, branch)) => {
-                let plan = delete::plan(&project, &branch);
-                self.reply(Response::DeletePlanned(project, branch, plan));
-            }
-            Msg::Ui(Request::PlanRebase(project, branch, onto)) => {
-                let plan = rebase::plan(&project, &branch, &onto);
-                self.reply(Response::Planned(project, branch, onto, plan));
-            }
-            Msg::Ui(Request::Pick(project, oid, branch)) => {
-                let result = pick::apply(&project, oid, &branch);
-                // Also without a watcher: the graph shows the new commit
-                self.request_load(project.clone());
-                self.reply(Response::Picked(project, oid, branch, result));
-            }
-            Msg::Ui(Request::Prune(project)) => {
-                let result = worktree::prune(&project);
-                // Also without a watcher: the menu shows no more missing worktree
-                self.request_load(project.clone());
-                self.reply(Response::Pruned(project, result));
-            }
-            Msg::Ui(Request::Rebase(project, plan)) => {
-                let result = rebase::apply(&project, &plan);
-                // Also without a watcher: the graph shows the new commits
-                self.request_load(project.clone());
-                self.reply(Response::Rebased(project, plan, result));
-            }
-            Msg::Ui(Request::RemoveWorktree(project, folder)) => {
-                let result = worktree::remove(&project, &folder);
-                // Also without a watcher: the sidebar shows one slot less
-                self.request_load(project.clone());
-                self.reply(Response::Removed(project, folder, result));
-            }
-            Msg::Ui(Request::Reset(project, order)) => {
-                let result = reset::soft(&project, &order);
-                // Also without a watcher: the graph shows the branch at its new commit
-                self.request_load(project.clone());
-                self.reply(Response::Reset(project, order, result));
-            }
-            Msg::Ui(Request::Set(project, change)) => {
-                let result = settings::apply(&project, &change);
-                // Also without a watcher: the sidebar shows the new name
-                self.request_load(project.clone());
-                self.reply(Response::Set(project, change, result));
-            }
-            Msg::Ui(Request::Stage(project, order)) => {
-                let result = stage::apply(&order);
-                // Also without a watcher: the lists show the files at their new place
-                self.request_load(project.clone());
-                self.reply(Response::Staged(project, result));
-            }
-            Msg::Ui(Request::Switch(project, worktree, full)) => {
-                let result = checkout::switch(&project, &worktree, &full);
-                // Also without a watcher: the history shows the new HEAD
-                self.request_load(project.clone());
-                self.reply(Response::Switched(project, result));
-            }
+            Msg::Ui(request) => self.answer(request),
         }
     }
 
@@ -702,6 +772,8 @@ mod tests {
                         | Response::Picked(..)
                         | Response::Planned(..)
                         | Response::Pruned(..)
+                        | Response::PullPlanned(..)
+                        | Response::Pulled(..)
                         | Response::Rebased(..)
                         | Response::Removed(..)
                         | Response::Reset(..)
@@ -802,6 +874,8 @@ mod tests {
                 | Response::Picked(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
+                | Response::PullPlanned(..)
+                | Response::Pulled(..)
                 | Response::Rebased(..)
                 | Response::Removed(..)
                 | Response::Reset(..)
@@ -879,6 +953,44 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_moves_the_branch_then_loads_again() {
+        let project = Project::loaded();
+        // The project fetches its own branches
+        let url = project.path();
+        project
+            .repo
+            .remote("origin", url.to_str().unwrap())
+            .unwrap();
+        let root = project.repo.head().unwrap().peel_to_commit().unwrap();
+        let main = project.repo.head().unwrap().shorthand().unwrap().to_owned();
+        project.repo.branch("late", &root, false).unwrap();
+        let mut config = project.repo.config().unwrap();
+        config.set_str("branch.late.remote", "origin").unwrap();
+        config
+            .set_str("branch.late.merge", &format!("refs/heads/{main}"))
+            .unwrap();
+        commit(&project.repo, &[root.id()]);
+        let next = project.repo.head().unwrap().target().unwrap();
+        project.wait_until_quiet();
+        project
+            .worker
+            .send(Request::Pull(project.path(), "late".to_owned()));
+        let pulled = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::Pulled(..)));
+        assert!(
+            matches!(pulled, Some(Response::Pulled(_, _, Ok(found))) if found.commits == 1 && found.old == root.id())
+        );
+        project.wait_for(|snap| {
+            return snap
+                .items
+                .iter()
+                .any(|item| return item.name == "late" && item.tip == next);
+        });
+    }
+
+    #[test]
     fn a_rebase_gives_its_plan_then_loads_again() {
         let project = Project::loaded();
         let mut config = project.repo.config().unwrap();
@@ -912,6 +1024,8 @@ mod tests {
             | Response::Picked(..)
             | Response::Planned(..)
             | Response::Pruned(..)
+            | Response::PullPlanned(..)
+            | Response::Pulled(..)
             | Response::Rebased(..)
             | Response::Removed(..)
             | Response::Reset(..)
@@ -1063,6 +1177,8 @@ mod tests {
                     | Response::Picked(..)
                     | Response::Planned(..)
                     | Response::Pruned(..)
+                    | Response::PullPlanned(..)
+                    | Response::Pulled(..)
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)

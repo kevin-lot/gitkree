@@ -10,10 +10,8 @@ use eframe::egui::{
     self,
     RichText,
 };
-use gitkree_core::rebase::{
-    Plan,
-    Refusal,
-};
+use gitkree_core::pull::Refusal;
+use gitkree_core::rebase::Plan;
 
 const WIDTH: f32 = 420.0;
 
@@ -23,6 +21,8 @@ pub(crate) enum Answer {
     Close,
     /// Calculate the plan for the other branch: its full name.
     Plan(String),
+    /// Fetch, then calculate the plan for the upstream: its full name.
+    PlanPull(String),
     /// Do the rebase of the plan.
     Run(Plan),
 }
@@ -31,6 +31,8 @@ pub(crate) struct RebaseDialog {
     branch: String,
     /// The first frame asks for the plan.
     is_new: bool,
+    /// The dialog is for a pull: the plan comes after a fetch.
+    is_pull: bool,
     /// The full name of the other branch.
     onto: String,
     /// The plan, or why the rebase is refused.
@@ -48,10 +50,18 @@ impl RebaseDialog {
         return Self {
             branch,
             is_new: true,
+            is_pull: false,
             onto,
             plan: None,
             project: project.to_path_buf(),
         };
+    }
+
+    /// The dialog of the pull of a branch that has commits of its own: `onto` is its upstream.
+    pub(crate) fn of_pull(project: &Path, branch: String, onto: String) -> Self {
+        let mut dialog = Self::new(project, branch, onto);
+        dialog.is_pull = true;
+        return dialog;
     }
 
     pub(crate) fn project(&self) -> &Path {
@@ -108,15 +118,23 @@ impl RebaseDialog {
             short_name(&self.onto)
         ));
         self.summary(ui);
-        let asked = self.is_new.then(|| return Answer::Plan(self.onto.clone()));
+        let asked = self.is_new.then(|| return self.question());
         self.is_new = false;
         return self.buttons(ui).or(asked);
+    }
+
+    /// The request for the plan.
+    fn question(&self) -> Answer {
+        if self.is_pull {
+            return Answer::PlanPull(self.onto.clone());
+        }
+        return Answer::Plan(self.onto.clone());
     }
 
     /// Tells what the rebase does, or why it is refused.
     fn summary(&self, ui: &mut egui::Ui) {
         match &self.plan {
-            None => ui.label(RichText::new("Reading the commits…").weak()),
+            None => ui.label(RichText::new(waiting_text(self.is_pull)).weak()),
             Some(Err(refusal)) => {
                 let color = ui.visuals().error_fg_color;
                 ui.label(RichText::new(refusal.to_string()).color(color))
@@ -163,6 +181,14 @@ fn plan_text(plan: &Plan) -> String {
         "{text}\n\nWarning: {} already pushed. The next push needs git push --force-with-lease.",
         commits_text(plan.pushed)
     );
+}
+
+/// What the dialog waits for.
+const fn waiting_text(is_pull: bool) -> &'static str {
+    if is_pull {
+        return "Fetching origin…";
+    }
+    return "Reading the commits…";
 }
 
 #[cfg(test)]
@@ -216,18 +242,25 @@ mod tests {
 
     #[test]
     fn the_first_frame_asks_for_the_plan() {
-        let mut shown = dialog();
-        let ctx = egui::Context::default();
-        let mut frame = || {
-            let mut answer = None;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                answer = shown.show(ui.ctx());
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return answer;
-        };
-        assert_eq!(frame(), Some(Answer::Plan(MAIN.to_owned())));
-        assert_eq!(frame(), None, "one request only");
+        let main = MAIN.to_owned();
+        let pull = RebaseDialog::of_pull(Path::new("/project"), "feature".to_owned(), main.clone());
+        let cases = [
+            (dialog(), Answer::Plan(main.clone())),
+            (pull, Answer::PlanPull(main)),
+        ];
+        for (mut shown, expected) in cases {
+            let ctx = egui::Context::default();
+            let mut frame = || {
+                let mut answer = None;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    answer = shown.show(ui.ctx());
+                });
+                // egui stops the test when nothing draws the textures
+                output.textures_delta.clear();
+                return answer;
+            };
+            assert_eq!(frame(), Some(expected));
+            assert_eq!(frame(), None, "one request only");
+        }
     }
 }

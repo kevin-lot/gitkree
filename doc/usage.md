@@ -145,6 +145,17 @@ gitkree cannot ask for a password: when git needs one, the fetch stops with the 
 - A key with a passphrase must be in your SSH agent (`ssh-add`).
 - For a new server, run `git fetch` one time in a terminal, to accept its key.
 
+### Pull
+Hover `↓ 5`, on the right of a local branch: it becomes "Pull". Click it to get the new commits of its
+upstream. gitkree [fetches](#fetch) `origin` first.
+
+- **The branch has no commit of its own**: it moves forward, with the files of its worktree. Your changes
+  that are not committed stay. When the pull would lose one of them, it is refused and nothing changes.
+- **The branch has commits of its own** (`↑ 2 ↓ 5`): the [rebase](#rebase) dialog opens. Click "Rebase" to
+  confirm.
+
+The notification gives the old commit of the branch. A branch whose upstream is not on `origin` is refused.
+
 ### Rebase
 Drag a local branch onto the name of the other branch, local or remote. gitkree tells how many commits it
 will write again, and warns when they are already pushed. Click "Rebase" to confirm.

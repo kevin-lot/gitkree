@@ -20,6 +20,7 @@ A row of the sidebar shows, on its right, the distance of a local branch to its 
 - The tooltip gives the counts in words, such as "2 commits to push, 5 commits to pull".
 - The counts use the local copy of the remote branch: they change after a
   [fetch](remote-fetch.md).
+- `↓ 5` is also a button: it [pulls](branch-pull.md) the branch.
 - The badge has the color of the weak text. A long name stops before it.
 
 ## Examples

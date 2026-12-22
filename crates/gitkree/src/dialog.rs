@@ -72,6 +72,9 @@ impl Dialog {
                 let parent = options.worktrees_of(project);
                 return Self::Worktree(WorktreeDialog::new(project, branch, parent));
             }
+            Topic::Pull { branch, onto } => {
+                return Self::Rebase(RebaseDialog::of_pull(project, branch, onto));
+            }
             Topic::Rebase { branch, onto } => {
                 return Self::Rebase(RebaseDialog::new(project, branch, onto));
             }
@@ -115,6 +118,12 @@ pub(crate) enum Topic {
     DeleteBranch(String),
     /// A new worktree for a branch: its full name.
     NewWorktree(String),
+    /// The pull of a local branch that has commits of its own: its short name, and the full name of its
+    /// upstream.
+    Pull {
+        branch: String,
+        onto: String,
+    },
     /// The rebase of a local branch: its short name, and the full name of the other branch.
     Rebase {
         branch: String,
@@ -241,6 +250,14 @@ fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
                 closes: false,
                 options: None,
                 request: Some(Request::PlanRebase(project, branch, onto)),
+            };
+        }
+        rebase_dialog::Answer::PlanPull(onto) => {
+            let branch = dialog.branch().to_owned();
+            return Outcome {
+                closes: false,
+                options: None,
+                request: Some(Request::PlanPull(project, branch, onto)),
             };
         }
         rebase_dialog::Answer::Run(plan) => {

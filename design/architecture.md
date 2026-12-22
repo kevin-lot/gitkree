@@ -17,6 +17,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
 | `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch. |
+| `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
 | `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, the new commits in memory, then the move of the branch. |
 | `gitkree-core/src/settings.rs` | Reads and writes the name and the upstream of a branch, and the URL of `origin`. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
@@ -78,7 +79,8 @@ writes a setting or rebases a branch when the user validates the dialog. It then
 again.
 
 A fetch or a commit can take minutes: the worker starts a thread for it, and this thread sends the
-result to the worker.
+result to the worker. A pull fetches in such a thread, then the worker moves the branch
+([0018](decision/0018-pull-a-branch.md)).
 
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
@@ -101,6 +103,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `Refusal` (`commit.rs`) | Why there is no commit. |
 | `Refusal` (`fetch.rs`) | Why a fetch fails. |
 | `RunError` (`git_program.rs`) | Why the `git` program gives no result. |
+| `Refusal` (`pull.rs`) | Why a pull is refused. |
 | `Refusal` (`rebase.rs`) | Why a rebase is refused. |
 | `WriteError` (`settings.rs`) | Why a setting is not written. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |
