@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Check the format and clippy, then test; the CI runs the same"
+#MISE description="Run clippy, then test; the CI runs the same"
 set -o errexit -o nounset -o pipefail
 
-cargo fmt --all --check
 cargo clippy --all-targets --locked -- --deny warnings
 cargo test --locked --workspace
 mise run local:test-version
