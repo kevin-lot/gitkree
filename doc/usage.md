@@ -13,8 +13,8 @@ gitkree --version            # no UI: writes the version
 
 To start it from the sources without an install, use `cargo run --` in place of `gitkree`.
 
-To add a repository, click "Add repository…" at the bottom of the sidebar, or drag a folder into the window. If the
-folder is a linked worktree, gitkree finds its main repository.
+To add a repository, click "Add repository…" at the bottom of the sidebar, or drag a folder into the
+window. If the folder is a linked worktree, gitkree finds its main repository.
 
 The app saves the projects every 30 seconds, and when it stops.
 
