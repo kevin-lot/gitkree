@@ -1,9 +1,16 @@
 //! The confirmation of the removal of a linked worktree: its folder, and its branch that stays. It
 //! writes nothing: the worker does it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{
+    self,
+    Key,
+    RichText,
+};
 use gitkree_core::git::RepoSnapshot;
 
 const WIDTH: f32 = 420.0;
@@ -99,7 +106,11 @@ fn content_text(snap: &RepoSnapshot, folder: &Path) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use gitkree_core::changes::{ChangeKind, ChangedFile, WorktreeStatus};
+    use gitkree_core::changes::{
+        ChangeKind,
+        ChangedFile,
+        WorktreeStatus,
+    };
     use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph;
     use gitkree_core::settings::Settings;

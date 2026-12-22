@@ -3,12 +3,24 @@
 
 use std::path::Path;
 
-use git2::{Oid, Repository};
+use git2::{
+    Oid,
+    Repository,
+};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, FilesError};
-use crate::checkout::{self, SwitchError};
-use crate::git::{self, OpenError};
+use crate::changes::{
+    self,
+    FilesError,
+};
+use crate::checkout::{
+    self,
+    SwitchError,
+};
+use crate::git::{
+    self,
+    OpenError,
+};
 use crate::rebase;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
@@ -192,7 +204,11 @@ mod tests {
     use std::fs;
 
     use git2::build::CheckoutBuilder;
-    use git2::{Commit, Signature, Time};
+    use git2::{
+        Commit,
+        Signature,
+        Time,
+    };
     use tempfile::TempDir;
 
     use super::*;

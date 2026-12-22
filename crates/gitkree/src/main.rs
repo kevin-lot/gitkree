@@ -21,12 +21,24 @@ mod touchpad;
 mod worker;
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::process::ExitCode;
-use std::{fmt, io};
+use std::{
+    fmt,
+    io,
+};
 
-use eframe::{egui, icon_data};
-use gitkree_core::git::{self, LoadError};
+use eframe::{
+    egui,
+    icon_data,
+};
+use gitkree_core::git::{
+    self,
+    LoadError,
+};
 use gitkree_exit::OrError as _;
 
 use crate::app::GitkreeApp;

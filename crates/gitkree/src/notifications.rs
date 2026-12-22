@@ -3,7 +3,15 @@
 
 use std::collections::VecDeque;
 
-use eframe::egui::{self, Align2, Color32, Frame, Order, ProgressBar, RichText};
+use eframe::egui::{
+    self,
+    Align2,
+    Color32,
+    Frame,
+    Order,
+    ProgressBar,
+    RichText,
+};
 
 /// The seconds that an error stays on the screen.
 const ERROR_SECONDS: f32 = 10.0;

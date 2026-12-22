@@ -1,27 +1,26 @@
 //! Deletes a local branch, as `git branch -d`: at once when its commits are in the main worktree or
 //! in its upstream, and only after a confirmation when they are not, as `git branch -D`.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{BranchType, Oid, Repository};
+use git2::{
+    BranchType,
+    Oid,
+    Repository,
+};
 use gitkree_exit::OrError as _;
 
 use crate::checkout;
-use crate::git::{self, OpenError};
+use crate::git::{
+    self,
+    OpenError,
+};
 use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
-
-/// The commits of a branch that no other place has: the user confirms their loss.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unmerged {
-    /// The number of the commits that the main worktree and the upstream do not have.
-    pub count: usize,
-    /// The name of the HEAD of the main worktree: its branch, or "HEAD".
-    pub main: String,
-    /// The last commit of the branch: a confirmation is for this commit only.
-    pub tip: Oid,
-}
 
 /// Why a branch stays.
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +39,17 @@ pub enum Refusal {
     NotMerged(Unmerged),
     #[error(transparent)]
     Open(#[from] OpenError),
+}
+
+/// The commits of a branch that no other place has: the user confirms their loss.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmerged {
+    /// The number of the commits that the main worktree and the upstream do not have.
+    pub count: usize,
+    /// The name of the HEAD of the main worktree: its branch, or "HEAD".
+    pub main: String,
+    /// The last commit of the branch: a confirmation is for this commit only.
+    pub tip: Oid,
 }
 
 /// Deletes the local branch `branch`, a short name, and gives its last commit. With `confirmed`, the
@@ -113,7 +123,12 @@ fn unmerged(repo: &Repository, branch: &str, tip: Oid) -> Result<Unmerged, git2:
 #[cfg(test)]
 mod tests {
     use git2::build::CheckoutBuilder;
-    use git2::{Commit, Signature, Time, WorktreeAddOptions};
+    use git2::{
+        Commit,
+        Signature,
+        Time,
+        WorktreeAddOptions,
+    };
     use tempfile::TempDir;
 
     use super::*;

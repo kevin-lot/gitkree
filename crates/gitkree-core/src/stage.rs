@@ -2,13 +2,29 @@
 //!
 //! Only the index changes: the files on the disk stay. The worker runs it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{AttrCheckFlags, AttrValue, ErrorCode, Index, Repository};
+use git2::{
+    AttrCheckFlags,
+    AttrValue,
+    ErrorCode,
+    Index,
+    Repository,
+};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, ChangedFile, FilesError};
-use crate::git::{self, OpenError};
+use crate::changes::{
+    self,
+    ChangedFile,
+    FilesError,
+};
+use crate::git::{
+    self,
+    OpenError,
+};
 
 /// What the index gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,7 +195,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::{ChangeKind, WorktreeStatus};
+    use crate::changes::{
+        ChangeKind,
+        WorktreeStatus,
+    };
 
     #[test]
     fn a_deleted_file_with_a_filter_driver_can_be_staged() {

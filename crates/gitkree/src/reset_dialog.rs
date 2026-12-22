@@ -1,10 +1,20 @@
 //! The confirmation of a soft reset: the branch, the commit, and what happens to the files. It
 //! writes nothing: the worker does it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Key, RichText};
-use gitkree_core::git::{self, RepoSnapshot};
+use eframe::egui::{
+    self,
+    Key,
+    RichText,
+};
+use gitkree_core::git::{
+    self,
+    RepoSnapshot,
+};
 use gitkree_core::reset::Order;
 
 const WIDTH: f32 = 420.0;

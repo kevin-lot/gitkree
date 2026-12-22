@@ -1,18 +1,41 @@
 //! The dialog that is open over the window, and the menu of a branch that opens it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use eframe::egui;
 use git2::Oid;
 use gitkree_core::delete::Unmerged;
-use gitkree_core::git::{Item, LOCAL_PREFIX, RepoSnapshot};
+use gitkree_core::git::{
+    Item,
+    LOCAL_PREFIX,
+    RepoSnapshot,
+};
 use gitkree_core::reset::Order;
 
-use crate::delete_dialog::{self, DeleteDialog};
-use crate::rebase_dialog::{self, RebaseDialog};
-use crate::remove_dialog::{self, RemoveDialog};
-use crate::reset_dialog::{self, ResetDialog};
-use crate::settings_dialog::{self, Field, SettingsDialog};
+use crate::delete_dialog::{
+    self,
+    DeleteDialog,
+};
+use crate::rebase_dialog::{
+    self,
+    RebaseDialog,
+};
+use crate::remove_dialog::{
+    self,
+    RemoveDialog,
+};
+use crate::reset_dialog::{
+    self,
+    ResetDialog,
+};
+use crate::settings_dialog::{
+    self,
+    Field,
+    SettingsDialog,
+};
 use crate::worker::Request;
 
 pub(crate) enum Dialog {

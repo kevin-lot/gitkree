@@ -1,9 +1,27 @@
 //! The diff of a file: its lines with their numbers. Only the visible lines are drawn.
 
-use eframe::egui::{self, Align, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Vec2};
+use eframe::egui::{
+    self,
+    Align,
+    Align2,
+    Color32,
+    FontId,
+    Pos2,
+    Rect,
+    RichText,
+    Sense,
+    Vec2,
+};
 use gitkree_core::changes::ChangeKind;
-use gitkree_core::file_diff::{FileDiff, Line, LineKind};
-use serde::{Deserialize, Serialize};
+use gitkree_core::file_diff::{
+    FileDiff,
+    Line,
+    LineKind,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
 /// The mark of a line that ends with CRLF, as in git.

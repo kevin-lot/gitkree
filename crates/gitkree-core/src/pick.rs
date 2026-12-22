@@ -7,8 +7,14 @@ use git2::Oid;
 use gitkree_exit::OrError as _;
 
 use crate::checkout;
-use crate::git::{self, OpenError};
-use crate::rebase::{self, Refusal as RebaseRefusal};
+use crate::git::{
+    self,
+    OpenError,
+};
+use crate::rebase::{
+    self,
+    Refusal as RebaseRefusal,
+};
 use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
@@ -94,7 +100,12 @@ mod tests {
     use std::fs;
 
     use git2::build::CheckoutBuilder;
-    use git2::{Commit, Repository, Signature, Time};
+    use git2::{
+        Commit,
+        Repository,
+        Signature,
+        Time,
+    };
     use tempfile::TempDir;
 
     use super::*;

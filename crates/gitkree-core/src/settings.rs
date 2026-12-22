@@ -4,14 +4,34 @@
 //! too. A change of a setting changes no commit and no file of a worktree, and it never uses the
 //! network.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{Branch, BranchType, Config, ConfigLevel, ErrorCode, Oid, Repository};
-use gitkree_exit::{OrError as _, OrNone as _};
+use git2::{
+    Branch,
+    BranchType,
+    Config,
+    ConfigLevel,
+    ErrorCode,
+    Oid,
+    Repository,
+};
+use gitkree_exit::{
+    OrError as _,
+    OrNone as _,
+};
 
-use crate::git::{self, OpenError};
+use crate::git::{
+    self,
+    OpenError,
+};
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 /// The remote whose URL the user can change.

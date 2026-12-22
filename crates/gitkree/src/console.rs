@@ -1,6 +1,9 @@
 //! The output of the app on the terminal.
 
-use std::io::{self, Write as _};
+use std::io::{
+    self,
+    Write as _,
+};
 
 /// Writes a line on the standard error. There is no other place to report a failure of this write.
 pub(crate) fn error(message: &str) {

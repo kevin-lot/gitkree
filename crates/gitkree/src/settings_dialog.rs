@@ -1,11 +1,23 @@
 //! The dialog that changes a setting of a project: the name of a branch, its upstream, or the URL of
 //! `origin`. It writes nothing: the worker does it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Key, RichText, TextEdit};
+use eframe::egui::{
+    self,
+    Key,
+    RichText,
+    TextEdit,
+};
 use git2::Oid;
-use gitkree_core::git::{self, ItemKind, RepoSnapshot};
+use gitkree_core::git::{
+    self,
+    ItemKind,
+    RepoSnapshot,
+};
 use gitkree_core::settings::Change;
 
 /// The height of the list of the remote branches.

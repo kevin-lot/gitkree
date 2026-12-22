@@ -1,16 +1,35 @@
 //! Commits the staged files of a worktree with the `git` program: it runs the hooks and signs.
 
 use std::fs::File;
-use std::io::{self, Seek as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::io::{
+    self,
+    Seek as _,
+    Write as _,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use git2::{Oid, Repository};
+use git2::{
+    Oid,
+    Repository,
+};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, FilesError};
+use crate::changes::{
+    self,
+    FilesError,
+};
 use crate::checkout;
-use crate::git::{self, OpenError};
-use crate::git_program::{self, RunError};
+use crate::git::{
+    self,
+    OpenError,
+};
+use crate::git_program::{
+    self,
+    RunError,
+};
 
 /// The commit that a worktree got.
 #[derive(Clone, Debug, PartialEq, Eq)]
