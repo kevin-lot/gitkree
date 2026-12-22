@@ -66,6 +66,8 @@ question_mark = "allow"
 question_mark_used = "allow"
 # The opposite of unreachable_pub.
 redundant_pub_crate = "allow"
+# The opposite of unneeded_field_pattern.
+rest_pattern_accessible_field = "allow"
 restriction = { level = "deny", priority = -1 }
 # The opposite of mod_module_files.
 self_named_module_files = "allow"

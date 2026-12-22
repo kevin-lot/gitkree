@@ -2,6 +2,7 @@
 
 mod app;
 mod commit_form;
+mod commit_menu;
 mod console;
 mod delete_dialog;
 mod delete_remote_branch_dialog;
@@ -19,8 +20,10 @@ mod push_dialog;
 mod rebase_dialog;
 mod remove_dialog;
 mod reset_dialog;
+mod rewrite_dialog;
 mod settings_dialog;
 mod sidebar;
+mod tag_dialog;
 mod theme;
 mod time_marks;
 mod touchpad;

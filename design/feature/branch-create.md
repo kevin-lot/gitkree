@@ -7,10 +7,8 @@ A fix starts at an old commit, or the user wants to keep a commit that no branch
 terminal: see [0006](../decision/0006-create-a-branch.md).
 
 ## Feature
-A right-click on a commit in the graph gives "Create branch…". On the label of a local branch, this
-item comes after the menu of the branch.
-
-A branch dropped on the zone "new branch" opens the same dialog, for the last commit of this branch: see
+A commit of the graph dropped on the button "new branch" of the sidebar opens the dialog. A branch dropped on this
+button opens the same dialog, for the last commit of this branch: see
 [worktree slots](worktree-slots.md#drag-and-drop).
 
 ### Dialog
@@ -29,7 +27,7 @@ A branch dropped on the zone "new branch" opens the same dialog, for the last co
 No worktree changes, and the branch has no upstream.
 
 ## Examples
-Good: the user right-clicks a commit of last week, and creates `fix/login`. The sidebar shows
+Good: the user drags a commit of last week onto "new branch", and creates `fix/login`. The sidebar shows
 `fix/login`, and a double-click switches to it.
 
 Bad: the user writes `main`. The app refuses it: `main` stays at its commit.

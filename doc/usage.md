@@ -60,8 +60,12 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 | The name of a branch: "rebase onto" | The [rebase](#rebase) dialog opens. |
 | "new branch", under the branches | A [new branch](#new-branch) from the dragged one. |
 | "new worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
+| "rename", under the branches | A dialog for the [name](#settings) of the branch. |
+| "set upstream", under the branches | A dialog for the [upstream](#settings) of the branch. |
 | "delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
 | "delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
+
+A branch of a remote has no "rename" and no "set upstream".
 
 A place that shows no text does not accept the branch. Put the
 pointer on a gray button to see why: a branch can be in one
@@ -90,6 +94,9 @@ refused when the folder exists.
 The folder is in `.worktrees/<project>`, next to the project. To use a different folder for all the
 projects, click the gear at the bottom of the sidebar.
 
+You can also drag a commit of the graph onto "new worktree". Write the name of a new branch: it starts at this commit,
+and the folder gets its name, with `-` in place of `/`.
+
 ### Remove a worktree
 Hover the trash icon next to the name of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
 deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
@@ -98,35 +105,52 @@ The main worktree cannot be removed.
 The removal is refused, and changes nothing, when the worktree has changes that are not committed
 (new files too), when it is locked (`git worktree lock`), or when it has an initialized submodule.
 
-A worktree whose folder is missing does not show. The tooltip of a folder name then gives their
-number, and its menu has "Prune N missing worktrees", as `git worktree prune`. A locked worktree
+A worktree whose folder is missing does not show. The word "prune" and their number are then
+on the right of the name of the main worktree. Click it to forget them, as `git worktree prune`. A locked worktree
 stays.
 
 ### New branch
-Right-click a commit in the graph, then "Create branch…", and write the name of the branch. The branch
-starts at this commit. You can also drag a branch onto "new branch": the new one starts at its last
-commit. No worktree changes: double-click the branch to switch to it. A name that a
-branch already has is refused.
+Drag a commit of the graph onto "new branch", under the branches of the sidebar, and write the name of the branch. The
+branch starts at this commit. You can also drag a branch: the new one starts at its last commit. No worktree
+changes: double-click the branch to switch to it. A name that a branch already has is refused.
 
-### Reset a branch
-Right-click a commit in the graph, then "Reset branch to here", and choose a local branch. The
-branch moves to this commit, as `git reset --soft`: the files and the index of its worktree stay,
-and the changes of the old commits show as staged. No file is lost. The notification gives the old
-commit: `git reset --soft <old commit>` in the worktree undoes the reset.
+### Change the commits of a branch
+Right-click a commit in the graph. The menu has a part for each branch of a worktree that has the commit:
 
-The reset is refused when the branch moved after the dialog opened, or when a merge or a rebase is in
-progress in its worktree.
+- **Move up**, **Move down**: the commit changes its place with the next one or with the one before.
+- **Reset to here…**: the branch goes back to this commit, as `git reset --soft`. The files stay, and the
+  changes of the commits after it show as staged. No file is lost.
+- **Edit message…**: the commit gets a new message.
+- **Revert…**: a new commit does the opposite of this one, as `git revert`.
+
+To make one commit of several ones, select them with Ctrl+click, or click the first one and Shift+click the last one.
+Then right-click one of them: "Squash N commits…". They must follow each other in the branch.
+
+An action that is not possible does not show, for example when a merge is after the commit. A dialog warns you
+when a remote has the commits: the next push is then a [force push](#push).
+
+The notification has the button "undo": the branch goes back to its old commit.
+
+gitkree refuses the change, and changes nothing, when it has a conflict, when the two commits of a move change the same
+lines, or for a reason of the [rebase](#rebase) below. A reset is refused only when the branch moved after the
+dialog opened, or when a merge or a rebase is in progress in its worktree.
+
+### Create a tag
+Right-click a commit in the graph, then "Create tag…", and write its name. Choose a remote to push the tag to it,
+as `git push origin v1.2.0`. The tag is lightweight. A name that a tag already has is refused.
 
 ### Settings
-Right-click a local branch, in the sidebar or on its label in the graph:
+Drag a local branch of the sidebar onto a gray button under the branches:
 
-- "Rename…" changes its name. Its upstream and the remote branch stay the same.
-- "Set upstream…" chooses the remote branch that `git pull` and `git push` use. It can be a branch
+- "rename" changes its name. Its upstream and the remote branch stay the same.
+- "set upstream" chooses the remote branch that `git pull` and `git push` use. It can be a branch
   that does not exist yet, such as `origin/feat-x`. An empty field removes the upstream.
 
-Right-click a project, then "Remote origin…", to change the URL of `origin` or to create it. gitkree
-does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch then, to
-get the branches of the new repository.
+Hover the title of `origin`, then click "edit url", to change its URL. A project without `origin` has the word
+"add origin" on its line. gitkree does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
+then, to get the branches of the new repository.
+
+To take a project out of the list, hover its line, then click "remove". Its folder stays.
 
 ### Delete a branch
 Drag a local branch onto "delete branch" and confirm. It deletes the branch and its
@@ -195,22 +219,20 @@ gitkree refuses the rebase when:
 - `commit.gpgsign` is on and the branch has commits to write again: gitkree does not sign;
 - the worktree of the branch has a sparse checkout, or uses a filter of files such as Git LFS.
 
-The notification gives the old last commit of the branch. To undo the rebase, go to the worktree of the
-branch, then run `git reset --hard <old commit>`.
+The notification gives the old last commit of the branch, and its button "undo" puts the branch back.
 
 ### Move the main branch forward
 When the work of a branch such as `feat/cart` is done, rebase `main` onto it: drag `main` onto
 `feat/cart`. When `main` has no commit of its own, it only moves forward, as
 `git merge --ff-only`. The dialog tells it before you confirm. gitkree never makes a merge commit.
 
-### Drag a commit onto a worktree
-Drag a commit of the graph onto a worktree or onto its branch to apply it on this branch, as
-`git cherry-pick`. The new commit keeps the author and the message. The notification gives the old commit
-of the branch: `git reset --hard <old commit>` in the worktree undoes it. A worktree without a branch does
-not accept a commit.
+### Drag commits onto a branch
+Drag a commit of the graph onto a local branch of the sidebar to apply it on this branch, as `git cherry-pick`. When
+you selected several commits, they all go, the oldest first. "cherry-pick" shows only on the branches that do not
+have them. The new commits keep the author and the message. The notification has the button "undo".
 
-gitkree refuses the cherry-pick, and changes nothing, when the branch has the changes already, when the
-commit is a merge or the first commit, when it has a conflict, or for a reason of the rebase above.
+gitkree refuses the cherry-pick, and changes nothing, when the branch has the changes already, when a
+commit is a merge or the first commit, when one has a conflict, or for a reason of the rebase above.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
@@ -304,7 +326,7 @@ such as a switch or a rebase: the command is then the equivalent one, and the to
 ### Notifications
 A card at the bottom right gives the result of an action, such as a switch. It shows the name of the
 project, and an error in red. A bar shows the time that is left: 5 s, or 10 s for an error. Put the
-mouse on the card to stop the time. The next notification comes at the same place, at its turn.
+mouse on the card to stop the time. A card with the button "undo" stays 10 s. The next notification comes at the same place, at its turn.
 
 ### Refresh
 The app refreshes when the refs, HEAD, the index or the list of the worktrees change. It reads the

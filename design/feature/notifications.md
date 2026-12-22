@@ -25,6 +25,15 @@ footer.
 - The pointer on the card stops the time. The time continues when the pointer leaves the card.
 - The card has no cross: it goes away at the end of its time.
 
+### Undo
+The notification of a rebase, of a cherry-pick, of a reset and of a [commit action](commit-actions.md) has the button
+"undo". It puts the branch back at its old commit, and the card goes away.
+
+- The card stays 10 s, as an error.
+- The undo is refused when the branch moved in the meantime, or when its worktree has changes that are not committed.
+- The undo of a reset is a soft reset: the staged files stay.
+- An undo has no "undo".
+
 ### The queue
 - One card at a time, for all the projects.
 - The next notification comes at the same place when the card goes away, with all its time.

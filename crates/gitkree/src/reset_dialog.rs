@@ -17,6 +17,7 @@ use gitkree_core::git::{
 };
 use gitkree_core::reset::Order;
 
+use crate::rebase_dialog::pushed_warning;
 use crate::theme;
 
 const WIDTH: f32 = 420.0;
@@ -35,6 +36,8 @@ pub(crate) struct ResetDialog {
     is_new: bool,
     order: Order,
     project: PathBuf,
+    /// The number of the commits that the branch loses and that a remote has.
+    pushed: usize,
 }
 
 impl ResetDialog {
@@ -42,6 +45,7 @@ impl ResetDialog {
         return Self {
             files_text: files_text(snap, &order.branch),
             is_new: true,
+            pushed: snap.pushed_count(order.tip, order.target),
             order,
             project: project.to_path_buf(),
         };
@@ -74,6 +78,9 @@ impl ResetDialog {
             git::short_id(order.target)
         ));
         ui.label(&self.files_text);
+        if self.pushed > 0 {
+            ui.label(pushed_warning(self.pushed));
+        }
         ui.label(RichText::new("The reflog of the branch keeps its old commit.").weak());
         let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
         self.is_new = false;

@@ -5,6 +5,7 @@ use std::path::{
     Path,
     PathBuf,
 };
+use std::sync::Arc;
 
 use eframe::egui::{
     self,
@@ -22,7 +23,10 @@ use gitkree_core::git::{
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
-use crate::rebase_dialog::short_name;
+use crate::rebase_dialog::{
+    commits_text,
+    short_name,
+};
 use crate::sidebar::ItemAction;
 use crate::theme;
 
@@ -40,12 +44,14 @@ const SWITCH_COLOR: Color32 = theme::GREEN;
 pub(crate) enum DragKind {
     /// A local or a remote branch: its full name.
     Branch(String),
-    /// A commit of the graph.
-    Commit(Oid),
+    /// Commits of the graph, the oldest first.
+    Commits(Vec<Oid>),
 }
 
 /// A thing that the user drags, and its project: a drop is possible only in its project.
 pub(crate) struct Dragged {
+    /// The full names of the branches that have one of the commits: they do not get it again.
+    pub holders: Vec<String>,
     pub kind: DragKind,
     pub project: PathBuf,
 }
@@ -65,10 +71,10 @@ pub(crate) fn accept(response: &egui::Response, offer: Option<Offer>) -> Option<
     return Some(accepted.action);
 }
 
-/// What a drop on the name of a branch does: a local branch is rebased onto it, and a commit is applied on
-/// it when a worktree has it.
-pub(crate) fn branch_offer(item: &Item, kind: &DragKind) -> Option<Offer> {
-    match kind {
+/// What a drop on the name of a branch does: a local branch is rebased onto it, and commits are applied on
+/// a local branch that does not have them.
+pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
+    match &dragged.kind {
         DragKind::Branch(full) => {
             let branch = full.strip_prefix(LOCAL_PREFIX).or_none()?;
             let is_other = item.key.starts_with("refs/") && item.key != *full;
@@ -83,26 +89,31 @@ pub(crate) fn branch_offer(item: &Item, kind: &DragKind) -> Option<Offer> {
                 };
             });
         }
-        DragKind::Commit(oid) => {
-            item.worktree.or_none()?;
+        DragKind::Commits(commits) => {
             let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
-            return Some(pick_offer(*oid, branch));
+            return (!dragged.holders.contains(&item.key)).then(|| {
+                return Offer {
+                    action: ItemAction::Pick(commits.clone(), branch.to_owned()),
+                    color: PICK_COLOR,
+                    label: "cherry-pick",
+                };
+            });
         }
     }
 }
 
-/// What is dragged now, when it is of this project.
-pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<DragKind> {
-    let dragged = egui::DragAndDrop::payload::<Dragged>(ctx).or_none()?;
-    return (dragged.project == snap.path).then(|| return dragged.kind.clone());
+/// The short id of a commit, or the number of the commits.
+pub(crate) fn commits_name(commits: &[Oid]) -> String {
+    match commits {
+        [one] => return git::short_id(*one),
+        [] | [_, _, ..] => return commits_text(commits.len()),
+    }
 }
 
-/// The full name of the branch that the user drags, when it is of this project.
-pub(crate) fn current_branch(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<String> {
-    match current(ctx, snap) {
-        None | Some(DragKind::Commit(_)) => return None,
-        Some(DragKind::Branch(full)) => return Some(full),
-    }
+/// What is dragged now, when it is of this project.
+pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Arc<Dragged>> {
+    return egui::DragAndDrop::payload::<Dragged>(ctx)
+        .filter(|dragged| return dragged.project == snap.path);
 }
 
 /// Draws the name of the dragged thing next to the pointer.
@@ -137,11 +148,12 @@ pub(crate) fn local_name(full: &str) -> &str {
 }
 
 /// Starts the drag of a thing of a project.
-pub(crate) fn start(response: &egui::Response, kind: DragKind, project: &Path) {
+pub(crate) fn start(response: &egui::Response, snap: &RepoSnapshot, kind: DragKind) {
     if response.drag_started() {
         response.dnd_set_drag_payload(Dragged {
+            holders: holders(snap, &kind),
             kind,
-            project: project.to_path_buf(),
+            project: snap.path.clone(),
         });
     }
     if response.dragged() {
@@ -149,14 +161,8 @@ pub(crate) fn start(response: &egui::Response, kind: DragKind, project: &Path) {
     }
 }
 
-/// What a drop on the name of a worktree does: it switches to a branch that no worktree has, and a commit
-/// is applied on its branch. `branch` is the short name of its branch.
-pub(crate) fn worktree_offer(
-    snap: &RepoSnapshot,
-    folder: &Path,
-    branch: Option<&str>,
-    kind: &DragKind,
-) -> Option<Offer> {
+/// What a drop on the name of a worktree does: it switches to a branch that no worktree has.
+pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind) -> Option<Offer> {
     match kind {
         DragKind::Branch(full) => {
             return holder(snap, full).is_none().then(|| {
@@ -167,14 +173,14 @@ pub(crate) fn worktree_offer(
                 };
             });
         }
-        DragKind::Commit(oid) => return branch.map(|name| return pick_offer(*oid, name)),
+        DragKind::Commits(_) => return None,
     }
 }
 
 fn ghost_at(ctx: &egui::Context, kind: &DragKind, pos: egui::Pos2) {
     let name = match kind {
         DragKind::Branch(full) => short_name(full).to_owned(),
-        DragKind::Commit(oid) => git::short_id(*oid),
+        DragKind::Commits(commits) => commits_name(commits),
     };
     let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drag_ghost"));
     let painter = ctx.layer_painter(layer);
@@ -195,12 +201,18 @@ fn ghost_at(ctx: &egui::Context, kind: &DragKind, pos: egui::Pos2) {
     painter.galley(text.min, galley, visuals.strong_text_color());
 }
 
-fn pick_offer(oid: Oid, branch: &str) -> Offer {
-    return Offer {
-        action: ItemAction::Pick(oid, branch.to_owned()),
-        color: PICK_COLOR,
-        label: "cherry-pick",
-    };
+/// The full names of the branches that have one of the commits.
+fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<String> {
+    match kind {
+        DragKind::Branch(_) => return Vec::new(),
+        DragKind::Commits(commits) => {
+            return commits
+                .iter()
+                .flat_map(|oid| return snap.items_with(*oid))
+                .map(|item| return item.key.clone())
+                .collect();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -215,19 +227,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_commit_goes_on_the_branch_of_a_worktree_only() {
+    fn a_commit_goes_on_a_local_branch_that_does_not_have_it() {
         let snap = snapshot();
         let oid = Oid::from_bytes(&[2; 20]).unwrap();
-        let commit = DragKind::Commit(oid);
-        let label = |offer: Option<Offer>| return offer.map(|found| return found.action);
-        let picked = Some(ItemAction::Pick(oid, "feat/cart".to_owned()));
-        assert_eq!(label(branch_offer(&snap.items[0], &commit)), picked);
-        assert_eq!(label(branch_offer(&snap.items[1], &commit)), None, "free");
-        let folder = Path::new("/wt/cart");
-        let on_title =
-            |branch: Option<&str>| return label(worktree_offer(&snap, folder, branch, &commit));
-        assert_eq!(on_title(Some("feat/cart")), picked);
-        assert_eq!(on_title(None), None, "a detached HEAD");
+        let mut dragged = Dragged {
+            holders: Vec::new(),
+            kind: DragKind::Commits(vec![oid]),
+            project: snap.path.clone(),
+        };
+        let on = |item: &Item, thing: &Dragged| {
+            return branch_offer(item, thing).map(|found| return found.action);
+        };
+        for (item, name) in snap.items.iter().zip(["feat/cart", "fix"]) {
+            let picked = Some(ItemAction::Pick(vec![oid], name.to_owned()));
+            assert_eq!(on(item, &dragged), picked);
+        }
+        let mut remote = snap.items[1].clone();
+        remote.key = "refs/remotes/origin/fix".to_owned();
+        assert_eq!(on(&remote, &dragged), None, "a remote branch");
+        dragged.holders = vec!["refs/heads/fix".to_owned()];
+        assert_eq!(on(&snap.items[1], &dragged), None, "it has the commit");
+        let on_title = worktree_offer(&snap, Path::new("/wt/cart"), &dragged.kind);
+        assert_eq!(on_title, None, "the name of a worktree");
     }
 
     #[test]
@@ -239,11 +260,13 @@ mod tests {
             egui::DragAndDrop::set_payload(
                 &ctx,
                 Dragged {
+                    holders: Vec::new(),
                     kind: kind.clone(),
                     project: PathBuf::from(project),
                 },
             );
-            assert_eq!(current(&ctx, &snap), expected, "{project}");
+            let found = current(&ctx, &snap).map(|dragged| return dragged.kind.clone());
+            assert_eq!(found, expected, "{project}");
         }
     }
 

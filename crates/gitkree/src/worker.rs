@@ -43,6 +43,7 @@ use gitkree_core::changes::{
 };
 use gitkree_core::checkout::{
     self,
+    Start,
     SwitchError,
 };
 use gitkree_core::commit;
@@ -77,6 +78,7 @@ use gitkree_core::push::{
 use gitkree_core::rebase::{
     self,
     Plan,
+    Rebased,
     Refusal,
 };
 use gitkree_core::reset::{
@@ -89,7 +91,10 @@ use gitkree_core::settings::{
     WriteError,
 };
 use gitkree_core::{
+    rewrite,
     stage,
+    tag,
+    undo,
     worktree,
 };
 use gitkree_exit::OrError as _;
@@ -102,8 +107,8 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
-    /// Create a worktree of this repository for a branch: its full name, and the folder.
-    AddWorktree(PathBuf, String, PathBuf),
+    /// Create a worktree of this repository: where it starts, and the folder.
+    AddWorktree(PathBuf, Start, PathBuf),
     /// Commit the staged files of a worktree of this repository, with this message.
     Commit(PathBuf, PathBuf, String),
     /// Delete a local branch of this repository: its short name, and the last commit that the user
@@ -126,8 +131,8 @@ pub(crate) enum Request {
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
-    /// Apply a commit of this repository on a local branch: its short name.
-    Pick(PathBuf, Oid, String),
+    /// Apply commits of this repository on a local branch, the oldest first: its short name.
+    Pick(PathBuf, Vec<Oid>, String),
     /// Tell what the deletion of a local branch of this repository loses: its short name.
     PlanDelete(PathBuf, String),
     /// Fetch the remote of the branch, then tell what its deletion loses.
@@ -153,6 +158,8 @@ pub(crate) enum Request {
     RemoveWorktree(PathBuf, PathBuf),
     /// Do the soft reset that the user confirmed.
     Reset(PathBuf, Order),
+    /// Change the history of a local branch.
+    Rewrite(PathBuf, rewrite::Order),
     /// Write a setting of this repository.
     Set(PathBuf, Change),
     /// Change the index of a worktree of this repository.
@@ -160,6 +167,10 @@ pub(crate) enum Request {
     /// Switch a worktree of this repository to a branch: the folder of the worktree, and the full
     /// name of the branch.
     Switch(PathBuf, PathBuf, String),
+    /// Create a tag, and push it when it has a remote.
+    Tag(PathBuf, tag::Order),
+    /// Put a local branch back where it was before an action.
+    Undo(PathBuf, undo::Order),
 }
 
 pub(crate) enum Response {
@@ -207,8 +218,8 @@ pub(crate) enum Response {
     Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
-    /// The cherry-pick of a commit of this repository on a branch: its short name, and the result.
-    Picked(PathBuf, Oid, String, Result<Picked, pick::Refusal>),
+    /// The cherry-pick of commits of this repository on a branch: its short name, and the result.
+    Picked(PathBuf, Vec<Oid>, String, Result<Picked, pick::Refusal>),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
     Planned(PathBuf, String, String, Result<Plan, Refusal>),
     /// The prune of the worktrees of this repository: their number, or the refusal.
@@ -223,12 +234,14 @@ pub(crate) enum Response {
     Pushed(PathBuf, String, Result<usize, push::Refusal>),
     /// The last `git` commands of this repository, or the equivalent of what libgit2 did.
     Ran(PathBuf, Vec<GitCommand>),
-    /// The rebase of a plan, and the number of its new commits.
-    Rebased(PathBuf, Plan, Result<usize, Refusal>),
+    /// The rebase of a plan, and what it did.
+    Rebased(PathBuf, Plan, Result<Rebased, Refusal>),
     /// The removal of a linked worktree of this repository: its folder, and the result.
     Removed(PathBuf, PathBuf, Result<(), worktree::Refusal>),
     /// The soft reset of an order, and its result.
     Reset(PathBuf, Order, Result<(), reset::Refusal>),
+    /// The change in the history of a branch: its new last commit, or the refusal.
+    Rewritten(PathBuf, rewrite::Order, Result<Oid, rewrite::Refusal>),
     /// The change of a setting of this repository, and its result.
     Set(PathBuf, Change, Result<(), WriteError>),
     /// The change of the index of a worktree of this repository: the number of the paths, or the
@@ -237,6 +250,10 @@ pub(crate) enum Response {
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
     Switched(PathBuf, Result<String, SwitchError>),
+    /// The creation of a tag, and its push, or the refusal.
+    Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
+    /// A local branch is back where it was, or the refusal.
+    Undone(PathBuf, undo::Order, Result<(), undo::Refusal>),
 }
 
 /// The system refuses the thread of the worker.
@@ -318,6 +335,8 @@ enum Msg {
     Pushed(PathBuf, String, Result<usize, push::Refusal>),
     /// The `git` commands that a thread ran for this project.
     Ran(PathBuf, Vec<GitCommand>),
+    /// The push of a tag is at its end: the project, the tag and the result.
+    Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
     Ui(Request),
 }
 
@@ -347,8 +366,8 @@ impl State {
     fn answer(&mut self, request: Request) {
         let commands = equivalents(&request);
         match request {
-            Request::AddWorktree(project, full, folder) => {
-                let result = checkout::add_worktree(&project, &full, &folder)
+            Request::AddWorktree(project, start, folder) => {
+                let result = checkout::add_worktree(&project, &start, &folder)
                     .map(|local| return (local, folder));
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Added(project, result));
@@ -378,10 +397,10 @@ impl State {
             Request::ForcePush(project, plan) => self.force_push(project, plan),
             Request::Forget(project) => self.forget(&project),
             Request::Load(project) => self.request_load(project),
-            Request::Pick(project, oid, branch) => {
-                let result = pick::apply(&project, oid, &branch);
+            Request::Pick(project, commits, branch) => {
+                let result = pick::apply(&project, &commits, &branch);
                 self.finish(&project, result.is_ok(), commands);
-                self.reply(Response::Picked(project, oid, branch, result));
+                self.reply(Response::Picked(project, commits, branch, result));
             }
             Request::PlanDelete(project, branch) => {
                 let plan = delete::plan(&project, &branch);
@@ -423,6 +442,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Reset(project, order, result));
             }
+            Request::Rewrite(project, order) => self.rewrite(project, order, commands),
             Request::Set(project, change) => {
                 let result = settings::apply(&project, &change);
                 self.finish(&project, result.is_ok(), commands);
@@ -438,6 +458,8 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Switched(project, result));
             }
+            Request::Tag(project, order) => self.tag(project, order, commands),
+            Request::Undo(project, order) => self.undo(project, order, commands),
         }
     }
 
@@ -649,6 +671,10 @@ impl State {
                 self.reply(Response::Pushed(project, branch, result));
             }
             Msg::Ran(project, commands) => self.show_commands(project, commands),
+            Msg::Tagged(project, order, result) => {
+                self.request_known_load(&project);
+                self.reply(Response::Tagged(project, order, result));
+            }
             Msg::Ui(request) => self.answer(request),
         }
     }
@@ -726,6 +752,13 @@ impl State {
         }
     }
 
+    /// Changes the history of a branch.
+    fn rewrite(&mut self, project: PathBuf, order: rewrite::Order, commands: Vec<GitCommand>) {
+        let result = rewrite::apply(&project, &order);
+        self.finish(&project, result.is_ok(), commands);
+        self.reply(Response::Rewritten(project, order, result));
+    }
+
     /// Tells the UI the last commands of a project.
     fn show_commands(&self, project: PathBuf, commands: Vec<GitCommand>) {
         if !commands.is_empty() {
@@ -753,6 +786,41 @@ impl State {
         }
     }
 
+    /// Creates a tag, then pushes it in a thread of its own, as [`State::push`].
+    fn tag(&mut self, project: PathBuf, order: tag::Order, commands: Vec<GitCommand>) {
+        let created = tag::create(&project, &order);
+        let remote = match (&created, &order.remote) {
+            (Err(_), _) | (Ok(()), None) => {
+                self.finish(&project, created.is_ok(), commands);
+                self.reply(Response::Tagged(project, order, created));
+                return;
+            }
+            (Ok(()), Some(remote)) => remote.clone(),
+        };
+        self.request_load(project.clone());
+        let (folder, pushed) = (project.clone(), order.clone());
+        self.start(
+            project.clone(),
+            "gitkree-push",
+            move || {
+                git_command::keep(commands);
+                let result = tag::push(&folder, &pushed.name, &remote);
+                return Msg::Tagged(folder, pushed, result);
+            },
+            |error| {
+                let refusal = push::Refusal::from(error).into();
+                return Response::Tagged(project, order, Err(refusal));
+            },
+        );
+    }
+
+    /// Puts a branch back where it was.
+    fn undo(&mut self, project: PathBuf, order: undo::Order, commands: Vec<GitCommand>) {
+        let result = undo::apply(&project, &order);
+        self.finish(&project, result.is_ok(), commands);
+        self.reply(Response::Undone(project, order, result));
+    }
+
     /// Watches at each load: notify then repairs the watch of a folder that was deleted and
     /// created again.
     fn watch(&mut self, project: &Path) {
@@ -776,8 +844,8 @@ impl State {
 /// The `git` commands that do the same as a request. None for a read, and for a request that runs `git`.
 fn equivalents(request: &Request) -> Vec<GitCommand> {
     match request {
-        Request::AddWorktree(project, full, folder) => {
-            return git_command::add_worktree(project, full, folder);
+        Request::AddWorktree(project, start, folder) => {
+            return git_command::add_worktree(project, start, folder);
         }
         Request::Commit(..)
         | Request::DeleteOnRemote(..)
@@ -798,18 +866,23 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         Request::DeleteBranch(project, branch, _) => {
             return git_command::delete_branch(project, branch);
         }
-        Request::Pick(project, oid, branch) => return git_command::pick(project, *oid, branch),
+        Request::Pick(project, commits, branch) => {
+            return git_command::pick(project, commits, branch);
+        }
         Request::Prune(project) => return git_command::prune(project),
         Request::Rebase(project, plan) => return git_command::rebase(project, plan),
         Request::RemoveWorktree(project, folder) => {
             return git_command::remove_worktree(project, folder);
         }
         Request::Reset(project, order) => return git_command::reset(project, order),
+        Request::Rewrite(project, order) => return git_command::rewrite(project, order),
         Request::Set(project, change) => return git_command::set(project, change),
         Request::Stage(_, order) => return git_command::stage(order),
         Request::Switch(project, worktree, full) => {
             return git_command::switch(project, worktree, full);
         }
+        Request::Tag(project, order) => return git_command::tag(project, order),
+        Request::Undo(project, order) => return git_command::undo(project, order),
     }
 }
 
@@ -942,6 +1015,15 @@ mod tests {
         fn loaded() -> Self {
             let dir = TempDir::new().unwrap();
             let repo = Repository::init(dir.path()).unwrap();
+            // The CI has no git identity, and a developer can sign the commits
+            let mut config = repo.config().unwrap();
+            for (key, value) in [
+                ("commit.gpgsign", "false"),
+                ("user.email", "test@example.invalid"),
+                ("user.name", "Test"),
+            ] {
+                config.set_str(key, value).unwrap();
+            }
             commit(&repo, &[]);
             let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
             worker.send(Request::Load(dir.path().to_path_buf()));
@@ -990,9 +1072,12 @@ mod tests {
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)
+                    | Response::Rewritten(..)
                     | Response::Set(..)
                     | Response::Staged(..)
-                    | Response::Switched(..) => {}
+                    | Response::Switched(..)
+                    | Response::Tagged(..)
+                    | Response::Undone(..) => {}
                     Response::Ran(_, commands) => return commands,
                 }
             }
@@ -1036,9 +1121,12 @@ mod tests {
                         | Response::Rebased(..)
                         | Response::Removed(..)
                         | Response::Reset(..)
+                        | Response::Rewritten(..)
                         | Response::Set(..)
                         | Response::Staged(..)
-                        | Response::Switched(..),
+                        | Response::Switched(..)
+                        | Response::Tagged(..)
+                        | Response::Undone(..),
                     ) => {}
                 }
             }
@@ -1082,9 +1170,6 @@ mod tests {
     fn a_commit_gives_its_result_then_loads_again() {
         let project = Project::loaded();
         let mut config = project.repo.config().unwrap();
-        config.set_str("user.name", "Ann").unwrap();
-        config.set_str("user.email", "ann@example.invalid").unwrap();
-        config.set_bool("commit.gpgSign", false).unwrap();
         config.set_str("core.hooksPath", "no-hooks").unwrap();
         fs::write(project.dir.path().join("new.txt"), "new").unwrap();
         let mut index = project.repo.index().unwrap();
@@ -1144,9 +1229,12 @@ mod tests {
                 | Response::Rebased(..)
                 | Response::Removed(..)
                 | Response::Reset(..)
+                | Response::Rewritten(..)
                 | Response::Set(..)
                 | Response::Staged(..)
-                | Response::Switched(..) => {}
+                | Response::Switched(..)
+                | Response::Tagged(..)
+                | Response::Undone(..) => {}
                 Response::Loaded(changed, _) => {
                     loaded.insert(changed);
                 }
@@ -1378,12 +1466,6 @@ mod tests {
     #[test]
     fn a_rebase_gives_its_plan_then_loads_again() {
         let project = Project::loaded();
-        let mut config = project.repo.config().unwrap();
-        config.set_str("user.name", "Test").unwrap();
-        config
-            .set_str("user.email", "test@example.invalid")
-            .unwrap();
-        config.set_bool("commit.gpgsign", false).unwrap();
         let root = project.repo.head().unwrap().peel_to_commit().unwrap();
         project.repo.branch("late", &root, false).unwrap();
         commit(&project.repo, &[root.id()]);
@@ -1420,9 +1502,12 @@ mod tests {
             | Response::Rebased(..)
             | Response::Removed(..)
             | Response::Reset(..)
+            | Response::Rewritten(..)
             | Response::Set(..)
             | Response::Staged(..)
-            | Response::Switched(..) => panic!("no plan"),
+            | Response::Switched(..)
+            | Response::Tagged(..)
+            | Response::Undone(..) => panic!("no plan"),
         };
         project.worker.send(Request::Rebase(project.path(), plan));
         project.wait_for(|snap| {
@@ -1464,6 +1549,36 @@ mod tests {
         });
         project.worker.send(Request::Load(project.path()));
         project.worker.rx.recv_timeout(QUIET).unwrap();
+    }
+
+    #[test]
+    fn a_rewrite_and_its_undo_load_again() {
+        let project = Project::loaded();
+        let root = project.repo.head().unwrap().target().unwrap();
+        commit(&project.repo, &[root]);
+        let old = project.repo.head().unwrap().target().unwrap();
+        let branch = project.repo.head().unwrap().shorthand().unwrap().to_owned();
+        project.wait_until_quiet();
+        let order = rewrite::Order {
+            branch: branch.clone(),
+            edit: rewrite::Edit::Message {
+                commit: old,
+                text: "better".to_owned(),
+            },
+            tip: old,
+        };
+        project.worker.send(Request::Rewrite(project.path(), order));
+        project.wait_for(|snap| return snap.commits[0].summary == "better");
+        let new = project.repo.head().unwrap().target().unwrap();
+        project.wait_until_quiet();
+        let back = undo::Order {
+            branch,
+            from: new,
+            is_soft: false,
+            to: old,
+        };
+        project.worker.send(Request::Undo(project.path(), back));
+        project.wait_for(|snap| return snap.commits[0].oid == old);
     }
 
     #[test]
@@ -1516,6 +1631,31 @@ mod tests {
         let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         assert!(matches!(response, Response::Switched(_, Ok(local)) if local == "other"));
         project.wait_for(|snap| return snap.worktrees[0].branch.as_deref() == Some("other"));
+    }
+
+    #[test]
+    fn a_tag_goes_on_its_remote() {
+        let project = Project::loaded();
+        let server = TempDir::new().unwrap();
+        let bare = Repository::init_bare(server.path()).unwrap();
+        let url = server.path().to_str().unwrap();
+        project.repo.remote("origin", url).unwrap();
+        let at = project.repo.head().unwrap().target().unwrap();
+        project.wait_until_quiet();
+        let order = tag::Order {
+            at,
+            name: "v1".to_owned(),
+            remote: Some("origin".to_owned()),
+        };
+        project
+            .worker
+            .send(Request::Tag(project.path(), order.clone()));
+        let tagged = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::Tagged(..)));
+        assert!(matches!(tagged, Some(Response::Tagged(_, found, Ok(()))) if found == order));
+        assert_eq!(bare.refname_to_id("refs/tags/v1").unwrap(), at);
     }
 
     fn commit(repo: &Repository, parents: &[Oid]) {
@@ -1582,9 +1722,12 @@ mod tests {
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)
+                    | Response::Rewritten(..)
                     | Response::Set(..)
                     | Response::Staged(..)
-                    | Response::Switched(..) => {}
+                    | Response::Switched(..)
+                    | Response::Tagged(..)
+                    | Response::Undone(..) => {}
                     Response::Diff(_, read, asked, _, result) => {
                         assert_eq!((read, asked), (change_set, file));
                         return result;

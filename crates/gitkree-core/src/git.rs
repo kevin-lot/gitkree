@@ -64,6 +64,8 @@ pub struct CommitRow {
     pub description: String,
     /// Indices of the worktrees whose HEAD points to this commit.
     pub heads_of: Vec<usize>,
+    /// The full message, with the trailers.
+    pub message: String,
     pub oid: Oid,
     /// The item whose branch the commit is in, in the items of the snapshot: the closest branch
     /// above the commit. A commit of the main branch has none.
@@ -172,6 +174,30 @@ pub struct RepoSnapshot {
 }
 
 impl RepoSnapshot {
+    /// A commit of the snapshot.
+    #[must_use]
+    pub fn commit(&self, oid: Oid) -> Option<&CommitRow> {
+        let row = self.index.get(&oid).or_none()?;
+        return self.commits.get(*row);
+    }
+
+    /// The commits from `tip` to `oldest`, the last one first. None when `oldest` is not in this line, or when
+    /// one of them does not have one parent.
+    #[must_use]
+    pub fn commit_line(&self, tip: Oid, oldest: Oid) -> Option<Vec<&CommitRow>> {
+        let mut line = Vec::new();
+        let mut next = tip;
+        loop {
+            let commit = self.commit(next).or_none()?;
+            line.push(commit);
+            match commit.parents.as_slice() {
+                [_] if next == oldest => return Some(line),
+                [parent] => next = *parent,
+                [] | [_, _, ..] => return None,
+            }
+        }
+    }
+
     /// The row of a commit in the graph.
     #[must_use]
     pub fn graph_row(&self, oid: Oid) -> Option<usize> {
@@ -179,6 +205,60 @@ impl RepoSnapshot {
             .index
             .get(&oid)
             .map(|row| return row.saturating_add(self.uncommitted.len()));
+    }
+
+    /// The branches and the worktrees that have a commit.
+    #[must_use]
+    pub fn items_with(&self, oid: Oid) -> Vec<&Item> {
+        let end = match self.index.get(&oid) {
+            None => return Vec::new(),
+            Some(&row) => row,
+        };
+        // The children are before their parents
+        let mut found = HashSet::from([oid]);
+        for commit in self.commits.iter().take(end).rev() {
+            if commit
+                .parents
+                .iter()
+                .any(|parent| return found.contains(parent))
+            {
+                found.insert(commit.oid);
+            }
+        }
+        return self
+            .items
+            .iter()
+            .filter(|item| return found.contains(&item.tip))
+            .collect();
+    }
+
+    /// The number of the commits that `tip` has, that `base` does not have, and that a remote branch has.
+    #[must_use]
+    pub fn pushed_count(&self, tip: Oid, base: Oid) -> usize {
+        let remotes = self
+            .items
+            .iter()
+            .filter(|item| return item.kind == ItemKind::RemoteBranch)
+            .map(|item| return item.tip);
+        let pushed = self.ancestors(remotes);
+        let kept = self.ancestors([base]);
+        return self
+            .ancestors([tip])
+            .iter()
+            .filter(|oid| return pushed.contains(*oid) && !kept.contains(*oid))
+            .count();
+    }
+
+    /// The commits that the `tips` have, and the tips.
+    fn ancestors(&self, tips: impl IntoIterator<Item = Oid>) -> HashSet<Oid> {
+        let mut found: HashSet<Oid> = tips.into_iter().collect();
+        // The children are before their parents
+        for commit in &self.commits {
+            if found.contains(&commit.oid) {
+                found.extend(&commit.parents);
+            }
+        }
+        return found;
     }
 }
 
@@ -730,6 +810,7 @@ fn walk(
             short: short_id(oid),
             summary: commit.summary().ok().flatten().unwrap_or("").to_owned(),
             description,
+            message: String::from_utf8_lossy(commit.message_bytes()).into_owned(),
             author: Person::from_signature(&author),
             author_time: author.when().seconds(),
             co_authors,
@@ -840,10 +921,25 @@ mod tests {
             time: 0,
             parents: parents.iter().map(|&parent| return oid(parent)).collect(),
             refs: Vec::new(),
+            message: String::new(),
             heads_of: Vec::new(),
             owner: None,
             wt_mask: 0,
         };
+    }
+
+    #[test]
+    fn commit_line_stops_at_a_merge_and_at_the_first_commit() {
+        let snap = forked();
+        let ids = |tip: u8, oldest: u8| {
+            return snap.commit_line(oid(tip), oid(oldest)).map(|line| {
+                return line.iter().map(|commit| return commit.oid).collect();
+            });
+        };
+        assert_eq!(ids(4, 2), Some(vec![oid(4), oid(2)]));
+        assert_eq!(ids(4, 3), None, "not in the line");
+        assert_eq!(ids(4, 1), None, "the first commit has no parent");
+        assert_eq!(ids(5, 3), None, "a merge");
     }
 
     #[test]
@@ -867,6 +963,50 @@ mod tests {
             first_parents(&commits, &index, Some(oid(9))).is_empty(),
             "not loaded"
         );
+    }
+
+    /// `one` is at 4, after 2. `two` is at 5, a merge of 3 and 2. `origin/two` is at 3. All start from 1.
+    fn forked() -> RepoSnapshot {
+        let commits = vec![
+            commit(5, &[3, 2]),
+            commit(4, &[2]),
+            commit(3, &[1]),
+            commit(2, &[1]),
+            commit(1, &[]),
+        ];
+        let items = [
+            ("refs/heads/one", ItemKind::LocalBranch, 4),
+            ("refs/heads/two", ItemKind::LocalBranch, 5),
+            ("refs/remotes/origin/two", ItemKind::RemoteBranch, 3),
+        ]
+        .map(|(key, kind, tip)| {
+            return Item {
+                divergence: None,
+                is_rewritten: false,
+                key: key.to_owned(),
+                kind,
+                name: key.to_owned(),
+                tip: oid(tip),
+                worktree: None,
+            };
+        });
+        return RepoSnapshot {
+            index: commits
+                .iter()
+                .enumerate()
+                .map(|(row, found)| return (found.oid, row))
+                .collect(),
+            commits,
+            git_dir: PathBuf::new(),
+            graph: Layout::default(),
+            items: items.to_vec(),
+            name: String::new(),
+            path: PathBuf::new(),
+            settings: Settings::default(),
+            truncated: false,
+            uncommitted: Vec::new(),
+            worktrees: Vec::new(),
+        };
     }
 
     #[test]
@@ -895,6 +1035,25 @@ mod tests {
             ]
         );
         assert_eq!(items[3].key, "worktree:/wt/spike");
+    }
+
+    #[test]
+    fn items_with_a_commit_and_the_commits_that_a_remote_has() {
+        let snap = forked();
+        let names = |id: u8| -> Vec<&str> {
+            return snap
+                .items_with(oid(id))
+                .iter()
+                .map(|item| return item.name.as_str())
+                .collect();
+        };
+        assert_eq!(names(4), ["refs/heads/one"]);
+        assert_eq!(names(2), ["refs/heads/one", "refs/heads/two"]);
+        assert_eq!(names(3), ["refs/heads/two", "refs/remotes/origin/two"]);
+        assert_eq!(names(9), Vec::<&str>::new());
+        assert_eq!(snap.pushed_count(oid(4), oid(2)), 0);
+        assert_eq!(snap.pushed_count(oid(5), oid(1)), 1);
+        assert_eq!(snap.pushed_count(oid(5), oid(3)), 0);
     }
 
     #[test]

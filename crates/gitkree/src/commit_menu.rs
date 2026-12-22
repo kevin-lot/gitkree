@@ -1,0 +1,477 @@
+//! The selection of more than one commit in the graph, and the menu of the selected commits. The menu has a
+//! block for each checked out branch that has the commits.
+
+use eframe::egui::{
+    self,
+    Modifiers,
+    RichText,
+};
+use git2::Oid;
+use gitkree_core::git::{
+    CommitRow,
+    Item,
+    LOCAL_PREFIX,
+    RepoSnapshot,
+};
+use gitkree_core::{
+    reset,
+    rewrite::{
+        self,
+        Edit,
+    },
+};
+use gitkree_exit::OrNone as _;
+
+use crate::dialog::Topic;
+use crate::rewrite_dialog;
+
+/// The actions on a branch: its short name, then the text and the action of each button.
+type Block<'snap> = (&'snap str, Vec<(String, CommitAction)>);
+
+/// What the user chooses in the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CommitAction {
+    Open(Topic),
+    /// Change the history of a branch without a dialog.
+    Run(rewrite::Order),
+}
+
+/// The marked commits after a click with Ctrl or Shift, the last one first, and the commit that the details
+/// show. `selected` is the one before the click: Shift marks from it to the clicked commit.
+pub(crate) fn mark(
+    snap: &RepoSnapshot,
+    (marked, selected): (&[Oid], Option<Oid>),
+    clicked: Oid,
+    modifiers: Modifiers,
+) -> (Vec<Oid>, Oid) {
+    let start = match selected {
+        None => return (Vec::new(), clicked),
+        Some(start) => start,
+    };
+    if modifiers.shift {
+        let line = snap
+            .commit_line(start, clicked)
+            .or_else(|| return snap.commit_line(clicked, start));
+        return line.map_or_else(
+            || return (Vec::new(), clicked),
+            |commits| {
+                let oids = commits.iter().map(|commit| return commit.oid).collect();
+                return (oids, start);
+            },
+        );
+    }
+    let mut all = marked.to_vec();
+    if all.is_empty() {
+        all.push(start);
+    }
+    let count = all.len();
+    all.retain(|oid| return *oid != clicked);
+    if all.len() == count {
+        all.push(clicked);
+        all.sort_by_key(|oid| return snap.index.get(oid).copied());
+        return (all, clicked);
+    }
+    let shown = all.first().copied().unwrap_or(clicked);
+    return (all, shown);
+}
+
+/// Shows the menu of the `commits`, the last one first, and gives what the user chooses.
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    commits: &[Oid],
+) -> Option<CommitAction> {
+    let mut chosen = None;
+    let blocks = blocks(snap, commits);
+    let is_empty = blocks.is_empty();
+    for (position, (branch, actions)) in blocks.into_iter().enumerate() {
+        if position > 0 {
+            ui.separator();
+        }
+        ui.label(RichText::new(branch).small().weak());
+        for (text, action) in actions {
+            if ui.button(text).clicked() {
+                chosen = Some(action);
+            }
+        }
+    }
+    match commits {
+        [at] => {
+            if !is_empty {
+                ui.separator();
+            }
+            if ui.button("Create tag…").clicked() {
+                chosen = Some(CommitAction::Open(Topic::Tag(*at)));
+            }
+        }
+        [] | [_, _, ..] if is_empty => {
+            ui.label(
+                RichText::new("No squash: a checked out branch must have them in a row").weak(),
+            );
+        }
+        [] | [_, _, ..] => {}
+    }
+    if chosen.is_some() {
+        ui.close();
+    }
+    return chosen;
+}
+
+/// The marked commits that the snapshot still has. They go away when the selected commit is not `shown` any
+/// more, the one of the last frame: the keyboard or a link selects one commit.
+pub(crate) fn valid_marks(
+    snap: &RepoSnapshot,
+    mut marked: Vec<Oid>,
+    [shown, selected]: [Option<Oid>; 2],
+) -> Vec<Oid> {
+    marked.retain(|oid| return snap.index.contains_key(oid));
+    let is_valid = marked.len() > 1
+        && shown == selected
+        && selected.is_some_and(|oid| return marked.contains(&oid));
+    if is_valid {
+        return marked;
+    }
+    return Vec::new();
+}
+
+/// The blocks of the checked out branches that have all the commits. A branch without an action has none.
+fn blocks<'snap>(snap: &'snap RepoSnapshot, commits: &[Oid]) -> Vec<Block<'snap>> {
+    let oldest = match commits.last() {
+        None => return Vec::new(),
+        Some(oldest) => *oldest,
+    };
+    return snap
+        .items_with(oldest)
+        .into_iter()
+        .filter_map(|item| {
+            let branch = checked_out(snap, item).or_none()?;
+            let actions = match commits {
+                [at] => commit_actions(snap, branch, item.tip, *at),
+                [] | [_, _, ..] => squash_action(snap, branch, item.tip, commits)
+                    .into_iter()
+                    .collect(),
+            };
+            return (!actions.is_empty()).then_some((branch, actions));
+        })
+        .collect();
+}
+
+/// The short name of the branch of the item, when a worktree with a folder has it.
+fn checked_out<'snap>(snap: &RepoSnapshot, item: &'snap Item) -> Option<&'snap str> {
+    let worktree = item
+        .worktree
+        .and_then(|position| return snap.worktrees.get(position))
+        .or_none()?;
+    if worktree.prunable {
+        return None;
+    }
+    return item.key.strip_prefix(LOCAL_PREFIX);
+}
+
+/// The possible actions on one commit of a branch whose last commit is `tip`.
+fn commit_actions(
+    snap: &RepoSnapshot,
+    branch: &str,
+    tip: Oid,
+    at: Oid,
+) -> Vec<(String, CommitAction)> {
+    let commit = match snap.commit(at) {
+        None => return Vec::new(),
+        Some(commit) => commit,
+    };
+    let order = |edit: Edit| {
+        return rewrite::Order {
+            branch: branch.to_owned(),
+            edit,
+            tip,
+        };
+    };
+    let open = |text: &str, edit: Edit| {
+        let action = CommitAction::Open(Topic::Rewrite(order(edit)));
+        return (text.to_owned(), action);
+    };
+    let is_last = tip == at;
+    // Without a line, a merge is in the way: the commits cannot be written again
+    let is_in_line = snap.commit_line(tip, at).is_some();
+    let parent = commit.parents.first().copied();
+    let can_go_down =
+        is_in_line && parent.is_some_and(|oid| return snap.commit_line(tip, oid).is_some());
+    let reset = CommitAction::Open(Topic::Reset(reset::Order {
+        branch: branch.to_owned(),
+        target: at,
+        tip,
+    }));
+    return [
+        (is_in_line && !is_last).then(|| return moved(snap, "Move up", order(Edit::MoveUp(at)))),
+        can_go_down.then(|| return moved(snap, "Move down", order(Edit::MoveDown(at)))),
+        (!is_last).then(|| return ("Reset to here…".to_owned(), reset)),
+        is_in_line.then(|| {
+            let text = commit.message.clone();
+            return open("Edit message…", Edit::Message { commit: at, text });
+        }),
+        (commit.parents.len() < 2).then(|| {
+            let text = revert_text(commit);
+            return open("Revert…", Edit::Revert { commit: at, text });
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+}
+
+/// The button of a move. A dialog asks first when a remote has the commits.
+fn moved(snap: &RepoSnapshot, text: &str, order: rewrite::Order) -> (String, CommitAction) {
+    if rewrite_dialog::pushed(snap, &order) == 0 {
+        return (text.to_owned(), CommitAction::Run(order));
+    }
+    return (
+        format!("{text}…"),
+        CommitAction::Open(Topic::Rewrite(order)),
+    );
+}
+
+/// The message that `git revert` writes.
+fn revert_text(commit: &CommitRow) -> String {
+    return format!(
+        "Revert \"{}\"\n\nThis reverts commit {}.",
+        commit.summary, commit.oid
+    );
+}
+
+/// The squash of commits that follow each other in a branch.
+fn squash_action(
+    snap: &RepoSnapshot,
+    branch: &str,
+    tip: Oid,
+    commits: &[Oid],
+) -> Option<(String, CommitAction)> {
+    let (newest, oldest) = (*commits.first().or_none()?, *commits.last().or_none()?);
+    let line = snap.commit_line(tip, oldest).or_none()?;
+    let oids: Vec<Oid> = line.iter().map(|commit| return commit.oid).collect();
+    if !oids.ends_with(commits) {
+        return None;
+    }
+    let messages: Vec<&str> = commits
+        .iter()
+        .rev()
+        .filter_map(|oid| return snap.commit(*oid))
+        .map(|commit| return commit.message.trim())
+        .collect();
+    let order = rewrite::Order {
+        branch: branch.to_owned(),
+        edit: Edit::Squash {
+            newest,
+            oldest,
+            text: messages.join("\n\n"),
+        },
+        tip,
+    };
+    let action = CommitAction::Open(Topic::Rewrite(order));
+    return Some((format!("Squash {} commits…", commits.len()), action));
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use gitkree_core::changes::WorktreeStatus;
+    use gitkree_core::git::{
+        ItemKind,
+        WorktreeInfo,
+    };
+    use gitkree_core::graph::Layout;
+    use gitkree_core::people::Person;
+    use gitkree_core::settings::Settings;
+
+    use super::*;
+
+    pub(crate) fn commit(id: u8, parents: &[u8]) -> CommitRow {
+        return CommitRow {
+            author: Person::default(),
+            author_time: 0,
+            co_authors: Vec::new(),
+            committer: Person::default(),
+            description: String::new(),
+            heads_of: Vec::new(),
+            message: format!("message {id}\n"),
+            oid: oid(id),
+            owner: None,
+            parents: parents.iter().map(|&parent| return oid(parent)).collect(),
+            refs: Vec::new(),
+            short: String::new(),
+            summary: format!("message {id}"),
+            time: 0,
+            wt_mask: 0,
+        };
+    }
+
+    pub(crate) fn oid(byte: u8) -> Oid {
+        return Oid::from_bytes(&[byte; 20]).unwrap();
+    }
+
+    /// `shop-cart` is at 4, after 3, 2 and 1. `shop` is at 6, a merge of 2 and 5. `fix/typo` is free at 5.
+    /// `origin/shop` is at 2.
+    pub(crate) fn snapshot() -> RepoSnapshot {
+        let commits = vec![
+            commit(6, &[2, 5]),
+            commit(5, &[1]),
+            commit(4, &[3]),
+            commit(3, &[2]),
+            commit(2, &[1]),
+            commit(1, &[]),
+        ];
+        let item = |key: &str, kind: ItemKind, tip: u8, worktree: Option<usize>| {
+            return Item {
+                divergence: None,
+                is_rewritten: false,
+                key: key.to_owned(),
+                kind,
+                name: key.to_owned(),
+                tip: oid(tip),
+                worktree,
+            };
+        };
+        let worktree = |name: &str| {
+            return WorktreeInfo {
+                branch: Some(name.to_owned()),
+                changes: WorktreeStatus::default(),
+                head: None,
+                locked: false,
+                name: name.to_owned(),
+                path: PathBuf::from(format!("/wt/{name}")),
+                prunable: false,
+                versus_main: None,
+            };
+        };
+        return RepoSnapshot {
+            index: commits
+                .iter()
+                .enumerate()
+                .map(|(row, found)| return (found.oid, row))
+                .collect::<HashMap<Oid, usize>>(),
+            commits,
+            git_dir: PathBuf::new(),
+            graph: Layout::default(),
+            items: vec![
+                item("refs/heads/fix/typo", ItemKind::LocalBranch, 5, None),
+                item("refs/heads/shop-cart", ItemKind::Worktree, 4, Some(1)),
+                item("refs/heads/shop", ItemKind::Worktree, 6, Some(0)),
+                item("refs/remotes/origin/shop", ItemKind::RemoteBranch, 2, None),
+            ],
+            name: String::new(),
+            path: PathBuf::from("/wt/shop"),
+            settings: Settings::default(),
+            truncated: false,
+            uncommitted: Vec::new(),
+            worktrees: vec![worktree("shop"), worktree("shop-cart")],
+        };
+    }
+
+    #[test]
+    fn a_click_with_ctrl_or_shift_marks_commits() {
+        let snap = snapshot();
+        let ctrl = |marked: &[Oid], shown: u8, clicked: u8| {
+            return mark(
+                &snap,
+                (marked, Some(oid(shown))),
+                oid(clicked),
+                Modifiers::COMMAND,
+            );
+        };
+        let two = vec![oid(4), oid(2)];
+        assert_eq!(ctrl(&[], 2, 4), (two.clone(), oid(4)), "in their order");
+        assert_eq!(ctrl(&two, 4, 4), (vec![oid(2)], oid(2)), "taken away");
+        let shift = |from: Option<u8>, clicked: u8| {
+            let start = (two.as_slice(), from.map(oid));
+            return mark(&snap, start, oid(clicked), Modifiers::SHIFT);
+        };
+        let three = vec![oid(4), oid(3), oid(2)];
+        assert_eq!(shift(Some(2), 4), (three.clone(), oid(2)));
+        assert_eq!(shift(Some(4), 2), (three, oid(4)));
+        assert_eq!(shift(Some(5), 4), (Vec::new(), oid(4)), "no line");
+        assert_eq!(shift(None, 4), (Vec::new(), oid(4)));
+    }
+
+    #[test]
+    fn a_commit_has_the_possible_actions_of_each_checked_out_branch() {
+        let snap = snapshot();
+        let of = |id: u8| {
+            return blocks(&snap, &[oid(id)])
+                .into_iter()
+                .map(|(branch, actions)| {
+                    let texts: Vec<String> =
+                        actions.into_iter().map(|(text, _)| return text).collect();
+                    return (branch.to_owned(), texts.join(" "));
+                })
+                .collect::<Vec<(String, String)>>();
+        };
+        let cart = |texts: &str| return ("shop-cart".to_owned(), texts.to_owned());
+        assert_eq!(of(4), [cart("Move down Edit message… Revert…")]);
+        assert_eq!(
+            of(3),
+            [cart(
+                "Move up Move down… Reset to here… Edit message… Revert…"
+            )],
+            "a remote has the parent"
+        );
+        // 1 is the first commit: 2 cannot go below it
+        assert_eq!(
+            of(2),
+            [
+                cart("Move up… Reset to here… Edit message… Revert…"),
+                ("shop".to_owned(), "Reset to here… Revert…".to_owned())
+            ],
+            "shop has a merge after it"
+        );
+        assert_eq!(
+            of(5),
+            [("shop".to_owned(), "Reset to here… Revert…".to_owned())],
+            "fix/typo has no worktree"
+        );
+        assert_eq!(of(6), [], "a merge at the end");
+    }
+
+    #[test]
+    fn marks_go_away_with_the_selection() {
+        let snap = snapshot();
+        let marked = vec![oid(4), oid(3)];
+        let valid = |marks: Vec<Oid>, [shown, selected]: [u8; 2]| {
+            return valid_marks(&snap, marks, [Some(oid(shown)), Some(oid(selected))]);
+        };
+        assert_eq!(valid(marked.clone(), [3, 3]), marked);
+        assert_eq!(valid(marked.clone(), [4, 3]), [], "the keyboard moved");
+        assert_eq!(valid(marked, [2, 2]), []);
+        assert_eq!(valid(vec![oid(4), oid(9)], [4, 4]), [], "one is gone");
+    }
+
+    #[test]
+    fn squash_needs_commits_that_follow_each_other() {
+        let snap = snapshot();
+        let of = |ids: &[u8]| {
+            let commits: Vec<Oid> = ids.iter().map(|&id| return oid(id)).collect();
+            return blocks(&snap, &commits);
+        };
+        let expected = rewrite::Order {
+            branch: "shop-cart".to_owned(),
+            edit: Edit::Squash {
+                newest: oid(3),
+                oldest: oid(2),
+                text: "message 2\n\nmessage 3".to_owned(),
+            },
+            tip: oid(4),
+        };
+        assert_eq!(
+            of(&[3, 2]),
+            [(
+                "shop-cart",
+                vec![(
+                    "Squash 2 commits…".to_owned(),
+                    CommitAction::Open(Topic::Rewrite(expected))
+                )]
+            )]
+        );
+        assert_eq!(of(&[4, 2]), [], "3 is between them");
+        assert_eq!(of(&[5, 3]), [], "two lines");
+    }
+}

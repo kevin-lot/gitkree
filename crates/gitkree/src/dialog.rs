@@ -1,4 +1,4 @@
-//! The dialog that is open over the window, and the menu of a branch that opens it.
+//! The dialog that is open over the window.
 
 use std::path::{
     Path,
@@ -7,13 +7,13 @@ use std::path::{
 
 use eframe::egui;
 use git2::Oid;
+use gitkree_core::checkout::Start;
 use gitkree_core::delete_remote_branch::Target;
-use gitkree_core::git::{
-    Item,
-    LOCAL_PREFIX,
-    RepoSnapshot,
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::{
+    reset,
+    rewrite,
 };
-use gitkree_core::reset::Order;
 
 use crate::delete_dialog::{
     self,
@@ -44,10 +44,18 @@ use crate::reset_dialog::{
     self,
     ResetDialog,
 };
+use crate::rewrite_dialog::{
+    self,
+    RewriteDialog,
+};
 use crate::settings_dialog::{
     self,
     Field,
     SettingsDialog,
+};
+use crate::tag_dialog::{
+    self,
+    TagDialog,
 };
 use crate::worker::Request;
 use crate::worktree_dialog::{
@@ -63,7 +71,9 @@ pub(crate) enum Dialog {
     Rebase(RebaseDialog),
     Remove(RemoveDialog),
     Reset(ResetDialog),
+    Rewrite(RewriteDialog),
     Setting(SettingsDialog),
+    Tag(TagDialog),
     Worktree(WorktreeDialog),
 }
 
@@ -83,9 +93,9 @@ impl Dialog {
                 return Self::DeleteOnRemote(DeleteRemoteBranchDialog::new(project, target));
             }
             Topic::ForcePush(branch) => return Self::Push(PushDialog::new(project, branch)),
-            Topic::NewWorktree(branch) => {
+            Topic::NewWorktree(start) => {
                 let parent = options.worktrees_of(project);
-                return Self::Worktree(WorktreeDialog::new(project, branch, parent));
+                return Self::Worktree(WorktreeDialog::new(project, start, parent));
             }
             Topic::Pull { branch, onto } => {
                 return Self::Rebase(RebaseDialog::of_pull(project, branch, onto));
@@ -97,9 +107,13 @@ impl Dialog {
                 return Self::Remove(RemoveDialog::new(project, snap, folder));
             }
             Topic::Reset(order) => return Self::Reset(ResetDialog::new(project, snap, order)),
+            Topic::Rewrite(order) => {
+                return Self::Rewrite(RewriteDialog::new(project, snap, order));
+            }
             Topic::Setting(field) => {
                 return Self::Setting(SettingsDialog::new(project, snap, field));
             }
+            Topic::Tag(at) => return Self::Tag(TagDialog::new(project, snap, at)),
         }
     }
 
@@ -112,7 +126,9 @@ impl Dialog {
             Self::Rebase(dialog) => return show_rebase(dialog, ctx),
             Self::Remove(dialog) => return show_remove(dialog, ctx),
             Self::Reset(dialog) => return show_reset(dialog, ctx),
+            Self::Rewrite(dialog) => return show_rewrite(dialog, ctx),
             Self::Setting(dialog) => return show_setting(dialog, ctx),
+            Self::Tag(dialog) => return show_tag(dialog, ctx),
             Self::Worktree(dialog) => return show_worktree(dialog, ctx),
         }
     }
@@ -137,8 +153,8 @@ pub(crate) enum Topic {
     DeleteOnRemote(Target),
     /// The force push of a local branch: its short name.
     ForcePush(String),
-    /// A new worktree for a branch: its full name.
-    NewWorktree(String),
+    /// A new worktree for a branch, or for a new branch at a commit.
+    NewWorktree(Start),
     /// The pull of a local branch that has commits of its own: its short name, and the full name of its
     /// upstream.
     Pull {
@@ -153,65 +169,12 @@ pub(crate) enum Topic {
     /// The removal of a linked worktree: its folder.
     RemoveWorktree(PathBuf),
     /// The soft reset of a local branch to a commit.
-    Reset(Order),
+    Reset(reset::Order),
+    /// A change in the history of a local branch.
+    Rewrite(rewrite::Order),
     Setting(Field),
-}
-
-/// The menu of a local branch: the actions that no drag and drop does. It gives the dialog that the user wants.
-pub(crate) fn branch_menu(ui: &mut egui::Ui, branch: &str) -> Option<Topic> {
-    let mut topic = None;
-    if ui.button("Rename…").clicked() {
-        topic = Some(Topic::Setting(Field::Rename(branch.to_owned())));
-        ui.close();
-    }
-    if ui.button("Set upstream…").clicked() {
-        topic = Some(Topic::Setting(Field::Upstream(branch.to_owned())));
-        ui.close();
-    }
-    return topic;
-}
-
-/// The menu of a commit: a new branch, or the reset of a local branch of `items` to it. It gives the
-/// dialog that the user wants.
-pub(crate) fn commit_menu(ui: &mut egui::Ui, at: Oid, items: &[Item]) -> Option<Topic> {
-    let create = ui.button("Create branch…").clicked();
-    if create {
-        ui.close();
-    }
-    let reset = ui
-        .menu_button("Reset branch to here", |branches| {
-            return reset_menu(branches, at, items);
-        })
-        .inner
-        .flatten();
-    return create
-        .then_some(Topic::Setting(Field::Create(at, None)))
-        .or(reset);
-}
-
-/// The local branches that can move to the commit `at`: the ones that are not on it.
-fn reset_menu(ui: &mut egui::Ui, at: Oid, items: &[Item]) -> Option<Topic> {
-    let mut topic = None;
-    let movable = items
-        .iter()
-        .filter(|item| return item.tip != at)
-        .filter_map(|item| {
-            return item
-                .key
-                .strip_prefix(LOCAL_PREFIX)
-                .map(|branch| return (branch, item.tip));
-        });
-    for (branch, tip) in movable {
-        if ui.button(format!("{branch}…")).clicked() {
-            ui.close();
-            topic = Some(Topic::Reset(Order {
-                branch: branch.to_owned(),
-                target: at,
-                tip,
-            }));
-        }
-    }
-    return topic;
+    /// A new tag at a commit.
+    Tag(Oid),
 }
 
 fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
@@ -372,6 +335,24 @@ fn show_reset(dialog: &mut ResetDialog, ctx: &egui::Context) -> Outcome {
     };
 }
 
+fn show_rewrite(dialog: &mut RewriteDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let request = match answer {
+        rewrite_dialog::Answer::Close => None,
+        rewrite_dialog::Answer::Run(order) => {
+            Some(Request::Rewrite(dialog.project().to_path_buf(), order))
+        }
+    };
+    return Outcome {
+        closes: true,
+        options: None,
+        request,
+    };
+}
+
 fn show_setting(dialog: &mut SettingsDialog, ctx: &egui::Context) -> Outcome {
     let answer = match dialog.show(ctx) {
         None => return Outcome::default(),
@@ -389,6 +370,24 @@ fn show_setting(dialog: &mut SettingsDialog, ctx: &egui::Context) -> Outcome {
     };
 }
 
+fn show_tag(dialog: &mut TagDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let request = match answer {
+        tag_dialog::Answer::Close => None,
+        tag_dialog::Answer::Create(order) => {
+            Some(Request::Tag(dialog.project().to_path_buf(), order))
+        }
+    };
+    return Outcome {
+        closes: true,
+        options: None,
+        request,
+    };
+}
+
 fn show_worktree(dialog: &mut WorktreeDialog, ctx: &egui::Context) -> Outcome {
     let answer = match dialog.show(ctx) {
         None => return Outcome::default(),
@@ -396,9 +395,9 @@ fn show_worktree(dialog: &mut WorktreeDialog, ctx: &egui::Context) -> Outcome {
     };
     let request = match answer {
         worktree_dialog::Answer::Close => None,
-        worktree_dialog::Answer::Create(folder) => Some(Request::AddWorktree(
+        worktree_dialog::Answer::Create(start, folder) => Some(Request::AddWorktree(
             dialog.project().to_path_buf(),
-            dialog.branch().to_owned(),
+            start,
             folder,
         )),
     };

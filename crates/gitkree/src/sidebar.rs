@@ -27,10 +27,7 @@ use gitkree_core::git::{
 };
 use gitkree_exit::OrNone as _;
 
-use crate::dialog::{
-    self,
-    Topic,
-};
+use crate::dialog::Topic;
 use crate::drag::{
     self,
     DragKind,
@@ -45,6 +42,7 @@ use crate::rebase_dialog::{
     commits_text,
     short_name,
 };
+use crate::settings_dialog::Field;
 use crate::theme;
 
 /// The radius of the corners of the open project.
@@ -85,8 +83,8 @@ const TARGET_STRENGTH: f32 = 0.3;
 pub(crate) enum ItemAction {
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
-    /// Apply a commit on a local branch: its short name.
-    Pick(Oid, String),
+    /// Apply commits on a local branch, the oldest first: its short name.
+    Pick(Vec<Oid>, String),
     /// Forget the worktrees whose folder is missing.
     Prune,
     /// Bring the new commits of the upstream of a branch.
@@ -129,7 +127,8 @@ impl Badge {
                 || return (self.text.clone(), color),
                 |button| {
                     let shade = theme::ink(visuals, button.color);
-                    return (format!("{} {}", button.word, self.text), shade);
+                    let text = format!("{} {}", button.word, self.text);
+                    return (text.trim_start().to_owned(), shade);
                 },
             );
     }
@@ -147,7 +146,7 @@ struct BadgeButton {
     color: Color32,
     /// The tooltip.
     hint: String,
-    /// It shows under the pointer, before the text of the badge.
+    /// It shows under the pointer, before the text of the badge. Empty when the text is enough.
     word: &'static str,
 }
 
@@ -196,8 +195,6 @@ struct RowLook {
 /// A row on the screen, and what a click on one of its badges asks for.
 struct RowResponse {
     action: Option<ItemAction>,
-    /// The row and its buttons: a right-click opens the menu on all of them.
-    menu: egui::Response,
     row: egui::Response,
 }
 
@@ -367,17 +364,18 @@ fn branch_row(
     let dragged = drag::current(ui.ctx(), snap);
     let offer = dragged
         .as_ref()
-        .and_then(|kind| return drag::branch_offer(item, kind));
-    let state = row_drag(item, dragged.as_ref(), offer.as_ref());
+        .and_then(|thing| return drag::branch_offer(item, thing));
+    let kind = dragged.as_ref().map(|thing| return &thing.kind);
+    let state = row_drag(item, kind, offer.as_ref());
     let shown = item_row(ui, look, &state);
     let response = shown.row.on_hover_text(hint);
     // A detached HEAD has no branch to drag
     if item.key.starts_with("refs/") {
-        drag::start(&response, DragKind::Branch(item.key.clone()), &snap.path);
+        drag::start(&response, snap, DragKind::Branch(item.key.clone()));
     }
     return drag::accept(&response, offer)
         .or(shown.action)
-        .or_else(|| return item_action(&response, &shown.menu, item));
+        .or_else(|| return item_action(&response, item));
 }
 
 /// The badge of the files of a worktree that are not committed. No file gives no badge.
@@ -454,19 +452,28 @@ fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Color
     return item_color(snap, item).unwrap_or_else(|| return visuals.weak_text_color());
 }
 
-/// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
-fn item_action(
-    response: &egui::Response,
-    menu: &egui::Response,
-    item: &Item,
-) -> Option<ItemAction> {
+/// The badge that changes the URL of `origin`.
+fn edit_badge() -> Badge {
+    return Badge {
+        button: Some(BadgeButton {
+            action: ItemAction::Open(Topic::Setting(Field::Origin)),
+            color: ACTION_COLOR,
+            hint: "Change the URL of origin".to_owned(),
+            word: "",
+        }),
+        text: "edit url".to_owned(),
+    };
+}
+
+/// What a click or a double-click on a row asks for. The double-click wins.
+fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let is_switch =
         response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/");
     let switch = is_switch.then(|| return ItemAction::Switch(item.key.clone()));
     let show = response
         .clicked()
         .then(|| return ItemAction::Show(item.tip));
-    return menu_action(menu, item).or(switch).or(show);
+    return switch.or(show);
 }
 
 /// Draws one row: the icon, the dot of the branch, the name, and the badges on the right. The name stops before the badges. During
@@ -505,7 +512,6 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     // The buttons keep their place when a word shows: the pointer can go from one to the other
     let mut button_end = right;
     let mut action = None;
-    let mut menu = response.clone();
     let (badges, badge_color) = row_badges(visuals, look, state);
     for badge in badges.iter().rev() {
         let button = badge_button(ui, &response, badge, button_end);
@@ -521,16 +527,13 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         );
         right = shown.left() - BADGE_GAP;
         match button {
-            None => {}
-            Some(found) => {
-                if found.clicked() {
-                    action = badge
-                        .button
-                        .as_ref()
-                        .map(|asked| return asked.action.clone());
-                }
-                menu = menu.union(found);
+            Some(found) if found.clicked() => {
+                action = badge
+                    .button
+                    .as_ref()
+                    .map(|asked| return asked.action.clone());
             }
+            None | Some(_) => {}
         }
     }
     // egui puts the text on a whole pixel: it can end a little after its width
@@ -543,19 +546,8 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     );
     return RowResponse {
         action,
-        menu,
         row: response.on_hover_cursor(CursorIcon::PointingHand),
     };
-}
-
-/// The dialog that the user chooses in the menu of a local branch.
-fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
-    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
-    let mut action = None;
-    response.context_menu(|menu| {
-        action = dialog::branch_menu(menu, branch).map(ItemAction::Open);
-    });
-    return action;
 }
 
 /// The number of the linked worktrees whose folder is missing: they have no slot.
@@ -600,6 +592,21 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
         shelf: snap.items.iter().filter(is_free).collect(),
         slots,
     };
+}
+
+/// The badge that forgets the worktrees whose folder is missing.
+fn prune_badge(missing: usize) -> Option<Badge> {
+    return (missing > 0).then(|| {
+        return Badge {
+            button: Some(BadgeButton {
+                action: ItemAction::Prune,
+                color: ACTION_COLOR,
+                hint: format!("Forget the worktrees whose folder is missing: {missing}"),
+                word: "",
+            }),
+            text: format!("prune {missing}"),
+        };
+    });
 }
 
 /// The tooltip of the button of a pull.
@@ -680,8 +687,9 @@ fn remote_content(
     snap: &RepoSnapshot,
     remote: &Remote<'_>,
 ) -> Option<ItemAction> {
-    section_title(ui, icons::REMOTE_BRANCH, remote.name);
-    let mut action = None;
+    let badge = (remote.name == ORIGIN).then(edit_badge);
+    let (end, mut action) = title_button(ui, remote.name, badge, true);
+    section_title(ui, icons::REMOTE_BRANCH, remote.name, end);
     for branch in &remote.branches {
         action = remote_row(ui, snap, branch).or_else(|| return action.take());
     }
@@ -713,9 +721,18 @@ fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Ite
     );
 }
 
-/// The remotes that have a branch: `origin`, then the others by name.
+/// The remotes that have a branch: `origin`, then the others by name. `origin` is there also without a branch:
+/// its title changes its URL.
 fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
     let mut found: BTreeMap<(bool, &str), Vec<&Item>> = BTreeMap::new();
+    if snap
+        .settings
+        .remotes
+        .iter()
+        .any(|remote| return remote == ORIGIN)
+    {
+        found.insert((false, ORIGIN), Vec::new());
+    }
     for item in &snap.items {
         if item.kind == ItemKind::RemoteBranch {
             let (name, _) = remote_parts(snap, &item.name);
@@ -726,53 +743,6 @@ fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
         .into_iter()
         .map(|((_, name), branches)| return Remote { branches, name })
         .collect();
-}
-
-/// The badge that removes a linked worktree, after a confirmation. The main worktree has none.
-fn remove_badge(slot: &Slot<'_>) -> Option<Badge> {
-    if slot.position == 0 {
-        return None;
-    }
-    let folder = slot.worktree.path.clone();
-    return Some(Badge {
-        button: Some(BadgeButton {
-            action: ItemAction::Open(Topic::RemoveWorktree(folder)),
-            color: theme::RED,
-            hint: "Remove the worktree, after a confirmation: its branch stays".to_owned(),
-            word: "remove…",
-        }),
-        text: icons::TRASH.to_owned(),
-    });
-}
-
-/// Draws the badge that removes a linked worktree at the end of the next line. Gives the width that it takes,
-/// and its action after a click.
-fn remove_button(ui: &egui::Ui, slot: &Slot<'_>) -> (f32, Option<ItemAction>) {
-    let badge = match remove_badge(slot) {
-        // The name of a drop takes its place
-        Some(badge) if !egui::DragAndDrop::has_any_payload(ui.ctx()) => badge,
-        None | Some(_) => return (END_GAP, None),
-    };
-    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
-    let id = ui.scope_id().with(("remove", &slot.worktree.path));
-    let line = ui.interact(rect, id, egui::Sense::hover());
-    let right = rect.right() - END_GAP;
-    let button = badge_button(ui, &line, &badge, right);
-    let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
-    let (text, color) = badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
-    let shown = ui.painter().text(
-        egui::pos2(right, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        text,
-        egui::FontId::proportional(BADGE_FONT),
-        color,
-    );
-    let action = button
-        .filter(egui::Response::clicked)
-        .and(badge.button)
-        .map(|asked| return asked.action);
-    return (rect.right() - shown.left() + BADGE_GAP, action);
 }
 
 /// The texts on the right of a row, and their color.
@@ -848,17 +818,17 @@ fn section_frame() -> egui::Frame {
     return egui::Frame::new().inner_margin(Margin::same(SECTION_MARGIN));
 }
 
-/// The first line of a section of branches: its icon, then its name.
-fn section_title(ui: &mut egui::Ui, icon: &str, name: &str) {
+/// The first line of a section of branches: its icon, then its name. `end` is the width that it leaves.
+fn section_title(ui: &mut egui::Ui, icon: &str, name: &str, end: f32) {
     ui.horizontal(|line| {
-        line.set_max_width(line.available_width() - END_GAP);
+        line.set_max_width(line.available_width() - end);
         title_name(line, Some(icon), name);
     });
 }
 
 /// The inside of the section of the local branches that no worktree has.
 fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ItemAction> {
-    section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE);
+    section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE, END_GAP);
     let mut action = None;
     for item in items {
         action = shelf_row(ui, snap, item).or_else(|| return action.take());
@@ -888,36 +858,25 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Item
     return branch_row(ui, snap, item, &shelf_look(ui.visuals(), snap, item), &hint);
 }
 
-/// The branch of a slot: its short name. A worktree with a detached HEAD has none.
-fn slot_branch<'snap>(slot: &Slot<'snap>) -> Option<&'snap str> {
-    let item = slot.item.or_none()?;
-    return item.key.strip_prefix(LOCAL_PREFIX);
-}
-
-/// The inside of the section of a worktree: its folder with the badge that removes it, then its branch. A drop on the folder switches the
+/// The inside of the section of a worktree: its folder with its badge, then its branch. A drop on the folder switches the
 /// worktree.
 fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
     let worktree = slot.worktree;
-    let missing = missing_count(snap);
     // Under the name: the background of a drop
     let back = ui.painter().add(egui::Shape::Noop);
     let offer = drag::current(ui.ctx(), snap).and_then(|dragged| {
-        return drag::worktree_offer(snap, &worktree.path, slot_branch(slot), &dragged);
+        return drag::worktree_offer(snap, &worktree.path, &dragged.kind);
     });
-    let (remove_w, removed) = remove_button(ui, slot);
-    let end = title_end(ui, offer.as_ref(), remove_w);
+    let folder = worktree.path.display().to_string();
+    let (button_w, asked) = title_button(ui, &folder, title_badge(snap, slot), false);
+    let end = title_end(ui, offer.as_ref(), button_w);
     let title = ui.horizontal(|line| {
         // The width comes first: it puts the next widget at the start of the line
         line.set_max_width(line.available_width() - end);
-        let header = title_name(line, slot_icon(slot), &folder_name(&worktree.path))
-            .on_hover_text(title_hint(&worktree.path, missing));
-        return slot_menu(&header, missing);
+        title_name(line, slot_icon(slot), &folder_name(&worktree.path)).on_hover_text(folder);
     });
     let dropped = title_drop(ui, &worktree.path, offer, title.response.rect, back);
-    return slot_item(ui, snap, slot)
-        .or(removed)
-        .or(title.inner)
-        .or(dropped);
+    return slot_item(ui, snap, slot).or(asked).or(dropped);
 }
 
 /// The tooltip of the item of a slot: the folder, the changes, the distance to the upstream, then the
@@ -996,31 +955,13 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
     }
 }
 
-/// The menu of the title of a slot: the prune of the missing worktrees.
-fn slot_menu(response: &egui::Response, missing: usize) -> Option<ItemAction> {
-    if missing == 0 {
-        return None;
-    }
-    let mut action = None;
-    response.context_menu(|menu| {
-        if menu
-            .button(format!("Prune {missing} missing worktrees"))
-            .clicked()
-        {
-            menu.close();
-            action = Some(ItemAction::Prune);
-        }
-    });
-    return action;
-}
-
 /// The width that the section of a worktree needs for its title and for its branch.
 fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
     let name = folder_name(&slot.worktree.path);
-    let remove = remove_badge(slot).map_or(0.0, |badge| {
+    let button = title_badge(snap, slot).map_or(0.0, |badge| {
         return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
     });
-    let title = title_width(ui, slot_icon(slot), &name) + remove;
+    let title = title_width(ui, slot_icon(slot), &name) + button;
     let branch = row_width(ui, &slot_look(ui.visuals(), snap, slot));
     return title.max(branch);
 }
@@ -1032,6 +973,62 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
         .painter()
         .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
     return galley.size().x;
+}
+
+/// The badge at the end of the title of a slot: a linked worktree can go away, and the main one tells that
+/// worktrees are missing.
+fn title_badge(snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<Badge> {
+    if slot.position == 0 {
+        return prune_badge(missing_count(snap));
+    }
+    let folder = slot.worktree.path.clone();
+    return Some(Badge {
+        button: Some(BadgeButton {
+            action: ItemAction::Open(Topic::RemoveWorktree(folder)),
+            color: theme::RED,
+            hint: "Remove the worktree, after a confirmation: its branch stays".to_owned(),
+            word: "remove…",
+        }),
+        text: icons::TRASH.to_owned(),
+    });
+}
+
+/// Draws a badge at the end of the next line. `is_quiet` shows it only when the pointer is on the line. Gives the
+/// width that it takes, and its action after a click.
+fn title_button(
+    ui: &egui::Ui,
+    key: &str,
+    badge: Option<Badge>,
+    is_quiet: bool,
+) -> (f32, Option<ItemAction>) {
+    let badge = match badge {
+        // The name of a drop takes its place
+        Some(badge) if !egui::DragAndDrop::has_any_payload(ui.ctx()) => badge,
+        None | Some(_) => return (END_GAP, None),
+    };
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
+    let id = ui.scope_id().with(("title_button", key));
+    let line = ui.interact(rect, id, egui::Sense::hover());
+    if is_quiet && !line.contains_pointer() {
+        return (END_GAP, None);
+    }
+    let right = rect.right() - END_GAP;
+    let button = badge_button(ui, &line, &badge, right);
+    let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
+    let (text, color) = badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
+    let shown = ui.painter().text(
+        egui::pos2(right, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        text,
+        egui::FontId::proportional(BADGE_FONT),
+        color,
+    );
+    let action = button
+        .filter(egui::Response::clicked)
+        .and(badge.button)
+        .map(|asked| return asked.action);
+    return (rect.right() - shown.left() + BADGE_GAP, action);
 }
 
 /// Shows what a drop on the title of a slot does, and gives its action after the drop. `back` is the shape
@@ -1066,25 +1063,15 @@ fn title_drop(
     return drag::accept(&response, Some(offer));
 }
 
-/// The width that the title of a slot leaves at its end: for the name of a drop, or for the badge that
-/// removes the worktree.
-fn title_end(ui: &egui::Ui, offer: Option<&Offer>, remove_w: f32) -> f32 {
-    return offer.map_or(remove_w, |shown| {
+/// The width that the title of a slot leaves at its end: for the name of a drop, or for its badge.
+fn title_end(ui: &egui::Ui, offer: Option<&Offer>, button_w: f32) -> f32 {
+    return offer.map_or(button_w, |shown| {
         let font = egui::FontId::proportional(BADGE_FONT);
         let label = ui
             .painter()
             .layout_no_wrap(shown.label.to_owned(), font, shown.color);
         return label.size().x + END_GAP + BADGE_GAP;
     });
-}
-
-/// The tooltip of the title of a slot: its folder, and the missing worktrees that its menu prunes.
-fn title_hint(folder: &Path, missing: usize) -> String {
-    let place = folder.display().to_string();
-    if missing == 0 {
-        return place;
-    }
-    return format!("{place}\n{missing} worktrees have no folder: right-click to prune them.");
 }
 
 /// Draws the title of a section: its icon, then its name.
@@ -1560,12 +1547,12 @@ mod tests {
             ]);
         }
         frame(Vec::new());
-        let (_, menu) = frame(Vec::new());
-        assert!(place(&menu, "Rename…").is_some(), "the menu of the branch");
+        let (_, shapes) = frame(Vec::new());
+        assert!(place(&shapes, "Rename…").is_none(), "no menu");
     }
 
     #[test]
-    fn remotes_give_a_section_to_each_remote_with_a_branch() {
+    fn remotes_give_a_section_to_each_remote_with_a_branch_and_to_origin() {
         let mut snap = snapshot();
         snap.settings.remotes = ["empty", "fork", "origin", "team/shop"]
             .map(str::to_owned)
@@ -1611,6 +1598,10 @@ mod tests {
                 ("team/shop", names(&["dev"])),
             ]
         );
+        snap.items.clear();
+        let alone = remotes(&snap);
+        assert_eq!(alone.len(), 1, "origin without a branch");
+        assert_eq!(alone[0].name, ORIGIN);
     }
 
     #[test]
@@ -1736,12 +1727,52 @@ mod tests {
     }
 
     #[test]
-    fn title_hint_tells_how_to_prune_the_missing_worktrees() {
-        let folder = Path::new("/project");
-        assert_eq!(title_hint(folder, 0), "/project");
+    fn title_buttons_prune_and_change_the_url_of_origin() {
+        let snap = snapshot();
+        let ctx = theme::tests::context();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (action, output.shapes.clone());
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+        };
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| {
+                return egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                };
+            };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(true)]);
+            return frame(vec![button(false)]).0;
+        };
+        let (_, rest) = frame(Vec::new());
+        let prune = place(&rest, "prune 1").unwrap();
+        assert_eq!(place(&rest, "edit url"), None, "no pointer");
+        assert_eq!(click(prune), Some(ItemAction::Prune));
+        let origin = place(&rest, ORIGIN).unwrap();
+        frame(vec![egui::Event::PointerMoved(origin)]);
+        let (_, shown) = frame(Vec::new());
+        let edit = place(&shown, "edit url").unwrap();
         assert_eq!(
-            title_hint(folder, 2),
-            "/project\n2 worktrees have no folder: right-click to prune them."
+            click(edit),
+            Some(ItemAction::Open(Topic::Setting(Field::Origin)))
         );
     }
 
@@ -1755,6 +1786,7 @@ mod tests {
         egui::DragAndDrop::set_payload(
             &ctx,
             drag::Dragged {
+                holders: Vec::new(),
                 kind,
                 project: snap.path.clone(),
             },

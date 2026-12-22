@@ -26,18 +26,17 @@ gitkree shows the git history of more than one project in one window, with their
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
   worktree to switch this worktree. The trash icon next to its name removes a linked worktree.
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
-  of its own. Three buttons in the sidebar create a branch from it, create a worktree for it, or
+  of its own. Buttons in the sidebar create a branch or a worktree from it, rename it, set its upstream, or
   delete it.
-- **New branch and reset**: a right-click on a commit creates a branch there, or moves a branch to
-  it (soft reset: the files stay).
-- **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
-  `origin`.
-- **Cherry-pick**: drag a commit of the graph onto a worktree to apply it on its branch.
+- **Drag commits**: onto a local branch to cherry-pick them, or onto a button to start a branch or a
+  worktree there.
+- **Clean the history**: a right-click on a commit moves it, changes its message, reverts it, resets the
+  branch to it or creates a tag. Select several commits to squash them. The notification has an "undo".
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local
 repositories, switches the branch of a worktree, creates and removes worktrees, changes the settings
-of a branch or of `origin`, rebases a branch, commits, fetches the remotes, pulls and pushes, and
+of a branch or of `origin`, rebases a branch, changes its commits, creates tags, commits, fetches the remotes, pulls and pushes, and
 deletes a branch of a remote.
 
 ## Install

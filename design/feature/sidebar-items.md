@@ -59,9 +59,9 @@ name of the branch in gray. On its right, it shows these counts. A count of zero
   tooltip of the branch of a linked worktree.
 - The tooltip also gives the kind of the item, the folder of a worktree, and the counts in words.
 - A click on the row shows the last commit of the item.
-- A right-click on a local branch gives ["Rename…"](branch-rename.md) and
-  ["Set upstream…"](branch-upstream.md). A remote branch has no menu.
-- The menu has no entry for an action that a [drag and drop](worktree-slots.md#drag-and-drop) does.
+- The sidebar has no menu: a [drag and drop](worktree-slots.md#drag-and-drop) does the actions of a branch.
+- The word "remove" shows on the line of a project under the pointer. It takes the project out of the list, and its
+  folder stays.
 - The folder of the project opens from the [footer](footer.md).
 
 ### Labels of the graph

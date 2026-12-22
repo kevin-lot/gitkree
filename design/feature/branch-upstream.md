@@ -7,8 +7,7 @@
 was necessary to set it.
 
 ## Feature
-"Set upstream…", in the menu of a right-click on a local branch, opens a dialog with the upstream of
-the branch: see [0004](../decision/0004-write-the-settings-of-the-branches.md).
+A local branch of the sidebar dropped on the button "set upstream" opens a dialog with the upstream of the branch: see [0004](../decision/0004-write-the-settings-of-the-branches.md).
 
 - Without an upstream, the field starts with `origin/<branch>`.
 - A list gives the remote branches, the one with the same name first. A click puts its name in the
