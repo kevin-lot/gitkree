@@ -26,7 +26,7 @@ slots: the rule of git becomes visible, and needs no text.
 | Branch of a worktree | The object in the slot, with the color of the branch. |
 | Worktree without a branch | A dashed object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
-| Local branch in a worktree | On the shelf too, with a lock and "in <worktree>". It cannot move. |
+| Local branch in a worktree | On the shelf too, with a tree and "in <worktree>". It cannot move. |
 | Remote branch | A row in a "Remote" group under the shelf, as today. |
 
 ### Slot
@@ -47,7 +47,7 @@ a slot that refuses it shows a lock and the reason.
 |---|---|---|---|
 | A free branch | A slot | The worktree switches to the branch. | `git switch` in this worktree |
 | A free branch | The empty space under the slots | A new worktree for the branch. | `git worktree add` |
-| A locked branch | Any place | Refused: "<branch> is in <worktree>". | — |
+| A branch that is checked out | Any place | Refused: "<branch> is in <worktree>". | — |
 | A commit of the graph | A slot | The commit is applied on the branch of the slot. | `git cherry-pick` |
 | A slot | A different slot | The branch of the first slot is rebased onto the branch of the second. | `git rebase` |
 
@@ -69,7 +69,7 @@ Each stage is a pull request. A write needs a decision record first.
 1. The slots and the shelf, read only. The drops are not possible yet. Done.
 2. Drop a branch on a slot, and on the empty space: the switch in any worktree, and
    `git worktree add` ([0009](../decision/0009-switch-and-add-a-worktree.md)). Done: the zone of
-   the empty space shows only during a drag, and the locked branches cannot be dragged.
+   the empty space shows only during a drag, and the branches that are checked out cannot be dragged.
    Remove worktree and prune in the menu of the title of a slot
    ([0010](../decision/0010-remove-a-worktree.md)). Done.
 3. "Rebase on main" and "Land in main" ([0011](../decision/0011-land-a-branch-in-main.md)). Done:
@@ -80,7 +80,7 @@ Each stage is a pull request. A write needs a decision record first.
 
 ## Examples
 Good: the user drags `fix/file-click` from the shelf to the empty space. A new slot
-`gitkree-fix-file-click` appears with this branch. On the shelf, `fix/file-click` now has a lock.
+`gitkree-fix-file-click` appears with this branch. On the shelf, `fix/file-click` now has a tree.
 
 Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is
 applied on `feat/history-search`, and the files of this worktree follow.

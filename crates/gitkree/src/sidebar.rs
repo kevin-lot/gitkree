@@ -1,6 +1,6 @@
 //! The items of a project in the sidebar: a slot for each worktree with its branch, then the shelf of
 //! the local branches, then the remote branches. A worktree has one branch, and a branch is in one
-//! worktree: a branch in a slot has a lock on the shelf.
+//! worktree: a branch in a slot has the worktree icon on the shelf.
 
 use std::path::{Path, PathBuf};
 
@@ -16,8 +16,18 @@ use crate::graph_view::{branch_color, color_slot};
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 
+/// The size of the text of a badge.
+const BADGE_FONT: f32 = 12.0;
+/// The space between the border of a card and its content.
+const CARD_MARGIN: i8 = 4;
+/// The space on the right of a row.
+const END_GAP: f32 = 10.0;
 /// The height of a row of an item.
 const ITEM_ROW_H: f32 = 28.0;
+/// The size of the text of a name.
+const NAME_FONT: f32 = 14.0;
+/// The space before the name of a row: the icon is in it.
+const NAME_LEFT: f32 = 36.0;
 
 /// What the user drags to a slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,7 +82,8 @@ struct RowLook {
     badge: Option<String>,
     /// The color of the icon and of the name. None gives the colors of the text.
     color: Option<Color32>,
-    icon: &'static str,
+    /// None for a branch that is not checked out.
+    icon: Option<&'static str>,
     name: String,
 }
 
@@ -83,6 +94,24 @@ struct Slot<'snap> {
     /// The position of the worktree in the snapshot: 0 is the main worktree.
     position: usize,
     worktree: &'snap WorktreeInfo,
+}
+
+/// The width that shows each row of a project without a cut.
+pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
+    let parts = parts(snap);
+    let slots = parts
+        .slots
+        .iter()
+        .map(|slot| return slot_width(ui, snap, slot));
+    let shelf = parts
+        .shelf
+        .iter()
+        .map(|item| return row_width(ui, &shelf_look(ui.visuals(), snap, item)));
+    let remote = parts
+        .remote
+        .iter()
+        .map(|item| return row_width(ui, &remote_look(snap, item)));
+    return slots.chain(shelf).chain(remote).fold(0.0, f32::max);
 }
 
 /// Starts the drag of a thing of a project.
@@ -138,13 +167,8 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
         section_title(ui, "Remote");
     }
     for item in &parts.remote {
-        let look = RowLook {
-            badge: None,
-            color: item_color(snap, item),
-            icon: icons::REMOTE_BRANCH,
-            name: item.name.clone(),
-        };
-        let response = item_row(ui, &look).on_hover_text(icons::item_hint(item.kind));
+        let response =
+            item_row(ui, &remote_look(snap, item)).on_hover_text(icons::item_hint(item.kind));
         drag(&response, DragKind::Branch(item.key.clone()), &snap.path);
         let found = item_action(&response, item);
         action = found.or(action);
@@ -242,6 +266,12 @@ fn folder_name(path: &Path) -> String {
     );
 }
 
+/// The worktree where a local branch is checked out.
+fn holder<'snap>(snap: &'snap RepoSnapshot, item: &Item) -> Option<&'snap WorktreeInfo> {
+    let position = item.worktree.or_none()?;
+    return snap.worktrees.get(position);
+}
+
 /// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let is_switch =
@@ -272,10 +302,11 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
         |color| return (color, color),
     );
     let middle = rect.center().y;
+    // The names stay aligned, also without an icon
     painter.text(
         egui::pos2(rect.left() + 12.0, middle),
         egui::Align2::LEFT_CENTER,
-        look.icon,
+        look.icon.unwrap_or_default(),
         egui::FontId::proportional(16.0),
         icon_color,
     );
@@ -283,20 +314,20 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
         || return rect.right(),
         |text| {
             let badge = painter.text(
-                egui::pos2(rect.right() - 10.0, middle),
+                egui::pos2(rect.right() - END_GAP, middle),
                 egui::Align2::RIGHT_CENTER,
                 text,
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(BADGE_FONT),
                 visuals.weak_text_color(),
             );
             return badge.left() - 8.0;
         },
     );
     ui.painter_at(rect.with_max_x(name_right)).text(
-        egui::pos2(rect.left() + 36.0, middle),
+        egui::pos2(rect.left() + NAME_LEFT, middle),
         egui::Align2::LEFT_CENTER,
         &look.name,
-        egui::FontId::proportional(14.0),
+        egui::FontId::proportional(NAME_FONT),
         text_color,
     );
     return response.on_hover_cursor(CursorIcon::PointingHand);
@@ -388,52 +419,70 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     };
 }
 
+/// How a remote branch looks.
+fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
+    return RowLook {
+        badge: None,
+        color: item_color(snap, item),
+        icon: Some(icons::REMOTE_BRANCH),
+        name: item.name.clone(),
+    };
+}
+
+/// The width that a row needs for its name and its badge.
+fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
+    let badge = look.badge.as_ref().map_or(0.0, |text| {
+        return text_width(ui, text, BADGE_FONT) + 8.0;
+    });
+    return NAME_LEFT + text_width(ui, &look.name, NAME_FONT) + badge + END_GAP;
+}
+
 /// A small title above a part of the items.
 fn section_title(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).small().weak());
 }
 
-/// Draws a local branch on the shelf. A branch that a worktree has gets a lock and the name of this
-/// worktree.
-fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ItemAction> {
-    let holder = item
-        .worktree
-        .and_then(|position| return snap.worktrees.get(position));
-    let response = match holder {
+/// How a local branch looks on the shelf. A branch that is checked out in a worktree has the worktree
+/// icon and the name of this worktree.
+fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
+    match holder(snap, item) {
         None => {
-            let look = RowLook {
+            return RowLook {
                 badge: item.divergence.and_then(divergence_text),
                 color: item_color(snap, item),
-                icon: icons::LOCAL_BRANCH,
+                icon: None,
                 name: item.name.clone(),
             };
-            let hint = item.divergence.map_or_else(
-                || return icons::item_hint(ItemKind::LocalBranch).to_owned(),
-                |divergence| {
-                    let kind = icons::item_hint(ItemKind::LocalBranch);
-                    return format!("{kind}\n{}", divergence_hint(divergence));
-                },
-            );
-            let response = item_row(ui, &look).on_hover_text(hint);
-            drag(&response, DragKind::Branch(item.key.clone()), &snap.path);
-            response
         }
         Some(worktree) => {
-            let folder = folder_name(&worktree.path);
-            let look = RowLook {
-                badge: Some(format!("in {folder}")),
-                color: Some(ui.visuals().weak_text_color()),
-                icon: icons::LOCKED,
+            return RowLook {
+                badge: Some(format!("in {}", folder_name(&worktree.path))),
+                color: Some(visuals.weak_text_color()),
+                icon: Some(icons::WORKTREE),
                 name: item.name.clone(),
             };
-            let hint = format!(
-                "The worktree {} has this branch. A branch is in one worktree at a time: it cannot \
-                 move.",
-                worktree.path.display()
-            );
-            item_row(ui, &look).on_hover_text(hint)
         }
+    }
+}
+
+/// Draws a local branch on the shelf. Only a free branch can be dragged.
+fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ItemAction> {
+    let row = item_row(ui, &shelf_look(ui.visuals(), snap, item));
+    let response = match holder(snap, item) {
+        None => {
+            let kind = icons::item_hint(ItemKind::LocalBranch);
+            let hint = item.divergence.map_or_else(
+                || return kind.to_owned(),
+                |divergence| return format!("{kind}\n{}", divergence_hint(divergence)),
+            );
+            drag(&row, DragKind::Branch(item.key.clone()), &snap.path);
+            row.on_hover_text(hint)
+        }
+        Some(worktree) => row.on_hover_text(format!(
+            "Checked out in the worktree {}. A branch is in one worktree at a time: it cannot move.",
+            worktree.path.display()
+        )),
     };
     return item_action(&response, item);
 }
@@ -490,7 +539,7 @@ fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
     let frame = egui::Frame::new()
         .stroke(stroke)
         .corner_radius(8)
-        .inner_margin(Margin::same(4));
+        .inner_margin(Margin::same(CARD_MARGIN));
     // A slot that refuses the thing is no drop zone: it does not light up
     let accepts =
         dragged_here(ui.ctx(), snap).is_some_and(|kind| return drop_action(slot, &kind).is_some());
@@ -513,7 +562,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let menu = ui
         .horizontal(|line| {
             line.add_space(8.0);
-            let title = format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
+            let title = slot_title(worktree);
             let label = egui::Label::new(RichText::new(title).weak()).sense(egui::Sense::click());
             let header = line
                 .add(label)
@@ -572,7 +621,7 @@ fn slot_look(
         return RowLook {
             badge: None,
             color: Some(visuals.warn_fg_color),
-            icon: icons::DETACHED,
+            icon: Some(icons::DETACHED),
             name: format!("detached at {}", git::short_id(item.tip)),
         };
     }
@@ -587,7 +636,8 @@ fn slot_look(
     return RowLook {
         badge,
         color: item_color(snap, item),
-        icon: icons::LOCAL_BRANCH,
+        // The title of the card has the worktree icon
+        icon: None,
         name: item.name.clone(),
     };
 }
@@ -625,6 +675,33 @@ fn slot_stroke(visuals: &egui::Visuals, is_main: bool) -> Stroke {
         return Stroke::new(1.5, visuals.selection.bg_fill);
     }
     return visuals.widgets.noninteractive.bg_stroke;
+}
+
+/// The title of the card of a worktree.
+fn slot_title(worktree: &WorktreeInfo) -> String {
+    return format!("{} {}", icons::WORKTREE, folder_name(&worktree.path));
+}
+
+/// The width that the card of a worktree needs for its title and for its branch.
+fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    // The spaces are on the two sides and between the two texts
+    let title = text_width(ui, &slot_title(slot.worktree), body)
+        + text_width(ui, &changes_text(slot.worktree), BADGE_FONT)
+        + 32.0;
+    let branch = slot.item.map_or(0.0, |item| {
+        return row_width(ui, &slot_look(ui.visuals(), snap, slot, item));
+    });
+    return title.max(branch) + 2.0 * f32::from(CARD_MARGIN);
+}
+
+/// The width of a text on one line.
+fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    let font = egui::FontId::proportional(size);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    return galley.size().x;
 }
 
 /// The tooltip of the title of a slot: its folder, and the missing worktrees that its menu prunes.
@@ -757,6 +834,24 @@ mod tests {
     }
 
     #[test]
+    fn content_width_follows_the_longest_name() {
+        let mut snap = snapshot();
+        let ctx = egui::Context::default();
+        let width = |shown: &RepoSnapshot| {
+            let mut found = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                found = content_width(ui, shown);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return found;
+        };
+        let short = width(&snap);
+        snap.items[2].name = "origin/a-branch-with-a-name-that-is-very-long".to_owned();
+        assert!(width(&snap) > short, "a remote branch counts");
+    }
+
+    #[test]
     fn divergence_shows_only_the_counts_that_are_not_zero() {
         let of = |ahead: usize, behind: usize| return Divergence { ahead, behind };
         let [up, down] = [icons::AHEAD, icons::BEHIND];
@@ -871,13 +966,13 @@ mod tests {
         assert_eq!(
             keys(&found.shelf),
             ["refs/heads/fix", "refs/heads/main"],
-            "a branch of a worktree stays on the shelf, with a lock"
+            "a branch of a worktree stays on the shelf"
         );
         assert_eq!(keys(&found.remote), ["refs/remotes/origin/main"]);
     }
 
     #[test]
-    fn project_items_show_the_lock_the_detached_slot_and_the_distance_to_main() {
+    fn project_items_show_the_holder_the_detached_slot_and_the_distance_to_main() {
         let mut snap = snapshot();
         snap.worktrees[1].versus_main = Some(Divergence {
             ahead: 1,

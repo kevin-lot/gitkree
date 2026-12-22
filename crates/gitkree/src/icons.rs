@@ -17,9 +17,6 @@ pub(crate) const COPY: &str = regular::COPY;
 pub(crate) const DETACHED: &str = regular::WARNING;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
-pub(crate) const LOCAL_BRANCH: &str = regular::GIT_BRANCH;
-/// A branch that a worktree has: it cannot go to a different worktree.
-pub(crate) const LOCKED: &str = regular::LOCK;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
@@ -30,7 +27,8 @@ pub(crate) const TAG: &str = regular::TAG;
 pub(crate) const UNIFIED: &str = regular::ROWS;
 /// The whitespace of a diff: a pilcrow.
 pub(crate) const WHITESPACE: &str = regular::PARAGRAPH;
-pub(crate) const WORKTREE: &str = regular::FOLDER;
+/// A worktree, or a branch that is checked out in a worktree.
+pub(crate) const WORKTREE: &str = regular::TREE;
 
 /// The name that `egui_phosphor` gives to its font.
 const FONT: &str = "phosphor";

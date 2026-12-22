@@ -12,8 +12,8 @@ A thin line at the bottom of the window, over its full width, shows the active p
 
 | Place | Content |
 |---|---|
-| Left | The folder icon and the name of the project. |
-| Left | The branch icon and the branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
+| Left | The name of the project. |
+| Left | The tree icon and the branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
 | Left | The number of commits, and "(limited to N)" when the history is cut. |
 | Right | The folder of the project, as a link. A long path is cut with "…". |
 

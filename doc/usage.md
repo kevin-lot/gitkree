@@ -21,12 +21,13 @@ The app saves the projects every 30 seconds, and when it stops.
 ## The window
 
 ### Sidebar
-The sidebar shows each project in three parts:
+The sidebar is an accordion: click the title of a project to open it, and the others close. The active
+project is always open. A project has three parts:
 
 1. **Worktrees.** Each worktree is a card: the name of its folder, "clean" or the number of files
    that are not committed, then its branch. The main worktree is first, with a colored border. A
    worktree without a branch shows "detached at <id>" in orange.
-2. **Branches.** The local branches. A branch that a worktree has shows a lock and "in <worktree>":
+2. **Branches.** The local branches. A branch that is checked out in a worktree shows a tree and "in <worktree>":
    a branch can be in one worktree only, and a worktree has one branch at a time.
 3. **Remote.** The remote branches, such as `origin/main`.
 
@@ -38,12 +39,21 @@ that the main worktree does not have, and two commits of the main worktree that 
 A local branch with an upstream shows on its right the commits to push (`↑2`) and to pull (`↓5`).
 These counts use the remote branches of the last `git fetch`: gitkree does not fetch.
 
+The icons, in the sidebar and in the graph:
+
+- A tree is a worktree, or a branch that is checked out in a worktree.
+- A cloud is a remote branch.
+- A local branch that is not checked out has no icon.
+
+The sidebar becomes wider by itself to show the names of the active project, up to 520 px. Drag its
+border to make it wider.
+
 ### Switch
 Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
 it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
 when it does not exist. A notification gives the result.
 
-Drag a free branch of the sidebar (a local branch without a lock, or a remote branch) onto a
+Drag a free branch of the sidebar (a local branch without a tree, or a remote branch) onto a
 worktree card to switch this worktree to it. During the drag, a zone "Drop here: new worktree"
 shows under the cards: a drop there creates a worktree for the branch, as `git worktree add`. "New
 worktree" in the menu of a free local branch does the same. The folder of the new worktree is next
@@ -154,8 +164,8 @@ The main branch is always in the first lane on the left: the default branch of `
 `main`, else `master`. Its first parents stay in this lane, and the other branches join it.
 
 On the left of the lanes, a label shows the branches of each commit: blue for a local branch,
-gray for a remote branch (`origin/…`). Each label starts with the icon of its kind, as in the
-sidebar, and a tag label with a tag icon. The branch labels are aligned on the left and have the same
+gray for a remote branch (`origin/…`). The labels have the same icons as the
+sidebar, and a tag label has a tag icon. The branch labels are aligned on the left and have the same
 width (180 px): a long name ends with "…". When a commit has more than one branch, the row shows the first branch (a local one if
 possible), and on its right a label `+N` with the number of the other branches. Put the mouse on
 the row to see all the branches in a column.
