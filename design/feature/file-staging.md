@@ -8,7 +8,7 @@ stage the files of the next commit, without a terminal. See
 [0008](../decision/0008-stage-and-unstage.md).
 
 ## Feature
-The uncommitted changes of a worktree have two lists: "Staged" and "Not staged".
+The uncommitted changes of a worktree have two lists: "Not staged", then "Staged".
 
 ### Buttons
 | Place | "Not staged" | "Staged" |

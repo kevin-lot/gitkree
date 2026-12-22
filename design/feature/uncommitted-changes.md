@@ -18,14 +18,16 @@ where `n` is the number of files. A clean worktree has no row.
 - No line of the history joins the lane of a dashed line: its color goes to the last commit.
 
 ### Files
-A click on the row shows the worktree and its files on the right, in two lists, as `git status`, with
+A click on the row shows the worktree and its files on the right, in two lists, with
 the icons of [Commit files](commit-files.md). A click on a file shows its [diff](file-diff.md).
 
 | List | Comparison | Diff of a file |
 |---|---|---|
-| Staged (n) | The index and the last commit. | The last commit to the index. |
 | Not staged (n) | The files on the disk and the index. | The index to the disk. |
+| Staged (n) | The index and the last commit. | The last commit to the index. |
 
+- The lists have the order of the work: the user stages the files, then commits them. The
+  [commit form](commit.md) is under "Staged".
 - A list without a file is not shown. When the two lists have files, the first one takes half of the
   height at most.
 - A file that is staged, then changed again, is in the two lists, with a different diff in each one.
