@@ -1,0 +1,19 @@
+# Titles of the graph
+- Date: 2026-12-22
+- Status: accepted
+
+## Context
+The graph has five columns, and nothing told what each one shows.
+
+## Feature
+The first line of the graph gives the titles of the columns: `branch`, `graph`, `message`, `tag` and `age`.
+
+- The titles are gray, with a line below them.
+- They stay in the view when the user scrolls down. A horizontal scroll moves them with their columns.
+- `tag` shows only when the project has a tag.
+- A column is as wide as its title at least.
+
+## Examples
+Good: the user goes to a commit of last year, and the titles are still over the columns.
+
+Bad: a project has one lane, and the title `graph` covers the title `message`.

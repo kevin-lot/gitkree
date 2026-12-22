@@ -16,20 +16,29 @@ use eframe::egui::{
     RichText,
     TextEdit,
     Theme,
-    ThemePreference,
 };
 use serde::{
     Deserialize,
     Serialize,
 };
 
-use crate::theme;
+use crate::theme::{
+    self,
+    Choice,
+};
 
-/// The themes that the user can choose. The user set this order.
-const THEMES: [(ThemePreference, &str); 3] = [
-    (ThemePreference::System, "Auto"),
-    (ThemePreference::Light, "Light"),
-    (ThemePreference::Dark, "Dark"),
+/// The themes that the user can choose, in two rows. The user set this order.
+const THEMES: [[(Choice, &str); 3]; 2] = [
+    [
+        (Choice::System, "Auto"),
+        (Choice::Light, "Light"),
+        (Choice::Dark, "Dark"),
+    ],
+    [
+        (Choice::SystemContrast, "Auto contrast"),
+        (Choice::LightContrast, "Light contrast"),
+        (Choice::DarkContrast, "Dark contrast"),
+    ],
 ];
 const WIDTH: f32 = 420.0;
 
@@ -44,7 +53,7 @@ pub(crate) enum Answer {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Options {
-    pub theme: ThemePreference,
+    pub theme: Choice,
     /// The folder of the new worktrees: each project has its own folder in it. None gives the folder
     /// `.worktrees` next to the project.
     pub worktrees: Option<PathBuf>,
@@ -64,7 +73,7 @@ impl Options {
 pub(crate) struct OptionsDialog {
     /// The text field takes the focus on the first frame.
     is_new: bool,
-    theme: ThemePreference,
+    theme: Choice,
     /// The folder of the new worktrees. Empty: next to the project.
     worktrees: String,
 }
@@ -91,7 +100,7 @@ impl OptionsDialog {
     }
 
     /// The theme that the user tries.
-    pub(crate) const fn theme(&self) -> ThemePreference {
+    pub(crate) const fn theme(&self) -> Choice {
         return self.theme;
     }
 
@@ -177,34 +186,43 @@ fn hint(options: Option<&Options>) -> String {
 }
 
 /// The buttons of the themes: they share the width. True after a click on one of them.
-fn theme_choice(ui: &mut egui::Ui, chosen: &mut ThemePreference) -> bool {
+fn theme_choice(ui: &mut egui::Ui, chosen: &mut Choice) -> bool {
     let tray = Frame::new()
         .fill(ui.visuals().widgets.inactive.weak_bg_fill)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(3));
     let mut is_clicked = false;
     tray.show(ui, |inside| {
-        inside.columns(THEMES.len(), |columns| {
-            for (column, (theme, name)) in columns.iter_mut().zip(THEMES) {
-                let button = Button::selectable(*chosen == theme, name);
-                let shown = column.vertical_centered_justified(|center| return center.add(button));
-                if shown.inner.clicked() {
-                    *chosen = theme;
-                    is_clicked = true;
+        for row in THEMES {
+            inside.columns(row.len(), |columns| {
+                for (column, (theme, name)) in columns.iter_mut().zip(row) {
+                    let button = Button::selectable(*chosen == theme, name);
+                    let shown =
+                        column.vertical_centered_justified(|center| return center.add(button));
+                    if shown.inner.clicked() {
+                        *chosen = theme;
+                        is_clicked = true;
+                    }
                 }
-            }
-        });
+            });
+        }
     });
     return is_clicked;
 }
 
-const fn theme_hint(chosen: ThemePreference, system: Option<Theme>) -> &'static str {
+const fn theme_hint(chosen: Choice, system: Option<Theme>) -> &'static str {
     match (chosen, system) {
-        (ThemePreference::Dark, _) => return "Always dark",
-        (ThemePreference::Light, _) => return "Always light",
-        (ThemePreference::System, None) => return "The system gives no theme: dark",
-        (ThemePreference::System, Some(Theme::Dark)) => return "Same as the system: dark now",
-        (ThemePreference::System, Some(Theme::Light)) => return "Same as the system: light now",
+        (Choice::Dark | Choice::DarkContrast, _) => return "Always dark",
+        (Choice::Light | Choice::LightContrast, _) => return "Always light",
+        (Choice::System | Choice::SystemContrast, None) => {
+            return "The system gives no theme: dark";
+        }
+        (Choice::System | Choice::SystemContrast, Some(Theme::Dark)) => {
+            return "Same as the system: dark now";
+        }
+        (Choice::System | Choice::SystemContrast, Some(Theme::Light)) => {
+            return "Same as the system: light now";
+        }
     }
 }
 
@@ -259,7 +277,7 @@ mod tests {
             repeat: false,
         };
         let saved = Options {
-            theme: ThemePreference::Light,
+            theme: Choice::Light,
             worktrees: None,
         };
         assert_eq!(run(vec![enter]).0, Some(Answer::Save(saved)));
@@ -282,13 +300,13 @@ mod tests {
     #[test]
     fn options_have_the_theme_that_the_dialog_shows() {
         let mut shown = OptionsDialog::new(&Options {
-            theme: ThemePreference::Dark,
+            theme: Choice::Dark,
             worktrees: None,
         });
-        assert_eq!(shown.theme(), ThemePreference::Dark);
-        shown.theme = ThemePreference::Light;
+        assert_eq!(shown.theme(), Choice::Dark);
+        shown.theme = Choice::Light;
         let saved = shown.options().map(|options| return options.theme);
-        assert_eq!(saved, Some(ThemePreference::Light));
+        assert_eq!(saved, Some(Choice::Light));
     }
 
     #[test]
@@ -299,7 +317,7 @@ mod tests {
         assert_eq!(shown.options(), None);
         " /trees ".clone_into(&mut shown.worktrees);
         let worktrees = Some(PathBuf::from("/trees"));
-        let theme = ThemePreference::default();
+        let theme = Choice::default();
         assert_eq!(shown.options(), Some(Options { theme, worktrees }));
     }
 

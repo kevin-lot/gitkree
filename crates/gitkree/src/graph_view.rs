@@ -8,6 +8,7 @@ use eframe::egui::{
     CornerRadius,
     FontId,
     Pos2,
+    Rangef,
     Rect,
     Sense,
     Stroke,
@@ -54,7 +55,10 @@ use crate::drag::{
     self,
     DragKind,
 };
-use crate::time_marks;
+use crate::{
+    theme,
+    time_marks,
+};
 
 /// The bit of a mask for the commits of a branch that a worktree has. The bits of the colors are before it.
 pub(crate) const ACTIVE: u64 = 1 << 63;
@@ -76,18 +80,18 @@ const BRANCH_COLORS_DARK: [Color32; COLOR_COUNT] = [
 ];
 /// The same colors, darker: they are readable on a light page.
 const BRANCH_COLORS_LIGHT: [Color32; COLOR_COUNT] = [
-    Color32::from_rgb(0x85, 0x6d, 0x2c),
-    Color32::from_rgb(0x32, 0x7c, 0x62),
-    Color32::from_rgb(0xb2, 0x4f, 0x62),
-    Color32::from_rgb(0x34, 0x76, 0x97),
-    Color32::from_rgb(0x7f, 0x60, 0xad),
-    Color32::from_rgb(0xa0, 0x60, 0x33),
-    Color32::from_rgb(0x61, 0x77, 0x2e),
-    Color32::from_rgb(0x59, 0x6c, 0xb1),
-    Color32::from_rgb(0x9e, 0x59, 0x84),
-    Color32::from_rgb(0x38, 0x79, 0x80),
-    Color32::from_rgb(0x8b, 0x69, 0x48),
-    Color32::from_rgb(0xa4, 0x50, 0x9e),
+    Color32::from_rgb(0x6e, 0x5a, 0x25),
+    Color32::from_rgb(0x2a, 0x67, 0x51),
+    Color32::from_rgb(0x94, 0x42, 0x51),
+    Color32::from_rgb(0x2b, 0x62, 0x7d),
+    Color32::from_rgb(0x69, 0x50, 0x90),
+    Color32::from_rgb(0x85, 0x50, 0x2a),
+    Color32::from_rgb(0x51, 0x63, 0x26),
+    Color32::from_rgb(0x4a, 0x5a, 0x93),
+    Color32::from_rgb(0x83, 0x4a, 0x6e),
+    Color32::from_rgb(0x2e, 0x64, 0x6a),
+    Color32::from_rgb(0x73, 0x57, 0x3c),
+    Color32::from_rgb(0x88, 0x42, 0x83),
 ];
 /// The width of each branch label. A longer name ends with "…".
 const BRANCH_LABEL_W: f32 = 180.0;
@@ -124,6 +128,14 @@ const POPUP_PAD: f32 = 6.0;
 const ROW_H: f32 = 30.0;
 /// The width of each tag label. A longer name ends with "…".
 const TAG_LABEL_W: f32 = 100.0;
+/// The titles of the columns.
+const TITLE_AGE: &str = "age";
+const TITLE_BRANCH: &str = "branch";
+const TITLE_GRAPH: &str = "graph";
+/// The height of the row of the titles.
+const TITLE_H: f32 = 28.0;
+const TITLE_MESSAGE: &str = "message";
+const TITLE_TAG: &str = "tag";
 
 /// The row of a worktree with changes that are not committed.
 pub(crate) struct UncommittedRow<'view> {
@@ -157,10 +169,11 @@ pub(crate) struct ViewState<'view> {
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
 
-/// A label: a text, with a frame for a branch that a worktree has.
+/// A label: a text, with a frame for a branch that a worktree has, and a line below a tag.
 struct Chip {
     color: Color32,
     is_framed: bool,
+    is_underlined: bool,
     left: f32,
     /// The height of the middle of the label.
     middle: f32,
@@ -170,11 +183,12 @@ struct Chip {
 impl Chip {
     /// Draws the label. A text that is too long ends with "…".
     fn draw(&self, painter: &egui::Painter, text: &str) {
-        let mut job = LayoutJob::simple_singleline(
-            text.to_owned(),
-            FontId::proportional(CHIP_FONT),
-            self.color,
-        );
+        let mut format = TextFormat::simple(FontId::proportional(CHIP_FONT), self.color);
+        if self.is_underlined {
+            format.underline = Stroke::new(1.0, self.color);
+        }
+        let mut job = LayoutJob::single_section(text.to_owned(), format);
+        job.break_on_newline = false;
         job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
         let galley = painter.layout_job(job);
         let rect = Rect::from_min_size(
@@ -314,6 +328,7 @@ impl<'view> Scene<'view> {
             color: ref_color(visuals, label.kind, color),
             is_framed: label.kind == RefKind::LocalBranch
                 && self.active_branches.contains(label.name.as_str()),
+            is_underlined: label.kind == RefKind::Tag,
             left: 0.0,
             middle: 0.0,
             width: ref_w(painter, label),
@@ -364,6 +379,7 @@ impl<'view> Scene<'view> {
             None => {}
             Some(count) => {
                 chip.is_framed = false;
+                chip.is_underlined = false;
                 chip.left += chip.width;
                 chip.width = text_w(painter, &count);
                 chip.draw(painter, &count);
@@ -476,6 +492,32 @@ impl<'view> Scene<'view> {
         columns.galley(Pos2::new(left, top), galley, text_color);
     }
 
+    /// Draws the titles of the columns in `view`. `row` is the place of a row: a horizontal scroll moves it.
+    fn draw_titles(&self, painter: &egui::Painter, view: Rect, row: Rangef) {
+        let texts = painter.with_clip_rect(view.intersect(painter.clip_rect()));
+        texts.hline(view.x_range(), view.bottom() - 0.5, self.mark_stroke);
+        let graph = row.min + self.branches_w;
+        let end = row.max - MARK_W;
+        let mut titles = vec![
+            (row.min + CHIP_PAD, Align2::LEFT_CENTER, TITLE_BRANCH),
+            (graph, Align2::LEFT_CENTER, TITLE_GRAPH),
+            (graph + self.graph_w, Align2::LEFT_CENTER, TITLE_MESSAGE),
+            (row.max - CHIP_PAD, Align2::RIGHT_CENTER, TITLE_AGE),
+        ];
+        if self.tags_w > COL_GAP {
+            titles.push((end - CHIP_PAD, Align2::RIGHT_CENTER, TITLE_TAG));
+        }
+        for (x, align, title) in titles {
+            texts.text(
+                Pos2::new(x, view.center().y),
+                align,
+                title,
+                FontId::proportional(CHIP_FONT),
+                self.weak_color,
+            );
+        }
+    }
+
     /// Draws the row of a worktree with changes that are not committed: a hollow node and the
     /// number of the files. The dashed line goes to its branch.
     fn draw_uncommitted_row(
@@ -575,11 +617,14 @@ impl<'view> Scene<'view> {
             .fold((0.0_f32, 0.0_f32), |(widest, tags_w), (branches, tags)| {
                 return (widest.max(branches), tags_w.max(tags));
             });
+        // The title of a column must fit in it
+        let lanes_w = px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W;
+        let graph_w = lanes_w.max(text_w(ui.painter(), TITLE_GRAPH) - 2.0 * CHIP_PAD);
         return Self {
             active_branches,
-            branches_w: widest + COL_GAP,
+            branches_w: widest.max(text_w(ui.painter(), TITLE_BRANCH)) + COL_GAP,
             font: FontId::proportional(13.0),
-            graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
+            graph_w: graph_w + COL_GAP,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
             mark_stroke: visuals.widgets.noninteractive.bg_stroke,
             marks: time_marks::marks(
@@ -662,9 +707,9 @@ struct Segment {
 /// The color k of the branches.
 pub(crate) fn branch_color(visuals: &egui::Visuals, slot: usize) -> Color32 {
     if visuals.dark_mode {
-        return palette(&BRANCH_COLORS_DARK, slot);
+        return theme::contrasted(visuals, palette(&BRANCH_COLORS_DARK, slot));
     }
-    return palette(&BRANCH_COLORS_LIGHT, slot);
+    return theme::contrasted(visuals, palette(&BRANCH_COLORS_LIGHT, slot));
 }
 
 /// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
@@ -704,6 +749,12 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     // The marks move when no event comes
     ui.ctx().request_repaint_after(MARK_UPDATE);
 
+    // No space between rows: the graph lines must connect
+    // (and show_rows uses this spacing to calculate the visible rows)
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // Before the scroll area: the titles stay when the rows move
+    let titles_size = Vec2::new(ui.available_width(), TITLE_H);
+    let (_, titles_rect) = ui.allocate_space(titles_size);
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
     match scroll_to.take() {
         None => {}
@@ -713,10 +764,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         }
     }
 
-    // No space between rows: the graph lines must connect
-    // (and show_rows uses this spacing to calculate the visible rows)
-    ui.spacing_mut().item_spacing.y = 0.0;
-    area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
+    let shown = area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
         match reveal.take() {
             None => {}
             Some(row) => reveal_row(list, (range.start, row), ROW_H),
@@ -785,7 +833,11 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 RowKind::Uncommitted(changes) => scene.draw_uncommitted_row(&view, graph, changes),
             }
         }
+        return width;
     });
+    let left = shown.inner_rect.left() - shown.state.unclamped_offset().x;
+    let row = Rangef::new(left, left + shown.inner);
+    scene.draw_titles(ui.painter(), titles_rect, row);
 }
 
 /// The commits of an action on a row: the marked ones when it is one of them.
@@ -912,11 +964,11 @@ fn px(count: usize) -> f32 {
     return f32::from(u16::try_from(count).unwrap_or(u16::MAX));
 }
 
-/// The color of a label. `color` is the one of its commit. The tags are gray.
+/// The color of a label. `color` is the one of its commit. The tags have the color of the messages.
 fn ref_color(visuals: &egui::Visuals, kind: RefKind, color: Color32) -> Color32 {
     match kind {
         RefKind::LocalBranch | RefKind::RemoteBranch => return color,
-        RefKind::Tag => return visuals.weak_text_color(),
+        RefKind::Tag => return visuals.text_color(),
     }
 }
 
@@ -1047,7 +1099,6 @@ mod tests {
         oid,
         snapshot,
     };
-    use crate::theme;
 
     #[test]
     fn an_open_menu_stays_on_its_commit_after_a_load() {
@@ -1137,14 +1188,12 @@ mod tests {
     }
 
     #[test]
-    fn branch_colors_are_readable_in_the_two_modes() {
-        let ctx = theme::tests::context();
-        for mode in [egui::Theme::Dark, egui::Theme::Light] {
-            let visuals = ctx.style_of(mode).visuals.clone();
+    fn branch_colors_are_readable_in_each_theme() {
+        for (theme, least, visuals) in theme::tests::each_theme() {
             for slot in 0..COLOR_COUNT {
                 let found =
                     theme::tests::contrast(branch_color(&visuals, slot), visuals.panel_fill);
-                assert!(found >= 4.5, "{mode:?} {slot} {found}");
+                assert!(found >= least, "{theme:?} {slot} {found}");
             }
         }
     }
@@ -1303,6 +1352,31 @@ mod tests {
                 return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
             })
             .map(|clipped| return clipped.shape.visual_bounding_rect());
+    }
+
+    #[test]
+    fn titles_are_over_their_columns() {
+        let mut snap = laid_out(snapshot());
+        let without_tag = shapes(&snap, 600.0);
+        assert!(text_rect(&without_tag, TITLE_TAG).is_none(), "no tag");
+        snap.commits[1].refs = vec![label("v1.0.0", RefKind::Tag)];
+        let shown = shapes(&snap, 600.0);
+        let rect = |text: &str| return text_rect(&shown, text).unwrap();
+        let (title, message) = (rect(TITLE_MESSAGE), rect("message 6"));
+        assert!((title.left() - message.left()).abs() < 2.0);
+        assert!(title.bottom() <= message.top(), "{title} {message}");
+        assert!((rect(TITLE_TAG).right() - rect("v1.0.0").right()).abs() < 2.0);
+        let left_to_right = [
+            TITLE_BRANCH,
+            TITLE_GRAPH,
+            TITLE_MESSAGE,
+            TITLE_TAG,
+            TITLE_AGE,
+        ];
+        assert!(
+            left_to_right.is_sorted_by(|one, next| return rect(one).right() < rect(next).left()),
+            "no title covers another one"
+        );
     }
 
     #[test]

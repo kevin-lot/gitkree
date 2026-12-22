@@ -57,6 +57,7 @@ use crate::tag_dialog::{
     self,
     TagDialog,
 };
+use crate::theme;
 use crate::worker::Request;
 use crate::worktree_dialog::{
     self,
@@ -134,7 +135,7 @@ impl Dialog {
     }
 
     /// The theme that the user tries in the options.
-    pub(crate) const fn theme(&self) -> Option<egui::ThemePreference> {
+    pub(crate) const fn theme(&self) -> Option<theme::Choice> {
         match self {
             Self::Delete(_)
             | Self::DeleteOnRemote(_)

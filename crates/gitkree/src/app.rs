@@ -17,12 +17,10 @@ use std::path::{
 use eframe::egui::{
     self,
     Color32,
-    CornerRadius,
     CursorIcon,
     Frame,
     Margin,
     RichText,
-    ThemePreference,
 };
 use git2::Oid;
 use jiff::{
@@ -256,7 +254,7 @@ impl GitkreeApp {
         };
         theme::set(&cc.egui_ctx);
         let mut system_theme = SystemTheme::follow(&cc.egui_ctx);
-        if saved.options.theme == ThemePreference::System {
+        if saved.options.theme.follows_system() {
             system_theme.wait();
         }
         theme::choose(&cc.egui_ctx, saved.options.theme);
@@ -2386,7 +2384,7 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
     }
     // The color of the name, on the same background
     let text =
-        RichText::new(format!("{} Fetch", icons::FETCH)).color(ui.visuals().selection.stroke.color);
+        RichText::new(format!("{} fetch", icons::FETCH)).color(ui.visuals().selection.stroke.color);
     return ui
         .add_sized(size, egui::Button::new(text).frame_when_inactive(false))
         .on_hover_text("git fetch --all --prune")
@@ -2830,12 +2828,6 @@ fn project_card(
     let frame = sidebar::project_frame(ui.visuals());
     let band = Frame::new()
         .fill(ui.visuals().selection.bg_fill)
-        .corner_radius(CornerRadius {
-            ne: sidebar::PROJECT_RADIUS,
-            nw: sidebar::PROJECT_RADIUS,
-            se: 0,
-            sw: 0,
-        })
         .inner_margin(Margin::symmetric(0, 2));
     return frame
         .show(ui, |card| {
@@ -2863,17 +2855,18 @@ fn project_header(
             .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
         Some(RepoState::Ready(snap)) => snap.name.clone(),
     };
-    let mut text = theme::strong(format!("{} {title}", project_icon(is_active)));
-    if !is_active {
-        text = text.color(ui.visuals().weak_text_color());
-    }
+    // The same look when it is open: only the frame changes
+    let mut text = theme::strong(title).color(ui.visuals().strong_text_color());
     // The error itself shows only when the project is open
     if matches!(state, Some(RepoState::Error(_))) {
         text = text.color(ui.visuals().error_fg_color);
     }
     // The empty text on the right puts the name on the left
+    // No line around it in a theme with more contrast: the frame of the project has one
     let button = egui::Button::selectable(is_active, text)
+        .corner_radius(0)
         .right_text("")
+        .stroke(egui::Stroke::NONE)
         .truncate();
     // Its own id: the words before it come and go
     let response = ui
@@ -2887,16 +2880,8 @@ fn project_header(
         .then(|| return ProjectAction::Activate(project.to_path_buf()));
 }
 
-/// The mark of the accordion before the name of a project.
-const fn project_icon(is_active: bool) -> &'static str {
-    if is_active {
-        return icons::OPEN;
-    }
-    return icons::CLOSED;
-}
-
-/// Shows the line of a project: its name, then its buttons. "remove" shows only under the pointer. The open
-/// project also has the fetch of its remotes, and "add origin" when it has no `origin`.
+/// Shows the line of a project: its name, and the buttons of the open project. "fetch" needs a remote, "add origin"
+/// shows when there is no `origin`, and "remove" shows under the pointer.
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
@@ -2919,14 +2904,13 @@ fn project_title(
                 .then(|| return ProjectAction::Fetch(project.to_path_buf()));
             let has_no_origin = remotes
                 .is_some_and(|names| return !names.iter().any(|name| return name == "origin"));
-            let add = (has_no_origin
-                && title_word(line, is_active, "add origin", "Give the URL of origin"))
-            .then(|| {
-                let topic = Topic::Setting(Field::Origin);
-                return ProjectAction::Open(project.to_path_buf(), topic);
-            });
+            let add = (has_no_origin && title_word(line, "add origin", "Give the URL of origin"))
+                .then(|| {
+                    let topic = Topic::Setting(Field::Origin);
+                    return ProjectAction::Open(project.to_path_buf(), topic);
+                });
             let hint = "Remove the project from the list: its folder stays";
-            let remove = (is_pointed && title_word(line, is_active, "remove", hint))
+            let remove = (is_active && is_pointed && title_word(line, "remove", hint))
                 .then(|| return ProjectAction::Remove(project.to_path_buf()));
             return project_header(line, project, state, is_active)
                 .or(fetch)
@@ -2968,7 +2952,7 @@ fn pushed_text(branch: &str, result: &Result<usize, push::Refusal>) -> String {
     }
 }
 
-/// A button without a frame, such as "Fetch": only the pointer shows its background.
+/// A button without a frame, such as "Add repository…": only the pointer shows its background.
 fn quiet_button(ui: &egui::Ui, text: String) -> egui::Button<'static> {
     let text = RichText::new(text).color(ui.visuals().weak_text_color());
     return egui::Button::new(text).frame_when_inactive(false);
@@ -3125,19 +3109,11 @@ fn tagged_text(order: &tag::Order, result: &Result<(), tag::Refusal>) -> String 
     }
 }
 
-/// The color of the words on the line of a project.
-fn title_color(visuals: &egui::Visuals, is_active: bool) -> Color32 {
-    if is_active {
-        return visuals.selection.stroke.color;
-    }
-    return visuals.weak_text_color();
-}
-
 /// A word on the line of a project: only the pointer shows its background.
-fn title_word(ui: &mut egui::Ui, is_active: bool, word: &str, hint: &str) -> bool {
+fn title_word(ui: &mut egui::Ui, word: &str, hint: &str) -> bool {
     let text = RichText::new(word)
         .small()
-        .color(title_color(ui.visuals(), is_active));
+        .color(ui.visuals().selection.stroke.color);
     return ui
         .add(egui::Button::new(text).frame_when_inactive(false))
         .on_hover_text(hint)
@@ -4241,7 +4217,7 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
-                .find(|(text, _)| return text.ends_with("Fetch"))
+                .find(|(text, _)| return text.ends_with("fetch"))
                 .map(|(_, place)| return place);
             return (action, button);
         };
@@ -4249,7 +4225,7 @@ mod tests {
         let mut snap = empty_snapshot(&project);
         snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
-        // Each frame gives the place of "Fetch"
+        // Each frame gives the place of "fetch"
         assert!(frame(&local, false, Vec::new()).1.is_none(), "no remote");
         assert!(frame(&remote, true, Vec::new()).1.is_none(), "in progress");
         let pos = frame(&remote, false, Vec::new()).1.unwrap();
@@ -4308,7 +4284,9 @@ mod tests {
         assert_eq!(texts(&frame(&with, true, Vec::new()).1), [""; 0]);
         let title = egui::pos2(20.0, 20.0);
         frame(&with, false, vec![egui::Event::PointerMoved(title)]);
-        let (_, words) = frame(&with, false, Vec::new());
+        let closed = frame(&with, false, Vec::new()).1;
+        assert_eq!(texts(&closed), [""; 0], "a closed project has no button");
+        let (_, words) = frame(&with, true, Vec::new());
         assert_eq!(texts(&words), ["remove"], "under the pointer");
         let pos = words[0].1;
         let click = |pressed| {
@@ -4319,9 +4297,9 @@ mod tests {
                 pressed,
             };
         };
-        frame(&with, false, vec![egui::Event::PointerMoved(pos)]);
-        frame(&with, false, vec![click(true)]);
-        let (action, _) = frame(&with, false, vec![click(false)]);
+        frame(&with, true, vec![egui::Event::PointerMoved(pos)]);
+        frame(&with, true, vec![click(true)]);
+        let (action, _) = frame(&with, true, vec![click(false)]);
         assert!(matches!(action, Some(ProjectAction::Remove(found)) if found == project));
     }
 
