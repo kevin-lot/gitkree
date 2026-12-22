@@ -12,17 +12,6 @@ use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
-/// The commits of a branch that no other place has: the user confirms their loss.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unmerged {
-    /// The number of the commits that the main worktree and the upstream do not have.
-    pub count: usize,
-    /// The name of the HEAD of the main worktree: its branch, or "HEAD".
-    pub main: String,
-    /// The last commit of the branch: a confirmation is for this commit only.
-    pub tip: Oid,
-}
-
 /// Why a branch stays.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -40,6 +29,17 @@ pub enum Refusal {
     NotMerged(Unmerged),
     #[error(transparent)]
     Open(#[from] OpenError),
+}
+
+/// The commits of a branch that no other place has: the user confirms their loss.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmerged {
+    /// The number of the commits that the main worktree and the upstream do not have.
+    pub count: usize,
+    /// The name of the HEAD of the main worktree: its branch, or "HEAD".
+    pub main: String,
+    /// The last commit of the branch: a confirmation is for this commit only.
+    pub tip: Oid,
 }
 
 /// Deletes the local branch `branch`, a short name, and gives its last commit. With `confirmed`, the
