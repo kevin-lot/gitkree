@@ -3,14 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::env;
-use std::io::{self, BufReader, Read as _, Seek as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use git2::{Direction, ErrorCode, Oid, Remote, Repository};
 use gitkree_exit::{OrError as _, OrNone as _};
 
 use crate::git::{self, OpenError};
+use crate::git_program::{self, RunError};
 
 /// The number of the lines of `git` that an error shows.
 const MAX_LINES: usize = 3;
@@ -32,10 +32,8 @@ pub enum Refusal {
     NoOrigin,
     #[error(transparent)]
     Open(#[from] OpenError),
-    #[error("cannot read the messages of git: {0}")]
-    Output(#[source] io::Error),
-    #[error("cannot start git: {0}")]
-    Start(#[source] io::Error),
+    #[error(transparent)]
+    Run(#[from] RunError),
 }
 
 /// Fetches `origin`, as `git fetch --prune origin`, and gives the number of its branches that
@@ -99,7 +97,7 @@ fn branches(repo: &Repository) -> Result<BTreeMap<String, Oid>, git2::Error> {
 /// conditions of `includeIf`.
 fn configured_ssh(repo: &Repository) -> Option<String> {
     return env::var("GIT_SSH_COMMAND").ok().or_else(|| {
-        let output = git_command(repo)
+        let output = git_program::command(repo)
             .args(["config", "--get", "core.sshCommand"])
             .stdin(Stdio::null())
             .output()
@@ -134,26 +132,9 @@ fn error_text(messages: &str) -> String {
     return words.join(" ");
 }
 
-/// A `git` command in the main worktree. The folder gives the repository, not the shell that started
-/// the app.
-fn git_command(repo: &Repository) -> Command {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(repo.workdir().unwrap_or_else(|| return repo.path()))
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_WORK_TREE")
-        .env("LC_ALL", "C");
-    return command;
-}
-
 /// Runs `git fetch` and waits for its end.
 fn run(repo: &Repository, prunes: bool) -> Result<(), Refusal> {
-    // Not a pipe: an SSH connection that stays open (ControlPersist) would keep it open too
-    let mut messages = tempfile::tempfile().map_err(Refusal::Output).or_error()?;
-    let stderr = messages.try_clone().map_err(Refusal::Output).or_error()?;
-    let mut command = git_command(repo);
+    let mut command = git_program::command(repo);
     command
         // A dead HTTPS connection must end
         .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120"])
@@ -162,26 +143,19 @@ fn run(repo: &Repository, prunes: bool) -> Result<(), Refusal> {
         .arg(ORIGIN)
         .env("GIT_ASKPASS", "")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr);
+        // The errors are in English: `error_text` looks for `fatal:`
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
     let configured = configured_ssh(repo);
     // GIT_SSH is a program without options: git uses it only without a command
     if configured.is_some() || env::var_os("GIT_SSH").is_none() {
         command.env("GIT_SSH_COMMAND", ssh_command(configured.as_deref()));
     }
-    let status = command.status().map_err(Refusal::Start).or_error()?;
-    if status.success() {
+    let ended = git_program::run(&mut command).or_error()?;
+    if ended.is_success {
         return Ok(());
     }
-    let mut bytes = Vec::new();
-    messages.rewind().map_err(Refusal::Output).or_error()?;
-    BufReader::new(messages)
-        .read_to_end(&mut bytes)
-        .map_err(Refusal::Output)
-        .or_error()?;
-    let text = error_text(&String::from_utf8_lossy(&bytes));
-    return Err(Refusal::Failed(text));
+    return Err(Refusal::Failed(error_text(&ended.messages)));
 }
 
 /// The SSH command of the user, with the options that stop the questions.

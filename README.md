@@ -11,6 +11,7 @@ gitkree shows the git history of more than one project in one window, with their
   changed files, and the worktrees that contain the commit.
 - **Uncommitted changes**: a row at the top of the graph for each worktree that has some, with its
   staged and not staged files. A button stages or unstages one file, or all the files of a list.
+- **Commit**: a message field under the staged files. Your hooks and your signature apply.
 - **Footer**: the active project, the branch of its main worktree, the number of commits and the
   folder.
 - **Diff**: a click on a changed file shows its diff in place of the graph, unified or split, with or
@@ -36,7 +37,7 @@ gitkree shows the git history of more than one project in one window, with their
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local
 repositories, switches the branch of a worktree, creates and removes worktrees, changes the settings
-of a branch or of `origin`, rebases a branch, and fetches `origin`: it does not push.
+of a branch or of `origin`, rebases a branch, commits, and fetches `origin`: it does not push.
 
 ## Install
 
