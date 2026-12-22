@@ -119,7 +119,7 @@ or a bisect of the branch is in progress. A remote branch cannot be deleted: tha
 ### Fetch
 Click "Fetch", on the right of the title "Remote", to get the new commits of `origin`. It runs
 `git fetch --prune origin`: the remote branches that the server does not have any more go away. Your
-local branches and your files stay. A notification gives the result, and the graph changes.
+local branches, your tags and your files stay. A notification gives the result, and the graph changes.
 
 The fetch needs the `git` program. It uses your SSH config, your SSH agent and your credential helpers.
 gitkree cannot ask for a password: when git needs one, the fetch stops with the error of git.

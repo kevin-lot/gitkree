@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use git2::{Direction, ErrorCode, Oid, Remote, Repository};
-use gitkree_exit::OrError as _;
+use gitkree_exit::{OrError as _, OrNone as _};
 
 use crate::git::{self, OpenError};
 
@@ -51,11 +51,19 @@ pub fn origin(project: &Path) -> Result<usize, Refusal> {
         Err(error) => return Err(Refusal::Git(error)),
         Ok(remote) => remote,
     };
-    if writes_local_branches(&remote) {
+    let targets = targets(&remote);
+    if targets
+        .iter()
+        .any(|target| return writes_local_branches(target))
+    {
         return Err(Refusal::Mirror);
     }
+    // git prunes all the targets: with a refspec for the tags, it would delete the local tags
+    let prunes = targets
+        .iter()
+        .all(|target| return target.starts_with("refs/remotes/"));
     let before = branches(&repo).map_err(Refusal::Git).or_error()?;
-    run(&repo).or_error()?;
+    run(&repo, prunes).or_error()?;
     let after = branches(&repo).map_err(Refusal::Git).or_error()?;
     let changed = after
         .iter()
@@ -87,13 +95,37 @@ fn branches(repo: &Repository) -> Result<BTreeMap<String, Oid>, git2::Error> {
     return Ok(found);
 }
 
-/// The first lines of the messages of `git`, on one line and without the passwords of the URLs.
+/// The SSH command that the user chose. `git` reads its config itself: libgit2 does not know all the
+/// conditions of `includeIf`.
+fn configured_ssh(repo: &Repository) -> Option<String> {
+    return env::var("GIT_SSH_COMMAND").ok().or_else(|| {
+        let output = git_command(repo)
+            .args(["config", "--get", "core.sshCommand"])
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .or_none()?;
+        let command = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        return (!command.is_empty()).then_some(command);
+    });
+}
+
+/// The error of `git` and the lines before it, on one line and without the passwords of the URLs. The
+/// warnings of ssh come first, and the advice of `git` comes after its error.
 fn error_text(messages: &str) -> String {
-    let words: Vec<String> = messages
+    let lines: Vec<&str> = messages
         .lines()
         .filter(|line| return !line.trim().is_empty())
-        .take(MAX_LINES)
-        .flat_map(str::split_whitespace)
+        .collect();
+    let end = lines
+        .iter()
+        .position(|line| return line.starts_with("fatal:"))
+        .map_or(lines.len(), |position| return position.saturating_add(1));
+    let words: Vec<String> = lines
+        .iter()
+        .take(end)
+        .skip(end.saturating_sub(MAX_LINES))
+        .flat_map(|line| return line.split_whitespace())
         .map(without_password)
         .collect();
     if words.is_empty() {
@@ -102,34 +134,38 @@ fn error_text(messages: &str) -> String {
     return words.join(" ");
 }
 
-/// Runs `git fetch` and waits for its end.
-fn run(repo: &Repository) -> Result<(), Refusal> {
-    // Not a pipe: an SSH connection that stays open (ControlPersist) would keep it open too
-    let mut messages = tempfile::tempfile().map_err(Refusal::Output).or_error()?;
-    let stderr = messages.try_clone().map_err(Refusal::Output).or_error()?;
+/// A `git` command in the main worktree. The folder gives the repository, not the shell that started
+/// the app.
+fn git_command(repo: &Repository) -> Command {
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(repo.workdir().unwrap_or_else(|| return repo.path()))
-        // A dead HTTPS connection must end
-        .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120"])
-        .args(["fetch", "--prune", "--quiet", ORIGIN])
-        // The folder of `-C` gives the repository, not the shell that started the app
         .env_remove("GIT_DIR")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_WORK_TREE")
+        .env("LC_ALL", "C");
+    return command;
+}
+
+/// Runs `git fetch` and waits for its end.
+fn run(repo: &Repository, prunes: bool) -> Result<(), Refusal> {
+    // Not a pipe: an SSH connection that stays open (ControlPersist) would keep it open too
+    let mut messages = tempfile::tempfile().map_err(Refusal::Output).or_error()?;
+    let stderr = messages.try_clone().map_err(Refusal::Output).or_error()?;
+    let mut command = git_command(repo);
+    command
+        // A dead HTTPS connection must end
+        .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120"])
+        .args(["fetch", "--quiet"])
+        .args(prunes.then_some("--prune"))
+        .arg(ORIGIN)
         .env("GIT_ASKPASS", "")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr);
-    let configured = env::var("GIT_SSH_COMMAND").ok().or_else(|| {
-        return repo
-            .config()
-            .and_then(|config| return config.get_string("core.sshCommand"))
-            .ok();
-    });
+    let configured = configured_ssh(repo);
     // GIT_SSH is a program without options: git uses it only without a command
     if configured.is_some() || env::var_os("GIT_SSH").is_none() {
         command.env("GIT_SSH_COMMAND", ssh_command(configured.as_deref()));
@@ -144,14 +180,23 @@ fn run(repo: &Repository) -> Result<(), Refusal> {
         .read_to_end(&mut bytes)
         .map_err(Refusal::Output)
         .or_error()?;
-    return Err(Refusal::Failed(error_text(&String::from_utf8_lossy(
-        &bytes,
-    ))));
+    let text = error_text(&String::from_utf8_lossy(&bytes));
+    return Err(Refusal::Failed(text));
 }
 
 /// The SSH command of the user, with the options that stop the questions.
 fn ssh_command(configured: Option<&str>) -> String {
     return format!("{} {SSH_OPTIONS}", configured.unwrap_or("ssh"));
+}
+
+/// The refs that a fetch of the remote writes, such as `refs/remotes/origin/*`.
+fn targets(remote: &Remote<'_>) -> Vec<String> {
+    return remote
+        .refspecs()
+        .filter(|spec| return matches!(spec.direction(), Direction::Fetch))
+        .map(|spec| return String::from_utf8_lossy(spec.dst_bytes()).into_owned())
+        .filter(|target| return !target.is_empty())
+        .collect();
 }
 
 /// Removes the user and the password of a URL.
@@ -167,24 +212,19 @@ fn without_password(word: &str) -> String {
     return format!("{start}://{place}{path}");
 }
 
-/// Tells if a fetch of the remote writes in `refs/heads`, such as in a clone with `--mirror`.
-fn writes_local_branches(remote: &Remote<'_>) -> bool {
-    return remote
-        .refspecs()
-        .filter(|spec| return matches!(spec.direction(), Direction::Fetch))
-        .any(|spec| {
-            let target = String::from_utf8_lossy(spec.dst_bytes()).into_owned();
-            // A short name is a local branch
-            return !target.is_empty()
-                && (!target.starts_with("refs/")
-                    || target.starts_with("refs/heads/")
-                    || target.starts_with("refs/*"));
-        });
+/// Tells if a target of a fetch is in `refs/heads`, such as in a clone with `--mirror`. A short name is
+/// a local branch.
+fn writes_local_branches(target: &str) -> bool {
+    return !target.starts_with("refs/")
+        || target.starts_with("refs/heads/")
+        || target.starts_with("refs/*");
 }
 
 #[cfg(test)]
 mod tests {
-    use git2::{Signature, Time};
+    use std::fs;
+
+    use git2::{ConfigLevel, Signature, Time};
     use tempfile::TempDir;
 
     use super::*;
@@ -208,14 +248,44 @@ mod tests {
     }
 
     #[test]
-    fn error_text_has_the_first_lines_and_no_password() {
+    fn configured_ssh_reads_an_include_with_a_condition_on_the_url() {
+        let (dir, _server, repo) = repositories();
+        let include = dir.path().join("include");
+        fs::write(&include, "[core]\n\tsshCommand = ssh -i work\n").unwrap();
+        let mut config = repo
+            .config()
+            .unwrap()
+            .open_level(ConfigLevel::Local)
+            .unwrap();
+        config
+            .set_str(
+                "includeIf.hasconfig:remote.*.url:git@example.invalid:work/**.path",
+                include.to_str().unwrap(),
+            )
+            .unwrap();
+        repo.remote_set_url(ORIGIN, "git@example.invalid:work/a.git")
+            .unwrap();
+        assert_eq!(configured_ssh(&repo).as_deref(), Some("ssh -i work"));
+    }
+
+    #[test]
+    fn error_text_has_the_error_and_no_password() {
         assert_eq!(
             error_text(
                 "fatal: Authentication failed for 'https://ann:secret@example.invalid/a.git/'\n"
             ),
             "fatal: Authentication failed for 'https://example.invalid/a.git/'"
         );
-        assert_eq!(error_text("one\n\ntwo\nthree\nfour\n"), "one two three");
+        assert_eq!(error_text("one\n\ntwo\nthree\nfour\n"), "two three four");
+        let refused = "** WARNING: one\n** two\n** three\n\
+            ann@example.invalid: Permission denied (publickey).\r\n\
+            fatal: Could not read from remote repository.\n\n\
+            Please make sure you have the correct access rights\n";
+        assert_eq!(
+            error_text(refused),
+            "** three ann@example.invalid: Permission denied (publickey). \
+             fatal: Could not read from remote repository."
+        );
         assert_eq!(error_text("\n"), "git fetch failed, without a message");
     }
 
@@ -229,6 +299,25 @@ mod tests {
             "{failed}"
         );
         drop(server);
+    }
+
+    #[test]
+    fn origin_keeps_the_local_tags_with_a_refspec_for_the_tags() {
+        let (dir, server, repo) = repositories();
+        repo.remote_add_fetch(ORIGIN, "+refs/tags/*:refs/tags/*")
+            .unwrap();
+        let own = commit(&repo, "refs/tags/draft", &[]);
+        server
+            .reference(
+                "refs/tags/v1",
+                server.refname_to_id(MAIN).unwrap(),
+                false,
+                "test",
+            )
+            .unwrap();
+        origin(&dir.path().join("clone")).unwrap();
+        assert_eq!(repo.refname_to_id("refs/tags/draft").unwrap(), own);
+        repo.find_reference("refs/tags/v1").unwrap();
     }
 
     #[test]
