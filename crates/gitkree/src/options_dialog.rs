@@ -231,12 +231,10 @@ mod tests {
             let light = output
                 .shapes
                 .iter()
-                .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if text.galley.text() == "Light" => {
-                        return Some(text.visual_bounding_rect().center());
-                    }
-                    _ => return None,
-                });
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "Light");
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
             return (answer, light);
         };
         run(Vec::new());
