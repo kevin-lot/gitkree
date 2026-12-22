@@ -46,7 +46,7 @@ A row shows the name of the branch, in the color of the branch in the graph: see
 | Count | Rows | Meaning |
 |---|---|---|
 | pencil (Phosphor `pencil-simple`) | The branch of a worktree | The files that are not committed. |
-| `↑` | A local branch with an upstream | The commits to push: see [branch divergence](branch-divergence.md). |
+| `↑` | A local branch with an upstream | The commits to push: see [branch divergence](branch-divergence.md). A click [pushes](branch-push.md) them. |
 | `↓` | A local branch with an upstream | The commits to pull. A click [pulls](branch-pull.md) them. |
 
 - The arrows compare with the upstream in all the cards. The distance to the main worktree is in the

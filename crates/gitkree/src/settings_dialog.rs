@@ -345,6 +345,7 @@ mod tests {
         let item = |name: &str| {
             return Item {
                 divergence: None,
+                is_rewritten: false,
                 key: format!("refs/remotes/{name}"),
                 kind: ItemKind::RemoteBranch,
                 name: name.to_owned(),

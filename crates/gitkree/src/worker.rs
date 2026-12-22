@@ -65,6 +65,10 @@ use gitkree_core::pick::{
     Picked,
 };
 use gitkree_core::pull;
+use gitkree_core::push::{
+    self,
+    ForcePlan,
+};
 use gitkree_core::rebase::{
     self,
     Plan,
@@ -109,6 +113,8 @@ pub(crate) enum Request {
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
     /// before.
     Follow(Option<PathBuf>),
+    /// Do the force push that the user confirmed.
+    ForcePush(PathBuf, ForcePlan),
     /// Stop watching this repository.
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
@@ -117,6 +123,8 @@ pub(crate) enum Request {
     Pick(PathBuf, Oid, String),
     /// Tell what the deletion of a local branch of this repository loses: its short name.
     PlanDelete(PathBuf, String),
+    /// Tell what the force push of a local branch of this repository replaces: its short name.
+    PlanForce(PathBuf, String),
     /// Fetch `origin` of this repository, then tell what the rebase of a local branch onto its upstream
     /// does: the short name of the branch, and the full name of the upstream.
     PlanPull(PathBuf, String, String),
@@ -128,6 +136,8 @@ pub(crate) enum Request {
     /// Fetch `origin` of this repository, then move a local branch forward to its upstream: its short
     /// name.
     Pull(PathBuf, String),
+    /// Push a local branch of this repository to its upstream: its short name.
+    Push(PathBuf, String),
     /// Do the rebase that the user confirmed.
     Rebase(PathBuf, Plan),
     /// Remove a linked worktree of this repository: its folder.
@@ -170,6 +180,10 @@ pub(crate) enum Response {
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
+    /// What the force push of a local branch replaces, or why it is refused.
+    ForcePlanned(PathBuf, String, Result<ForcePlan, push::Refusal>),
+    /// The force push of the plan is done, or is refused.
+    Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
     /// The cherry-pick of a commit of this repository on a branch: its short name, and the result.
@@ -183,6 +197,9 @@ pub(crate) enum Response {
     PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
     /// The pull of a local branch of this repository: its short name, and what it did or the refusal.
     Pulled(PathBuf, String, Result<pull::Pulled, pull::Refusal>),
+    /// The push of a local branch of this repository: its short name, and the number of the pushed commits
+    /// or the refusal.
+    Pushed(PathBuf, String, Result<usize, push::Refusal>),
     /// The rebase of a plan, and the number of its new commits.
     Rebased(PathBuf, Plan, Result<usize, Refusal>),
     /// The removal of a linked worktree of this repository: its folder, and the result.
@@ -253,12 +270,16 @@ enum Msg {
     EventsLost,
     /// A fetch is at its end: the project and the result.
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
+    /// A force push is at its end: the project, the plan and the result.
+    Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
     FsChanged(PathBuf),
     /// The fetch of a pull is at its end: the project, the branch and the result.
     PullFetched(PathBuf, String, Result<(), pull::Refusal>),
     /// The fetch and the plan of a pull with a rebase are at their end: the project, the branch, its
     /// upstream and the plan.
     PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
+    /// A push is at its end: the project, the branch and the result.
+    Pushed(PathBuf, String, Result<usize, push::Refusal>),
     Ui(Request),
 }
 
@@ -316,6 +337,7 @@ impl State {
                 self.check_at = followed.as_ref().map(|_| return Instant::now());
                 self.followed = followed;
             }
+            Request::ForcePush(project, plan) => self.force_push(project, plan),
             Request::Forget(project) => self.forget(&project),
             Request::Load(project) => self.request_load(project),
             Request::Pick(project, oid, branch) => {
@@ -327,6 +349,10 @@ impl State {
             Request::PlanDelete(project, branch) => {
                 let plan = delete::plan(&project, &branch);
                 self.reply(Response::DeletePlanned(project, branch, plan));
+            }
+            Request::PlanForce(project, branch) => {
+                let plan = push::plan(&project, &branch);
+                self.reply(Response::ForcePlanned(project, branch, plan));
             }
             Request::PlanPull(project, branch, onto) => {
                 self.fetch_and_plan(project, branch, onto);
@@ -342,6 +368,7 @@ impl State {
                 self.reply(Response::Pruned(project, result));
             }
             Request::Pull(project, branch) => self.fetch_for_pull(project, branch),
+            Request::Push(project, branch) => self.push(project, branch),
             Request::Rebase(project, plan) => {
                 let result = rebase::apply(&project, &plan);
                 // Also without a watcher: the graph shows the new commits
@@ -468,6 +495,19 @@ impl State {
         }
     }
 
+    /// Pushes in a thread of its own, as [`State::push`].
+    fn force_push(&self, project: PathBuf, plan: ForcePlan) {
+        let (folder, confirmed) = (project.clone(), plan.clone());
+        let started = self.start("gitkree-push", move || {
+            let result = push::force(&folder, &confirmed);
+            return Msg::Forced(folder, confirmed, result);
+        });
+        match started {
+            Err(error) => self.reply(Response::Forced(project, plan, Err(error.into()))),
+            Ok(()) => {}
+        }
+    }
+
     fn forget(&mut self, project: &Path) {
         self.changes.remove(project);
         self.pending.remove(project);
@@ -498,6 +538,10 @@ impl State {
                 self.request_known_load(&project);
                 self.reply(Response::Fetched(project, result));
             }
+            Msg::Forced(project, plan, result) => {
+                self.request_known_load(&project);
+                self.reply(Response::Forced(project, plan, result));
+            }
             Msg::FsChanged(path) => {
                 // The .git folder of a submodule is in the one of its parent: both can match
                 let changed = self
@@ -515,6 +559,10 @@ impl State {
             Msg::PullPlanned(project, branch, onto, plan) => {
                 self.request_known_load(&project);
                 self.reply(Response::PullPlanned(project, branch, onto, plan));
+            }
+            Msg::Pushed(project, branch, result) => {
+                self.request_known_load(&project);
+                self.reply(Response::Pushed(project, branch, result));
             }
             Msg::Ui(request) => self.answer(request),
         }
@@ -534,6 +582,19 @@ impl State {
                 self.changes.insert(project.clone(), worktrees);
                 return Response::Loaded(project, Box::new(snap));
             }
+        }
+    }
+
+    /// Pushes in a thread of its own: the network and the hooks can take minutes.
+    fn push(&self, project: PathBuf, branch: String) {
+        let (folder, name) = (project.clone(), branch.clone());
+        let started = self.start("gitkree-push", move || {
+            let result = push::branch(&folder, &name);
+            return Msg::Pushed(folder, name, result);
+        });
+        match started {
+            Err(error) => self.reply(Response::Pushed(project, branch, Err(error.into()))),
+            Ok(()) => {}
         }
     }
 
@@ -768,12 +829,15 @@ mod tests {
                         | Response::Diff(..)
                         | Response::Fetched(..)
                         | Response::Files(..)
+                        | Response::ForcePlanned(..)
+                        | Response::Forced(..)
                         | Response::Loaded(..)
                         | Response::Picked(..)
                         | Response::Planned(..)
                         | Response::Pruned(..)
                         | Response::PullPlanned(..)
                         | Response::Pulled(..)
+                        | Response::Pushed(..)
                         | Response::Rebased(..)
                         | Response::Removed(..)
                         | Response::Reset(..)
@@ -871,11 +935,14 @@ mod tests {
                 | Response::Failed(..)
                 | Response::Fetched(..)
                 | Response::Files(..)
+                | Response::ForcePlanned(..)
+                | Response::Forced(..)
                 | Response::Picked(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
                 | Response::PullPlanned(..)
                 | Response::Pulled(..)
+                | Response::Pushed(..)
                 | Response::Rebased(..)
                 | Response::Removed(..)
                 | Response::Reset(..)
@@ -991,6 +1058,53 @@ mod tests {
     }
 
     #[test]
+    fn a_push_gives_its_result_then_loads_again() {
+        let project = Project::loaded();
+        let server = TempDir::new().unwrap();
+        let bare = Repository::init_bare(server.path()).unwrap();
+        project
+            .repo
+            .remote("origin", server.path().to_str().unwrap())
+            .unwrap();
+        let root = project.repo.head().unwrap().target().unwrap();
+        let main = project.repo.head().unwrap().shorthand().unwrap().to_owned();
+        // The server gets the first commit
+        let mut config = project.repo.config().unwrap();
+        config
+            .set_str(&format!("branch.{main}.remote"), "origin")
+            .unwrap();
+        config
+            .set_str(
+                &format!("branch.{main}.merge"),
+                &format!("refs/heads/{main}"),
+            )
+            .unwrap();
+        let remote = format!("refs/remotes/origin/{main}");
+        project.repo.reference(&remote, root, true, "test").unwrap();
+        commit(&project.repo, &[root]);
+        let next = project.repo.head().unwrap().target().unwrap();
+        project.wait_until_quiet();
+        project
+            .worker
+            .send(Request::Push(project.path(), main.clone()));
+        let pushed = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::Pushed(..)));
+        assert!(matches!(pushed, Some(Response::Pushed(_, _, Ok(1)))));
+        assert_eq!(
+            bare.refname_to_id(&format!("refs/heads/{main}")).unwrap(),
+            next
+        );
+        project.wait_for(|snap| {
+            return snap
+                .items
+                .iter()
+                .any(|item| return item.key == remote && item.tip == next);
+        });
+    }
+
+    #[test]
     fn a_rebase_gives_its_plan_then_loads_again() {
         let project = Project::loaded();
         let mut config = project.repo.config().unwrap();
@@ -1020,12 +1134,15 @@ mod tests {
             | Response::Failed(..)
             | Response::Fetched(..)
             | Response::Files(..)
+            | Response::ForcePlanned(..)
+            | Response::Forced(..)
             | Response::Loaded(..)
             | Response::Picked(..)
             | Response::Planned(..)
             | Response::Pruned(..)
             | Response::PullPlanned(..)
             | Response::Pulled(..)
+            | Response::Pushed(..)
             | Response::Rebased(..)
             | Response::Removed(..)
             | Response::Reset(..)
@@ -1173,12 +1290,15 @@ mod tests {
                     | Response::Failed(..)
                     | Response::Fetched(..)
                     | Response::Files(..)
+                    | Response::ForcePlanned(..)
+                    | Response::Forced(..)
                     | Response::Loaded(..)
                     | Response::Picked(..)
                     | Response::Planned(..)
                     | Response::Pruned(..)
                     | Response::PullPlanned(..)
                     | Response::Pulled(..)
+                    | Response::Pushed(..)
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)

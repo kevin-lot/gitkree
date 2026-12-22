@@ -108,6 +108,10 @@ use gitkree_core::pick::{
     Picked,
 };
 use gitkree_core::pull;
+use gitkree_core::push::{
+    self,
+    ForcePlan,
+};
 use gitkree_core::rebase::{
     Plan,
     Refusal,
@@ -626,6 +630,13 @@ impl GitkreeApp {
         }
     }
 
+    /// Pushes a branch, when no fetch and no push of the project is in progress.
+    fn push(&mut self, project: PathBuf, branch: String) {
+        if self.fetching.insert(project.clone()) {
+            self.worker.send(Request::Push(project, branch));
+        }
+    }
+
     /// Keeps the result of a load. The user can remove a project during its load: its result is then
     /// ignored.
     fn receive(&mut self, response: Response) {
@@ -651,6 +662,12 @@ impl GitkreeApp {
             }
             Response::Fetched(project, result) => self.receive_fetched(&project, &result),
             Response::Files(project, oid, result) => self.receive_files(&project, oid, result),
+            Response::ForcePlanned(project, branch, plan) => {
+                self.receive_force_plan(&project, &branch, plan);
+            }
+            Response::Forced(project, plan, result) => {
+                self.receive_pushed(&project, &result, forced_text(&plan, &result));
+            }
             Response::Loaded(requested, snap) => {
                 if self.saved.projects.contains(&requested) {
                     self.receive_snapshot(&requested, snap);
@@ -674,6 +691,9 @@ impl GitkreeApp {
             }
             Response::Pulled(project, branch, result) => {
                 self.receive_pulled(&project, &branch, &result);
+            }
+            Response::Pushed(project, branch, result) => {
+                self.receive_pushed(&project, &result, pushed_text(&branch, &result));
             }
             Response::Rebased(project, plan, result) => {
                 self.receive_rebase(&project, &plan, &result);
@@ -726,6 +746,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Options(_)
+                | Dialog::Push(_)
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
                 | Dialog::Reset(_)
@@ -802,6 +823,28 @@ impl GitkreeApp {
         }
     }
 
+    /// Gives the plan of a force push to its dialog, if the user did not close it.
+    fn receive_force_plan(
+        &mut self,
+        project: &Path,
+        branch: &str,
+        plan: Result<ForcePlan, push::Refusal>,
+    ) {
+        match &mut self.dialog {
+            None
+            | Some(
+                Dialog::Delete(_)
+                | Dialog::Options(_)
+                | Dialog::Rebase(_)
+                | Dialog::Remove(_)
+                | Dialog::Reset(_)
+                | Dialog::Setting(_)
+                | Dialog::Worktree(_),
+            ) => {}
+            Some(Dialog::Push(shown)) => shown.receive(project, branch, plan),
+        }
+    }
+
     /// Shows the result of a cherry-pick.
     fn receive_picked(
         &mut self,
@@ -830,6 +873,7 @@ impl GitkreeApp {
             | Some(
                 Dialog::Delete(_)
                 | Dialog::Options(_)
+                | Dialog::Push(_)
                 | Dialog::Remove(_)
                 | Dialog::Reset(_)
                 | Dialog::Setting(_)
@@ -861,6 +905,21 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, pulled_text(branch, result));
+    }
+
+    /// Shows the result of a push, and gives the button of the fetch back.
+    fn receive_pushed<T>(
+        &mut self,
+        project: &Path,
+        result: &Result<T, push::Refusal>,
+        text: String,
+    ) {
+        self.fetching.remove(project);
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, text);
     }
 
     /// Shows the result of a rebase.
@@ -1114,6 +1173,10 @@ impl GitkreeApp {
         };
         match outcome.request {
             None => {}
+            Some(Request::ForcePush(project, plan)) => {
+                self.fetching.insert(project.clone());
+                self.worker.send(Request::ForcePush(project, plan));
+            }
             Some(request) => self.worker.send(request),
         }
         match outcome.options {
@@ -1180,12 +1243,16 @@ impl GitkreeApp {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::Fetch(project));
             }
+            // One fetch or push of a project at a time
+            Some(ProjectAction::Open(project, Topic::ForcePush(_)))
+                if self.fetching.contains(&project) => {}
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
             Some(ProjectAction::Pick(project, oid, branch)) => {
                 self.worker.send(Request::Pick(project, oid, branch));
             }
             Some(ProjectAction::Prune(project)) => self.worker.send(Request::Prune(project)),
             Some(ProjectAction::Pull(project, order)) => self.pull(project, order),
+            Some(ProjectAction::Push(project, branch)) => self.push(project, branch),
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
@@ -1660,6 +1727,8 @@ enum ProjectAction {
     Prune(PathBuf),
     /// Pull a branch of a project.
     Pull(PathBuf, PullOrder),
+    /// Push a branch of a project: its short name.
+    Push(PathBuf, String),
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
@@ -2197,6 +2266,21 @@ fn footer_text(snap: &RepoSnapshot) -> String {
     return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
 }
 
+/// The text of the result of a force push. It gives the old commit of `origin`, to undo the push.
+fn forced_text(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No force push of {}: {refusal}", plan.branch),
+        Ok(()) => {
+            return format!(
+                "Force pushed {}: {}. origin was at {}",
+                plan.branch,
+                commits_text(plan.commits),
+                git::short_id(plan.old)
+            );
+        }
+    }
+}
+
 /// Tells if the snapshot still has these changes.
 fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     match change_set {
@@ -2360,6 +2444,7 @@ fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
         ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
         ItemAction::Prune => return ProjectAction::Prune(project),
         ItemAction::Pull(order) => return ProjectAction::Pull(project, order),
+        ItemAction::Push(branch) => return ProjectAction::Push(project, branch),
         ItemAction::Show(tip) => return ProjectAction::Show(project, tip),
         ItemAction::Switch(full) => return ProjectAction::Switch(project, full),
         ItemAction::SwitchIn(worktree, full) => {
@@ -2486,6 +2571,15 @@ fn pulled_text(branch: &str, result: &Result<pull::Pulled, pull::Refusal>) -> St
                 git::short_id(pulled.old)
             );
         }
+    }
+}
+
+/// The text of the result of a push.
+fn pushed_text(branch: &str, result: &Result<usize, push::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No push of {branch}: {refusal}"),
+        Ok(0) => return format!("Pushed {branch}: nothing new"),
+        Ok(count) => return format!("Pushed {branch}: {}", commits_text(*count)),
     }
 }
 
@@ -3378,6 +3472,7 @@ mod tests {
     fn item(name: &str, worktree: Option<usize>) -> Item {
         return Item {
             divergence: None,
+            is_rewritten: false,
             key: name.to_owned(),
             kind: ItemKind::Worktree,
             name: name.to_owned(),
@@ -3634,6 +3729,44 @@ mod tests {
     }
 
     #[test]
+    fn push_waits_for_the_end_of_the_fetch() {
+        let mut app = empty_app();
+        let project = PathBuf::from("/repo");
+        app.push(project.clone(), "feature".to_owned());
+        assert!(app.fetching.contains(&project));
+        app.receive(Response::Pushed(
+            project.clone(),
+            "feature".to_owned(),
+            Err(push::Refusal::Rejected),
+        ));
+        assert!(app.fetching.is_empty(), "also after a refusal");
+        let oid = Oid::from_bytes(&[1; 20]).unwrap();
+        let plan = ForcePlan {
+            branch: "feature".to_owned(),
+            commits: 2,
+            lost: 1,
+            old: oid,
+            tip: oid,
+        };
+        app.fetching.insert(project.clone());
+        app.receive(Response::Forced(project, plan, Ok(())));
+        assert!(app.fetching.is_empty());
+    }
+
+    #[test]
+    fn pushed_text_gives_the_count_or_the_refusal() {
+        assert_eq!(
+            pushed_text("feature", &Ok(0)),
+            "Pushed feature: nothing new"
+        );
+        assert_eq!(pushed_text("feature", &Ok(1)), "Pushed feature: 1 commit");
+        assert_eq!(
+            pushed_text("feature", &Err(push::Refusal::OtherName("shop".to_owned()))),
+            "No push of feature: its upstream has an other name, shop: push it with git"
+        );
+    }
+
+    #[test]
     fn rebase_text_gives_the_old_commit() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let plan = Plan {
@@ -3775,6 +3908,7 @@ mod tests {
             snap.name = format!("title-{name}");
             snap.items = vec![Item {
                 divergence: None,
+                is_rewritten: false,
                 key: format!("refs/heads/branch-{name}"),
                 kind: ItemKind::LocalBranch,
                 name: format!("branch-{name}"),

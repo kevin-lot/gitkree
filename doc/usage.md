@@ -156,6 +156,18 @@ upstream. gitkree [fetches](#fetch) `origin` first.
 
 The notification gives the old commit of the branch. A branch whose upstream is not on `origin` is refused.
 
+### Push
+Hover `↑ 2`, on the right of a local branch: a word tells what a click does.
+
+- **Push**: the commits go to the branch of `origin` with the same name.
+- **Pull first**: the upstream has commits that the branch does not have. The click [pulls](#pull) them.
+- **Force push…**: you wrote pushed commits again, for example with a [rebase](#rebase). A dialog tells how
+  many commits `origin` loses and gets. Click "Force push" to confirm. The server refuses it when a person
+  pushed in the meantime. The main branch has no force push.
+
+The hook `pre-push` runs in the worktree of the branch. As for a [fetch](#fetch), gitkree cannot ask for a password. A branch without an
+upstream has no arrow: push it one time with `git push -u origin <branch>`.
+
 ### Rebase
 Drag a local branch onto the name of the other branch, local or remote. gitkree tells how many commits it
 will write again, and warns when they are already pushed. Click "Rebase" to confirm.

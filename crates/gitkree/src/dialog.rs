@@ -23,6 +23,10 @@ use crate::options_dialog::{
     Options,
     OptionsDialog,
 };
+use crate::push_dialog::{
+    self,
+    PushDialog,
+};
 use crate::rebase_dialog::{
     self,
     RebaseDialog,
@@ -49,6 +53,7 @@ use crate::worktree_dialog::{
 pub(crate) enum Dialog {
     Delete(DeleteDialog),
     Options(OptionsDialog),
+    Push(PushDialog),
     Rebase(RebaseDialog),
     Remove(RemoveDialog),
     Reset(ResetDialog),
@@ -68,6 +73,7 @@ impl Dialog {
             Topic::DeleteBranch(branch) => {
                 return Self::Delete(DeleteDialog::new(project, branch));
             }
+            Topic::ForcePush(branch) => return Self::Push(PushDialog::new(project, branch)),
             Topic::NewWorktree(branch) => {
                 let parent = options.worktrees_of(project);
                 return Self::Worktree(WorktreeDialog::new(project, branch, parent));
@@ -92,6 +98,7 @@ impl Dialog {
         match self {
             Self::Delete(dialog) => return show_delete(dialog, ctx),
             Self::Options(dialog) => return show_options(dialog, ctx),
+            Self::Push(dialog) => return show_push(dialog, ctx),
             Self::Rebase(dialog) => return show_rebase(dialog, ctx),
             Self::Remove(dialog) => return show_remove(dialog, ctx),
             Self::Reset(dialog) => return show_reset(dialog, ctx),
@@ -116,6 +123,8 @@ pub(crate) struct Outcome {
 pub(crate) enum Topic {
     /// The deletion of a local branch: its short name.
     DeleteBranch(String),
+    /// The force push of a local branch: its short name.
+    ForcePush(String),
     /// A new worktree for a branch: its full name.
     NewWorktree(String),
     /// The pull of a local branch that has commits of its own: its short name, and the full name of its
@@ -227,6 +236,27 @@ fn show_options(dialog: &mut OptionsDialog, ctx: &egui::Context) -> Outcome {
         closes: true,
         options,
         request: None,
+    };
+}
+
+fn show_push(dialog: &mut PushDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let project = dialog.project().to_path_buf();
+    let (closes, request) = match answer {
+        push_dialog::Answer::Close => (true, None),
+        push_dialog::Answer::Plan => {
+            let branch = dialog.branch().to_owned();
+            (false, Some(Request::PlanForce(project, branch)))
+        }
+        push_dialog::Answer::Run(plan) => (true, Some(Request::ForcePush(project, plan))),
+    };
+    return Outcome {
+        closes,
+        options: None,
+        request,
     };
 }
 

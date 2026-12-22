@@ -18,6 +18,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
 | `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch. |
 | `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
+| `gitkree-core/src/push.rs` | Pushes a branch to `origin`: the normal push, and the force push with its plan. |
 | `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, the new commits in memory, then the move of the branch. |
 | `gitkree-core/src/settings.rs` | Reads and writes the name and the upstream of a branch, and the URL of `origin`. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
@@ -37,6 +38,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/drag.rs` | The drag of a branch or of a commit: what a drop does in each place of the sidebar. |
 | `gitkree/src/drop_zones.rs` | The three zones over the graph during the drag of a branch. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
+| `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
 | `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
@@ -61,9 +63,10 @@ The app reads the local repositories, and it writes only to switch the branch of
 ([0012](decision/0012-cherry-pick-a-commit-on-a-slot.md)), and to delete a local branch
 ([0013](decision/0013-delete-a-branch.md)).
 
-Two actions run the `git` program (`git_program.rs`): the fetch of `origin`, for the SSH config and the
-credentials of the user ([0014](decision/0014-run-git-for-the-network.md)), and the commit, for the hooks
-and the signature ([0015](decision/0015-commit-the-staged-files.md)). The app cannot push.
+Three actions run the `git` program (`git_program.rs`): the fetch of `origin` and the push, for the SSH
+config and the credentials of the user ([0014](decision/0014-run-git-for-the-network.md),
+[0019](decision/0019-push-a-branch.md)), and the commit, for the hooks and the signature
+([0015](decision/0015-commit-the-staged-files.md)).
 
 ## Threads
 
@@ -78,7 +81,7 @@ clicks it, without the wait of a load. It switches the branch when the user doub
 writes a setting or rebases a branch when the user validates the dialog. It then loads the project
 again.
 
-A fetch or a commit can take minutes: the worker starts a thread for it, and this thread sends the
+A fetch, a push or a commit can take minutes: the worker starts a thread for it, and this thread sends the
 result to the worker. A pull fetches in such a thread, then the worker moves the branch
 ([0018](decision/0018-pull-a-branch.md)).
 
@@ -104,6 +107,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `Refusal` (`fetch.rs`) | Why a fetch fails. |
 | `RunError` (`git_program.rs`) | Why the `git` program gives no result. |
 | `Refusal` (`pull.rs`) | Why a pull is refused. |
+| `Refusal` (`push.rs`) | Why a push is refused. |
 | `Refusal` (`rebase.rs`) | Why a rebase is refused. |
 | `WriteError` (`settings.rs`) | Why a setting is not written. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |
