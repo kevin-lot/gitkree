@@ -963,7 +963,11 @@ impl GitkreeApp {
                 // An accordion: only the active project is open
                 if is_active {
                     list.add_space(4.0);
-                    action = project_body(list, project, state).or_else(|| return action.take());
+                    // Its own ids and spacing: the titles below do not change with its rows
+                    let body = list.push_id(project, |body| {
+                        return project_body(body, project, state);
+                    });
+                    action = body.inner.or_else(|| return action.take());
                     list.add_space(8.0);
                 }
             }
@@ -3311,11 +3315,11 @@ mod tests {
 
     #[test]
     fn sidebar_opens_only_the_active_project() {
-        let [first, second] = ["/first", "/second"].map(PathBuf::from);
+        let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
         let mut app = empty_app();
-        app.saved.projects = vec![first.clone(), second.clone()];
+        app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
         app.saved.active = Some(first.clone());
-        for project in [&first, &second] {
+        for project in [&first, &second, &third] {
             let mut snap = empty_snapshot(project);
             let name = project.file_name().unwrap().to_string_lossy();
             snap.name = format!("title-{name}");
@@ -3330,6 +3334,7 @@ mod tests {
             app.repos.insert(project.clone(), RepoState::Ready(snap));
         }
         let ctx = egui::Context::default();
+        ctx.all_styles_mut(set_style);
         let mut frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
@@ -3354,6 +3359,11 @@ mod tests {
         assert!(!places.contains_key("branch-second"), "closed");
         let title = places["title-second"];
         assert!((title.x - middle).abs() < 10.0, "the title is centered");
+        let gap = places["title-third"].y - title.y;
+        assert!(
+            gap > PROJECT_H + 4.0,
+            "the rows of the open project do not bring the titles together: {gap}"
+        );
         let click = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
