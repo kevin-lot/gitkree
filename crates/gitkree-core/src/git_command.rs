@@ -1,0 +1,644 @@
+//! The `git` commands that the UI shows: the ones that ran, and the equivalent of what libgit2 does.
+//! Build an equivalent before the action: the action changes what it reads.
+
+use std::cell::RefCell;
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::process::Command;
+
+use git2::{
+    BranchType,
+    Oid,
+    Repository,
+};
+use gitkree_exit::OrNone as _;
+
+use crate::checkout::{
+    self,
+    Target,
+};
+use crate::git::{
+    self,
+    LOCAL_PREFIX,
+};
+use crate::git_program::without_password;
+use crate::rebase::Plan;
+use crate::reset;
+use crate::settings::{
+    self,
+    Change,
+};
+use crate::stage::{
+    self,
+    Action,
+    Files,
+};
+
+const REMOTES_PREFIX: &str = "refs/remotes/";
+
+thread_local! {
+    /// The commands that ran in this thread: each action of the network has its own thread.
+    static RAN: RefCell<Vec<GitCommand>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A `git` command, without the passwords of its URLs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitCommand {
+    folder: PathBuf,
+    is_run: bool,
+    /// The words after `git -C <folder>`.
+    words: Vec<String>,
+}
+
+impl GitCommand {
+    /// The full command, for a shell in any folder.
+    #[must_use]
+    pub fn full(&self) -> String {
+        let folder = quoted(&self.folder.display().to_string());
+        let words: Vec<String> = self.words.iter().map(|word| return quoted(word)).collect();
+        return format!("git -C {folder} {}", words.join(" "));
+    }
+
+    /// True when the app ran this command, false for the equivalent of what libgit2 did.
+    #[must_use]
+    pub const fn is_run(&self) -> bool {
+        return self.is_run;
+    }
+
+    /// The command as a user types it: without the folder and the options for the app.
+    #[must_use]
+    pub fn short(&self) -> String {
+        let mut shown = vec!["git".to_owned()];
+        let mut words = self.words.iter();
+        while let Some(word) = words.next() {
+            match word.as_str() {
+                // An option of git itself. In an equivalent, it is the one of `git switch`
+                "-c" if self.is_run => {
+                    words.next();
+                }
+                "--" | "--quiet" if self.is_run => {}
+                _ => shown.push(quoted(&short_word(word))),
+            }
+        }
+        return shown.join(" ");
+    }
+}
+
+/// The equivalent of [`checkout::add_worktree`].
+#[must_use]
+pub fn add_worktree(project: &Path, full: &str, folder: &Path) -> Vec<GitCommand> {
+    let path = folder.display().to_string();
+    return target(project, full).map_or_default(|found| {
+        let Target { create, local } = found;
+        return match create {
+            None => equivalent(project, &["worktree", "add", &path], &[&local]),
+            Some(remote) => equivalent(
+                project,
+                &["worktree", "add", "--track", "-b"],
+                &[&local, &path, &remote],
+            ),
+        };
+    });
+}
+
+/// The equivalent of [`crate::delete::branch`].
+#[must_use]
+pub fn delete_branch(project: &Path, branch: &str) -> Vec<GitCommand> {
+    return equivalent(project, &["branch", "-D"], &[branch]);
+}
+
+/// The equivalent of [`crate::pull::forward`].
+#[must_use]
+pub fn forward(project: &Path, branch: &str) -> Vec<GitCommand> {
+    let full = format!("{LOCAL_PREFIX}{branch}");
+    return upstream(project, &full).map_or_default(|onto| {
+        return match holder(project, branch) {
+            None => equivalent(project, &["fetch", "."], &[&format!("{onto}:{full}")]),
+            Some(folder) => equivalent(&folder, &["merge", "--ff-only"], &[short_ref(&onto)]),
+        };
+    });
+}
+
+/// The equivalent of [`crate::pick::apply`]. `git` needs a worktree on the branch: without one, it switches
+/// the main worktree first.
+#[must_use]
+pub fn pick(project: &Path, commit: Oid, branch: &str) -> Vec<GitCommand> {
+    let id = commit.to_string();
+    match holder(project, branch) {
+        None => {
+            let mut commands = equivalent(project, &["switch"], &[branch]);
+            commands.extend(equivalent(project, &["cherry-pick"], &[&id]));
+            return commands;
+        }
+        Some(folder) => return equivalent(&folder, &["cherry-pick"], &[&id]),
+    }
+}
+
+/// The equivalent of [`crate::worktree::prune`].
+#[must_use]
+pub fn prune(project: &Path) -> Vec<GitCommand> {
+    return equivalent(project, &["worktree", "prune"], &[]);
+}
+
+/// The equivalent of [`crate::rebase::apply`].
+#[must_use]
+pub fn rebase(project: &Path, plan: &Plan) -> Vec<GitCommand> {
+    let folder = holder(project, &plan.branch).unwrap_or_else(|| return project.to_path_buf());
+    return equivalent(&folder, &["rebase"], &[short_ref(&plan.onto), &plan.branch]);
+}
+
+/// Keeps a command that ran, with the words that the user sees. [`take`] gives it.
+pub(crate) fn record(command: &Command, words: Option<Vec<String>>) {
+    let mut args = command
+        .get_args()
+        .map(|word| return word.to_string_lossy().into_owned());
+    // The first word is `-C`
+    let folder = args.nth(1).unwrap_or_default();
+    let ran = GitCommand {
+        // Without the `/` at the end
+        folder: Path::new(&folder).components().collect(),
+        is_run: true,
+        words: words
+            .unwrap_or_else(|| return args.map(|word| return without_secret(&word)).collect()),
+    };
+    RAN.with_borrow_mut(|commands| commands.push(ran));
+}
+
+/// The equivalent of [`crate::worktree::remove`].
+#[must_use]
+pub fn remove_worktree(project: &Path, folder: &Path) -> Vec<GitCommand> {
+    let path = folder.display().to_string();
+    return equivalent(project, &["worktree", "remove"], &[&path]);
+}
+
+/// The equivalent of [`reset::soft`].
+#[must_use]
+pub fn reset(project: &Path, order: &reset::Order) -> Vec<GitCommand> {
+    let id = order.target.to_string();
+    match holder(project, &order.branch) {
+        None => return equivalent(project, &["branch", "--force"], &[&order.branch, &id]),
+        Some(folder) => return equivalent(&folder, &["reset", "--soft"], &[&id]),
+    }
+}
+
+/// The equivalent of [`crate::settings::apply`].
+#[must_use]
+pub fn set(project: &Path, change: &Change) -> Vec<GitCommand> {
+    match change {
+        Change::Create { at, name } => {
+            return equivalent(project, &["branch"], &[name, &at.to_string()]);
+        }
+        Change::Origin(url) => {
+            let action = origin_action(project);
+            return equivalent(
+                project,
+                &["remote", action, "origin"],
+                &[&without_secret(url)],
+            );
+        }
+        Change::Rename { from, to } => {
+            return equivalent(project, &["branch", "--move"], &[from, to]);
+        }
+        Change::Upstream { branch, upstream } => {
+            return upstream.as_ref().map_or_else(
+                || return equivalent(project, &["branch", "--unset-upstream"], &[branch]),
+                |name| return set_upstream(project, branch, name),
+            );
+        }
+    }
+}
+
+/// The equivalent of [`stage::apply`].
+#[must_use]
+pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
+    // `git restore --staged` fails before the first commit, and `git reset` without a path ends a merge
+    let (one, all): (&str, &[&str]) = match order.action {
+        Action::Stage => ("add", &["add", "--all"]),
+        Action::Unstage => ("reset", &["reset", "--", "."]),
+    };
+    match &order.files {
+        Files::All => return equivalent(&order.worktree, all, &[]),
+        Files::One(file) => {
+            let paths: Vec<String> = stage::paths_of(file).map(literal).collect();
+            let mut words = vec![one, "--"];
+            words.extend(paths.iter().map(String::as_str));
+            return equivalent(&order.worktree, &words, &[]);
+        }
+    }
+}
+
+/// The equivalent of [`checkout::switch`].
+#[must_use]
+pub fn switch(project: &Path, worktree: &Path, full: &str) -> Vec<GitCommand> {
+    return target(project, full).map_or_default(|found| {
+        let Target { create, local } = found;
+        return match create {
+            None => equivalent(worktree, &["switch"], &[&local]),
+            Some(remote) => equivalent(worktree, &["switch", "--track", "-c"], &[&local, &remote]),
+        };
+    });
+}
+
+/// Gives the commands that ran in this thread since the last call.
+#[must_use]
+pub fn take() -> Vec<GitCommand> {
+    return RAN.take();
+}
+
+/// One command that did not run. None when a name starts with `-`: `git` would read it as an option.
+fn equivalent(folder: &Path, words: &[&str], names: &[&str]) -> Vec<GitCommand> {
+    if names.iter().any(|name| return name.starts_with('-')) {
+        return Vec::new();
+    }
+    return vec![GitCommand {
+        folder: folder.to_path_buf(),
+        is_run: false,
+        words: words
+            .iter()
+            .chain(names)
+            .map(|word| return (*word).to_owned())
+            .collect(),
+    }];
+}
+
+/// The folder of the worktree that has the local branch.
+fn holder(project: &Path, branch: &str) -> Option<PathBuf> {
+    let repo = git::open_main(project).ok().or_none()?;
+    return checkout::worktree_of(&repo, branch);
+}
+
+/// True for the full id of a commit.
+fn is_id(word: &str) -> bool {
+    return word.len() == 40 && word.chars().all(|letter| return letter.is_ascii_hexdigit());
+}
+
+/// True for a character that no shell changes.
+const fn is_plain(letter: char) -> bool {
+    return letter.is_ascii_alphanumeric()
+        || matches!(
+            letter,
+            '%' | '+' | ',' | '-' | '.' | '/' | ':' | '=' | '@' | '_'
+        );
+}
+
+/// The path for `git`, which reads some characters as a pattern.
+fn literal(path: &Path) -> String {
+    let text = path.display().to_string();
+    if text.starts_with(':') || text.contains(['*', '?', '[', '\\']) {
+        return format!(":(literal){text}");
+    }
+    return text;
+}
+
+/// The remote and the full name of an upstream that does not exist yet. None when it exists.
+fn missing_upstream(project: &Path, name: &str) -> Option<(String, String)> {
+    let repo = git::open_main(project).ok().or_none()?;
+    let exists = [BranchType::Local, BranchType::Remote]
+        .into_iter()
+        .any(|kind| return repo.find_branch(name, kind).is_ok());
+    if exists {
+        return None;
+    }
+    let (remote, branch) = settings::parse_upstream(&repo, name).or_none()?;
+    return Some((remote, format!("{LOCAL_PREFIX}{branch}")));
+}
+
+fn origin_action(project: &Path) -> &'static str {
+    let has_origin = git::open_main(project)
+        .is_ok_and(|repo: Repository| return repo.find_remote("origin").is_ok());
+    if has_origin {
+        return "set-url";
+    }
+    return "add";
+}
+
+/// The word for a shell: between quotes when a character has a meaning there.
+fn quoted(word: &str) -> String {
+    // zsh replaces a `=` at the start
+    if !word.is_empty() && !word.starts_with('=') && word.chars().all(is_plain) {
+        return word.to_owned();
+    }
+    return format!("'{}'", word.replace('\'', r"'\''"));
+}
+
+/// The equivalent of a new upstream. `git branch` refuses one that does not exist yet: the config accepts it.
+fn set_upstream(project: &Path, branch: &str, name: &str) -> Vec<GitCommand> {
+    return missing_upstream(project, name).map_or_else(
+        || {
+            let option = format!("--set-upstream-to={name}");
+            return equivalent(project, &["branch", &option], &[branch]);
+        },
+        |(remote, merge)| {
+            let [remote_key, merge_key] =
+                ["remote", "merge"].map(|key| return format!("branch.{branch}.{key}"));
+            let mut commands = equivalent(project, &["config", &remote_key], &[&remote]);
+            commands.extend(equivalent(project, &["config", &merge_key], &[&merge]));
+            return commands;
+        },
+    );
+}
+
+/// The name of a branch without `refs/heads/` or `refs/remotes/`.
+fn short_ref(full: &str) -> &str {
+    return full
+        .strip_prefix(LOCAL_PREFIX)
+        .or_else(|| return full.strip_prefix(REMOTES_PREFIX))
+        .unwrap_or(full);
+}
+
+/// The word without the details for `git`: the ids are short, and the names of the branches too.
+fn short_word(word: &str) -> String {
+    if word.starts_with("--force-with-lease=") {
+        return "--force-with-lease".to_owned();
+    }
+    if is_id(word) {
+        return word.chars().take(8).collect();
+    }
+    match word.split_once('\n') {
+        None => {}
+        Some((first, _)) => return format!("{first}…"),
+    }
+    match word.split_once(':') {
+        // A push of a commit to a branch
+        Some((source, name)) if is_id(source) => return short_ref(name).to_owned(),
+        Some((source, name)) if name.starts_with(LOCAL_PREFIX) => {
+            return format!("{}:{}", short_ref(source), short_ref(name));
+        }
+        None | Some(_) => return word.to_owned(),
+    }
+}
+
+/// The branch of a switch, and the remote branch that creates it.
+fn target(project: &Path, full: &str) -> Option<Target> {
+    let repo = git::open_main(project).ok().or_none()?;
+    return checkout::target(&repo, full).ok();
+}
+
+/// The full name of the upstream of a local branch.
+fn upstream(project: &Path, full: &str) -> Option<String> {
+    let repo = git::open_main(project).ok().or_none()?;
+    let name = repo.branch_upstream_name(full).ok().or_none()?;
+    return name.as_str().ok().map(str::to_owned);
+}
+
+/// The URL without its password. The user of an SSH URL stays: the URL does not work without it.
+fn without_secret(word: &str) -> String {
+    let has_only_user = word
+        .strip_prefix("ssh://")
+        .and_then(|rest| return rest.split('/').next())
+        .and_then(|host| return host.rsplit_once('@'))
+        .is_some_and(|(user, _)| return !user.contains(':'));
+    if has_only_user {
+        return word.to_owned();
+    }
+    return without_password(word);
+}
+
+#[cfg(test)]
+mod tests {
+    use git2::Signature;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::changes::{
+        ChangeKind,
+        ChangedFile,
+    };
+
+    const ID: &str = "0101010101010101010101010101010101010101";
+
+    #[test]
+    fn a_command_has_no_password() {
+        let url = |text: &str| return without_secret(text);
+        assert_eq!(
+            url("https://ann:secret@example.invalid/a"),
+            "https://example.invalid/a"
+        );
+        assert_eq!(
+            url("https://secret@example.invalid/a"),
+            "https://example.invalid/a"
+        );
+        assert_eq!(
+            url("ssh://git@example.invalid/a"),
+            "ssh://git@example.invalid/a"
+        );
+        assert_eq!(
+            url("ssh://git:secret@example.invalid/a"),
+            "ssh://example.invalid/a"
+        );
+        assert_eq!(
+            url("git@example.invalid:a.git"),
+            "git@example.invalid:a.git"
+        );
+    }
+
+    #[test]
+    fn a_command_that_ran_is_kept_one_time() {
+        let mut command = Command::new("git");
+        command.args([
+            "-C",
+            "/shop/",
+            "-c",
+            "http.lowSpeedLimit=1",
+            "push",
+            "--quiet",
+        ]);
+        command.args([
+            &format!("--force-with-lease=refs/heads/feat/cart:{ID}"),
+            "--",
+            "origin",
+            &format!("{ID}:refs/heads/feat/cart"),
+        ]);
+        record(&command, None);
+        let ran = take();
+        assert_eq!(ran.len(), 1);
+        assert!(ran[0].is_run());
+        assert_eq!(
+            ran[0].short(),
+            "git push --force-with-lease origin feat/cart"
+        );
+        assert_eq!(
+            ran[0].full(),
+            format!(
+                "git -C /shop -c http.lowSpeedLimit=1 push --quiet \
+                 --force-with-lease=refs/heads/feat/cart:{ID} -- origin {ID}:refs/heads/feat/cart"
+            )
+        );
+        assert_eq!(take(), Vec::new(), "one time");
+    }
+
+    #[test]
+    fn a_name_that_looks_like_an_option_gives_no_command() {
+        assert_eq!(delete_branch(Path::new("/shop"), "--all"), Vec::new());
+    }
+
+    fn fulls(commands: &[GitCommand]) -> Vec<String> {
+        return commands
+            .iter()
+            .map(|command| return command.full())
+            .collect();
+    }
+
+    fn id() -> Oid {
+        return Oid::from_bytes(&[1; 20]).unwrap();
+    }
+
+    #[test]
+    fn quoted_protects_the_word_from_the_shell() {
+        assert_eq!(quoted("feat/cart"), "feat/cart");
+        assert_eq!(quoted("$(touch a)"), "'$(touch a)'");
+        assert_eq!(quoted("it's"), r"'it'\''s'");
+        assert_eq!(quoted("=ls"), "'=ls'");
+        assert_eq!(quoted(""), "''");
+    }
+
+    /// A repository whose worktree has `feat/cart`, with a free branch `fix` and `origin/new`.
+    fn shop() -> (TempDir, PathBuf) {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let repo = Repository::init(&folder).unwrap();
+        repo.set_head("refs/heads/feat/cart").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let ann = Signature::now("Ann", "ann@example.invalid").unwrap();
+        let tip = repo
+            .commit(Some("HEAD"), &ann, &ann, "one", &tree, &[])
+            .unwrap();
+        repo.remote("origin", "https://example.invalid/a").unwrap();
+        for name in [
+            "refs/heads/fix",
+            "refs/remotes/origin/fix",
+            "refs/remotes/origin/new",
+        ] {
+            repo.reference(name, tip, false, "").unwrap();
+        }
+        repo.find_branch("fix", BranchType::Local)
+            .unwrap()
+            .set_upstream(Some("origin/fix"))
+            .unwrap();
+        return (dir, folder);
+    }
+
+    fn shorts(commands: &[GitCommand]) -> Vec<String> {
+        return commands
+            .iter()
+            .map(|command| return command.short())
+            .collect();
+    }
+
+    #[test]
+    fn the_equivalents_depend_on_the_worktree_of_the_branch() {
+        let (_dir, shop) = shop();
+        assert_eq!(
+            shorts(&pick(&shop, id(), "feat/cart")),
+            ["git cherry-pick 01010101"]
+        );
+        assert_eq!(
+            shorts(&pick(&shop, id(), "fix")),
+            ["git switch fix", "git cherry-pick 01010101"]
+        );
+        let order = |branch: &str| {
+            return reset::Order {
+                branch: branch.to_owned(),
+                target: id(),
+                tip: id(),
+            };
+        };
+        assert_eq!(
+            shorts(&reset(&shop, &order("feat/cart"))),
+            ["git reset --soft 01010101"]
+        );
+        assert_eq!(
+            shorts(&reset(&shop, &order("fix"))),
+            ["git branch --force fix 01010101"]
+        );
+        assert_eq!(
+            shorts(&forward(&shop, "fix")),
+            ["git fetch . origin/fix:fix"]
+        );
+        assert_eq!(forward(&shop, "feat/cart"), Vec::new(), "no upstream");
+    }
+
+    #[test]
+    fn the_equivalents_of_a_switch_create_a_missing_branch() {
+        let (_dir, shop) = shop();
+        let cart = Path::new("/shop cart");
+        assert_eq!(
+            fulls(&switch(&shop, cart, "refs/heads/fix")),
+            ["git -C '/shop cart' switch fix"]
+        );
+        assert_eq!(
+            shorts(&switch(&shop, cart, "refs/remotes/origin/fix")),
+            ["git switch fix"]
+        );
+        assert_eq!(
+            shorts(&switch(&shop, cart, "refs/remotes/origin/new")),
+            ["git switch --track -c new origin/new"]
+        );
+        assert_eq!(
+            shorts(&add_worktree(&shop, "refs/remotes/origin/new", cart)),
+            ["git worktree add --track -b new '/shop cart' origin/new"]
+        );
+        assert_eq!(
+            shorts(&add_worktree(&shop, "refs/heads/fix", cart)),
+            ["git worktree add '/shop cart' fix"]
+        );
+    }
+
+    #[test]
+    fn the_equivalents_of_the_settings_and_of_the_index() {
+        let (_dir, shop) = shop();
+        let one = |change: &Change| return shorts(&set(&shop, change)).concat();
+        assert_eq!(
+            one(&Change::Create {
+                at: id(),
+                name: "new".to_owned()
+            }),
+            "git branch new 01010101"
+        );
+        assert_eq!(
+            one(&Change::Origin(
+                "https://ann:secret@example.invalid/b".to_owned()
+            )),
+            "git remote set-url origin https://example.invalid/b"
+        );
+        let upstream = |name: Option<&str>| {
+            return Change::Upstream {
+                branch: "fix".to_owned(),
+                upstream: name.map(str::to_owned),
+            };
+        };
+        assert_eq!(
+            one(&upstream(Some("origin/new"))),
+            "git branch --set-upstream-to=origin/new fix"
+        );
+        assert_eq!(
+            shorts(&set(&shop, &upstream(Some("origin/later")))),
+            [
+                "git config branch.fix.remote origin",
+                "git config branch.fix.merge refs/heads/later"
+            ],
+            "not pushed yet"
+        );
+        assert_eq!(one(&upstream(None)), "git branch --unset-upstream fix");
+        let index = |action: Action, files: Files| {
+            return shorts(&stage(&stage::Order {
+                action,
+                files,
+                worktree: shop.clone(),
+            }))
+            .concat();
+        };
+        let file = Files::One(ChangedFile {
+            kind: ChangeKind::Renamed,
+            old_path: Some(PathBuf::from("a")),
+            path: PathBuf::from("*.rs"),
+        });
+        assert_eq!(index(Action::Stage, file), "git add -- ':(literal)*.rs' a");
+        assert_eq!(index(Action::Stage, Files::All), "git add --all");
+        assert_eq!(index(Action::Unstage, Files::All), "git reset -- .");
+    }
+}

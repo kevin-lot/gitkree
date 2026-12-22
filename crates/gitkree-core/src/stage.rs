@@ -79,6 +79,13 @@ pub fn apply(order: &Order) -> Result<usize, Refusal> {
     }
 }
 
+/// The paths of a file in the index: a renamed file has its old path too.
+pub(crate) fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &Path> {
+    return [Some(file.path.as_path()), file.old_path.as_deref()]
+        .into_iter()
+        .flatten();
+}
+
 /// The files of the order. "All" reads the lists again: they can be different from the ones on the
 /// screen.
 fn files_of(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
@@ -100,13 +107,6 @@ fn listed(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
         Action::Stage => return Ok(status.unstaged),
         Action::Unstage => return Ok(status.staged),
     }
-}
-
-/// The paths of a file in the index: a renamed file has its old path too.
-fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &Path> {
-    return [Some(file.path.as_path()), file.old_path.as_deref()]
-        .into_iter()
-        .flatten();
 }
 
 /// Refuses a file whose filter has a driver, such as Git LFS: the index would get the file as it is

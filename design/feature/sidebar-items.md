@@ -12,7 +12,10 @@ now. A flat list hid that a worktree has one branch, and that a branch is in one
 The sidebar is an accordion: only the active project is open. A click on the title of a project makes
 it active, and closes the others. A click on the title of the open project does not close it.
 
-- The title takes the width of the sidebar. The open project has a soft blue background, and the
+- The open project is in one frame, from its title to its last remote
+  ([0023](../decision/0023-one-frame-for-the-open-project.md)). A closed project is one line.
+- A mark before the name shows the state: Phosphor `caret-right` when closed, `caret-down` when open.
+- The title takes the width of the sidebar. The one of the open project has a soft blue background, and the
   button ["Fetch"](remote-fetch.md) is on its right.
 - The title of a project with an error has the error color: the error shows when the project is open.
 - The first width of the sidebar is 380 px. Its lowest width shows the names of the active project
@@ -21,20 +24,21 @@ it active, and closes the others. A click on the title of the open project does 
   The window has no toolbar.
 
 ### Items
-The open project shows cards, in this order. In a card, the items have the order by name (case does
+The open project shows sections, in this order, with a line between them. In a section, the items have the order by name (case does
 not count). The [worktree slots](worktree-slots.md) give the reason of this layout.
 
-| Card | Content | Icon |
+| Section | Content | Icon |
 |---|---|---|
 | Main worktree | The name of its folder, which stands out, then its branch. | none |
 | Each linked worktree | The same. | Phosphor `link` before the name of the folder |
-| Local branches | The local branches that no worktree has. | Phosphor `laptop` on each row |
+| Local branches | The title "local branches", then the local branches that no worktree has. | Phosphor `laptop` before the title |
 | Each remote | The name of the remote, which stands out, then its branches without this name. | Phosphor `cloud` before the name of the remote |
 
-- The card of the local branches has no title: the icon of each row tells what it is.
+- A local branch that is checked out is not in "local branches": it is under the name of its worktree.
 - `origin` is the first remote, then the others by name. `feat/cart` of the remote `fork` shows as `feat/cart` in
-  the card `fork`. The branches of a deleted remote keep their card.
-- A card without an item does not show: a remote without a branch has no card. A worktree whose folder is missing has no card.
+  the section `fork`. The branches of a deleted remote keep their section.
+- A section without an item does not show: a remote without a branch has no section. A worktree whose folder is
+  missing has no section.
 - A worktree without a branch shows "detached at <short id>", with the Phosphor `warning` icon in the
   warning color. A worktree without a commit shows "no commit".
 - The tags are not items.
@@ -51,7 +55,7 @@ name of the branch in gray. On its right, it shows these counts. A count of zero
 | `↑` | A local branch with an upstream | The commits to push: see [branch divergence](branch-divergence.md). A click [pushes](branch-push.md) them. |
 | `↓` | A local branch with an upstream | The commits to pull. A click [pulls](branch-pull.md) them. |
 
-- The arrows compare with the upstream in all the cards. The distance to the main worktree is in the
+- The arrows compare with the upstream in all the sections. The distance to the main worktree is in the
   tooltip of the branch of a linked worktree.
 - The tooltip also gives the kind of the item, the folder of a worktree, and the counts in words.
 - A click on the row shows the last commit of the item.
@@ -69,8 +73,8 @@ tags are gray. A label is as wide as its text, up to a limit.
 The look of the app is in [0021](../decision/0021-the-look-of-the-app.md).
 
 ## Examples
-Good: the card of the linked worktree `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`.
-`feat/cart` is not in the card of the local branches: it is in one place only.
+Good: the section of the linked worktree `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`.
+`feat/cart` is not in the section of the local branches: it is in one place only.
 
 Bad: the same icon shows a worktree and a branch. The user does not see that the two are different
 things.

@@ -10,7 +10,7 @@ terminal: see [0006](../decision/0006-create-a-branch.md).
 A right-click on a commit in the graph gives "Create branch…". On the label of a local branch, this
 item comes after the menu of the branch.
 
-A branch dropped on the zone "New branch" opens the same dialog, for the last commit of this branch: see
+A branch dropped on the zone "new branch" opens the same dialog, for the last commit of this branch: see
 [worktree slots](worktree-slots.md#drag-and-drop).
 
 ### Dialog

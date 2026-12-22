@@ -139,7 +139,9 @@ fn run(repo: &Repository, message: &str) -> Result<(), Refusal> {
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env_remove("GPG_TTY")
         .stdin(input);
-    let ended = git_program::run(&mut command).or_error()?;
+    // The message goes through the input: the user sees it in the command
+    let words = ["commit", "--quiet", "--message", message].map(str::to_owned);
+    let ended = git_program::run_as(&mut command, Some(words.to_vec())).or_error()?;
     if ended.is_success {
         return Ok(());
     }

@@ -1,5 +1,5 @@
-//! The items of a project in the sidebar: a card for each worktree with its branch, then a card for the
-//! local branches that no worktree has, then a card for the remote branches.
+//! The items of the open project in the sidebar: a section for each worktree with its branch, then one for the
+//! local branches that no worktree has, then one for each remote. A line separates them.
 
 use std::collections::BTreeMap;
 use std::path::{
@@ -47,16 +47,15 @@ use crate::rebase_dialog::{
 };
 use crate::theme;
 
+/// The radius of the corners of the open project.
+pub(crate) const PROJECT_RADIUS: u8 = 12;
+
 /// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
 /// The size of the text of a badge.
 const BADGE_FONT: f32 = 12.0;
 /// The space between two badges, and between the name and the first one.
 const BADGE_GAP: f32 = 12.0;
-/// The space under a card.
-const CARD_GAP: f32 = 6.0;
-/// The space between the border of a card and its content.
-const CARD_MARGIN: i8 = 6;
 /// The width of the place of a dot, and of the space after it.
 const DOT_PLACE_W: f32 = 16.0;
 const DOT_R: f32 = 4.0;
@@ -72,8 +71,12 @@ const ITEM_ROW_H: f32 = 28.0;
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row.
 const NAME_LEFT: f32 = 8.0;
-/// The remote whose card comes first.
+/// The remote whose section comes first.
 const ORIGIN: &str = "origin";
+/// The space between the border of the project and the content of a section.
+const SECTION_MARGIN: i8 = 6;
+/// The title of the local branches that no worktree has. The other ones are in their worktree.
+const SHELF_TITLE: &str = "local branches";
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
 
@@ -183,7 +186,7 @@ struct RowLook {
     dot: Option<Color32>,
     /// The space between the start of the place of the dot and the name.
     dot_w: f32,
-    /// None for the branch of a worktree or of a remote: the title of the card has the icon.
+    /// None for a branch: the title of the section has the icon.
     icon: Option<&'static str>,
     /// A worktree without a branch: its icon and its name have the warning color.
     is_warning: bool,
@@ -214,10 +217,10 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
         .slots
         .iter()
         .map(|slot| return slot_width(ui, snap, slot));
-    let shelf = parts
-        .shelf
-        .iter()
-        .map(|item| return row_width(ui, &shelf_look(ui.visuals(), snap, item)));
+    let shelf = parts.shelf.iter().map(|item| {
+        let row = row_width(ui, &shelf_look(ui.visuals(), snap, item));
+        return row.max(title_width(ui, Some(icons::LOCAL_BRANCH), SHELF_TITLE));
+    });
     let remotes = parts.remotes.iter().map(|remote| {
         return remote
             .branches
@@ -229,8 +232,8 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
             );
     });
     let widest = slots.chain(shelf).chain(remotes).fold(0.0, f32::max);
-    // With the border of the card
-    return widest + card_frame(ui.visuals()).total_margin().sum().x;
+    let border = project_frame(ui.visuals()).total_margin().sum().x;
+    return widest + border + section_frame().total_margin().sum().x;
 }
 
 /// The name of the folder of a path, or the full path when it has none.
@@ -256,24 +259,31 @@ pub(crate) fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
     return Some(branch_color(color_slot(&owner.name)));
 }
 
+/// The frame of the open project: from its name to its last remote.
+pub(crate) fn project_frame(visuals: &egui::Visuals) -> egui::Frame {
+    return egui::Frame::new()
+        .fill(visuals.window_fill)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(PROJECT_RADIUS);
+}
+
 /// Shows the worktrees, the local branches and the remote branches of a project, each item in the color
 /// of its branch in the graph. A click asks to show the last commit of the item. A double-click on a
 /// branch asks for a switch, except on the branch of the main worktree.
 pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
     let parts = parts(snap);
     let mut action = None;
-    // The rows almost touch: their backgrounds make the space between them
-    ui.spacing_mut().item_spacing.y = 2.0;
     for slot in &parts.slots {
-        let found = slot_card(ui, snap, slot);
+        let found = section(ui, |part| return slot_content(part, snap, slot));
         action = found.or(action);
-        ui.add_space(CARD_GAP);
     }
-    action = rows_card(ui, snap, &parts.shelf, shelf_row).or(action);
-    for remote in &parts.remotes {
-        let found = remote_card(ui, snap, remote);
+    if !parts.shelf.is_empty() {
+        let found = section(ui, |part| return shelf_content(part, snap, &parts.shelf));
         action = found.or(action);
-        ui.add_space(CARD_GAP);
+    }
+    for remote in &parts.remotes {
+        let found = section(ui, |part| return remote_content(part, snap, remote));
+        action = found.or(action);
     }
     return action;
 }
@@ -295,6 +305,19 @@ pub(crate) fn remote_parts<'snap>(
         .max_by_key(|(remote, _)| return remote.len())
         .or_else(|| return full.split_once('/'))
         .unwrap_or(("", full));
+}
+
+/// Shows a part of the open project, with a line above it.
+pub(crate) fn section<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let line = ui.max_rect().x_range();
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    let shown = section_frame().show(ui, |part| {
+        // The rows almost touch: their backgrounds make the space between them
+        part.spacing_mut().item_spacing.y = 2.0;
+        return content(part);
+    });
+    ui.painter().hline(line, shown.response.rect.top(), stroke);
+    return shown.inner;
 }
 
 /// The button over a badge that has one. `right` is the end of the text of the badge.
@@ -355,15 +378,6 @@ fn branch_row(
     return drag::accept(&response, offer)
         .or(shown.action)
         .or_else(|| return item_action(&response, &shown.menu, item));
-}
-
-/// The frame of a card.
-fn card_frame(visuals: &egui::Visuals) -> egui::Frame {
-    return egui::Frame::new()
-        .fill(visuals.window_fill)
-        .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(10)
-        .inner_margin(Margin::same(CARD_MARGIN));
 }
 
 /// The badge of the files of a worktree that are not committed. No file gives no badge.
@@ -660,22 +674,21 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     });
 }
 
-/// Draws the card of a remote: its name, then its branches.
-fn remote_card(ui: &mut egui::Ui, snap: &RepoSnapshot, remote: &Remote<'_>) -> Option<ItemAction> {
+/// The inside of the section of a remote: its name, then its branches.
+fn remote_content(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    remote: &Remote<'_>,
+) -> Option<ItemAction> {
+    section_title(ui, icons::REMOTE_BRANCH, remote.name);
     let mut action = None;
-    card_frame(ui.visuals()).show(ui, |card| {
-        card.horizontal(|line| {
-            line.set_max_width(line.available_width() - END_GAP);
-            title_name(line, Some(icons::REMOTE_BRANCH), remote.name);
-        });
-        for branch in &remote.branches {
-            action = remote_row(card, snap, branch).or_else(|| return action.take());
-        }
-    });
+    for branch in &remote.branches {
+        action = remote_row(ui, snap, branch).or_else(|| return action.take());
+    }
     return action;
 }
 
-/// How a remote branch looks. Its name does not have the remote: the title of the card gives it.
+/// How a remote branch looks. Its name does not have the remote: the title of the section gives it.
 fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
     let (_, name) = remote_parts(snap, &item.name);
     return RowLook {
@@ -831,23 +844,25 @@ fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
     return name_left(look) + text_width(ui, &look.name, NAME_FONT) + badges + END_GAP;
 }
 
-/// Draws a card with one row for each item. No item gives no card.
-fn rows_card(
-    ui: &mut egui::Ui,
-    snap: &RepoSnapshot,
-    items: &[&Item],
-    row: fn(&mut egui::Ui, &RepoSnapshot, &Item) -> Option<ItemAction>,
-) -> Option<ItemAction> {
-    if items.is_empty() {
-        return None;
-    }
-    let mut action = None;
-    card_frame(ui.visuals()).show(ui, |card| {
-        for item in items {
-            action = row(card, snap, item).or_else(|| return action.take());
-        }
+fn section_frame() -> egui::Frame {
+    return egui::Frame::new().inner_margin(Margin::same(SECTION_MARGIN));
+}
+
+/// The first line of a section of branches: its icon, then its name.
+fn section_title(ui: &mut egui::Ui, icon: &str, name: &str) {
+    ui.horizontal(|line| {
+        line.set_max_width(line.available_width() - END_GAP);
+        title_name(line, Some(icon), name);
     });
-    ui.add_space(CARD_GAP);
+}
+
+/// The inside of the section of the local branches that no worktree has.
+fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ItemAction> {
+    section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE);
+    let mut action = None;
+    for item in items {
+        action = shelf_row(ui, snap, item).or_else(|| return action.take());
+    }
     return action;
 }
 
@@ -856,8 +871,8 @@ fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowL
     return RowLook {
         badges: divergence_badges(snap, item),
         dot: Some(dot_color(visuals, snap, item)),
-        dot_w: DOT_PLACE_W,
-        icon: Some(icons::LOCAL_BRANCH),
+        dot_w: ICON_PLACE_W,
+        icon: None,
         is_warning: false,
         name: item.name.clone(),
     };
@@ -879,14 +894,7 @@ fn slot_branch<'snap>(slot: &Slot<'snap>) -> Option<&'snap str> {
     return item.key.strip_prefix(LOCAL_PREFIX);
 }
 
-/// Draws the card of a worktree.
-fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
-    return card_frame(ui.visuals())
-        .show(ui, |card| return slot_content(card, snap, slot))
-        .inner;
-}
-
-/// The inside of the card of a worktree: its folder with the badge that removes it, then its branch. A drop on the folder switches the
+/// The inside of the section of a worktree: its folder with the badge that removes it, then its branch. A drop on the folder switches the
 /// worktree.
 fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
     let worktree = slot.worktree;
@@ -1006,7 +1014,7 @@ fn slot_menu(response: &egui::Response, missing: usize) -> Option<ItemAction> {
     return action;
 }
 
-/// The width that the card of a worktree needs for its title and for its branch.
+/// The width that the section of a worktree needs for its title and for its branch.
 fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
     let name = folder_name(&slot.worktree.path);
     let remove = remove_badge(slot).map_or(0.0, |badge| {
@@ -1036,7 +1044,7 @@ fn title_drop(
     back: ShapeIdx,
 ) -> Option<ItemAction> {
     let offer = offer.or_none()?;
-    // The full width of the card, as the rows
+    // The full width of the section, as the rows
     let rect = title.with_max_x(ui.max_rect().right());
     let response = ui.interact(
         rect,
@@ -1079,7 +1087,7 @@ fn title_hint(folder: &Path, missing: usize) -> String {
     return format!("{place}\n{missing} worktrees have no folder: right-click to prune them.");
 }
 
-/// Draws the title of a card: its icon, then its name.
+/// Draws the title of a section: its icon, then its name.
 fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Response {
     line.add_space(NAME_LEFT);
     match icon {
@@ -1094,7 +1102,7 @@ fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Resp
     return line.add(label);
 }
 
-/// The width that the title of a card needs.
+/// The width that the title of a section needs.
 fn title_width(ui: &egui::Ui, icon: Option<&str>, name: &str) -> f32 {
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     let icon_w = icon.map_or(0.0, |icon| {
@@ -1557,7 +1565,7 @@ mod tests {
     }
 
     #[test]
-    fn remotes_give_a_card_to_each_remote_with_a_branch() {
+    fn remotes_give_a_section_to_each_remote_with_a_branch() {
         let mut snap = snapshot();
         snap.settings.remotes = ["empty", "fork", "origin", "team/shop"]
             .map(str::to_owned)

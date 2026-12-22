@@ -22,12 +22,12 @@ The app saves the projects every 30 seconds, and when it stops.
 
 ### Sidebar
 The sidebar is an accordion: click the title of a project to open it, and the others close. The active
-project is always open. A project shows cards:
+project is always open, in a frame. A line separates its parts:
 
 1. **The main worktree.** The name of its folder, then its branch.
-2. **The linked worktrees.** One card for each of them, with a link icon before the name.
-3. **The local branches** that are in no worktree, with a laptop icon.
-4. **The remotes.** One card for each remote that has a branch, `origin` first: a cloud icon and the name of
+2. **The linked worktrees.** One part for each of them, with a link icon before the name.
+3. **local branches**, with a laptop icon: the ones that are checked out in no worktree.
+4. **The remotes.** One part for each remote that has a branch, `origin` first: a cloud icon and the name of
    the remote, then its branches.
 
 A branch can be in one worktree only, and a worktree has one branch at a time. A worktree without a
@@ -58,10 +58,10 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 |---|---|
 | The name of a worktree: "switch" | The worktree [switches](#switch) to the branch. |
 | The name of a branch: "rebase onto" | The [rebase](#rebase) dialog opens. |
-| "New branch", under the branches | A [new branch](#new-branch) from the dragged one. |
-| "New worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
-| "Delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
-| "Delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
+| "new branch", under the branches | A [new branch](#new-branch) from the dragged one. |
+| "new worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
+| "delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
+| "delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
 
 A place that shows no text does not accept the branch. Put the
 pointer on a gray button to see why: a branch can be in one
@@ -84,27 +84,27 @@ gitkree refuses the switch, and changes nothing, when:
   `.gitattributes`: use git.
 
 ### New worktree
-Drag a branch onto "New worktree", and write the name of its folder. The dialog shows the full path. It is
+Drag a branch onto "new worktree", and write the name of its folder. The dialog shows the full path. It is
 refused when the folder exists.
 
 The folder is in `.worktrees/<project>`, next to the project. To use a different folder for all the
 projects, click the gear at the bottom of the sidebar.
 
 ### Remove a worktree
-Hover the trash icon on the card of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
+Hover the trash icon next to the name of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
 deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
 The main worktree cannot be removed.
 
 The removal is refused, and changes nothing, when the worktree has changes that are not committed
 (new files too), when it is locked (`git worktree lock`), or when it has an initialized submodule.
 
-A worktree whose folder is missing has no card. The tooltip of a folder name then gives their
+A worktree whose folder is missing does not show. The tooltip of a folder name then gives their
 number, and its menu has "Prune N missing worktrees", as `git worktree prune`. A locked worktree
 stays.
 
 ### New branch
 Right-click a commit in the graph, then "Create branch…", and write the name of the branch. The branch
-starts at this commit. You can also drag a branch onto "New branch": the new one starts at its last
+starts at this commit. You can also drag a branch onto "new branch": the new one starts at its last
 commit. No worktree changes: double-click the branch to switch to it. A name that a
 branch already has is refused.
 
@@ -129,7 +129,7 @@ does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 get the branches of the new repository.
 
 ### Delete a branch
-Drag a local branch onto "Delete branch" and confirm. It deletes the branch and its
+Drag a local branch onto "delete branch" and confirm. It deletes the branch and its
 settings, such as its upstream. The confirmation gives the number of the commits that are not in the HEAD
 of the main worktree or in the upstream of the branch.
 
@@ -138,7 +138,7 @@ gitkree refuses the deletion, and changes nothing, when a worktree has the branc
 or a bisect of the branch is in progress.
 
 ### Delete a branch of a remote
-Drag a branch of `origin`, or of a different remote, onto "Delete branch". The branch goes away for the whole
+Drag a branch of `origin`, or of a different remote, onto "delete branch". The branch goes away for the whole
 team, and its open pull request closes. The dialog gives the number of the commits that no other branch of the
 remote has. Type the name of the branch, then click "Delete on origin".
 
@@ -296,6 +296,10 @@ The keys do nothing when a menu or a dialog is open.
 The line at the bottom of the window shows the active project, the branch of its main worktree
 ("detached HEAD" without a branch) and the number of its commits. Its folder is on the right: click
 it to open it in the file manager, or right-click it, then "Copy path".
+
+After an action, the line also shows its `git` command, such as `git push origin feat/cart`. Put the mouse on it to
+see the full command, and click the copy icon to copy it. gitkree does some actions without the `git` program,
+such as a switch or a rebase: the command is then the equivalent one, and the tooltip tells it.
 
 ### Notifications
 A card at the bottom right gives the result of an action, such as a switch. It shows the name of the

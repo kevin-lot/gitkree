@@ -9,6 +9,7 @@ pub mod delete_remote_branch;
 pub mod fetch;
 pub mod file_diff;
 pub mod git;
+pub mod git_command;
 pub mod git_program;
 pub mod graph;
 pub mod people;

@@ -15,6 +15,7 @@ use std::path::{
 use eframe::egui::{
     self,
     Color32,
+    CornerRadius,
     CursorIcon,
     Frame,
     Margin,
@@ -102,6 +103,7 @@ use gitkree_core::git::{
     LoadError,
     RepoSnapshot,
 };
+use gitkree_core::git_command::GitCommand;
 use gitkree_core::graph;
 use gitkree_core::people::Person;
 use gitkree_core::pick::{
@@ -136,6 +138,8 @@ use gitkree_exit::{
     OrNone as _,
 };
 
+/// The width of the full command in its tooltip.
+const COMMAND_HINT_W: f32 = 700.0;
 /// The space for the number of the other co-authors.
 const COUNTER_W: f32 = 40.0;
 /// The first height of the description of a commit.
@@ -183,6 +187,8 @@ const TOOL_ICON_SIZE: f32 = 16.0;
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
     colors: HashMap<PathBuf, Colors>,
+    /// project -> its last `git` commands, or the equivalent of what libgit2 did.
+    commands: HashMap<PathBuf, Vec<GitCommand>>,
     /// The dialog that is open.
     dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
@@ -229,6 +235,7 @@ impl GitkreeApp {
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
         let mut app = Self {
             colors: HashMap::new(),
+            commands: HashMap::new(),
             saved,
             repos: BTreeMap::new(),
             picker: FolderPicker::new(cc.egui_ctx.clone()),
@@ -409,14 +416,24 @@ impl GitkreeApp {
             }
             Some(RepoState::Ready(snap)) => snap,
         };
+        let commands = self.commands.get(&snap.path).map_or_default(Vec::as_slice);
         let mut action = None;
+        let mut is_copied = false;
         ui.horizontal(|line| {
             line.label(RichText::new(footer_text(snap)).weak());
+            is_copied = last_command(line, commands);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |folder| {
                 action = folder_link(folder, &snap.path);
             });
         });
+        if is_copied {
+            ui.ctx().copy_text(copied_commands(commands));
+            let text = "Copied the git command".to_owned();
+            let name = snap.name.clone();
+            self.notifications
+                .push(Notification::new(Kind::Info, name, text));
+        }
         let result = match action {
             None => return,
             Some(FolderAction::Copy) => {
@@ -721,6 +738,11 @@ impl GitkreeApp {
             }
             Response::Pushed(project, branch, result) => {
                 self.receive_pushed(&project, &result, pushed_text(&branch, &result));
+            }
+            Response::Ran(project, commands) => {
+                if self.saved.projects.contains(&project) {
+                    self.commands.insert(project, commands);
+                }
             }
             Response::Rebased(project, plan, result) => {
                 self.receive_rebase(&project, &plan, &result);
@@ -1129,6 +1151,7 @@ impl GitkreeApp {
     fn remove_project(&mut self, path: &Path) {
         self.saved.projects.retain(|project| return project != path);
         self.colors.remove(path);
+        self.commands.remove(path);
         self.repos.remove(path);
         self.worker.send(Request::Forget(path.to_path_buf()));
         if self.saved.active.as_deref() == Some(path) {
@@ -1266,22 +1289,21 @@ impl GitkreeApp {
         let mut place = None;
         let shown = egui::ScrollArea::vertical().show(ui, |list| {
             for project in &self.saved.projects {
-                let is_active = self.saved.active.as_ref() == Some(project);
                 let state = self.repos.get(project);
-                let is_fetching = self.fetching.contains(project);
-                action = project_title(list, project, state, (is_active, is_fetching))
-                    .or_else(|| return action.take());
                 // An accordion: only the active project is open
-                if is_active {
-                    list.add_space(4.0);
-                    // Its own ids and spacing: the titles below do not change with its rows
-                    let body = list.push_id(project, |body| {
-                        return project_body(body, project, state);
-                    });
-                    action = body.inner.or_else(|| return action.take());
-                    place = drop_place(list, state);
-                    list.add_space(8.0);
+                if self.saved.active.as_ref() != Some(project) {
+                    action = project_header(list, project, state, false)
+                        .or_else(|| return action.take());
+                    continue;
                 }
+                let is_fetching = self.fetching.contains(project);
+                // Its own ids: the titles below do not change with its rows
+                let card = list.push_id(project, |card| {
+                    return project_card(card, project, state, is_fetching);
+                });
+                let (asked, below) = card.inner;
+                action = asked.or_else(|| return action.take());
+                place = below;
             }
         });
 
@@ -1854,6 +1876,22 @@ fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
         .on_hover_text(names.join("\n"));
 }
 
+/// The full commands, and who did the work.
+fn command_hint(ui: &mut egui::Ui, commands: &[GitCommand]) {
+    ui.set_max_width(COMMAND_HINT_W);
+    for command in commands {
+        ui.label(RichText::new(command.full()).monospace());
+        ui.label(RichText::new(command_origin(command)).weak());
+    }
+}
+
+const fn command_origin(command: &GitCommand) -> &'static str {
+    if command.is_run() {
+        return "run by git";
+    }
+    return "equivalent command: gitkree did it with libgit2";
+}
+
 /// The files of a commit with their change set, when the worker read them.
 fn commit_file_list(commit: &CommitFiles) -> Vec<(ChangeSet, ChangedFile)> {
     match &commit.state {
@@ -1950,6 +1988,15 @@ const fn context_hint(shows_file: bool) -> &'static str {
         return "Show only the lines near the changes";
     }
     return "Show all the lines of the file";
+}
+
+/// The commands on one line for a shell: nothing runs before the user presses Enter.
+fn copied_commands(commands: &[GitCommand]) -> String {
+    let lines: Vec<String> = commands
+        .iter()
+        .map(|command| return command.full())
+        .collect();
+    return lines.join(" && ");
 }
 
 /// The time of a commit, then its day. Empty when the time is out of range.
@@ -2131,8 +2178,10 @@ fn drop_place(ui: &mut egui::Ui, state: Option<&RepoState>) -> Option<egui::Rect
         Some(RepoState::Ready(snap)) => snap,
     };
     drag::current_branch(ui.ctx(), snap).or_none()?;
-    let size = egui::vec2(ui.available_width(), drop_zones::HEIGHT);
-    return Some(ui.allocate_exact_size(size, egui::Sense::hover()).0);
+    return Some(sidebar::section(ui, |part| {
+        let size = egui::vec2(part.available_width(), drop_zones::HEIGHT);
+        return part.allocate_exact_size(size, egui::Sense::hover()).0;
+    }));
 }
 
 /// What the center shows when no repository is ready.
@@ -2166,8 +2215,11 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
             .on_hover_text("git fetch is in progress");
         return false;
     }
+    // The color of the name, on the same background
+    let text =
+        RichText::new(format!("{} Fetch", icons::FETCH)).color(ui.visuals().selection.stroke.color);
     return ui
-        .add_sized(size, quiet_button(ui, format!("{} Fetch", icons::FETCH)))
+        .add_sized(size, egui::Button::new(text).frame_when_inactive(false))
         .on_hover_text("git fetch --all --prune")
         .clicked();
 }
@@ -2376,6 +2428,36 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     }
 }
 
+/// Draws the last `git` command of the project, and tells if the user copies it. The full command is in the
+/// tooltip.
+fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
+    let last = match commands.last() {
+        None => return false,
+        Some(last) => last,
+    };
+    let mut text = last.short();
+    let others = commands.len().saturating_sub(1);
+    if others > 0 {
+        text = format!("{text}  +{others}");
+    }
+    ui.label(RichText::new("·").weak());
+    // The folder of the project keeps the other half
+    let limit = ui.available_width() / 2.0;
+    ui.scope(|part| {
+        part.set_max_width(limit);
+        let label = egui::Label::new(RichText::new(text).monospace())
+            .selectable(false)
+            .show_tooltip_when_elided(false)
+            .truncate();
+        part.add(label)
+            .on_hover_ui(|hint| command_hint(hint, commands));
+    });
+    return ui
+        .add(egui::Button::new(icons::COPY).frame_when_inactive(false))
+        .on_hover_text("Copy the full command")
+        .clicked();
+}
+
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
 fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
     let has_modifier = ctx.input(|input| return !input.modifiers.is_none());
@@ -2539,24 +2621,57 @@ fn project_body(
 ) -> Option<ProjectAction> {
     match state {
         None | Some(RepoState::Loading) => {
-            ui.horizontal(|line| {
-                line.spinner();
-                line.label("Loading…");
+            sidebar::section(ui, |part| {
+                part.horizontal(|line| {
+                    line.spinner();
+                    line.label("Loading…");
+                });
             });
             return None;
         }
         Some(RepoState::Error(error)) => {
-            ui.colored_label(Color32::LIGHT_RED, error.to_string());
-            return ui
-                .button("Retry")
-                .clicked()
-                .then(|| return ProjectAction::Retry(project.to_path_buf()));
+            return sidebar::section(ui, |part| {
+                part.colored_label(part.visuals().error_fg_color, error.to_string());
+                return part
+                    .button("Retry")
+                    .clicked()
+                    .then(|| return ProjectAction::Retry(project.to_path_buf()));
+            });
         }
         Some(RepoState::Ready(snap)) => {
             return sidebar::project_items(ui, snap)
                 .map(|asked| return project_action(project.to_path_buf(), asked));
         }
     }
+}
+
+/// Shows the open project in one frame: its title, then its items. Gives also the place of the drop buttons.
+fn project_card(
+    ui: &mut egui::Ui,
+    project: &Path,
+    state: Option<&RepoState>,
+    is_fetching: bool,
+) -> (Option<ProjectAction>, Option<egui::Rect>) {
+    let frame = sidebar::project_frame(ui.visuals());
+    let band = Frame::new()
+        .fill(ui.visuals().selection.bg_fill)
+        .corner_radius(CornerRadius {
+            ne: sidebar::PROJECT_RADIUS,
+            nw: sidebar::PROJECT_RADIUS,
+            se: 0,
+            sw: 0,
+        })
+        .inner_margin(Margin::symmetric(0, 2));
+    return frame
+        .show(ui, |card| {
+            card.spacing_mut().item_spacing.y = 0.0;
+            let title = band.show(card, |line| {
+                return project_title(line, project, state, is_fetching);
+            });
+            let action = project_body(card, project, state).or(title.inner);
+            return (action, drop_place(card, state));
+        })
+        .inner;
 }
 
 /// Shows the name of a project over the available width, and gives what the user asks for. A click opens
@@ -2573,7 +2688,7 @@ fn project_header(
             .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
         Some(RepoState::Ready(snap)) => snap.name.clone(),
     };
-    let mut text = theme::strong(title);
+    let mut text = theme::strong(format!("{} {title}", project_icon(is_active)));
     if !is_active {
         text = text.color(ui.visuals().weak_text_color());
     }
@@ -2608,17 +2723,25 @@ fn project_header(
     return action;
 }
 
-/// Shows the line of a project: its name, then the button that fetches the remotes when it is open.
+/// The mark of the accordion before the name of a project.
+const fn project_icon(is_active: bool) -> &'static str {
+    if is_active {
+        return icons::OPEN;
+    }
+    return icons::CLOSED;
+}
+
+/// Shows the line of the open project: its name, then the button that fetches its remotes.
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
-    (is_active, is_fetching): (bool, bool),
+    is_fetching: bool,
 ) -> Option<ProjectAction> {
     let has_remote =
         matches!(state, Some(RepoState::Ready(snap)) if !snap.settings.remotes.is_empty());
-    if !is_active || !has_remote {
-        return project_header(ui, project, state, is_active);
+    if !has_remote {
+        return project_header(ui, project, state, true);
     }
     let size = egui::vec2(ui.available_width(), PROJECT_H);
     // From the right: the name takes the width that the button leaves
@@ -2627,7 +2750,7 @@ fn project_title(
         .allocate_ui_with_layout(size, layout, |line| {
             let fetch = fetch_button(line, is_fetching)
                 .then(|| return ProjectAction::Fetch(project.to_path_buf()));
-            return project_header(line, project, state, is_active).or(fetch);
+            return project_header(line, project, state, true).or(fetch);
         })
         .inner;
 }
@@ -2909,6 +3032,7 @@ mod tests {
         Uncommitted,
         WorktreeInfo,
     };
+    use gitkree_core::git_command;
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
 
@@ -3272,6 +3396,7 @@ mod tests {
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             colors: HashMap::new(),
+            commands: HashMap::new(),
             diff: None,
             dialog: None,
             drafts: BTreeMap::new(),
@@ -3514,6 +3639,53 @@ mod tests {
     }
 
     #[test]
+    fn footer_shows_the_last_command_and_copies_all_of_them() {
+        let project = PathBuf::from("/project");
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.repos
+            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+        let mut commands = git_command::prune(&project);
+        commands.extend(git_command::delete_branch(&project, "fix"));
+        app.receive(Response::Ran(project, commands));
+        let ctx = theme::tests::context();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.footer(ui));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let places: HashMap<String, egui::Pos2> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| return text_place(&clipped.shape))
+                .collect();
+            return (places, output.platform_output.commands.clone());
+        };
+        let (places, _) = frame(Vec::new());
+        assert!(
+            places.contains_key("git branch -D fix  +1"),
+            "the last one: {places:?}"
+        );
+        let pos = places[icons::COPY];
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+        let (_, copied) = frame(vec![click(false)]);
+        let text = "git -C /project worktree prune && git -C /project branch -D fix";
+        assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
+    }
+
+    #[test]
     fn footer_text_has_the_name_the_branch_and_the_count() {
         let project = PathBuf::from("/project");
         let mut snap = empty_snapshot(&project);
@@ -3732,14 +3904,14 @@ mod tests {
     fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = PathBuf::from("/project");
         let ctx = theme::tests::context();
-        let frame = |state: &RepoState, flags: (bool, bool), events: Vec<egui::Event>| {
+        let frame = |state: &RepoState, is_fetching: bool, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
             };
             let mut action = None;
             let mut output = ctx.run_ui(input, |ui| {
-                action = project_title(ui, &project, Some(state), flags);
+                action = project_title(ui, &project, Some(state), is_fetching);
             });
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
@@ -3755,17 +3927,9 @@ mod tests {
         let mut snap = empty_snapshot(&project);
         snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
-        let open = (true, false);
-        assert!(frame(&local, open, Vec::new()).1.is_none(), "no remote");
-        assert!(
-            frame(&remote, (true, true), Vec::new()).1.is_none(),
-            "in progress"
-        );
-        assert!(
-            frame(&remote, (false, false), Vec::new()).1.is_none(),
-            "closed"
-        );
-        let pos = frame(&remote, open, Vec::new()).1.unwrap();
+        assert!(frame(&local, false, Vec::new()).1.is_none(), "no remote");
+        assert!(frame(&remote, true, Vec::new()).1.is_none(), "in progress");
+        let pos = frame(&remote, false, Vec::new()).1.unwrap();
         let click = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -3776,10 +3940,10 @@ mod tests {
         };
         frame(
             &remote,
-            open,
+            false,
             vec![egui::Event::PointerMoved(pos), click(true)],
         );
-        let (action, _) = frame(&remote, open, vec![click(false)]);
+        let (action, _) = frame(&remote, false, vec![click(false)]);
         assert!(
             matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
             "a click fetches"
@@ -4043,6 +4207,11 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
+                .map(|(text, place)| {
+                    // Without the mark of the accordion
+                    let name = text.rsplit(' ').next().unwrap_or_default();
+                    return (name.to_owned(), place);
+                })
                 .collect();
             return places;
         };

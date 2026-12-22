@@ -18,7 +18,6 @@ use crate::drag::{
     self,
     Dragged,
 };
-use crate::icons;
 use crate::rebase_dialog::short_name;
 use crate::settings_dialog::Field;
 use crate::sidebar::{
@@ -31,15 +30,14 @@ use crate::theme;
 pub(crate) const HEIGHT: f32 = ZONE_H + REASON_H;
 
 /// The space between two buttons.
-const GAP: f32 = 8.0;
+const GAP: f32 = 6.0;
 const LABEL_FONT: f32 = 12.0;
 const REASON_H: f32 = 22.0;
-const ZONE_H: f32 = 60.0;
+const ZONE_H: f32 = 28.0;
 
 /// A button that accepts a branch, or tells why it does not.
 struct Zone {
     color: Color32,
-    icon: &'static str,
     label: &'static str,
     /// What a drop opens, or why the button is off.
     state: Result<Topic, String>,
@@ -63,7 +61,7 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
         .fixed_pos(place.min)
         .show(ctx, |area| {
             // Over the rows of a long list
-            let back = area.visuals().panel_fill;
+            let back = area.visuals().window_fill;
             return egui::Frame::new()
                 .fill(back)
                 .show(area, |card| {
@@ -106,17 +104,15 @@ fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let is_pointed = response.contains_pointer();
     let (fill, text) = zone_colors(ui.visuals(), &shown, is_pointed);
-    let painter = ui.painter();
-    painter.rect_filled(rect, egui::CornerRadius::same(10), fill);
-    for (part, font_size, height) in [(shown.icon, 18.0, 0.34), (shown.label, LABEL_FONT, 0.72)] {
-        painter.text(
-            egui::pos2(rect.center().x, egui::lerp(rect.y_range(), height)),
-            egui::Align2::CENTER_CENTER,
-            part,
-            egui::FontId::proportional(font_size),
-            text,
-        );
-    }
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(8), fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        shown.label,
+        egui::FontId::proportional(LABEL_FONT),
+        text,
+    );
     match shown.state {
         Err(reason) => return is_pointed.then_some(Err(reason)),
         Ok(topic) => {
@@ -126,11 +122,11 @@ fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic
     }
 }
 
-/// The background of a button, and the color of its icon and of its text.
+/// The background of a button, and the color of its text.
 fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Color32, Color32) {
     if shown.state.is_err() {
         let text = visuals.weak_text_color().gamma_multiply(0.6);
-        return (visuals.window_fill, text);
+        return (visuals.widgets.inactive.weak_bg_fill, text);
     }
     let fill = theme::tint(visuals, shown.color);
     if is_pointed {
@@ -177,8 +173,7 @@ fn zones(snap: &RepoSnapshot, full: &str) -> Option<[Zone; 3]> {
     return Some([
         Zone {
             color: theme::BLUE,
-            icon: icons::ADD,
-            label: "New branch",
+            label: "new branch",
             state: Ok(Topic::Setting(Field::Create(
                 item.tip,
                 Some(short_name(full).to_owned()),
@@ -186,16 +181,14 @@ fn zones(snap: &RepoSnapshot, full: &str) -> Option<[Zone; 3]> {
         },
         Zone {
             color: theme::GREEN,
-            icon: icons::LINKED_WORKTREE,
-            label: "New worktree",
+            label: "new worktree",
             state: taken
                 .clone()
                 .map_or_else(|| return Ok(Topic::NewWorktree(full.to_owned())), Err),
         },
         Zone {
             color: theme::RED,
-            icon: icons::TRASH,
-            label: "Delete branch",
+            label: "delete branch",
             state: deletion(snap, full, taken),
         },
     ]);
