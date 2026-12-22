@@ -13,6 +13,8 @@ use eframe::egui::{
 };
 use gitkree_core::git::RepoSnapshot;
 
+use crate::theme;
+
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
@@ -48,8 +50,7 @@ impl RemoveDialog {
 
     /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("remove")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "remove").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -140,7 +141,7 @@ mod tests {
     fn enter_confirms_only_after_the_first_frame() {
         let folder = PathBuf::from("/linked");
         let mut shown = RemoveDialog::new(Path::new("/project"), &snapshot(), folder.clone());
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut frame = || {
             let input = egui::RawInput {
                 events: vec![egui::Event::Key {

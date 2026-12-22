@@ -21,6 +21,7 @@
 - [decision/0018-pull-a-branch.md](decision/0018-pull-a-branch.md)
 - [decision/0019-push-a-branch.md](decision/0019-push-a-branch.md)
 - [decision/0020-delete-a-branch-of-origin.md](decision/0020-delete-a-branch-of-origin.md)
+- [decision/0021-the-look-of-the-app.md](decision/0021-the-look-of-the-app.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-origin.md](feature/branch-delete-on-origin.md)

@@ -19,6 +19,7 @@ use gitkree_core::delete::{
 use gitkree_core::git;
 
 use crate::rebase_dialog::commits_text;
+use crate::theme;
 
 const WIDTH: f32 = 420.0;
 
@@ -76,8 +77,7 @@ impl DeleteDialog {
 
     /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("delete")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "delete").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -159,7 +159,7 @@ mod tests {
     fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let mut shown = DeleteDialog::new(Path::new("/project"), "feature".to_owned());
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let frame = |dialog: &mut DeleteDialog| {
             let input = egui::RawInput {
                 events: vec![egui::Event::Key {

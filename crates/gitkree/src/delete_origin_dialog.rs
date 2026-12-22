@@ -17,6 +17,7 @@ use gitkree_core::delete_origin::{
 };
 
 use crate::rebase_dialog::commits_text;
+use crate::theme;
 
 const WIDTH: f32 = 420.0;
 
@@ -70,8 +71,7 @@ impl DeleteOriginDialog {
 
     /// Shows the dialog over the window. Esc closes it.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = egui::Modal::new(egui::Id::unique("delete_origin"))
-            .show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "delete_origin").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -208,7 +208,7 @@ mod tests {
     fn typing_goes_to_the_field_and_enter_does_not_delete() {
         let project = Path::new("/project");
         let mut shown = DeleteOriginDialog::new(project, "feature".to_owned());
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let frame = |dialog: &mut DeleteOriginDialog, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,

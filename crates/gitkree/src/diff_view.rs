@@ -384,6 +384,7 @@ fn split_rows(lines: &[Line]) -> Vec<SplitRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme;
 
     #[test]
     fn column_count_gives_the_width_of_a_tab_and_of_an_emoji() {
@@ -400,7 +401,7 @@ mod tests {
             text: "text".to_owned(),
         };
         let mut height = 0.0;
-        let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+        let mut output = theme::tests::context().run_ui(egui::RawInput::default(), |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let top = ui.cursor().top();
             line_row(ui, &line, 200.0, 8.0);

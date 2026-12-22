@@ -20,6 +20,8 @@ use gitkree_core::git::{
 };
 use gitkree_core::settings::Change;
 
+use crate::theme;
+
 /// The height of the list of the remote branches.
 const CHOICES_H: f32 = 200.0;
 const WIDTH: f32 = 420.0;
@@ -97,8 +99,7 @@ impl SettingsDialog {
 
     /// Shows the dialog over the window. Enter writes the value, and Esc closes the dialog.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "settings").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -247,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_click_on_a_choice_keeps_the_focus_of_the_field() {
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut shown = dialog(Field::Upstream("feature".to_owned()));
         let mut frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
@@ -384,7 +385,7 @@ mod tests {
             };
         };
         let answer = |events: &[egui::Event]| {
-            let ctx = egui::Context::default();
+            let ctx = theme::tests::context();
             let mut shown = dialog(Field::Rename("main".to_owned()));
             let mut last = None;
             // The first frames measure the dialog and give the focus to the field

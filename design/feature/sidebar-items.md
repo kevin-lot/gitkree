@@ -12,7 +12,7 @@ now. A flat list hid that a worktree has one branch, and that a branch is in one
 The sidebar is an accordion: only the active project is open. A click on the title of a project makes
 it active, and closes the others. A click on the title of the open project does not close it.
 
-- The title takes the width of the sidebar, and its text is in the center. On the open project, the
+- The title takes the width of the sidebar. The open project has a soft blue background, and the
   button ["Fetch"](remote-fetch.md) is on its right.
 - The title of a project with an error has the error color: the error shows when the project is open.
 - The first width of the sidebar is 380 px. Its lowest width shows the names of the active project
@@ -26,7 +26,7 @@ not count). The [worktree slots](worktree-slots.md) give the reason of this layo
 
 | Card | Content | Icon |
 |---|---|---|
-| Main worktree | The name of its folder, underlined, then its branch. | none |
+| Main worktree | The name of its folder, which stands out, then its branch. | none |
 | Each linked worktree | The same. | Phosphor `link` before the name of the folder |
 | Local branches | The local branches that no worktree has. | Phosphor `laptop` on each row |
 | Remote branches | Each remote branch. A branch of `origin` shows without "origin/". | Phosphor `cloud` on each row |
@@ -40,8 +40,8 @@ not count). The [worktree slots](worktree-slots.md) give the reason of this layo
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
-A row shows the name of the branch, in the color of the branch in the graph: see
-[branch colors](branch-colors.md). On its right, it shows these counts. A count of zero does not show.
+A row shows a dot in the color of the branch in the graph (see [branch colors](branch-colors.md)), then the
+name of the branch in gray. On its right, it shows these counts. A count of zero does not show.
 
 | Count | Rows | Meaning |
 |---|---|---|
@@ -61,7 +61,10 @@ A row shows the name of the branch, in the color of the branch in the graph: see
 ### Labels of the graph
 The labels of the graph have the icons `link` and `cloud` before the name. A local branch in no linked
 worktree has no icon. A tag label has the Phosphor `tag` icon.
-The colors of the labels are soft. The remote branches are softer than the local ones.
+The label of a local branch has the color of its commit, on a soft background. The remote branches and the
+tags are gray. A label is as wide as its text, up to a limit.
+
+The look of the app is in [0021](../decision/0021-the-look-of-the-app.md).
 
 ## Examples
 Good: the card of the linked worktree `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`.

@@ -21,6 +21,7 @@ mod remove_dialog;
 mod reset_dialog;
 mod settings_dialog;
 mod sidebar;
+mod theme;
 mod time_marks;
 mod touchpad;
 mod worker;

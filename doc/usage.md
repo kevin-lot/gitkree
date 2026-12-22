@@ -24,7 +24,7 @@ The app saves the projects every 30 seconds, and when it stops.
 The sidebar is an accordion: click the title of a project to open it, and the others close. The active
 project is always open. A project shows cards:
 
-1. **The main worktree.** The name of its folder, underlined, then its branch.
+1. **The main worktree.** The name of its folder, then its branch.
 2. **The linked worktrees.** One card for each of them, with a link icon before the name.
 3. **The local branches** that are in no worktree, with a laptop icon.
 4. **The remote branches**, with a cloud icon. A branch of `origin` shows without `origin/`.
@@ -41,7 +41,7 @@ On the right of a branch:
 A count of zero does not show. The arrows compare the branch with its upstream, as it was at the last
 [fetch](#fetch). Hover the branch of a linked worktree to see its distance to the main worktree.
 
-An item has the color of its branch in the graph. Click an item to see its last commit: the graph
+The dot of an item has the color of its branch in the graph. Click an item to see its last commit: the graph
 scrolls to it, and the details show it. Hover the name of a worktree to see its folder.
 
 In the graph, a link is a branch that is checked out in a linked worktree, and a cloud is a remote
@@ -57,12 +57,13 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 |---|---|
 | The name of a worktree: "Switch" | The worktree [switches](#switch) to the branch. |
 | The name of a branch: "Rebase onto" | The [rebase](#rebase) dialog opens. |
-| "New branch", over the graph | A [new branch](#new-branch) from the dragged one. |
-| "New worktree", over the graph | A [new worktree](#new-worktree) for the branch. |
-| "Delete branch", over the graph | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
-| "Delete on origin", over the graph | The [deletion](#delete-a-branch-of-origin) of a branch of `origin`, after a confirmation. |
+| "New branch", under the branches | A [new branch](#new-branch) from the dragged one. |
+| "New worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
+| "Delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
+| "Delete on origin", under the branches | The [deletion](#delete-a-branch-of-origin) of a branch of `origin`, after a confirmation. |
 
-A place that shows no text does not accept the branch. A gray zone tells why: a branch can be in one
+A place that shows no text does not accept the branch. Put the
+pointer on a gray button to see why: a branch can be in one
 worktree only. Press Esc to stop the drag.
 
 ### Switch

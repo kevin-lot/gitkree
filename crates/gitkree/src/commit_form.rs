@@ -137,10 +137,11 @@ const fn disabled_hint(branch: Option<&str>, is_running: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme;
 
     #[test]
     fn a_long_branch_name_does_not_make_the_form_wider() {
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut widths = Vec::new();
         for branch in ["main".to_owned(), "long-name-".repeat(30)] {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -210,7 +211,7 @@ mod tests {
 
     #[test]
     fn show_commits_with_the_keyboard_once_and_only_on_a_branch() {
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut draft = Draft {
             error: Some("line\n".repeat(40)),
             is_running: false,

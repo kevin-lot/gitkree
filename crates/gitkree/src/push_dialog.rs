@@ -17,6 +17,7 @@ use gitkree_core::push::{
 };
 
 use crate::rebase_dialog::commits_text;
+use crate::theme;
 
 const WIDTH: f32 = 420.0;
 
@@ -71,8 +72,7 @@ impl PushDialog {
 
     /// Shows the dialog over the window. Esc closes it.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("push")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "push").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -167,7 +167,7 @@ mod tests {
     fn the_first_frame_asks_for_the_plan_and_enter_does_not_push() {
         let project = Path::new("/project");
         let mut shown = PushDialog::new(project, "feature".to_owned());
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let frame = |dialog: &mut PushDialog| {
             let input = egui::RawInput {
                 events: vec![egui::Event::Key {

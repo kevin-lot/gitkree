@@ -32,13 +32,14 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |
 | `gitkree/src/diff_view.rs` | Draws the lines of a diff. |
 | `gitkree/src/graph_view.rs` | Draws the rows: branch labels, graph, tag labels, text. |
+| `gitkree/src/theme.rs` | The fonts, the colors and the margins of the app. |
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
 | `gitkree/src/delete_origin_dialog.rs` | The confirmation of the deletion of a branch of `origin`: its name. |
 | `gitkree/src/dialog.rs` | The dialog that is open, and the menu of a branch. |
 | `gitkree/src/drag.rs` | The drag of a branch or of a commit: what a drop does in each place of the sidebar. |
-| `gitkree/src/drop_zones.rs` | The three zones over the graph during the drag of a branch. |
+| `gitkree/src/drop_zones.rs` | The three buttons of the sidebar during the drag of a branch. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
@@ -47,7 +48,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: the name of its folder. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
-| `gitkree/src/icons.rs` | The icon font, and the icon of each kind of item and label. |
+| `gitkree/src/icons.rs` | The icon of each kind of item and label. |
 
 ## Git access
 

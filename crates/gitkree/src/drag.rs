@@ -24,15 +24,16 @@ use gitkree_exit::OrNone as _;
 use crate::dialog::Topic;
 use crate::rebase_dialog::short_name;
 use crate::sidebar::ItemAction;
+use crate::theme;
 
 /// The space between the pointer and the name that follows it.
 const GHOST_OFFSET: egui::Vec2 = egui::vec2(24.0, 16.0);
 /// The space around the name that follows the pointer.
 const GHOST_PADDING: egui::Vec2 = egui::vec2(8.0, 4.0);
-const PICK_COLOR: Color32 = Color32::from_rgb(55, 138, 221);
+const PICK_COLOR: Color32 = theme::BLUE;
 const REBASE_COLOR: Color32 = Color32::from_rgb(127, 119, 221);
 const REMOTE_PREFIX: &str = "refs/remotes/";
-const SWITCH_COLOR: Color32 = Color32::from_rgb(29, 158, 117);
+const SWITCH_COLOR: Color32 = theme::GREEN;
 
 /// What the user drags.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +95,14 @@ pub(crate) fn branch_offer(item: &Item, kind: &DragKind) -> Option<Offer> {
 pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<DragKind> {
     let dragged = egui::DragAndDrop::payload::<Dragged>(ctx).or_none()?;
     return (dragged.project == snap.path).then(|| return dragged.kind.clone());
+}
+
+/// The full name of the branch that the user drags, when it is of this project.
+pub(crate) fn current_branch(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<String> {
+    match current(ctx, snap) {
+        None | Some(DragKind::Commit(_)) => return None,
+        Some(DragKind::Branch(full)) => return Some(full),
+    }
 }
 
 /// Draws the name of the dragged thing next to the pointer.
@@ -224,7 +233,7 @@ mod tests {
     #[test]
     fn a_drag_of_a_different_project_is_ignored() {
         let snap = snapshot();
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let kind = DragKind::Branch("refs/heads/fix".to_owned());
         for (project, expected) in [("/wt/shop", Some(kind.clone())), ("/other", None)] {
             egui::DragAndDrop::set_payload(

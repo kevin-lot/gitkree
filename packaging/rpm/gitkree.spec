@@ -7,7 +7,7 @@ Version:        %{gitkree_version}
 # before each release: `mise run local:install` downgrades an installed release.
 Release:        %{?gitkree_release}%{!?gitkree_release:1}%{?dist}
 Summary:        Git history viewer for many projects, with a focus on worktrees
-License:        MIT
+License:        MIT AND OFL-1.1
 Packager:       Gitkree <mail+gitkree@kevinlot.me>
 URL:            https://github.com/kevin-lot/gitkree
 Source0:        %{name}-%{version}.tar.gz
@@ -49,7 +49,7 @@ install -D --mode=0644 --preserve-timestamps \
   crates/gitkree/icons/gitkree.svg
 
 %files
-%license LICENSE
+%license LICENSE crates/gitkree/fonts/Inter-LICENSE.txt
 %{_bindir}/gitkree
 %{_datadir}/applications/gitkree.desktop
 %{_datadir}/icons/hicolor/scalable/apps/gitkree.svg

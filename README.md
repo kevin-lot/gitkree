@@ -26,7 +26,7 @@ gitkree shows the git history of more than one project in one window, with their
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
   worktree to switch this worktree. A trash button on its card removes a linked worktree.
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
-  of its own. Three zones over the graph create a branch from it, create a worktree for it, or
+  of its own. Three buttons in the sidebar create a branch from it, create a worktree for it, or
   delete it.
 - **New branch and reset**: a right-click on a commit creates a branch there, or moves a branch to
   it (soft reset: the files stay).
@@ -84,4 +84,4 @@ The docs are listed in [doc/DOC.md](doc/DOC.md).
 
 ## License
 
-MIT.
+MIT. The app contains the font [Inter](crates/gitkree/fonts/README.md), under the SIL Open Font License 1.1.

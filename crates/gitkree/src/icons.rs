@@ -1,11 +1,7 @@
 //! The icons of the app, from the Phosphor icon font. An icon is a character: it goes in a normal
 //! text, and it takes the color and the size of the text.
 
-use eframe::egui;
-use egui_phosphor::{
-    Variant,
-    regular,
-};
+use egui_phosphor::regular;
 use gitkree_core::changes::ChangeKind;
 use gitkree_core::git::ItemKind;
 use gitkree_core::stage::Action;
@@ -43,9 +39,6 @@ pub(crate) const UNIFIED: &str = regular::ROWS;
 /// The whitespace of a diff: a pilcrow.
 pub(crate) const WHITESPACE: &str = regular::PARAGRAPH;
 
-/// The name that `egui_phosphor` gives to its font.
-const FONT: &str = "phosphor";
-
 /// The icon of a kind of change.
 pub(crate) const fn change_icon(kind: ChangeKind) -> &'static str {
     match kind {
@@ -65,19 +58,6 @@ pub(crate) const fn item_hint(kind: ItemKind) -> &'static str {
     }
 }
 
-/// Adds the Phosphor font after the text fonts.
-pub(crate) fn set_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, Variant::Regular);
-    // `add_to_fonts` adds the icons to the proportional texts only
-    fonts
-        .families
-        .entry(egui::FontFamily::Monospace)
-        .or_default()
-        .push(FONT.to_owned());
-    ctx.set_fonts(fonts);
-}
-
 /// The button of a list of files that stages or unstages all its files.
 pub(crate) const fn stage_all(action: Action) -> &'static str {
     match action {
@@ -91,28 +71,5 @@ pub(crate) const fn stage_icon(action: Action) -> (&'static str, &'static str) {
     match action {
         Action::Stage => return (regular::PLUS_CIRCLE, "Stage"),
         Action::Unstage => return (regular::MINUS_CIRCLE, "Unstage"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_text_font_has_the_icons() {
-        let ctx = egui::Context::default();
-        set_fonts(&ctx);
-        let mut found = Vec::new();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            found = [
-                egui::FontId::monospace(13.0),
-                egui::FontId::proportional(13.0),
-            ]
-            .map(|font| return ui.fonts_mut(|fonts| return fonts.has_glyphs(&font, COPY)))
-            .to_vec();
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        assert_eq!(found, [true, true]);
     }
 }

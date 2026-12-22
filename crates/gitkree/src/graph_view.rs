@@ -52,6 +52,7 @@ use crate::drag::{
 };
 use crate::{
     icons,
+    theme,
     time_marks,
 };
 
@@ -78,7 +79,7 @@ const BRANCH_LABEL_W: f32 = 180.0;
 const CHIP_FONT: f32 = 12.0;
 const CHIP_GAP: f32 = 6.0;
 const CHIP_H: f32 = 20.0;
-const CHIP_PAD: f32 = 6.0;
+const CHIP_PAD: f32 = 8.0;
 /// The space between the columns of a row.
 const COL_GAP: f32 = 16.0;
 /// The dashes of the line from the uncommitted changes to the last commit. With the gap, they divide
@@ -163,7 +164,7 @@ impl Chip {
             Pos2::new(self.left, self.middle - CHIP_H / 2.0),
             Vec2::new(self.width, CHIP_H),
         );
-        painter.rect_filled(rect, CornerRadius::same(4), self.fill);
+        painter.rect_filled(rect, CornerRadius::same(6), self.fill);
         painter.galley(
             Pos2::new(self.left + CHIP_PAD, self.middle - galley.size().y / 2.0),
             galley,
@@ -297,20 +298,21 @@ impl<'view> Scene<'view> {
     fn draw_labels(&self, view: &RowView<'_>, painter: &egui::Painter, x: f32, refs: &[&RefLabel]) {
         let middle = view.rect.center().y;
         if refs.len() > 1 && view.is_hovered {
-            self.draw_popup(x, middle, refs);
+            self.draw_popup(x, middle, refs, self.mask_color(view.mask));
             return;
         }
         let first = match refs.first() {
             None => return,
             Some(first) => first,
         };
-        let (fill, color) = ref_colors(painter, first.kind);
+        let visuals = &painter.ctx().global_style().visuals;
+        let (fill, color) = ref_colors(visuals, first.kind, self.mask_color(view.mask));
         let mut chip = Chip {
             color,
             fill,
             left: x,
             middle,
-            width: label_w(first.kind),
+            width: ref_w(painter, first, &self.linked_branches),
         };
         chip.draw(painter, &ref_text(first, &self.linked_branches));
         match count_text(refs) {
@@ -373,9 +375,13 @@ impl<'view> Scene<'view> {
     }
 
     /// Draws all the labels in a column from `x`, on a popup over the next rows. The first label
-    /// is at the height `middle`.
-    fn draw_popup(&self, x: f32, middle: f32, refs: &[&RefLabel]) {
-        let width = refs.first().map_or(0.0, |label| return label_w(label.kind));
+    /// is at the height `middle`. `color` is the one of their commit.
+    fn draw_popup(&self, x: f32, middle: f32, refs: &[&RefLabel], color: Color32) {
+        let visuals = &self.popup.ctx().global_style().visuals;
+        let width = refs
+            .iter()
+            .map(|label| return ref_w(&self.popup, label, &self.linked_branches))
+            .fold(0.0, f32::max);
         let height = px(refs.len()) * (CHIP_H + CHIP_GAP) - CHIP_GAP;
         let back = Rect::from_min_size(
             Pos2::new(x - POPUP_PAD, middle - CHIP_H / 2.0 - POPUP_PAD),
@@ -389,9 +395,9 @@ impl<'view> Scene<'view> {
             StrokeKind::Outside,
         );
         for (position, label) in refs.iter().enumerate() {
-            let (fill, color) = ref_colors(&self.popup, label.kind);
+            let (fill, text_color) = ref_colors(visuals, label.kind, color);
             let chip = Chip {
-                color,
+                color: text_color,
                 fill,
                 left: x,
                 middle: middle + px(position) * (CHIP_H + CHIP_GAP),
@@ -412,7 +418,7 @@ impl<'view> Scene<'view> {
         self.draw_labels(view, &message, tags_x, tags);
         let tags_w = match tags {
             [] => 0.0,
-            [..] => group_w(&message, tags) + COL_GAP,
+            [..] => group_w(&message, tags, &self.linked_branches) + COL_GAP,
         };
         let left = tags_x + tags_w;
         let (text_color, weak_color) = (self.text_color, self.weak_color);
@@ -439,14 +445,16 @@ impl<'view> Scene<'view> {
         graph: &Row,
         uncommitted: &UncommittedRow<'_>,
     ) {
+        let visuals = &view.painter.ctx().global_style().visuals;
+        let text = uncommitted_name(uncommitted);
         let name = Chip {
-            color: self.text_color,
-            fill: uncommitted.color.gamma_multiply(0.25),
+            color: theme::ink(visuals, uncommitted.color),
+            fill: theme::tint(visuals, uncommitted.color),
             left: view.rect.left(),
             middle: view.rect.center().y,
-            width: BRANCH_LABEL_W,
+            width: text_w(&view.painter, &text).min(BRANCH_LABEL_W),
         };
-        name.draw(&view.painter, &uncommitted_name(uncommitted));
+        name.draw(&view.painter, &text);
         self.draw_lanes(view, graph);
         let node = self.node(view, graph);
         let painter = self.graph_painter(view);
@@ -458,6 +466,13 @@ impl<'view> Scene<'view> {
             &self.font,
             self.text_color,
         );
+    }
+
+    /// The width of the first label of a row.
+    fn first_w(&self, painter: &egui::Painter, branches: &[&RefLabel]) -> f32 {
+        return branches.first().map_or(0.0, |label| {
+            return ref_w(painter, label, &self.linked_branches);
+        });
     }
 
     /// The painter of the graph column.
@@ -490,6 +505,19 @@ impl<'view> Scene<'view> {
         return view.rect.left() + self.branches_w + px(lane) * LANE_W + LANE_W / 2.0;
     }
 
+    /// The short name of the local branch whose label is at `x` in a row.
+    fn local_at(&self, painter: &egui::Painter, kind: RowKind<'_>, x: f32) -> Option<String> {
+        match kind {
+            RowKind::Commit(commit) => {
+                let (branches, _) = split_refs(&commit.refs);
+                let width = self.first_w(painter, &branches);
+                let full = branch_at(&branches, width, x).or_none()?;
+                return full.strip_prefix("refs/heads/").map(str::to_owned);
+            }
+            RowKind::Uncommitted(_) => return None,
+        }
+    }
+
     /// The first color of a mask, or gray when the mask is empty: the main branch.
     fn mask_color(&self, mask: u64) -> Color32 {
         if mask == 0 {
@@ -515,27 +543,33 @@ impl<'view> Scene<'view> {
         uncommitted: &'view [UncommittedRow<'view>],
     ) -> Self {
         let visuals = ui.visuals();
+        let linked_branches: HashSet<&str> = snap
+            .worktrees
+            .iter()
+            // The first one is the main worktree
+            .skip(1)
+            .filter(|worktree| return worktree.head.is_some())
+            .filter_map(|worktree| return worktree.branch.as_deref())
+            .collect();
         // As wide as the widest group: the graph does not move when the user scrolls
         let widest = snap
             .commits
             .iter()
-            .map(|commit| return group_w(ui.painter(), &split_refs(&commit.refs).0))
-            .chain(uncommitted.iter().map(|_| return BRANCH_LABEL_W))
+            .map(|commit| {
+                let (branches, _) = split_refs(&commit.refs);
+                return group_w(ui.painter(), &branches, &linked_branches);
+            })
+            .chain(uncommitted.iter().map(|row| {
+                return text_w(ui.painter(), &uncommitted_name(row)).min(BRANCH_LABEL_W);
+            }))
             .fold(0.0, f32::max);
         return Self {
             branches_w: widest + COL_GAP,
-            font: FontId::proportional(14.0),
+            font: FontId::proportional(13.0),
             graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
             heads,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
-            linked_branches: snap
-                .worktrees
-                .iter()
-                // The first one is the main worktree
-                .skip(1)
-                .filter(|worktree| return worktree.head.is_some())
-                .filter_map(|worktree| return worktree.branch.as_deref())
-                .collect(),
+            linked_branches,
             mark_stroke: visuals.widgets.noninteractive.bg_stroke,
             marks: time_marks::marks(
                 snap.commits.iter().map(|commit| return commit.time),
@@ -704,16 +738,17 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             match (&kind, response.interact_pointer_pos()) {
                 (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
                     let (branches, _) = split_refs(&commit.refs);
-                    *switch = branch_at(&branches, clicked_at.x - rect.left())
+                    let label_w = scene.first_w(&painter, &branches);
+                    *switch = branch_at(&branches, label_w, clicked_at.x - rect.left())
                         .or_else(|| return switch.take());
                 }
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
             }
 
             if response.secondary_clicked() {
-                *menu_branch = response
-                    .interact_pointer_pos()
-                    .and_then(|clicked_at| return local_at(kind, clicked_at.x - rect.left()));
+                *menu_branch = response.interact_pointer_pos().and_then(|clicked_at| {
+                    return scene.local_at(&painter, kind, clicked_at.x - rect.left());
+                });
             }
             let branch = menu_branch.as_deref();
             if branch.is_some() || matches!(kind, RowKind::Commit(_)) {
@@ -741,10 +776,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
 }
 
 /// The full name of the branch whose label is at this distance from the left of the row: the first
-/// label.
-fn branch_at(branches: &[&RefLabel], x: f32) -> Option<String> {
+/// label. `width` is the width of this label.
+fn branch_at(branches: &[&RefLabel], width: f32, x: f32) -> Option<String> {
     let first = branches.first().or_none()?;
-    if !(0.0..=label_w(first.kind)).contains(&x) {
+    if !(0.0..=width).contains(&x) {
         return None;
     }
     match first.kind {
@@ -787,28 +822,19 @@ fn first_words(text: &str) -> String {
 }
 
 /// The width of a group: the first label, and the counter label if there are more.
-fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
+fn group_w(painter: &egui::Painter, refs: &[&RefLabel], linked_branches: &HashSet<&str>) -> f32 {
     let counter = count_text(refs).map_or(0.0, |count| return CHIP_GAP + text_w(painter, &count));
-    return refs.first().map_or(0.0, |label| return label_w(label.kind)) + counter;
+    let first = refs.first().map_or(0.0, |label| {
+        return ref_w(painter, label, linked_branches);
+    });
+    return first + counter;
 }
 
-/// The width of a label of this kind.
+/// The highest width of a label of this kind.
 const fn label_w(kind: RefKind) -> f32 {
     match kind {
         RefKind::LocalBranch | RefKind::RemoteBranch => return BRANCH_LABEL_W,
         RefKind::Tag => return TAG_LABEL_W,
-    }
-}
-
-/// The short name of the local branch whose label is at `x` in a row.
-fn local_at(kind: RowKind<'_>, x: f32) -> Option<String> {
-    match kind {
-        RowKind::Commit(commit) => {
-            let (branches, _) = split_refs(&commit.refs);
-            let full = branch_at(&branches, x).or_none()?;
-            return full.strip_prefix("refs/heads/").map(str::to_owned);
-        }
-        RowKind::Uncommitted(_) => return None,
     }
 }
 
@@ -827,20 +853,18 @@ fn px(count: usize) -> f32 {
     return f32::from(u16::try_from(count).unwrap_or(u16::MAX));
 }
 
-/// The background and text colors of a ref label. The local branches stand out: the remote branches
-/// and the tags have a background near the panel color, and a muted text.
-fn ref_colors(painter: &egui::Painter, kind: RefKind) -> (Color32, Color32) {
-    let dark = painter.ctx().global_style().visuals.dark_mode;
-    let (fill, text) = match (kind, dark) {
-        (RefKind::LocalBranch, false) => ([0x4a, 0x73, 0x9f], [0xff, 0xff, 0xff]),
-        (RefKind::LocalBranch, true) => ([0x2c, 0x4d, 0x72], [0xe2, 0xe8, 0xef]),
-        (RefKind::RemoteBranch, false) => ([0xe6, 0xe8, 0xeb], [0x5a, 0x5f, 0x67]),
-        (RefKind::RemoteBranch, true) => ([0x33, 0x36, 0x3b], [0xa8, 0xab, 0xb0]),
-        (RefKind::Tag, false) => ([0xf4, 0xf1, 0xe9], [0x74, 0x67, 0x4c]),
-        (RefKind::Tag, true) => ([0x31, 0x2f, 0x2a], [0xb8, 0xad, 0x92]),
-    };
-    let color = |[red, green, blue]: [u8; 3]| return Color32::from_rgb(red, green, blue);
-    return (color(fill), color(text));
+/// The background and text colors of a ref label. `color` is the one of its commit. The local branches stand
+/// out: the remote branches and the tags are gray.
+fn ref_colors(visuals: &egui::Visuals, kind: RefKind, color: Color32) -> (Color32, Color32) {
+    match kind {
+        RefKind::LocalBranch => return (theme::tint(visuals, color), theme::ink(visuals, color)),
+        RefKind::RemoteBranch | RefKind::Tag => {
+            return (
+                visuals.widgets.inactive.weak_bg_fill,
+                visuals.weak_text_color(),
+            );
+        }
+    }
 }
 
 /// The text of a label: its icon, then the name. A local branch has an icon only when a linked worktree
@@ -855,6 +879,11 @@ fn ref_text(label: &RefLabel, linked_branches: &HashSet<&str>) -> String {
         RefKind::Tag => icons::TAG,
     };
     return format!("{icon} {}", label.name);
+}
+
+/// The width of a label: the one of its text, up to a limit.
+fn ref_w(painter: &egui::Painter, label: &RefLabel, linked_branches: &HashSet<&str>) -> f32 {
+    return text_w(painter, &ref_text(label, linked_branches)).min(label_w(label.kind));
 }
 
 /// What a row shows: the uncommitted changes are before the commits.
@@ -967,19 +996,15 @@ mod tests {
             label("origin/main", RefKind::RemoteBranch),
         );
         assert_eq!(
-            branch_at(&[&local, &remote], 10.0).as_deref(),
+            branch_at(&[&local, &remote], 50.0, 10.0).as_deref(),
             Some("refs/heads/main")
         );
         assert_eq!(
-            branch_at(&[&remote], 10.0).as_deref(),
+            branch_at(&[&remote], 50.0, 10.0).as_deref(),
             Some("refs/remotes/origin/main")
         );
-        assert_eq!(
-            branch_at(&[&local], BRANCH_LABEL_W + 1.0),
-            None,
-            "after the label"
-        );
-        assert_eq!(branch_at(&[], 10.0), None, "no branch");
+        assert_eq!(branch_at(&[&local], 50.0, 51.0), None, "after the label");
+        assert_eq!(branch_at(&[], 0.0, 10.0), None, "no branch");
     }
 
     #[test]

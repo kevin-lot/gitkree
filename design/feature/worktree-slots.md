@@ -23,7 +23,7 @@ slots: the rule of git becomes visible, and needs no text.
 |---|---|
 | Worktree | A slot: a card with the name of its folder, then its branch. |
 | Main worktree | The first slot, without an icon. The linked worktrees have one. |
-| Branch of a worktree | The object in the slot, with the color of the branch. |
+| Branch of a worktree | The object in the slot, with a dot in the color of the branch. |
 | Worktree without a branch | An object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
 | Local branch in a worktree | Only in its slot, not on the shelf. |
@@ -48,8 +48,9 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
   counts: "Switch" in green, "Rebase onto" in purple, "Cherry-pick" in blue.
 - The place under the pointer has a background in this color. No place has a dashed line.
 - The row that the user drags shows "dragged", and its name follows the pointer.
-- Three zones show over the graph during the drag of a branch. A zone that is off is gray, and gives the
-  reason.
+- Three buttons show side by side under the remote branches during the drag of a branch
+  ([0021](../decision/0021-the-look-of-the-app.md)). A button that is off is gray, and gives the reason under
+  the pointer.
 
 | Drag | Drop on | Result | Git |
 |---|---|---|---|

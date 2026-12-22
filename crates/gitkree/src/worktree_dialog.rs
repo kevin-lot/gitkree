@@ -14,6 +14,7 @@ use eframe::egui::{
 
 use crate::drag::local_name;
 use crate::rebase_dialog::short_name;
+use crate::theme;
 
 const WIDTH: f32 = 420.0;
 
@@ -58,8 +59,7 @@ impl WorktreeDialog {
 
     /// Shows the dialog over the window. Enter creates the worktree, and Esc closes the dialog.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("worktree")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "worktree").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner

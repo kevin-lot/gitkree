@@ -7,7 +7,7 @@ A merged branch stays on `origin`. The user wants to remove it without a termina
 commits of the team.
 
 ## Feature
-During the drag of a branch of `origin`, the third zone over the graph is "Delete on origin". A drop opens a
+During the drag of a branch of `origin`, the third button of the sidebar is "Delete on origin". A drop opens a
 dialog. The decision is [0020](../decision/0020-delete-a-branch-of-origin.md).
 
 | The dialog shows | When |
@@ -23,7 +23,7 @@ dialog. The decision is [0020](../decision/0020-delete-a-branch-of-origin.md).
   during the deletion.
 - A drop during a fetch or a push opens no dialog: a notification tells to wait.
 - When a person pushed on the branch since this fetch, the deletion is refused and nothing changes.
-- A branch of a different remote cannot be deleted: its zone is off.
+- A branch of a different remote cannot be deleted: its button is off.
 
 ## Examples
 Good: `feat/login` is merged. The user drops `origin/feat/login` on "Delete on origin", types `feat/login`,
