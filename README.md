@@ -24,7 +24,7 @@ gitkree shows the git history of more than one project in one window, with their
   force push.
 - **Delete on origin**: a drop of a branch of `origin` deletes it, after you type its name.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
-  worktree to switch this worktree. A trash button on its card removes a linked worktree.
+  worktree to switch this worktree. The trash icon on its card removes a linked worktree.
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
   of its own. Three buttons in the sidebar create a branch from it, create a worktree for it, or
   delete it.

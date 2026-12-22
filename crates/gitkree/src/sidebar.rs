@@ -46,7 +46,7 @@ use crate::rebase_dialog::{
 };
 use crate::theme;
 
-/// The color of the word of a badge under the pointer, such as "Pull".
+/// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
 /// The size of the text of a badge.
 const BADGE_FONT: f32 = 12.0;
@@ -73,8 +73,6 @@ const NAME_FONT: f32 = 13.0;
 const NAME_LEFT: f32 = 8.0;
 /// The start of the names of the branches of `origin`: their icon already tells it.
 const ORIGIN_PREFIX: &str = "origin/";
-/// The size of the button that removes a worktree.
-const REMOVE_W: f32 = 24.0;
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
 
@@ -368,7 +366,7 @@ fn divergence_badges(snap: &RepoSnapshot, item: &Item) -> Vec<Badge> {
         return BadgeButton {
             color: ACTION_COLOR,
             hint: pull_hint(&order),
-            word: "Pull",
+            word: "pull",
             action: ItemAction::Pull(order),
         };
     });
@@ -420,7 +418,7 @@ fn item_action(
 }
 
 /// Draws one row: the icon, the dot of the branch, the name, and the badges on the right. The name stops before the badges. During
-/// a drag, the name of the drop takes the place of the badges. Under the pointer, "↓ 5" becomes "Pull ↓ 5".
+/// a drag, the name of the drop takes the place of the badges. Under the pointer, "↓ 5" becomes "pull ↓ 5".
 fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
@@ -608,7 +606,7 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
             color: FORCE_COLOR,
             hint: "The pushed commits were written again: replace them, after a confirmation"
                 .to_owned(),
-            word: "Force push…",
+            word: "force push…",
         });
     }
     if distance.behind == 0 {
@@ -616,14 +614,14 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
             action: ItemAction::Push(branch.to_owned()),
             color: ACTION_COLOR,
             hint: "Push the commits to the upstream of the branch".to_owned(),
-            word: "Push",
+            word: "push",
         });
     }
     let order = pull_order(snap, item).or_none()?;
     return Some(BadgeButton {
         color: ACTION_COLOR,
         hint: format!("The upstream has new commits. {}", pull_hint(&order)),
-        word: "Pull first",
+        word: "pull first",
         action: ItemAction::Pull(order),
     });
 }
@@ -653,32 +651,51 @@ fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Ite
     );
 }
 
-/// Draws the button that removes a linked worktree, on the right of its name. It shows only when the
-/// pointer is on the card.
-fn remove_button(ui: &mut egui::Ui, slot: &Slot<'_>, card: &egui::Response) -> Option<ItemAction> {
+/// The badge that removes a linked worktree, after a confirmation. The main worktree has none.
+fn remove_badge(slot: &Slot<'_>) -> Option<Badge> {
     if slot.position == 0 {
         return None;
     }
-    let margin = f32::from(CARD_MARGIN);
-    let corner = egui::pos2(
-        card.rect.right() - margin - REMOVE_W,
-        card.rect.top() + margin,
+    let folder = slot.worktree.path.clone();
+    return Some(Badge {
+        button: Some(BadgeButton {
+            action: ItemAction::Open(Topic::RemoveWorktree(folder)),
+            color: theme::RED,
+            hint: "Remove the worktree, after a confirmation: its branch stays".to_owned(),
+            word: "remove…",
+        }),
+        text: icons::TRASH.to_owned(),
+    });
+}
+
+/// Draws the badge that removes a linked worktree at the end of the next line. Gives the width that it takes,
+/// and its action after a click.
+fn remove_button(ui: &egui::Ui, slot: &Slot<'_>) -> (f32, Option<ItemAction>) {
+    let badge = match remove_badge(slot) {
+        // The name of a drop takes its place
+        Some(badge) if !egui::DragAndDrop::has_any_payload(ui.ctx()) => badge,
+        None | Some(_) => return (END_GAP, None),
+    };
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
+    let id = ui.scope_id().with(("remove", &slot.worktree.path));
+    let line = ui.interact(rect, id, egui::Sense::hover());
+    let right = rect.right() - END_GAP;
+    let button = badge_button(ui, &line, &badge, right);
+    let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
+    let (text, color) = badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
+    let shown = ui.painter().text(
+        egui::pos2(right, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        text,
+        egui::FontId::proportional(BADGE_FONT),
+        color,
     );
-    let rect = egui::Rect::from_min_size(corner, egui::Vec2::splat(REMOVE_W));
-    // Also without the button: the ids of the cards below do not change with the pointer
-    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    if !card.contains_pointer() || egui::DragAndDrop::has_any_payload(ui.ctx()) {
-        return None;
-    }
-    let icon = RichText::new(icons::TRASH).color(place.visuals().error_fg_color);
-    let button = egui::Button::new(icon).frame_when_inactive(false);
-    return place
-        .add_sized(rect.size(), button)
-        .on_hover_text("Remove worktree…")
-        .clicked()
-        .then(|| {
-            return ItemAction::Open(Topic::RemoveWorktree(slot.worktree.path.clone()));
-        });
+    let action = button
+        .filter(egui::Response::clicked)
+        .and(badge.button)
+        .map(|asked| return asked.action);
+    return (rect.right() - shown.left() + BADGE_GAP, action);
 }
 
 /// The texts on the right of a row, and their color.
@@ -798,13 +815,14 @@ fn slot_branch<'snap>(slot: &Slot<'snap>) -> Option<&'snap str> {
     return item.key.strip_prefix(LOCAL_PREFIX);
 }
 
-/// Draws the card of a worktree, and the button that removes it.
+/// Draws the card of a worktree.
 fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
-    let card = card_frame(ui.visuals()).show(ui, |card| return slot_content(card, snap, slot));
-    return remove_button(ui, slot, &card.response).or(card.inner);
+    return card_frame(ui.visuals())
+        .show(ui, |card| return slot_content(card, snap, slot))
+        .inner;
 }
 
-/// The inside of the card of a worktree: its folder, then its branch. A drop on the folder switches the
+/// The inside of the card of a worktree: its folder with the badge that removes it, then its branch. A drop on the folder switches the
 /// worktree.
 fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
     let worktree = slot.worktree;
@@ -814,7 +832,8 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let offer = drag::current(ui.ctx(), snap).and_then(|dragged| {
         return drag::worktree_offer(snap, &worktree.path, slot_branch(slot), &dragged);
     });
-    let end = title_end(ui, offer.as_ref());
+    let (remove_w, removed) = remove_button(ui, slot);
+    let end = title_end(ui, offer.as_ref(), remove_w);
     let title = ui.horizontal(|line| {
         // The width comes first: it puts the next widget at the start of the line
         line.set_max_width(line.available_width() - end);
@@ -834,7 +853,10 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         return slot_menu(&header, missing);
     });
     let dropped = title_drop(ui, &worktree.path, offer, title.response.rect, back);
-    return slot_item(ui, snap, slot).or(title.inner).or(dropped);
+    return slot_item(ui, snap, slot)
+        .or(removed)
+        .or(title.inner)
+        .or(dropped);
 }
 
 /// The tooltip of the item of a slot: the folder, the changes, the distance to the upstream, then the
@@ -938,7 +960,10 @@ fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
         return text_width(ui, icon, body) + ui.spacing().item_spacing.x;
     });
     let name = text_width(ui, &folder_name(&slot.worktree.path), body);
-    let title = NAME_LEFT + icon + name + END_GAP + REMOVE_W;
+    let remove = remove_badge(slot).map_or(0.0, |badge| {
+        return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
+    });
+    let title = NAME_LEFT + icon + name + remove + END_GAP;
     let branch = row_width(ui, &slot_look(ui.visuals(), snap, slot));
     return title.max(branch);
 }
@@ -984,15 +1009,15 @@ fn title_drop(
     return drag::accept(&response, Some(offer));
 }
 
-/// The width that the title of a slot leaves at its end: for the button that removes the worktree, or for
-/// the name of a drop.
-fn title_end(ui: &egui::Ui, offer: Option<&Offer>) -> f32 {
-    return offer.map_or(REMOVE_W, |shown| {
+/// The width that the title of a slot leaves at its end: for the name of a drop, or for the badge that
+/// removes the worktree.
+fn title_end(ui: &egui::Ui, offer: Option<&Offer>, remove_w: f32) -> f32 {
+    return offer.map_or(remove_w, |shown| {
         let font = egui::FontId::proportional(BADGE_FONT);
         let label = ui
             .painter()
             .layout_no_wrap(shown.label.to_owned(), font, shown.color);
-        return REMOVE_W.max(label.size().x + END_GAP + BADGE_GAP);
+        return label.size().x + END_GAP + BADGE_GAP;
     });
 }
 
@@ -1076,7 +1101,7 @@ mod tests {
             frame(vec![egui::Event::PointerMoved(moved)]);
             frame(vec![egui::Event::PointerMoved(end)]);
             let (_, shown) = frame(Vec::new());
-            let labels = ["Switch", "Rebase onto", "dragged"]
+            let labels = ["switch", "rebase onto", "dragged"]
                 .map(|label| return places(&shown, label).len());
             let (action, _) = frame(vec![button(end, false)]);
             return (action, labels);
@@ -1236,24 +1261,24 @@ mod tests {
         let rebase = pull(Some("refs/remotes/origin/main"));
         assert_eq!(badges(0, 0, false), [], "up to date");
         let push = ItemAction::Push("fix".to_owned());
-        assert_eq!(badges(2, 0, false), [(format!("Push {up} 2"), push)]);
+        assert_eq!(badges(2, 0, false), [(format!("push {up} 2"), push)]);
         assert_eq!(
             badges(0, 5, false),
-            [(format!("Pull {down} 5"), pull(None))]
+            [(format!("pull {down} 5"), pull(None))]
         );
         assert_eq!(
             badges(2, 5, false),
             [
-                (format!("Pull first {up} 2"), rebase.clone()),
-                (format!("Pull {down} 5"), rebase.clone()),
+                (format!("pull first {up} 2"), rebase.clone()),
+                (format!("pull {down} 5"), rebase.clone()),
             ]
         );
         let force = ItemAction::Open(Topic::ForcePush("fix".to_owned()));
         assert_eq!(
             badges(2, 5, true),
             [
-                (format!("Force push… {up} 2"), force),
-                (format!("Pull {down} 5"), rebase),
+                (format!("force push… {up} 2"), force),
+                (format!("pull {down} 5"), rebase),
             ]
         );
     }
@@ -1413,7 +1438,7 @@ mod tests {
             };
         };
         let badge = format!("{} 5", icons::BEHIND);
-        let word = format!("Pull {badge}");
+        let word = format!("pull {badge}");
         let (_, rest) = frame(Vec::new());
         let (arrow, name) = (place(&rest, &badge).unwrap(), place(&rest, "fix").unwrap());
         assert_eq!(place(&rest, &word), None, "only under the pointer");
@@ -1466,7 +1491,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_button_shows_only_on_the_linked_card_under_the_pointer() {
+    fn remove_button_shows_its_word_under_the_pointer() {
         let snap = snapshot();
         let ctx = theme::tests::context();
         let frame = |events: Vec<egui::Event>| {
@@ -1478,25 +1503,26 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
-            let place = |wanted: &str| {
+            let places = |wanted: &str| {
                 return output
                     .shapes
                     .iter()
-                    .find(|clipped| {
+                    .filter(|clipped| {
                         return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
                     })
-                    .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+                    .map(|clipped| return clipped.shape.visual_bounding_rect().center())
+                    .collect::<Vec<_>>();
             };
-            return (action, ["main", "spike", icons::TRASH].map(place));
+            let word = format!("remove… {}", icons::TRASH);
+            return (action, places(icons::TRASH), places(&word));
         };
-        let (_, [main, spike, hidden]) = frame(Vec::new());
-        assert_eq!(hidden, None, "no pointer");
-        let point = |pos: egui::Pos2| {
-            frame(vec![egui::Event::PointerMoved(pos)]);
-            return frame(Vec::new()).1[2];
-        };
-        assert_eq!(point(main.unwrap()), None, "the main worktree stays");
-        let pos = point(spike.unwrap()).unwrap();
+        let (_, icon, word) = frame(Vec::new());
+        assert_eq!(icon.len(), 1, "only the linked worktree");
+        assert_eq!(word, [], "no pointer");
+        let pos = icon[0];
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        let (_, no_icon, with_word) = frame(Vec::new());
+        assert_eq!((no_icon.len(), with_word.len()), (0, 1), "the pointer");
         let click = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -1505,9 +1531,8 @@ mod tests {
                 pressed,
             };
         };
-        frame(vec![egui::Event::PointerMoved(pos)]);
         frame(vec![click(true)]);
-        let (action, _) = frame(vec![click(false)]);
+        let (action, ..) = frame(vec![click(false)]);
         assert!(
             matches!(&action, Some(ItemAction::Open(Topic::RemoveWorktree(folder))) if folder == Path::new("/wt/spike")),
             "a click asks for the removal"
@@ -1629,7 +1654,7 @@ mod tests {
                 .map(|clipped| return clipped.shape.visual_bounding_rect())
                 .collect::<Vec<_>>();
         };
-        let (name, label) = (rects("a-work")[0], rects("Switch")[1]);
+        let (name, label) = (rects("a-work")[0], rects("switch")[1]);
         assert!(
             name.right() < label.left(),
             "{} {}",

@@ -55,8 +55,8 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 
 | Drop on | Result |
 |---|---|
-| The name of a worktree: "Switch" | The worktree [switches](#switch) to the branch. |
-| The name of a branch: "Rebase onto" | The [rebase](#rebase) dialog opens. |
+| The name of a worktree: "switch" | The worktree [switches](#switch) to the branch. |
+| The name of a branch: "rebase onto" | The [rebase](#rebase) dialog opens. |
 | "New branch", under the branches | A [new branch](#new-branch) from the dragged one. |
 | "New worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
 | "Delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
@@ -90,7 +90,7 @@ The folder is in `.worktrees/<project>`, next to the project. To use a different
 projects, click the gear at the bottom of the sidebar.
 
 ### Remove a worktree
-Put the pointer on the card of a linked worktree, click the trash button, and confirm. gitkree
+Hover the trash icon on the card of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
 deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
 The main worktree cannot be removed.
 
@@ -157,7 +157,7 @@ gitkree cannot ask for a password: when git needs one, the fetch stops with the 
 - For a new server, run `git fetch` one time in a terminal, to accept its key.
 
 ### Pull
-Hover `↓ 5`, on the right of a local branch: it becomes "Pull". Click it to get the new commits of its
+Hover `↓ 5`, on the right of a local branch: it becomes "pull". Click it to get the new commits of its
 upstream. gitkree [fetches](#fetch) `origin` first.
 
 - **The branch has no commit of its own**: it moves forward, with the files of its worktree. Your changes
@@ -170,9 +170,9 @@ The notification gives the old commit of the branch. A branch whose upstream is 
 ### Push
 Hover `↑ 2`, on the right of a local branch: a word tells what a click does.
 
-- **Push**: the commits go to the branch of `origin` with the same name.
-- **Pull first**: the upstream has commits that the branch does not have. The click [pulls](#pull) them.
-- **Force push…**: you wrote pushed commits again, for example with a [rebase](#rebase). A dialog tells how
+- **push**: the commits go to the branch of `origin` with the same name.
+- **pull first**: the upstream has commits that the branch does not have. The click [pulls](#pull) them.
+- **force push…**: you wrote pushed commits again, for example with a [rebase](#rebase). A dialog tells how
   many commits `origin` loses and gets. Click "Force push" to confirm. The server refuses it when a person
   pushed in the meantime. The main branch has no force push.
 

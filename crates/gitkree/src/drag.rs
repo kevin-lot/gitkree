@@ -79,7 +79,7 @@ pub(crate) fn branch_offer(item: &Item, kind: &DragKind) -> Option<Offer> {
                         onto: item.key.clone(),
                     }),
                     color: REBASE_COLOR,
-                    label: "Rebase onto",
+                    label: "rebase onto",
                 };
             });
         }
@@ -163,7 +163,7 @@ pub(crate) fn worktree_offer(
                 return Offer {
                     action: ItemAction::SwitchIn(folder.to_path_buf(), full.clone()),
                     color: SWITCH_COLOR,
-                    label: "Switch",
+                    label: "switch",
                 };
             });
         }
@@ -199,7 +199,7 @@ fn pick_offer(oid: Oid, branch: &str) -> Offer {
     return Offer {
         action: ItemAction::Pick(oid, branch.to_owned()),
         color: PICK_COLOR,
-        label: "Cherry-pick",
+        label: "cherry-pick",
     };
 }
 

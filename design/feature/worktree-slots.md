@@ -34,9 +34,9 @@ slots: the rule of git becomes visible, and needs no text.
 - The object gives the branch, the number of the changes, and the distance of the branch to its
   upstream ([sidebar items](sidebar-items.md)). The tooltip gives the distance to the branch of the
   main worktree.
-- When the pointer is on the card of a linked worktree, a trash button (Phosphor `trash`) shows on the
-  right of its name. It opens the confirmation of the removal
-  ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no button.
+- A gray trash icon (Phosphor `trash`) is on the right of the name of a linked worktree. Under the pointer,
+  it becomes "remove…" in red, as the arrow of a [push](branch-push.md). A click opens the confirmation of the removal
+  ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no icon.
 - A click on a slot shows its last commit, as a click on a row does today.
 - A double-click on an object on the shelf switches the main worktree, as today
   ([branch switch](branch-switch.md)).
@@ -45,7 +45,7 @@ slots: the rule of git becomes visible, and needs no text.
 The screen tells the result before the drop ([0017](../decision/0017-act-on-a-branch-with-a-drag.md)):
 
 - The name of the action shows on the right of each place that accepts the drop, in the place of the
-  counts: "Switch" in green, "Rebase onto" in purple, "Cherry-pick" in blue.
+  counts: "switch" in green, "rebase onto" in purple, "cherry-pick" in blue.
 - The place under the pointer has a background in this color. No place has a dashed line.
 - The row that the user drags shows "dragged", and its name follows the pointer.
 - Three buttons show side by side under the remote branches during the drag of a branch
@@ -97,8 +97,8 @@ Good: the user drags `fix/file-click` from the shelf to "New worktree", and pres
 Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is
 applied on `feat/history-search`, and the files of this worktree follow.
 
-Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows "Switch". `main` is in
+Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows "switch". `main` is in
 the main worktree. A second checkout of `main` would get files that do not match it after the next
 commit.
 
-Bad: each card shows a trash button at all times. The user reads a button that they almost never use.
+Bad: the trash icon is red at all times. The user looks at a thing that they almost never use.

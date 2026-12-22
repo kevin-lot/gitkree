@@ -7,7 +7,7 @@
 terminal, also for a branch that no worktree has.
 
 ## Feature
-`↓ 5`, on the row of a local branch, is a button. Under the pointer it becomes `Pull ↓ 5`. The decision is
+`↓ 5`, on the row of a local branch, is a button. Under the pointer it becomes `pull ↓ 5`. The decision is
 [0018](../decision/0018-pull-a-branch.md).
 
 | Case | Result of a click |

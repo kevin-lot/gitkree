@@ -21,6 +21,9 @@ branch, and all the buttons had a frame: nothing stood out. The three zones of a
 ### Buttons and dialogs
 - "Fetch", "Add repository…" and the gear have no frame: only the pointer shows their background.
 - The dialogs have a larger margin around their text.
+- The trash icon of a linked worktree always shows, in gray. Under the pointer it becomes "remove…" in red.
+- The words of a row have no capital letter: "push", "pull", "force push…", "remove…", "switch". The "…" tells
+  that a confirmation follows.
 
 ### The buttons of a drop
 - They replace the "Three zones over the graph" of 0017. "New branch", "New worktree" and "Delete branch" are
