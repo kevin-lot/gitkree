@@ -12,10 +12,10 @@ see [0004](../decision/0004-write-the-settings-of-the-branches.md).
 - The field is empty when `origin` does not exist. "Save" then creates it.
 - A separate push URL (`remote.origin.pushurl`) stays the same, as with `git remote set-url`.
 - The app does not test the URL: it does not use the network.
-- The branches `origin/*` stay the old ones until the next `git fetch`.
+- The branches `origin/*` stay the old ones until the next [fetch](remote-fetch.md).
 - A [notification](notifications.md) gives the result, without the URL: it can have a password.
 
 ## Examples
-Good: the user puts the SSH URL in place of the HTTPS one, then runs `git fetch`.
+Good: the user puts the SSH URL in place of the HTTPS one, then clicks "Fetch".
 
 Bad: the notification shows `https://me:password@…`.

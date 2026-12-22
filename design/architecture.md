@@ -55,7 +55,10 @@ The app reads the local repositories, and it writes only to switch the branch of
 ([0010](decision/0010-remove-a-worktree.md)), to land a branch in the main branch
 ([0011](decision/0011-land-a-branch-in-main.md)), to cherry-pick a commit
 ([0012](decision/0012-cherry-pick-a-commit-on-a-slot.md)), and to delete a local branch
-([0013](decision/0013-delete-a-branch.md)). It cannot fetch or push.
+([0013](decision/0013-delete-a-branch.md)).
+
+One action runs the `git` program, for the SSH config and the credentials of the user: the fetch of
+`origin` ([0014](decision/0014-run-git-for-the-network.md)). The app cannot push.
 
 ## Threads
 
@@ -69,6 +72,9 @@ The worker reads the files of a commit when the user selects it, and the diff of
 clicks it, without the wait of a load. It switches the branch when the user double-clicks it, and
 writes a setting or rebases a branch when the user validates the dialog. It then loads the project
 again.
+
+A fetch can take minutes: the worker starts a thread for it, and this thread sends the result to the
+worker.
 
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
@@ -88,6 +94,7 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `FilesError` (`changes.rs`) | Why the changed files cannot be read. |
 | `DiffError` (`file_diff.rs`) | Why the diff of a file cannot be read. |
 | `SwitchError` (`checkout.rs`) | Why the switch of a branch is refused. |
+| `Refusal` (`fetch.rs`) | Why a fetch fails. |
 | `Refusal` (`rebase.rs`) | Why a rebase is refused. |
 | `WriteError` (`settings.rs`) | Why a setting is not written. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |

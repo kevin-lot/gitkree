@@ -37,7 +37,7 @@ scrolls to it, and the details show it. Hover the name of a worktree to see its 
 The branch of a linked worktree shows its distance to the main worktree: `↑1 ↓2 main` is one commit
 that the main worktree does not have, and two commits of the main worktree that it does not have.
 A local branch with an upstream shows on its right the commits to push (`↑2`) and to pull (`↓5`).
-These counts use the remote branches of the last `git fetch`: gitkree does not fetch.
+These counts use the remote branches of the last [fetch](#fetch).
 
 The icons, in the sidebar and in the graph:
 
@@ -102,7 +102,7 @@ Right-click a local branch, in the sidebar or on its label in the graph:
   that does not exist yet, such as `origin/feat-x`. An empty field removes the upstream.
 
 Right-click a project, then "Remote origin…", to change the URL of `origin` or to create it. gitkree
-does not test the URL, and a separate push URL (`pushurl`) stays the same. Run `git fetch` then, to
+does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch then, to
 get the branches of the new repository.
 
 ### Delete a branch
@@ -115,6 +115,17 @@ deletes the branch and its settings, such as its upstream.
 The notification gives the last commit of the branch: `git branch <name> <commit>` brings it back.
 gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
 or a bisect of the branch is in progress. A remote branch cannot be deleted: that is a push.
+
+### Fetch
+Click "Fetch", on the right of the title "Remote", to get the new commits of `origin`. It runs
+`git fetch --prune origin`: the remote branches that the server does not have any more go away. Your
+local branches and your files stay. A notification gives the result, and the graph changes.
+
+The fetch needs the `git` program. It uses your SSH config, your SSH agent and your credential helpers.
+gitkree cannot ask for a password: when git needs one, the fetch stops with the error of git.
+
+- A key with a passphrase must be in your SSH agent (`ssh-add`).
+- For a new server, run `git fetch` one time in a terminal, to accept its key.
 
 ### Rebase
 Right-click a local branch, then "Rebase onto…", and choose the other branch. gitkree tells how many

@@ -1,7 +1,7 @@
 //! Application state and panels: toolbar, projects/worktrees,
 //! commit details.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::delete;
+use gitkree_core::fetch;
 use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
 use gitkree_core::git::{self, CommitRow, Item, LOCAL_PREFIX, LoadError, RepoSnapshot};
 use gitkree_core::graph;
@@ -81,6 +82,8 @@ pub(crate) struct GitkreeApp {
     dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
     diff: Option<OpenDiff>,
+    /// The projects whose fetch is in progress.
+    fetching: BTreeSet<PathBuf>,
     /// The files of the last commit that the details showed.
     files: Option<CommitFiles>,
     /// The project whose worktrees the worker reads at a regular interval.
@@ -129,6 +132,7 @@ impl GitkreeApp {
             diff: None,
             dialog: None,
             menu_branch: None,
+            fetching: BTreeSet::new(),
             files: None,
             followed: None,
             notifications: Notifications::default(),
@@ -514,6 +518,7 @@ impl GitkreeApp {
                     self.repos.insert(path, RepoState::Error(error));
                 }
             }
+            Response::Fetched(project, result) => self.receive_fetched(&project, &result),
             Response::Files(project, oid, result) => self.receive_files(&project, oid, result),
             Response::Landed(project, branch, result) => {
                 self.receive_landed(&project, &branch, &result);
@@ -603,6 +608,16 @@ impl GitkreeApp {
             }
             None | Some(_) => {}
         }
+    }
+
+    /// Shows the result of a fetch, and gives the button back.
+    fn receive_fetched(&mut self, project: &Path, result: &Result<usize, fetch::Refusal>) {
+        self.fetching.remove(project);
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, fetched_text(result));
     }
 
     /// Keeps the files of a commit, if the details still show it.
@@ -965,7 +980,7 @@ impl GitkreeApp {
                     list.add_space(4.0);
                     // Its own ids and spacing: the titles below do not change with its rows
                     let body = list.push_id(project, |body| {
-                        return project_body(body, project, state);
+                        return project_body(body, project, state, self.fetching.contains(project));
                     });
                     action = body.inner.or_else(|| return action.take());
                     list.add_space(8.0);
@@ -983,6 +998,10 @@ impl GitkreeApp {
             }
             Some(ProjectAction::AddWorktree(project, full)) => {
                 self.worker.send(Request::AddWorktree(project, full));
+            }
+            Some(ProjectAction::Fetch(project)) => {
+                self.fetching.insert(project.clone());
+                self.worker.send(Request::Fetch(project));
             }
             Some(ProjectAction::Land(project, branch)) => {
                 self.worker.send(Request::Land(project, branch));
@@ -1420,6 +1439,8 @@ enum ProjectAction {
     Activate(PathBuf),
     /// Create a worktree of a project for a branch: its full name.
     AddWorktree(PathBuf, String),
+    /// Fetch `origin` of a project.
+    Fetch(PathBuf),
     /// Move the branch of the main worktree of a project forward to a branch: its short name.
     Land(PathBuf, String),
     /// Open a dialog for a project.
@@ -1756,6 +1777,16 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
 fn escapes_diff(ctx: &egui::Context) -> bool {
     return !egui::Popup::is_any_open(ctx)
         && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
+}
+
+/// The text of the result of a fetch.
+fn fetched_text(result: &Result<usize, fetch::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No fetch of origin: {refusal}"),
+        Ok(0) => return "Fetched origin: nothing new".to_owned(),
+        Ok(1) => return "Fetched origin: 1 branch changed".to_owned(),
+        Ok(count) => return format!("Fetched origin: {count} branches changed"),
+    }
 }
 
 /// Shows the files of a change set, and gives the one that the user clicks. Only the visible rows are
@@ -2103,6 +2134,7 @@ fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
 fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
     match asked {
         ItemAction::AddWorktree(full) => return ProjectAction::AddWorktree(project, full),
+        ItemAction::Fetch => return ProjectAction::Fetch(project),
         ItemAction::Land(branch) => return ProjectAction::Land(project, branch),
         ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
         ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
@@ -2120,6 +2152,7 @@ fn project_body(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
+    is_fetching: bool,
 ) -> Option<ProjectAction> {
     match state {
         None | Some(RepoState::Loading) => {
@@ -2137,7 +2170,7 @@ fn project_body(
                 .then(|| return ProjectAction::Retry(project.to_path_buf()));
         }
         Some(RepoState::Ready(snap)) => {
-            return sidebar::project_items(ui, snap)
+            return sidebar::project_items(ui, snap, is_fetching)
                 .map(|asked| return project_action(project.to_path_buf(), asked));
         }
     }
@@ -2773,6 +2806,7 @@ mod tests {
             colors: HashMap::new(),
             diff: None,
             dialog: None,
+            fetching: BTreeSet::new(),
             files: None,
             followed: None,
             menu_branch: None,
@@ -2838,6 +2872,17 @@ mod tests {
         assert!(is_escaped(egui::Key::Escape, false));
         assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
         assert!(!is_escaped(egui::Key::A, false), "a different key");
+    }
+
+    #[test]
+    fn fetched_text_gives_the_number_of_the_branches() {
+        assert_eq!(fetched_text(&Ok(0)), "Fetched origin: nothing new");
+        assert_eq!(fetched_text(&Ok(1)), "Fetched origin: 1 branch changed");
+        assert_eq!(fetched_text(&Ok(3)), "Fetched origin: 3 branches changed");
+        assert_eq!(
+            fetched_text(&Err(fetch::Refusal::NoOrigin)),
+            "No fetch of origin: the project has no origin"
+        );
     }
 
     #[test]
