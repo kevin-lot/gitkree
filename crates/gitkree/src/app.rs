@@ -1198,6 +1198,8 @@ impl GitkreeApp {
             .and_then(|worktree| return worktree.branch.as_deref());
         let draft = self.drafts.entry(folder.to_path_buf()).or_default();
         let form_h = draft.height(ui);
+        // A change of the index during the hooks would go in the commit
+        let can_stage = !draft.is_running();
         // Two lists share the height: the first one takes half of it at most
         let has_two = !changes.staged.is_empty() && !changes.unstaged.is_empty();
         let lists = [
@@ -1227,7 +1229,7 @@ impl GitkreeApp {
                 .filter(|diff| return diff.change_set == change_set)
                 .map(|diff| return &diff.file);
             let list = FileList {
-                action: Some(action),
+                action: can_stage.then_some(action),
                 change_set: &change_set,
                 files,
                 max_height,
@@ -3664,9 +3666,9 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let mut button = |shown: &RepoSnapshot| {
+            let find = |tested: &mut GitkreeApp, shown: &RepoSnapshot, name: &str| {
                 let mut output = ctx.run_ui(input.clone(), |ui| {
-                    app.worktree_details(ui, shown, &folder);
+                    tested.worktree_details(ui, shown, &folder);
                 });
                 // egui stops the test when nothing draws the textures
                 output.textures_delta.clear();
@@ -3674,12 +3676,16 @@ mod tests {
                     .shapes
                     .iter()
                     .filter_map(|clipped| return text_place(&clipped.shape))
-                    .find(|(text, _)| return text == "Commit");
+                    .find(|(text, _)| return text == name);
             };
-            assert!(button(&snap).is_none(), "no staged file");
+            assert!(find(&mut app, &snap, "Commit").is_none(), "no staged file");
             snap.worktrees[0].changes.staged = many.clone();
-            let (_, place) = button(&snap).unwrap();
+            let (_, place) = find(&mut app, &snap, "Commit").unwrap();
             assert!(place.y < 680.0, "{place}");
+            let unstage_all = icons::stage_all(Action::Unstage);
+            assert!(find(&mut app, &snap, unstage_all).is_some());
+            app.drafts.insert(folder.clone(), Draft::running());
+            assert!(find(&mut app, &snap, unstage_all).is_none(), "in progress");
         }
     }
 

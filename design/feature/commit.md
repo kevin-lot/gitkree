@@ -12,7 +12,8 @@ staged.
 
 - A field for the message, of more than one line. The button "Commit" or Ctrl+Enter commits.
 - The branch that gets the commit is next to the button.
-- During the commit, a spinner shows, and the field and the button are off.
+- During the commit, a spinner shows, and the field and the button are off. The buttons that stage and
+  unstage are not there: a change of the index would go in the commit.
 - After the commit, the field is empty, and the notification gives the short id and the branch.
 - Each worktree has its own message. It stays when the user selects something else, but not after a
   restart.
@@ -23,6 +24,7 @@ staged.
 | An empty message | The button is off. |
 | A worktree without a branch | The button is off. |
 | A merge or a rebase in progress | Refused: "finish it with git". |
+| A staged submodule | Refused: the list does not show it. |
 | A hook fails, or git cannot sign | The messages show under the button. The message of the commit stays. |
 
 ## Examples

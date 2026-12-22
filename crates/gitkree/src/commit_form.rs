@@ -36,6 +36,20 @@ impl Draft {
         return form_h + self.error.as_ref().map_or(0.0, |_| return ERROR_H + gap);
     }
 
+    /// git reads the index again after the hooks: a file staged during them goes in the commit.
+    pub(crate) const fn is_running(&self) -> bool {
+        return self.is_running;
+    }
+
+    /// A commit in progress, for the tests of the panel.
+    #[cfg(test)]
+    pub(crate) fn running() -> Self {
+        return Self {
+            is_running: true,
+            ..Self::default()
+        };
+    }
+
     /// Shows the form, and gives the message when the user commits. `branch` is the branch of the
     /// worktree: without one, no commit is possible.
     pub(crate) fn show(
@@ -72,10 +86,12 @@ impl Draft {
             if self.is_running {
                 line.spinner();
             }
-            match branch {
-                None => line.label(RichText::new("no branch").weak()),
-                Some(name) => line.label(RichText::new(format!("on {name}")).weak()),
-            };
+            let place = branch.map_or_else(
+                || return "no branch".to_owned(),
+                |name| return format!("on {name}"),
+            );
+            // A long name must not make the panel wider
+            line.add(egui::Label::new(RichText::new(place).weak()).truncate());
         });
         match &self.error {
             None => {}
@@ -116,29 +132,25 @@ const fn disabled_hint(branch: Option<&str>, is_running: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    /// The size of the form, and the message that it gives.
-    fn frame(
-        ctx: &egui::Context,
-        draft: &mut Draft,
-        branch: Option<&str>,
-        events: Vec<egui::Event>,
-    ) -> (f32, Option<String>) {
-        let input = egui::RawInput {
-            events,
-            ..Default::default()
-        };
-        let mut shown = (0.0, None);
-        let mut output = ctx.run_ui(input, |ui| {
-            let top = ui.next_widget_position().y;
-            let limit = draft.height(ui);
-            let message = draft.show(ui, Path::new("/a"), branch);
-            let used = ui.next_widget_position().y - top;
-            assert!(used <= limit, "{used} is more than {limit}");
-            shown = (used, message);
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        return shown;
+    #[test]
+    fn a_long_branch_name_does_not_make_the_form_wider() {
+        let ctx = egui::Context::default();
+        let mut widths = Vec::new();
+        for branch in ["main".to_owned(), "long-name-".repeat(30)] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(300.0);
+                let block = ui.scope(|form| {
+                    return Draft::default().show(form, Path::new("/a"), Some(&branch));
+                });
+                widths.push(block.response.rect.width());
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+        }
+        assert!(
+            widths.iter().all(|width| return *width <= 300.5),
+            "{widths:?}"
+        );
     }
 
     fn enter() -> Vec<egui::Event> {
@@ -163,6 +175,31 @@ mod tests {
         assert!(!draft.is_running);
         draft.finish(None);
         assert!(draft.message.is_empty() && draft.error.is_none());
+    }
+
+    /// The size of the form, and the message that it gives.
+    fn frame(
+        ctx: &egui::Context,
+        draft: &mut Draft,
+        branch: Option<&str>,
+        events: Vec<egui::Event>,
+    ) -> (f32, Option<String>) {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut shown = (0.0, None);
+        let mut output = ctx.run_ui(input, |ui| {
+            let top = ui.next_widget_position().y;
+            let limit = draft.height(ui);
+            let message = draft.show(ui, Path::new("/a"), branch);
+            let used = ui.next_widget_position().y - top;
+            assert!(used <= limit, "{used} is more than {limit}");
+            shown = (used, message);
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        return shown;
     }
 
     #[test]

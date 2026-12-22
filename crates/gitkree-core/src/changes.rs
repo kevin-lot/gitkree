@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    Commit, Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, Index, IndexEntryExtendedFlag,
-    Oid, Repository, Tree,
+    Commit, Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, FileMode, Index,
+    IndexEntryExtendedFlag, Oid, Repository, Tree,
 };
 use gitkree_exit::OrError as _;
 
@@ -188,6 +188,23 @@ pub(crate) fn staged_diff<'repo>(
     return repo
         .diff_tree_to_index(tree.as_ref(), Some(&index), Some(options))
         .map_err(FilesError::CompareWorktree);
+}
+
+/// A submodule that the index moves, adds or removes. The lists of the files do not have it.
+pub(crate) fn staged_submodule(repo: &Repository) -> Result<Option<PathBuf>, FilesError> {
+    let tree = head_tree(repo).map_err(FilesError::ReadHead).or_error()?;
+    let index = repo.index().map_err(FilesError::ReadIndex).or_error()?;
+    let mut options = DiffOptions::new();
+    options.ignore_submodules(false).include_typechange(true);
+    let diff = repo
+        .diff_tree_to_index(tree.as_ref(), Some(&index), Some(&mut options))
+        .map_err(FilesError::CompareWorktree)
+        .or_error()?;
+    return Ok(diff
+        .deltas()
+        .flat_map(|delta| return [delta.new_file(), delta.old_file()])
+        .find(|file| return file.mode() == FileMode::Commit)
+        .and_then(|file| return file.path().map(Path::to_path_buf)));
 }
 
 /// Gives the files of a worktree that are not committed: the staged ones, and the changed and the

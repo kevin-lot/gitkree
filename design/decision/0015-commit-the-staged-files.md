@@ -22,6 +22,10 @@ The app refuses before it runs git:
 - An empty message, or no staged file.
 - A worktree without a branch: no branch would keep the commit.
 - A merge, a rebase or a different operation in progress: the user finishes it with git.
+- A staged submodule: the list "Staged" does not show the submodules, and git commits all the index.
+
+During the commit, the buttons that stage and unstage are off: git reads the index again after the
+`pre-commit` hook, and a file staged then goes in the commit.
 
 ### No question in a terminal
 - `SSH_ASKPASS_REQUIRE=force`: an SSH key with a passphrase asks in a window, or fails. Without it,

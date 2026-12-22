@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, Seek as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository};
 use gitkree_exit::OrError as _;
@@ -45,6 +45,9 @@ pub enum Refusal {
     Open(#[from] OpenError),
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The list of the staged files does not have it: the user would commit it without a sign.
+    #[error("the submodule {} is staged, and gitkree does not show it: commit with git", .0.display())]
+    Submodule(PathBuf),
 }
 
 /// Commits the staged files of the worktree in this folder, as `git commit`. The files that are not
@@ -52,7 +55,7 @@ pub enum Refusal {
 ///
 /// # Errors
 /// When the message is empty, when no file is staged, when the worktree has no branch or has an
-/// operation in progress, or when `git` refuses: a hook that fails, or no key to sign, for example.
+/// operation in progress, when a submodule is staged, or when `git` refuses: a hook that fails, or no key to sign, for example.
 pub fn create(worktree: &Path, message: &str) -> Result<Created, Refusal> {
     if message.trim().is_empty() {
         return Err(Refusal::NoMessage);
@@ -63,6 +66,10 @@ pub fn create(worktree: &Path, message: &str) -> Result<Created, Refusal> {
         Some(name) => return Err(Refusal::InProgress(name)),
     }
     let branch = head_branch(&repo).or_error()?;
+    match changes::staged_submodule(&repo).or_error()? {
+        None => {}
+        Some(path) => return Err(Refusal::Submodule(path)),
+    }
     if changes::uncommitted_files(worktree)
         .or_error()?
         .staged
@@ -96,6 +103,14 @@ fn head_branch(repo: &Repository) -> Result<String, Refusal> {
     }
 }
 
+/// The message as a file, for the input of `git`.
+fn message_file(message: &str) -> Result<File, io::Error> {
+    let mut file = tempfile::tempfile().or_error()?;
+    file.write_all(message.as_bytes()).or_error()?;
+    file.rewind().or_error()?;
+    return Ok(file);
+}
+
 fn run(repo: &Repository, message: &str) -> Result<(), Refusal> {
     let input = message_file(message).map_err(Refusal::Message).or_error()?;
     let mut command = git_program::command(repo);
@@ -116,14 +131,6 @@ fn run(repo: &Repository, message: &str) -> Result<(), Refusal> {
         ));
     }
     return Err(Refusal::Failed(text.to_owned()));
-}
-
-/// The message as a file, for the input of `git`.
-fn message_file(message: &str) -> Result<File, io::Error> {
-    let mut file = tempfile::tempfile().or_error()?;
-    file.write_all(message.as_bytes()).or_error()?;
-    file.rewind().or_error()?;
-    return Ok(file);
 }
 
 #[cfg(test)]
@@ -172,6 +179,25 @@ mod tests {
         let refusal = create(dir.path(), MESSAGE).unwrap_err();
         assert_eq!(refusal.to_string(), "a: bad format\nfailed");
         assert!(repo.head().is_err(), "no commit");
+    }
+
+    #[test]
+    fn create_refuses_a_staged_submodule() {
+        let (dir, repo) = repository();
+        let first = create(dir.path(), MESSAGE).unwrap().oid;
+        stage(&dir, &repo, "c");
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(Path::new("c"), 0).unwrap();
+        entry.id = first;
+        entry.mode = 0o160_000;
+        entry.path = b"sub".to_vec();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+        assert!(matches!(
+            create(dir.path(), MESSAGE),
+            Err(Refusal::Submodule(path)) if path == Path::new("sub")
+        ));
+        assert_eq!(repo.refname_to_id("HEAD").unwrap(), first, "no commit");
     }
 
     #[test]

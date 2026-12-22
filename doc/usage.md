@@ -232,6 +232,7 @@ the staged files. It needs the `git` program: your hooks run, and git signs if y
 
 - When a hook fails or git cannot sign, the messages show under the button, and your text stays.
 - A worktree without a branch, or with a merge or a rebase in progress, gets no commit.
+- A staged submodule is refused, because the lists do not show the submodules: commit it with git.
 - If a hook does not find a tool, start gitkree from a terminal: the hook gets the `PATH` of the app.
 - The text is lost when you close the app.
 
