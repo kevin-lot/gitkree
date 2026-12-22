@@ -1,6 +1,7 @@
 //! Gitkree: git history viewer for many projects, with a focus on worktrees.
 
 mod app;
+mod commit_form;
 mod console;
 mod delete_dialog;
 mod dialog;
