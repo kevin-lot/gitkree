@@ -6,11 +6,14 @@ mod console;
 mod delete_dialog;
 mod dialog;
 mod diff_view;
+mod drag;
+mod drop_zones;
 mod dump;
 mod folder_picker;
 mod graph_view;
 mod icons;
 mod notifications;
+mod options_dialog;
 mod rebase_dialog;
 mod remove_dialog;
 mod reset_dialog;
@@ -19,6 +22,7 @@ mod sidebar;
 mod time_marks;
 mod touchpad;
 mod worker;
+mod worktree_dialog;
 
 use std::env;
 use std::path::{

@@ -1,5 +1,5 @@
-//! Deletes a local branch, as `git branch -d`: at once when its commits are in the main worktree or
-//! in its upstream, and only after a confirmation when they are not, as `git branch -D`.
+//! Deletes a local branch, as `git branch -D`, after a confirmation: the plan tells the commits that no
+//! other place has.
 
 use std::path::{
     Path,
@@ -35,13 +35,11 @@ pub enum Refusal {
     InWorktree(PathBuf),
     #[error("the branch moved after the confirmation: start again")]
     Moved,
-    #[error("{} commits are not in {} or in the upstream", .0.count, .0.main)]
-    NotMerged(Unmerged),
     #[error(transparent)]
     Open(#[from] OpenError),
 }
 
-/// The commits of a branch that no other place has: the user confirms their loss.
+/// The commits of a branch that no other place has, zero or more: the user confirms their loss.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unmerged {
     /// The number of the commits that the main worktree and the upstream do not have.
@@ -52,15 +50,40 @@ pub struct Unmerged {
     pub tip: Oid,
 }
 
-/// Deletes the local branch `branch`, a short name, and gives its last commit. With `confirmed`, the
-/// branch can have commits that no other place has, when its last commit is still `confirmed`.
+/// Deletes the local branch `branch`, a short name, and gives its last commit. The user confirmed the
+/// deletion for the commit `confirmed`.
 ///
 /// # Errors
-/// When a worktree has the branch, when it is the HEAD, when a rebase of it is in progress, when it
-/// has commits of its own and no confirmation, or when git refuses. Nothing changes then.
-pub fn branch(project: &Path, branch: &str, confirmed: Option<Oid>) -> Result<Oid, Refusal> {
+/// When a worktree has the branch, when it is the HEAD, when a rebase of it is in progress, when its last
+/// commit is not `confirmed` any more, or when git refuses. Nothing changes then.
+pub fn branch(project: &Path, branch: &str, confirmed: Oid) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
-    match checkout::worktree_of(&repo, branch) {
+    let tip = deletable(&repo, branch).or_error()?;
+    if tip != confirmed {
+        return Err(Refusal::Moved);
+    }
+    let mut local = repo
+        .find_branch(branch, BranchType::Local)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    // libgit2 also removes the settings of the branch, such as its upstream
+    local.delete().map_err(Refusal::Git).or_error()?;
+    return Ok(tip);
+}
+
+/// Tells what the deletion of the local branch `branch`, a short name, loses.
+///
+/// # Errors
+/// When the deletion is not possible: see [`branch`].
+pub fn plan(project: &Path, branch: &str) -> Result<Unmerged, Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    let tip = deletable(&repo, branch).or_error()?;
+    return unmerged(&repo, branch, tip).map_err(Refusal::Git);
+}
+
+/// The last commit of a local branch that git can delete.
+fn deletable(repo: &Repository, branch: &str) -> Result<Oid, Refusal> {
+    match checkout::worktree_of(repo, branch) {
         None => {}
         Some(folder) => return Err(Refusal::InWorktree(folder)),
     }
@@ -71,29 +94,10 @@ pub fn branch(project: &Path, branch: &str, confirmed: Option<Oid>) -> Result<Oi
     if is_head {
         return Err(Refusal::Head);
     }
-    if settings::is_in_progress(&repo, branch) {
+    if settings::is_in_progress(repo, branch) {
         return Err(Refusal::InProgress);
     }
-    let mut local = repo
-        .find_branch(branch, BranchType::Local)
-        .map_err(Refusal::Git)
-        .or_error()?;
-    let tip = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
-    match confirmed {
-        None => {
-            let unmerged = unmerged(&repo, branch, tip)
-                .map_err(Refusal::Git)
-                .or_error()?;
-            if unmerged.count > 0 {
-                return Err(Refusal::NotMerged(unmerged));
-            }
-        }
-        Some(seen) if seen != tip => return Err(Refusal::Moved),
-        Some(_) => {}
-    }
-    // libgit2 also removes the settings of the branch, such as its upstream
-    local.delete().map_err(Refusal::Git).or_error()?;
-    return Ok(tip);
+    return repo.refname_to_id(&full).map_err(Refusal::Git);
 }
 
 /// The commits of the branch that the HEAD of the main worktree and the upstream do not have.
@@ -136,7 +140,7 @@ mod tests {
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
     #[test]
-    fn a_branch_in_main_is_deleted_at_once() {
+    fn a_branch_in_main_loses_nothing() {
         let (dir, repo) = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
         repo.reference(FEATURE, root, false, "test").unwrap();
@@ -144,7 +148,8 @@ mod tests {
             .unwrap()
             .set_str("branch.feature.remote", "origin")
             .unwrap();
-        assert_eq!(branch(dir.path(), "feature", None).unwrap(), root);
+        assert_eq!(plan(dir.path(), "feature").unwrap().count, 0);
+        assert_eq!(branch(dir.path(), "feature", root).unwrap(), root);
         assert!(repo.find_reference(FEATURE).is_err());
         let config = repo.config().unwrap().snapshot().unwrap();
         assert!(
@@ -156,7 +161,7 @@ mod tests {
     #[test]
     fn a_branch_of_a_worktree_or_the_head_stays() {
         let (dir, repo) = repository();
-        let head = branch(dir.path(), "main", None).unwrap_err();
+        let head = plan(dir.path(), "main").unwrap_err();
         assert!(matches!(head, Refusal::InWorktree(_)), "{head}");
         let root = repo.refname_to_id(MAIN).unwrap();
         repo.reference(FEATURE, root, false, "test").unwrap();
@@ -165,25 +170,28 @@ mod tests {
         let folder = dir.path().join("linked");
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
-        let linked = branch(dir.path(), "feature", None).unwrap_err();
+        let linked = branch(dir.path(), "feature", root).unwrap_err();
         assert!(matches!(linked, Refusal::InWorktree(_)), "{linked}");
         repo.find_reference(FEATURE).unwrap();
     }
 
     #[test]
-    fn a_branch_with_commits_of_its_own_needs_a_confirmation() {
+    fn a_branch_with_commits_of_its_own_tells_what_it_loses() {
         let (dir, repo) = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
         let own = commit(&repo, FEATURE, "own", &[("a", "2")], &[root]);
         repo.set_head(MAIN).unwrap();
-        let refused = branch(dir.path(), "feature", None).unwrap_err();
-        assert!(
-            matches!(&refused, Refusal::NotMerged(unmerged) if *unmerged == Unmerged { count: 1, main: "main".to_owned(), tip: own }),
-            "{refused}"
+        assert_eq!(
+            plan(dir.path(), "feature").unwrap(),
+            Unmerged {
+                count: 1,
+                main: "main".to_owned(),
+                tip: own
+            }
         );
-        let moved = branch(dir.path(), "feature", Some(root)).unwrap_err();
+        let moved = branch(dir.path(), "feature", root).unwrap_err();
         assert!(matches!(moved, Refusal::Moved), "{moved}");
-        assert_eq!(branch(dir.path(), "feature", Some(own)).unwrap(), own);
+        assert_eq!(branch(dir.path(), "feature", own).unwrap(), own);
         assert!(repo.find_reference(FEATURE).is_err());
     }
 

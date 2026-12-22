@@ -20,18 +20,15 @@ gitkree shows the git history of more than one project in one window, with their
 - **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑ 2 ↓ 5`.
 - **Fetch**: a button next to the name of the project fetches `origin`, with the `git` program.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
-  worktree to switch this worktree, or under the worktrees to create one. A trash button on its
-  card removes a linked worktree.
+  worktree to switch this worktree. A trash button on its card removes a linked worktree.
+- **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
+  of its own. Three zones over the graph create a branch from it, create a worktree for it, or
+  delete it.
 - **New branch and reset**: a right-click on a commit creates a branch there, or moves a branch to
   it (soft reset: the files stay).
 - **Settings**: a right-click renames a local branch, sets its upstream, or changes the URL of
   `origin`.
-- **Delete branch**: a right-click deletes a local branch. A branch with commits of its own asks for
-  a confirmation.
-- **Rebase**: a right-click rebases a local branch, or moves it forward when it has no commit of its
-  own. A conflict changes nothing.
-- **Cherry-pick**: drag a commit of the graph onto a worktree to apply it on its branch. Drag a
-  worktree onto another one to rebase its branch.
+- **Cherry-pick**: drag a commit of the graph onto a worktree to apply it on its branch.
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local

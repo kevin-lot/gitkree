@@ -50,16 +50,27 @@ branch.
 The sidebar becomes wider by itself to show the names of the active project, up to 520 px. Drag its
 border to make it wider.
 
+### Drag a branch
+Drag a branch of the sidebar. Each place that accepts it shows what the drop does:
+
+| Drop on | Result |
+|---|---|
+| The name of a worktree: "Switch" | The worktree [switches](#switch) to the branch. |
+| The name of a branch: "Rebase onto" | The [rebase](#rebase) dialog opens. |
+| "New branch", over the graph | A [new branch](#new-branch) from the dragged one. |
+| "New worktree", over the graph | A [new worktree](#new-worktree) for the branch. |
+| "Delete branch", over the graph | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
+
+A place that shows no text does not accept the branch. A gray zone tells why: a branch can be in one
+worktree only. Press Esc to stop the drag.
+
 ### Switch
 Double-click a branch, in the sidebar or on its label in the graph, to switch the main worktree to
 it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
 when it does not exist. A notification gives the result.
 
-Drag a local branch that is in no worktree, or a remote branch, from the sidebar onto a
-worktree card to switch this worktree to it. During the drag, a zone "Drop here: new worktree"
-shows under the cards: a drop there creates a worktree for the branch, as `git worktree add`. The
-folder of the new worktree is next to the project: `<parent>/.worktrees/<project>-<branch>`, with `-` in
-place of each `/`. It is refused when the folder exists.
+To switch a different worktree, drag the branch onto the name of this worktree: see
+[drag a branch](#drag-a-branch).
 
 gitkree refuses the switch, and changes nothing, when:
 
@@ -68,6 +79,13 @@ gitkree refuses the switch, and changes nothing, when:
 - a merge, a rebase or another operation of git is not finished;
 - the repository has a sparse checkout, or uses a filter of files such as Git LFS in its
   `.gitattributes`: use git.
+
+### New worktree
+Drag a branch onto "New worktree", and write the name of its folder. The dialog shows the full path. It is
+refused when the folder exists.
+
+The folder is in `.worktrees/<project>`, next to the project. To use a different folder for all the
+projects, click the gear at the bottom of the sidebar.
 
 ### Remove a worktree
 Put the pointer on the card of a linked worktree, click the trash button, and confirm. gitkree
@@ -83,7 +101,8 @@ stays.
 
 ### New branch
 Right-click a commit in the graph, then "Create branch…", and write the name of the branch. The branch
-starts at this commit. No worktree changes: double-click the branch to switch to it. A name that a
+starts at this commit. You can also drag a branch onto "New branch": the new one starts at its last
+commit. No worktree changes: double-click the branch to switch to it. A name that a
 branch already has is refused.
 
 ### Reset a branch
@@ -107,11 +126,9 @@ does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 get the branches of the new repository.
 
 ### Delete a branch
-Right-click a local branch, in the sidebar or on its label in the graph, then "Delete branch". It
-deletes the branch and its settings, such as its upstream.
-
-- A branch whose commits are all in the HEAD of the main worktree, or in its upstream, goes at once.
-- A branch with commits of its own asks for a confirmation first, with their number.
+Drag a local branch onto "Delete branch", over the graph, and confirm. It deletes the branch and its
+settings, such as its upstream. The confirmation gives the number of the commits that are not in the HEAD
+of the main worktree or in the upstream of the branch.
 
 The notification gives the last commit of the branch: `git branch <name> <commit>` brings it back.
 gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
@@ -129,8 +146,8 @@ gitkree cannot ask for a password: when git needs one, the fetch stops with the 
 - For a new server, run `git fetch` one time in a terminal, to accept its key.
 
 ### Rebase
-Right-click a local branch, then "Rebase onto…", and choose the other branch. gitkree tells how many
-commits it will write again, and warns when they are already pushed. Click "Rebase" to confirm.
+Drag a local branch onto the name of the other branch, local or remote. gitkree tells how many commits it
+will write again, and warns when they are already pushed. Click "Rebase" to confirm.
 
 The branch and its files change only when all the commits apply. With a conflict, nothing changes, and
 a notification gives the commit and the files: do this rebase with git.
@@ -147,21 +164,18 @@ The notification gives the old last commit of the branch. To undo the rebase, go
 branch, then run `git reset --hard <old commit>`.
 
 ### Move the main branch forward
-When the work of a branch such as `feat/cart` is done, rebase `main` onto it: right-click `main`,
-"Rebase onto…", then choose `feat/cart`. When `main` has no commit of its own, it only moves forward, as
+When the work of a branch such as `feat/cart` is done, rebase `main` onto it: drag `main` onto
+`feat/cart`. When `main` has no commit of its own, it only moves forward, as
 `git merge --ff-only`. The dialog tells it before you confirm. gitkree never makes a merge commit.
 
-### Drag a commit or a worktree onto a worktree
-- **A commit of the graph** dragged onto a worktree card is applied on its branch, as
-  `git cherry-pick`. The new commit keeps the author and the message. The notification gives the
-  old commit of the branch: `git reset --hard <old commit>` in the worktree undoes it. A worktree
-  without a branch does not accept a commit.
-- **The branch of a worktree card** dragged onto a different card opens the rebase dialog, with the
-  branch of the other card chosen.
+### Drag a commit onto a worktree
+Drag a commit of the graph onto a worktree or onto its branch to apply it on this branch, as
+`git cherry-pick`. The new commit keeps the author and the message. The notification gives the old commit
+of the branch: `git reset --hard <old commit>` in the worktree undoes it. A worktree without a branch does
+not accept a commit.
 
-A card lights up only when it accepts the drop. gitkree refuses the cherry-pick, and changes nothing,
-when the branch has the changes already, when the commit is a merge or the first commit, when it has
-a conflict, or for a reason of the rebase above.
+gitkree refuses the cherry-pick, and changes nothing, when the branch has the changes already, when the
+commit is a merge or the first commit, when it has a conflict, or for a reason of the rebase above.
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.

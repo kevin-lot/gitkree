@@ -42,19 +42,26 @@ slots: the rule of git becomes visible, and needs no text.
   ([branch switch](branch-switch.md)).
 
 ### Drag and drop
-The pointer tells the result before the drop: a slot that accepts the object has an accent border,
-a slot that refuses it shows a lock and the reason.
+The screen tells the result before the drop ([0017](../decision/0017-act-on-a-branch-with-a-drag.md)):
+
+- The name of the action shows on the right of each place that accepts the drop, in the place of the
+  counts: "Switch" in green, "Rebase onto" in purple, "Cherry-pick" in blue.
+- The place under the pointer has a background in this color. No place has a dashed line.
+- The row that the user drags shows "dragged", and its name follows the pointer.
+- Three zones show over the graph during the drag of a branch. A zone that is off is gray, and gives the
+  reason.
 
 | Drag | Drop on | Result | Git |
 |---|---|---|---|
-| A free branch | A slot | The worktree switches to the branch. | `git switch` in this worktree |
-| A free branch | The empty space under the slots | A new worktree for the branch. | `git worktree add` |
-| A branch that is checked out | Any place | Refused: "<branch> is in <worktree>". | — |
-| A commit of the graph | A slot | The commit is applied on the branch of the slot. | `git cherry-pick` |
-| A slot | A different slot | The branch of the first slot is rebased onto the branch of the second. | `git rebase` |
+| A branch that no worktree has | The name of a worktree | The worktree switches to the branch. | `git switch` in this worktree |
+| A local branch | The name of a different branch, also of `origin` | The [rebase](branch-rebase.md) dialog. | `git rebase` |
+| A branch | "New branch" | A dialog for the name. The new branch starts at the last commit of the branch. | `git branch` |
+| A branch that no worktree has | "New worktree" | A dialog for the name of the folder. | `git worktree add` |
+| A local branch that no worktree has | "Delete branch" | A confirmation. | `git branch -D` |
+| A commit of the graph | The name of a worktree, or its branch | The commit is applied on the branch. | `git cherry-pick` |
 
-To move the branch of the main worktree forward to a different branch, rebase it onto this branch
-([0016](../decision/0016-land-with-a-rebase.md)).
+A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go
+into a worktree.
 
 ### Safety
 - An action that changes the files of a worktree is refused when this worktree has changes that
@@ -78,16 +85,18 @@ Each stage is a pull request. A write needs a decision record first.
 4. The drop of a commit on a slot, and the drop of a slot on a slot
    ([0012](../decision/0012-cherry-pick-a-commit-on-a-slot.md)). Done: a slot lights up only
    when it accepts the drop.
+5. The places and the zones of a drag, and the options
+   ([0017](../decision/0017-act-on-a-branch-with-a-drag.md)). Done: they replace the empty space of stage 2.
 
 ## Examples
-Good: the user drags `fix/file-click` from the shelf to the empty space. A new slot
-`gitkree-fix-file-click` appears with this branch, and `fix/file-click` is not on the shelf any more.
+Good: the user drags `fix/file-click` from the shelf to "New worktree", and presses Enter. A new slot
+`fix-file-click` appears with this branch, and `fix/file-click` is not on the shelf any more.
 
 Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is
 applied on `feat/history-search`, and the files of this worktree follow.
 
-Bad: the user drags `main` onto the slot of `gitkree-search`. The drop is refused: `main` is in the
-main worktree. A second checkout of `main` would get files that do not match it after the next
+Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows "Switch". `main` is in
+the main worktree. A second checkout of `main` would get files that do not match it after the next
 commit.
 
 Bad: each card shows a trash button at all times. The user reads a button that they almost never use.

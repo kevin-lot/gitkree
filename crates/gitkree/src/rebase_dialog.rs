@@ -1,5 +1,5 @@
-//! The dialog that rebases a branch: the user chooses the other branch, reads what the rebase does,
-//! then confirms it. The worker calculates the plan and does the rebase.
+//! The dialog that rebases a branch onto the one of a drop: the user reads what the rebase does, then
+//! confirms it. The worker calculates the plan and does the rebase.
 
 use std::path::{
     Path,
@@ -9,23 +9,19 @@ use std::path::{
 use eframe::egui::{
     self,
     RichText,
-    TextEdit,
 };
-use gitkree_core::git::RepoSnapshot;
 use gitkree_core::rebase::{
     Plan,
     Refusal,
 };
 
-/// The height of the list of the branches.
-const CHOICES_H: f32 = 200.0;
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Close,
-    /// Calculate the plan for the chosen branch: its full name.
+    /// Calculate the plan for the other branch: its full name.
     Plan(String),
     /// Do the rebase of the plan.
     Run(Plan),
@@ -33,16 +29,11 @@ pub(crate) enum Answer {
 
 pub(crate) struct RebaseDialog {
     branch: String,
-    /// The other branches.
-    choices: Vec<Choice>,
-    /// The text that the names of the list contain.
-    filter: String,
-    /// The text field takes the focus on the first frame, and the dialog asks for the plan of a
-    /// branch chosen before.
+    /// The first frame asks for the plan.
     is_new: bool,
-    /// The full name of the chosen branch.
-    onto: Option<String>,
-    /// The plan for the chosen branch, or why the rebase is refused.
+    /// The full name of the other branch.
+    onto: String,
+    /// The plan, or why the rebase is refused.
     plan: Option<Result<Plan, Refusal>>,
     /// The project, as the app knows it.
     project: PathBuf,
@@ -53,33 +44,9 @@ impl RebaseDialog {
         return &self.branch;
     }
 
-    pub(crate) fn new(
-        project: &Path,
-        snap: &RepoSnapshot,
-        branch: String,
-        onto: Option<String>,
-    ) -> Self {
-        let own = format!("refs/heads/{branch}");
-        let mut choices: Vec<Choice> = snap
-            .items
-            .iter()
-            .filter(|item| return item.key.starts_with("refs/") && item.key != own)
-            .map(|item| {
-                return Choice {
-                    full: item.key.clone(),
-                    name: item.name.clone(),
-                };
-            })
-            .collect();
-        // The main branch is the usual choice. The sort keeps the order of the others.
-        choices.sort_by_key(|choice| {
-            let short = choice.name.strip_prefix("origin/").unwrap_or(&choice.name);
-            return !matches!(short, "main" | "master");
-        });
+    pub(crate) fn new(project: &Path, branch: String, onto: String) -> Self {
         return Self {
             branch,
-            choices,
-            filter: String::new(),
             is_new: true,
             onto,
             plan: None,
@@ -91,7 +58,7 @@ impl RebaseDialog {
         return &self.project;
     }
 
-    /// Keeps the plan, when it is the one of the chosen branch.
+    /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(
         &mut self,
         project: &Path,
@@ -99,7 +66,7 @@ impl RebaseDialog {
         onto: &str,
         plan: Result<Plan, Refusal>,
     ) {
-        if self.project == project && self.branch == branch && self.onto.as_deref() == Some(onto) {
+        if self.project == project && self.branch == branch && self.onto == onto {
             self.plan = Some(plan);
         }
     }
@@ -133,68 +100,30 @@ impl RebaseDialog {
         return answer;
     }
 
-    /// The list of the branches. A click on a name chooses it, and asks for its plan.
-    fn choice_list(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        let filter = self.filter.trim().to_lowercase();
-        let mut chosen = None;
-        egui::ScrollArea::vertical()
-            .max_height(CHOICES_H)
-            .auto_shrink([false, true])
-            .show(ui, |list| {
-                for choice in &self.choices {
-                    let is_shown = choice.name.to_lowercase().contains(&filter);
-                    let is_chosen = self.onto.as_ref() == Some(&choice.full);
-                    if is_shown && list.selectable_label(is_chosen, &choice.name).clicked() {
-                        chosen = Some(choice.full.clone());
-                    }
-                }
-            });
-        if chosen.is_some() {
-            self.onto.clone_from(&chosen);
-            self.plan = None;
-        }
-        return chosen.map(Answer::Plan);
-    }
-
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading(format!("Rebase {} onto…", self.branch));
-        let field = ui.add(
-            TextEdit::singleline(&mut self.filter)
-                .hint_text("Find a branch")
-                .desired_width(f32::INFINITY),
-        );
-        let chosen_before = self
-            .is_new
-            .then(|| return self.onto.clone().map(Answer::Plan))
-            .flatten();
-        if self.is_new {
-            field.request_focus();
-            self.is_new = false;
-        }
-        let asked = self.choice_list(ui).or(chosen_before);
+        ui.heading(format!(
+            "Rebase {} onto {}",
+            self.branch,
+            short_name(&self.onto)
+        ));
         self.summary(ui);
+        let asked = self.is_new.then(|| return Answer::Plan(self.onto.clone()));
+        self.is_new = false;
         return self.buttons(ui).or(asked);
     }
 
     /// Tells what the rebase does, or why it is refused.
     fn summary(&self, ui: &mut egui::Ui) {
-        match (&self.onto, &self.plan) {
-            (None, _) => ui.label(RichText::new("Choose a branch.").weak()),
-            (Some(_), None) => ui.label(RichText::new("Reading the commits…").weak()),
-            (Some(_), Some(Err(refusal))) => {
+        match &self.plan {
+            None => ui.label(RichText::new("Reading the commits…").weak()),
+            Some(Err(refusal)) => {
                 let color = ui.visuals().error_fg_color;
                 ui.label(RichText::new(refusal.to_string()).color(color))
             }
-            (Some(_), Some(Ok(plan))) => ui.label(plan_text(plan)),
+            Some(Ok(plan)) => ui.label(plan_text(plan)),
         };
     }
-}
-
-/// A branch of the list.
-struct Choice {
-    full: String,
-    name: String,
 }
 
 /// The number of commits as a text.
@@ -238,42 +167,15 @@ fn plan_text(plan: &Plan) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use git2::Oid;
-    use gitkree_core::git::{
-        Item,
-        ItemKind,
-    };
-    use gitkree_core::graph::Layout;
-    use gitkree_core::settings::Settings;
 
     use super::*;
 
     const MAIN: &str = "refs/heads/main";
 
     #[test]
-    fn a_branch_chosen_before_asks_for_its_plan_in_the_first_frame() {
-        let mut shown = dialog();
-        shown.onto = Some(MAIN.to_owned());
-        let ctx = egui::Context::default();
-        let mut frame = || {
-            let mut answer = None;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                answer = shown.show(ui.ctx());
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return answer;
-        };
-        assert_eq!(frame(), Some(Answer::Plan(MAIN.to_owned())));
-        assert_eq!(frame(), None, "one request only");
-    }
-
-    #[test]
     fn a_plan_of_a_different_branch_is_ignored() {
         let mut shown = dialog();
-        shown.onto = Some(MAIN.to_owned());
         let project = Path::new("/project");
         shown.receive(project, "feature", "refs/heads/dev", Ok(plan(1, 0)));
         shown.receive(Path::new("/other"), "feature", MAIN, Ok(plan(1, 0)));
@@ -284,37 +186,7 @@ mod tests {
     }
 
     fn dialog() -> RebaseDialog {
-        let item = |key: &str| {
-            return Item {
-                divergence: None,
-                key: key.to_owned(),
-                kind: ItemKind::LocalBranch,
-                name: short_name(key).to_owned(),
-                tip: Oid::from_bytes(&[1; 20]).unwrap(),
-                worktree: None,
-            };
-        };
-        let keys = [
-            "refs/heads/dev",
-            "refs/heads/feature",
-            MAIN,
-            "refs/remotes/origin/main",
-            "worktree:/linked",
-        ];
-        let snap = RepoSnapshot {
-            commits: Vec::new(),
-            git_dir: PathBuf::new(),
-            graph: Layout::default(),
-            index: HashMap::new(),
-            items: keys.map(item).to_vec(),
-            name: String::new(),
-            path: PathBuf::new(),
-            settings: Settings::default(),
-            truncated: false,
-            uncommitted: Vec::new(),
-            worktrees: Vec::new(),
-        };
-        return RebaseDialog::new(Path::new("/project"), &snap, "feature".to_owned(), None);
+        return RebaseDialog::new(Path::new("/project"), "feature".to_owned(), MAIN.to_owned());
     }
 
     fn plan(commits: usize, pushed: usize) -> Plan {
@@ -343,12 +215,19 @@ mod tests {
     }
 
     #[test]
-    fn the_list_has_the_other_branches_and_the_main_ones_first() {
-        let names: Vec<String> = dialog()
-            .choices
-            .into_iter()
-            .map(|choice| return choice.name)
-            .collect();
-        assert_eq!(names, ["main", "origin/main", "dev"]);
+    fn the_first_frame_asks_for_the_plan() {
+        let mut shown = dialog();
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            let mut answer = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                answer = shown.show(ui.ctx());
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return answer;
+        };
+        assert_eq!(frame(), Some(Answer::Plan(MAIN.to_owned())));
+        assert_eq!(frame(), None, "one request only");
     }
 }

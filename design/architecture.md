@@ -33,9 +33,13 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
 | `gitkree/src/dialog.rs` | The dialog that is open, and the menu of a branch. |
-| `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the choice of a branch, the plan, the confirmation. |
+| `gitkree/src/drag.rs` | The drag of a branch or of a commit: what a drop does in each place of the sidebar. |
+| `gitkree/src/drop_zones.rs` | The three zones over the graph during the drag of a branch. |
+| `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
+| `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
 | `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
+| `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: the name of its folder. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon font, and the icon of each kind of item and label. |
