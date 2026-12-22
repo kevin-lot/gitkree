@@ -285,6 +285,8 @@ struct Scene<'view> {
     popup_fill: Color32,
     popup_stroke: Stroke,
     selected_fill: Color32,
+    /// The width of the widest group of tags, with the space before it.
+    tags_w: f32,
     text_color: Color32,
     uncommitted: &'view [UncommittedRow<'view>],
     /// The lane of the line that starts at each uncommitted row.
@@ -546,14 +548,19 @@ impl<'view> Scene<'view> {
             .filter_map(|worktree| return worktree.branch.as_deref())
             .collect();
         // As wide as the widest group: the graph does not move when the user scrolls
-        let widest = snap
+        let (widest, tags_w) = snap
             .commits
             .iter()
             .map(|commit| {
-                let (branches, _) = split_refs(&commit.refs, &active_branches);
-                return group_w(ui.painter(), &branches);
+                let (branches, tags) = split_refs(&commit.refs, &active_branches);
+                return (
+                    group_w(ui.painter(), &branches),
+                    group_w(ui.painter(), &tags),
+                );
             })
-            .fold(0.0, f32::max);
+            .fold((0.0_f32, 0.0_f32), |(widest, tags_w), (branches, tags)| {
+                return (widest.max(branches), tags_w.max(tags));
+            });
         return Self {
             active_branches,
             branches_w: widest + COL_GAP,
@@ -576,6 +583,7 @@ impl<'view> Scene<'view> {
             popup_fill: visuals.window_fill,
             popup_stroke: visuals.window_stroke,
             selected_fill: visuals.selection.bg_fill.gamma_multiply(0.5),
+            tags_w: tags_w + COL_GAP,
             text_color: visuals.text_color(),
             uncommitted,
             uncommitted_lanes: snap
@@ -696,7 +704,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             Some(row) => reveal_row(list, (range.start, row), ROW_H),
         }
         // As wide as the view: the ages are at its right end
-        let least = scene.branches_w + scene.graph_w + MESSAGE_MIN_W + MARK_W;
+        let least = scene.branches_w + scene.graph_w + MESSAGE_MIN_W + scene.tags_w + MARK_W;
         let width = list.available_width().max(least);
         for row in range {
             let (kind, graph) = match (row_kind(snap, uncommitted, row), snap.graph.rows.get(row)) {
@@ -1184,6 +1192,19 @@ mod tests {
             .visual_bounding_rect();
         assert!(age.right() <= width, "{age}");
         assert!(tag.right() < age.left() + 1.0, "{tag} {age}");
+    }
+
+    #[test]
+    fn messages_keep_their_width_before_long_tags() {
+        let mut snap = laid_out(snapshot());
+        snap.commits[1].refs = ["release-2026.12.01", "release-2026.12.01-rc.1"]
+            .map(|name| return label(name, RefKind::Tag))
+            .to_vec();
+        let shown = shapes(&snap, 200.0);
+        let is_whole = shown.iter().any(|clipped| {
+            return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "message 5" && !text.galley.elided);
+        });
+        assert!(is_whole, "the tags do not take the place of the message");
     }
 
     #[test]
