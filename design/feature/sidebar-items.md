@@ -29,10 +29,12 @@ not count). The [worktree slots](worktree-slots.md) give the reason of this layo
 | Main worktree | The name of its folder, which stands out, then its branch. | none |
 | Each linked worktree | The same. | Phosphor `link` before the name of the folder |
 | Local branches | The local branches that no worktree has. | Phosphor `laptop` on each row |
-| Remote branches | Each remote branch. A branch of `origin` shows without "origin/". | Phosphor `cloud` on each row |
+| Each remote | The name of the remote, which stands out, then its branches without this name. | Phosphor `cloud` before the name of the remote |
 
-- The cards have no title: the icon of each row tells what it is.
-- A card without an item does not show. A worktree whose folder is missing has no card.
+- The card of the local branches has no title: the icon of each row tells what it is.
+- `origin` is the first remote, then the others by name. `feat/cart` of the remote `fork` shows as `feat/cart` in
+  the card `fork`. The branches of a deleted remote keep their card.
+- A card without an item does not show: a remote without a branch has no card. A worktree whose folder is missing has no card.
 - A worktree without a branch shows "detached at <short id>", with the Phosphor `warning` icon in the
   warning color. A worktree without a commit shows "no commit".
 - The tags are not items.

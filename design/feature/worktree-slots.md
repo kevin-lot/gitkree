@@ -27,7 +27,7 @@ slots: the rule of git becomes visible, and needs no text.
 | Worktree without a branch | An object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
 | Local branch in a worktree | Only in its slot, not on the shelf. |
-| Remote branch | A row in a card under the shelf. |
+| Remote branch | A row in the card of its remote, under the shelf. |
 
 ### Slot
 - The header gives the name of the folder.

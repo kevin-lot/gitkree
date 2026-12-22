@@ -60,6 +60,8 @@ pub enum Change {
 pub struct Settings {
     /// The URL of `origin`, as it is in the config.
     pub origin: Option<String>,
+    /// The names of the remotes, such as `origin`. A name can have a `/`.
+    pub remotes: Vec<String>,
     /// local branch -> its upstream, such as `origin/main`. The upstream can be missing.
     pub upstreams: HashMap<String, String>,
 }
@@ -234,6 +236,7 @@ fn parse_upstream<'name>(repo: &Repository, name: &'name str) -> Option<(String,
 fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
     let mut live = repo.config().or_error()?;
     let config = live.snapshot().or_error()?;
+    let names = repo.remotes().or_error()?;
     let mut remotes: HashMap<String, String> = HashMap::new();
     let mut merges: HashMap<String, String> = HashMap::new();
     config
@@ -271,6 +274,7 @@ fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
         .collect();
     return Ok(Settings {
         origin: config.get_string(ORIGIN_URL).ok(),
+        remotes: names.iter().flatten().map(str::to_owned).collect(),
         upstreams,
     });
 }
@@ -588,6 +592,9 @@ mod tests {
     fn origin_is_created_then_changed() {
         let (dir, repo) = repository();
         assert_eq!(read(&repo).origin, None);
+        repo.remote("team/shop", "https://example.invalid/shop.git")
+            .unwrap();
+        assert_eq!(read(&repo).remotes, ["team/shop"]);
         for url in [URL, "https://example.invalid/new.git"] {
             apply(dir.path(), &Change::Origin(url.to_owned())).unwrap();
             assert_eq!(read(&repo).origin.as_deref(), Some(url));

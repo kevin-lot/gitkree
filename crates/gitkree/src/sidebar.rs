@@ -1,6 +1,7 @@
 //! The items of a project in the sidebar: a card for each worktree with its branch, then a card for the
 //! local branches that no worktree has, then a card for the remote branches.
 
+use std::collections::BTreeMap;
 use std::path::{
     Path,
     PathBuf,
@@ -71,8 +72,8 @@ const ITEM_ROW_H: f32 = 28.0;
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row.
 const NAME_LEFT: f32 = 8.0;
-/// The start of the names of the branches of `origin`: their icon already tells it.
-const ORIGIN_PREFIX: &str = "origin/";
+/// The remote whose card comes first.
+const ORIGIN: &str = "origin";
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
 
@@ -149,12 +150,19 @@ struct BadgeButton {
 
 /// The items of a project, in the order of the screen.
 struct Parts<'snap> {
-    /// The remote branches.
-    remote: Vec<&'snap Item>,
+    /// The remotes that have a branch, `origin` first.
+    remotes: Vec<Remote<'snap>>,
     /// The local branches that no worktree has.
     shelf: Vec<&'snap Item>,
     /// The worktrees whose folder exists, the main one first.
     slots: Vec<Slot<'snap>>,
+}
+
+/// A remote and its branches.
+struct Remote<'snap> {
+    branches: Vec<&'snap Item>,
+    /// Such as `origin`.
+    name: &'snap str,
 }
 
 /// What a row does during a drag.
@@ -175,7 +183,7 @@ struct RowLook {
     dot: Option<Color32>,
     /// The space between the start of the place of the dot and the name.
     dot_w: f32,
-    /// None for the branch of a worktree: the title of the card has the icon.
+    /// None for the branch of a worktree or of a remote: the title of the card has the icon.
     icon: Option<&'static str>,
     /// A worktree without a branch: its icon and its name have the warning color.
     is_warning: bool,
@@ -210,11 +218,17 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
         .shelf
         .iter()
         .map(|item| return row_width(ui, &shelf_look(ui.visuals(), snap, item)));
-    let remote = parts
-        .remote
-        .iter()
-        .map(|item| return row_width(ui, &remote_look(ui.visuals(), snap, item)));
-    let widest = slots.chain(shelf).chain(remote).fold(0.0, f32::max);
+    let remotes = parts.remotes.iter().map(|remote| {
+        return remote
+            .branches
+            .iter()
+            .map(|item| return row_width(ui, &remote_look(ui.visuals(), snap, item)))
+            .fold(
+                title_width(ui, Some(icons::REMOTE_BRANCH), remote.name),
+                f32::max,
+            );
+    });
+    let widest = slots.chain(shelf).chain(remotes).fold(0.0, f32::max);
     // With the border of the card
     return widest + card_frame(ui.visuals()).total_margin().sum().x;
 }
@@ -256,7 +270,12 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
         ui.add_space(CARD_GAP);
     }
     action = rows_card(ui, snap, &parts.shelf, shelf_row).or(action);
-    return rows_card(ui, snap, &parts.remote, remote_row).or(action);
+    for remote in &parts.remotes {
+        let found = remote_card(ui, snap, remote);
+        action = found.or(action);
+        ui.add_space(CARD_GAP);
+    }
+    return action;
 }
 
 /// The button over a badge that has one. `right` is the end of the text of the badge.
@@ -544,11 +563,7 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     let is_free =
         |item: &&Item| return item.worktree.is_none() && item.key.starts_with(LOCAL_PREFIX);
     return Parts {
-        remote: snap
-            .items
-            .iter()
-            .filter(|item| return item.kind == ItemKind::RemoteBranch)
-            .collect(),
+        remotes: remotes(snap),
         shelf: snap.items.iter().filter(is_free).collect(),
         slots,
     };
@@ -626,17 +641,48 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     });
 }
 
-/// How a remote branch looks. A branch of `origin` shows without "origin/".
+/// Draws the card of a remote: its name, then its branches.
+fn remote_card(ui: &mut egui::Ui, snap: &RepoSnapshot, remote: &Remote<'_>) -> Option<ItemAction> {
+    let mut action = None;
+    card_frame(ui.visuals()).show(ui, |card| {
+        card.horizontal(|line| {
+            line.set_max_width(line.available_width() - END_GAP);
+            title_name(line, Some(icons::REMOTE_BRANCH), remote.name);
+        });
+        for branch in &remote.branches {
+            action = remote_row(card, snap, branch).or_else(|| return action.take());
+        }
+    });
+    return action;
+}
+
+/// How a remote branch looks. Its name does not have the remote: the title of the card gives it.
 fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
-    let name = item.name.strip_prefix(ORIGIN_PREFIX).unwrap_or(&item.name);
+    let (_, name) = remote_parts(snap, item);
     return RowLook {
         badges: Vec::new(),
         dot: Some(dot_color(visuals, snap, item)),
-        dot_w: DOT_PLACE_W,
-        icon: Some(icons::REMOTE_BRANCH),
+        dot_w: ICON_PLACE_W,
+        icon: None,
         is_warning: false,
         name: name.to_owned(),
     };
+}
+
+/// The remote of a remote branch, and the name of the branch on it. The name of a remote can have a `/`:
+/// the longest one wins. The branch of a deleted remote has the text before its first `/`.
+fn remote_parts<'snap>(snap: &'snap RepoSnapshot, item: &'snap Item) -> (&'snap str, &'snap str) {
+    return snap
+        .settings
+        .remotes
+        .iter()
+        .filter_map(|remote| {
+            let rest = item.name.strip_prefix(remote.as_str()).or_none()?;
+            return Some((remote.as_str(), rest.strip_prefix('/').or_none()?));
+        })
+        .max_by_key(|(remote, _)| return remote.len())
+        .or_else(|| return item.name.split_once('/'))
+        .unwrap_or(("", &item.name));
 }
 
 /// Draws a remote branch.
@@ -649,6 +695,21 @@ fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Ite
         &remote_look(ui.visuals(), snap, item),
         &hint,
     );
+}
+
+/// The remotes that have a branch: `origin`, then the others by name.
+fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
+    let mut found: BTreeMap<(bool, &str), Vec<&Item>> = BTreeMap::new();
+    for item in &snap.items {
+        if item.kind == ItemKind::RemoteBranch {
+            let (name, _) = remote_parts(snap, item);
+            found.entry((name != ORIGIN, name)).or_default().push(item);
+        }
+    }
+    return found
+        .into_iter()
+        .map(|((_, name), branches)| return Remote { branches, name })
+        .collect();
 }
 
 /// The badge that removes a linked worktree, after a confirmation. The main worktree has none.
@@ -837,18 +898,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let title = ui.horizontal(|line| {
         // The width comes first: it puts the next widget at the start of the line
         line.set_max_width(line.available_width() - end);
-        line.add_space(NAME_LEFT);
-        match slot_icon(slot) {
-            None => {}
-            Some(icon) => {
-                line.label(RichText::new(icon).weak());
-            }
-        }
-        let label = egui::Label::new(theme::strong(folder_name(&worktree.path)))
-            .sense(egui::Sense::click())
-            .truncate();
-        let header = line
-            .add(label)
+        let header = title_name(line, slot_icon(slot), &folder_name(&worktree.path))
             .on_hover_text(title_hint(&worktree.path, missing));
         return slot_menu(&header, missing);
     });
@@ -955,15 +1005,11 @@ fn slot_menu(response: &egui::Response, missing: usize) -> Option<ItemAction> {
 
 /// The width that the card of a worktree needs for its title and for its branch.
 fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
-    let body = egui::TextStyle::Body.resolve(ui.style()).size;
-    let icon = slot_icon(slot).map_or(0.0, |icon| {
-        return text_width(ui, icon, body) + ui.spacing().item_spacing.x;
-    });
-    let name = text_width(ui, &folder_name(&slot.worktree.path), body);
+    let name = folder_name(&slot.worktree.path);
     let remove = remove_badge(slot).map_or(0.0, |badge| {
         return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
     });
-    let title = NAME_LEFT + icon + name + remove + END_GAP;
+    let title = title_width(ui, slot_icon(slot), &name) + remove;
     let branch = row_width(ui, &slot_look(ui.visuals(), snap, slot));
     return title.max(branch);
 }
@@ -1028,6 +1074,30 @@ fn title_hint(folder: &Path, missing: usize) -> String {
         return place;
     }
     return format!("{place}\n{missing} worktrees have no folder: right-click to prune them.");
+}
+
+/// Draws the title of a card: its icon, then its name.
+fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Response {
+    line.add_space(NAME_LEFT);
+    match icon {
+        None => {}
+        Some(icon) => {
+            line.label(RichText::new(icon).weak());
+        }
+    }
+    let label = egui::Label::new(theme::strong(name))
+        .sense(egui::Sense::click())
+        .truncate();
+    return line.add(label);
+}
+
+/// The width that the title of a card needs.
+fn title_width(ui: &egui::Ui, icon: Option<&str>, name: &str) -> f32 {
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let icon_w = icon.map_or(0.0, |icon| {
+        return text_width(ui, icon, body) + ui.spacing().item_spacing.x;
+    });
+    return NAME_LEFT + icon_w + text_width(ui, name, body) + END_GAP;
 }
 
 /// The tooltip of the distance of a worktree to the main worktree.
@@ -1330,7 +1400,12 @@ mod tests {
             ["refs/heads/fix"],
             "a branch of a worktree is only in its slot"
         );
-        assert_eq!(keys(&found.remote), ["refs/remotes/origin/main"]);
+        assert_eq!(found.remotes.len(), 1);
+        assert_eq!(found.remotes[0].name, "origin");
+        assert_eq!(
+            keys(&found.remotes[0].branches),
+            ["refs/remotes/origin/main"]
+        );
     }
 
     #[test]
@@ -1479,15 +1554,52 @@ mod tests {
     }
 
     #[test]
-    fn remote_look_hides_only_the_name_of_origin() {
-        let snap = snapshot();
-        let look = |name: &str| {
-            let mut remote = item("refs/remotes/x", ItemKind::RemoteBranch, None);
-            remote.name = name.to_owned();
-            return remote_look(&egui::Visuals::dark(), &snap, &remote).name;
+    fn remotes_give_a_card_to_each_remote_with_a_branch() {
+        let mut snap = snapshot();
+        snap.settings.remotes = ["empty", "fork", "origin", "team/shop"]
+            .map(str::to_owned)
+            .to_vec();
+        snap.items = [
+            "deleted/dev",
+            "fork/feat/cart",
+            "origin/dev",
+            "origin/feat/cart",
+            "team/shop/dev",
+        ]
+        .map(|name| {
+            return item(
+                &format!("refs/remotes/{name}"),
+                ItemKind::RemoteBranch,
+                None,
+            );
+        })
+        .to_vec();
+        let found: Vec<(&str, Vec<String>)> = remotes(&snap)
+            .iter()
+            .map(|remote| {
+                let names = remote
+                    .branches
+                    .iter()
+                    .map(|branch| return remote_look(&egui::Visuals::dark(), &snap, branch).name)
+                    .collect();
+                return (remote.name, names);
+            })
+            .collect();
+        let names = |all: &[&str]| {
+            return all
+                .iter()
+                .map(|&name| return name.to_owned())
+                .collect::<Vec<_>>();
         };
-        assert_eq!(look("origin/feat/cart"), "feat/cart");
-        assert_eq!(look("fork/feat/cart"), "fork/feat/cart");
+        assert_eq!(
+            found,
+            [
+                ("origin", names(&["dev", "feat/cart"])),
+                ("deleted", names(&["dev"])),
+                ("fork", names(&["feat/cart"])),
+                ("team/shop", names(&["dev"])),
+            ]
+        );
     }
 
     #[test]

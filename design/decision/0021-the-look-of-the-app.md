@@ -17,6 +17,8 @@ branch, and all the buttons had a frame: nothing stood out. The three zones of a
   local branch. The labels of the remote branches and of the tags are gray.
 - The active project has a soft blue background.
 - The cards are a little lighter than the page.
+- Each remote has its card, with its name as the title. One card for all the remote branches mixed
+  `origin/feat/cart` and `fork/feat/cart`.
 
 ### Buttons and dialogs
 - "Fetch", "Add repository…" and the gear have no frame: only the pointer shows their background.

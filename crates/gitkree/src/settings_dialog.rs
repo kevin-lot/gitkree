@@ -364,6 +364,7 @@ mod tests {
             path: PathBuf::new(),
             settings: Settings {
                 origin: Some(URL.to_owned()),
+                remotes: vec!["origin".to_owned()],
                 upstreams: HashMap::from([("main".to_owned(), "origin/main".to_owned())]),
             },
             truncated: false,

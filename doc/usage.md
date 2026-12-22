@@ -27,7 +27,8 @@ project is always open. A project shows cards:
 1. **The main worktree.** The name of its folder, then its branch.
 2. **The linked worktrees.** One card for each of them, with a link icon before the name.
 3. **The local branches** that are in no worktree, with a laptop icon.
-4. **The remote branches**, with a cloud icon. A branch of `origin` shows without `origin/`.
+4. **The remotes.** One card for each remote that has a branch, `origin` first: a cloud icon and the name of
+   the remote, then its branches.
 
 A branch can be in one worktree only, and a worktree has one branch at a time. A worktree without a
 branch shows "detached at <id>" in orange.
