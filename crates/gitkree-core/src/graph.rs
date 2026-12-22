@@ -56,7 +56,8 @@ pub const fn edge_mask(mask: u64, rank: usize, first_parent: u64) -> u64 {
 ///
 /// `masks` has one mask for each row. The lane of an edge to a parent has the mask of the child. An
 /// edge that joins a lane takes the mask of this lane: the line of the main branch, whose mask is
-/// empty, keeps its color. Only the edge to the first parent keeps the bits of `first_parent`.
+/// empty, keeps its color. Only the edge to the first parent keeps the bits of `first_parent`, and it adds
+/// them to a lane that it joins.
 #[must_use]
 pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64>> {
     // None: no line is in the lane
@@ -80,7 +81,8 @@ pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64
             match lanes.get_mut(started) {
                 None => {}
                 Some(lane) => {
-                    lane.get_or_insert(edge_mask(mask, rank, first_parent));
+                    let edge = edge_mask(mask, rank, first_parent);
+                    *lane.get_or_insert(edge) |= edge & first_parent;
                 }
             }
         }
@@ -258,6 +260,22 @@ fn set_lane(lanes: &mut [Option<Waiting>], lane: usize, waiting: Option<Waiting>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_masks_add_the_bit_of_the_first_parent_to_a_joined_lane() {
+        // The commits of the lanes 0 and 1 have the same parent: the second line joins the lane 0
+        let start = |lane: usize| {
+            return Row {
+                lane,
+                outgoing: vec![0],
+                ..Row::default()
+            };
+        };
+        let rows = [start(0), start(1), Row::default()];
+        let tops = lane_masks(&rows, &[0b001, 0b110, 0], 0b100);
+        assert_eq!(tops[1], [0b001]);
+        assert_eq!(tops[2], [0b101], "the color stays");
+    }
 
     #[test]
     fn lane_masks_keep_a_bit_for_the_first_parent_only() {

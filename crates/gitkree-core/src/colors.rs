@@ -2,7 +2,6 @@
 //! branches have different numbers as long as there are enough.
 
 use std::collections::{
-    BTreeMap,
     HashMap,
     HashSet,
 };
@@ -25,24 +24,13 @@ pub(crate) fn assign(
     owners: &HashSet<usize>,
     settings: &Settings,
 ) -> Vec<Option<usize>> {
-    let locals: HashSet<&str> = items
-        .iter()
-        .filter_map(|item| return item.key.strip_prefix(LOCAL_PREFIX))
-        .collect();
-    // Sorted: two branches with the same upstream give the same result after each load
-    let followers: BTreeMap<&str, &str> = settings
-        .upstreams
-        .iter()
-        .filter(|(local, _)| return locals.contains(local.as_str()))
-        .map(|(local, upstream)| return (local.as_str(), upstream.as_str()))
-        .collect();
     let names: Vec<Option<&str>> = items
         .iter()
         .enumerate()
         .map(|(position, item)| {
             return owners
                 .contains(&position)
-                .then(|| return shared_name(item, &locals, &followers, settings));
+                .then(|| return shared_name(item, &settings.remotes));
         })
         .collect();
     let numbers = numbers(names.iter().copied().flatten());
@@ -90,33 +78,20 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
     return found;
 }
 
-/// The name that gives the color. A branch of a remote has the one of the local branch with its name, or of
-/// the local branch that follows it.
-fn shared_name<'name>(
-    item: &'name Item,
-    locals: &HashSet<&str>,
-    followers: &BTreeMap<&'name str, &'name str>,
-    settings: &Settings,
-) -> &'name str {
+/// The name that gives the color: a branch of a remote loses the name of the remote. The upstream does not
+/// count: it can be the branch that a new one starts from.
+fn shared_name<'name>(item: &'name Item, remotes: &[String]) -> &'name str {
     let full = match item.key.strip_prefix(REMOTE_PREFIX) {
         None => return item.key.strip_prefix(LOCAL_PREFIX).unwrap_or(&item.key),
         Some(full) => full,
     };
     // The name of a remote can have a `/`: the longest one wins
-    let short = settings
-        .remotes
+    return remotes
         .iter()
         .filter_map(|remote| return full.strip_prefix(remote.as_str()))
         .filter_map(|rest| return rest.strip_prefix('/'))
         .min_by_key(|rest| return rest.len())
         .unwrap_or(full);
-    if locals.contains(short) {
-        return short;
-    }
-    return followers
-        .iter()
-        .find(|(_, upstream)| return **upstream == full)
-        .map_or(short, |(local, _)| return *local);
 }
 
 #[cfg(test)]
@@ -144,7 +119,10 @@ mod tests {
         let found = assign(&items, &HashSet::from([0, 1, 2, 3, 4]), &settings);
         assert!(found.iter().all(Option::is_some), "{found:?}");
         assert_eq!([found[2], found[3]], [found[0]; 2], "the same name");
-        assert_eq!(found[4], found[1], "the upstream");
+        assert_ne!(
+            found[4], found[1],
+            "the start of the branch is its upstream"
+        );
         assert_ne!(found[0], found[1]);
     }
 

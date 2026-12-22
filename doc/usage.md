@@ -242,7 +242,7 @@ The main branch is always in the first lane on the left: the default branch of `
 
 On the left of the lanes, a label shows the branches of each commit, in their color. A branch that a worktree has
 is active: its label has a frame, and its line is thick. A long name ends with "…". When a commit has more than one
-branch, the row shows the first one (a local one if possible), then `+N` with the number of the other ones. Put the
+branch, the row shows one (the active one, else a local one), then `+N` with the number of the other ones. Put the
 mouse on the row to see all the branches in a column.
 
 The tags are in gray on the right of the row, in the same way: the first tag, then `+N`.

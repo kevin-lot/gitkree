@@ -318,7 +318,7 @@ impl<'view> Scene<'view> {
     }
 
     fn draw_commit_row(&self, view: &RowView<'_>, graph: &Row, commit: &CommitRow) {
-        let (branches, tags) = split_refs(&commit.refs);
+        let (branches, tags) = split_refs(&commit.refs, &self.active_branches);
         // Before the graph: the lanes go over the line
         self.draw_mark(view);
         self.draw_labels(view, &view.painter, view.rect.left(), &branches);
@@ -539,7 +539,7 @@ impl<'view> Scene<'view> {
         uncommitted: &'view [UncommittedRow<'view>],
     ) -> Self {
         let visuals = ui.visuals();
-        let active_branches = snap
+        let active_branches: HashSet<&str> = snap
             .worktrees
             .iter()
             .filter(|worktree| return worktree.head.is_some())
@@ -550,7 +550,7 @@ impl<'view> Scene<'view> {
             .commits
             .iter()
             .map(|commit| {
-                let (branches, _) = split_refs(&commit.refs);
+                let (branches, _) = split_refs(&commit.refs, &active_branches);
                 return group_w(ui.painter(), &branches);
             })
             .fold(0.0, f32::max);
@@ -734,7 +734,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             }
             match (&kind, response.interact_pointer_pos()) {
                 (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
-                    let (branches, _) = split_refs(&commit.refs);
+                    let (branches, _) = split_refs(&commit.refs, &scene.active_branches);
                     // Under the pointer, all the labels have the width of the widest one
                     let label_w = widest_w(&painter, &branches);
                     *switch = branch_at(&branches, label_w, clicked_at.x - rect.left())
@@ -965,13 +965,21 @@ fn s_curve(painter: &egui::Painter, segment: &Segment) {
     painter.add(curve);
 }
 
-/// The branches of a commit (local first, then remote), and its tags.
-fn split_refs(refs: &[RefLabel]) -> (Vec<&RefLabel>, Vec<&RefLabel>) {
+/// The branches of a commit, and its tags. The branches of the worktrees are first: the row shows only one
+/// label. Then come the other local branches, and the ones of the remotes.
+fn split_refs<'refs>(
+    refs: &'refs [RefLabel],
+    active_branches: &HashSet<&str>,
+) -> (Vec<&'refs RefLabel>, Vec<&'refs RefLabel>) {
     let mut branches: Vec<&RefLabel> = refs
         .iter()
         .filter(|label| return !matches!(label.kind, RefKind::Tag))
         .collect();
-    branches.sort_by_key(|label| return !matches!(label.kind, RefKind::LocalBranch));
+    branches.sort_by_key(|label| {
+        let is_local = label.kind == RefKind::LocalBranch;
+        let is_active = is_local && active_branches.contains(label.name.as_str());
+        return (!is_active, !is_local);
+    });
     let tags = refs
         .iter()
         .filter(|label| matches!(label.kind, RefKind::Tag))
@@ -1220,18 +1228,19 @@ mod tests {
     }
 
     #[test]
-    fn split_refs_puts_local_branches_first_and_tags_apart() {
+    fn split_refs_puts_active_then_local_branches_first_and_tags_apart() {
         let refs = vec![
             label("origin/main", RefKind::RemoteBranch),
             label("v1.0", RefKind::Tag),
+            label("dev", RefKind::LocalBranch),
             label("main", RefKind::LocalBranch),
         ];
-        let (branches, tags) = split_refs(&refs);
+        let (branches, tags) = split_refs(&refs, &HashSet::from(["main"]));
         let names: Vec<&str> = branches
             .iter()
             .map(|branch| return branch.name.as_str())
             .collect();
-        assert_eq!(names, ["main", "origin/main"]);
+        assert_eq!(names, ["main", "dev", "origin/main"]);
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].name, "v1.0");
     }

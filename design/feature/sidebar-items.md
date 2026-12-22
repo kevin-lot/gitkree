@@ -71,6 +71,7 @@ name of the branch in gray. On its right, it shows these counts. A count of zero
 | Other local branch, branch of a remote | A text in the color of the branch. |
 | Tag | A gray text on the right of the row, before the age. |
 
+When a commit has more than one branch, the row shows the branch of a worktree first, then a local one.
 A label has no icon and no background. It is as wide as its text, up to a limit.
 
 The look of the app is in [0021](../decision/0021-the-look-of-the-app.md), and the one of the graph in

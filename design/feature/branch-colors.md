@@ -21,7 +21,8 @@ shows its last commit.
   - When two branches are at the same distance, the first one of the sidebar gives the color.
 - A commit that no branch reaches along the first parents, such as the side of a merge whose branch
   is deleted, is gray.
-- A local branch and its branch on a remote have the same color: the one with the same name, or its upstream.
+- A local branch and its branch on a remote have the same color, when they have the same name. An
+  upstream with a different name has its own color: it can be the branch that this one starts from.
 - The color comes from the name of the branch. When two branches would have the same color, the second one takes a
   free one. There are 12 colors: see the [limits](../limits.md).
 - A branch can change its color when a branch appears or goes away.
@@ -31,6 +32,7 @@ shows its last commit.
   lane of another line takes the color of this lane: the line of the main branch stays gray.
 - The line of an active branch is thick. A branch is active when a worktree has it. Its line is its last commit and
   the first parents, down to the first commit.
+- When an active line joins the lane of another line, this lane becomes thick and keeps its color.
 - The other lines are thin, such as the line from a merge to its second parent.
 - The uncommitted changes of a worktree have the color of its last commit.
 
