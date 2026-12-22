@@ -45,6 +45,8 @@ use crate::rebase_dialog::{
     short_name,
 };
 
+/// The color of the word of a badge under the pointer, such as "Pull".
+const ACTION_COLOR: Color32 = Color32::from_rgb(55, 138, 221);
 /// The size of the text of a badge.
 const BADGE_FONT: f32 = 12.0;
 /// The space between two badges, and between the name and the first one.
@@ -55,6 +57,8 @@ const CARD_GAP: f32 = 6.0;
 const CARD_MARGIN: i8 = 4;
 /// The space on the right of a row.
 const END_GAP: f32 = 8.0;
+/// The color of the word of a force push: it replaces commits.
+const FORCE_COLOR: Color32 = Color32::from_rgb(239, 159, 39);
 /// The space before the name of a row with an icon: the icon is in it.
 const ICON_NAME_LEFT: f32 = 32.0;
 /// The height of a row of an item.
@@ -65,14 +69,13 @@ const NAME_FONT: f32 = 14.0;
 const NAME_LEFT: f32 = 8.0;
 /// The start of the names of the branches of `origin`: their icon already tells it.
 const ORIGIN_PREFIX: &str = "origin/";
-const PULL_COLOR: Color32 = Color32::from_rgb(55, 138, 221);
 /// The size of the button that removes a worktree.
 const REMOVE_W: f32 = 24.0;
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
 
 /// What the user asks for with a branch or a worktree of the sidebar.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ItemAction {
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
@@ -82,6 +85,8 @@ pub(crate) enum ItemAction {
     Prune,
     /// Bring the new commits of the upstream of a branch.
     Pull(PullOrder),
+    /// Send the new commits of a branch to its upstream: its short name.
+    Push(String),
     /// Show its last commit.
     Show(Oid),
     /// Switch the main worktree to the branch: its full name.
@@ -97,6 +102,44 @@ pub(crate) struct PullOrder {
     pub branch: String,
     /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
     pub rebase_onto: Option<String>,
+}
+
+/// A text on the right of a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Badge {
+    /// None when a click on it is a click on the row.
+    button: Option<BadgeButton>,
+    text: String,
+}
+
+impl Badge {
+    /// The text and its color. Under the pointer, the word of the button comes first.
+    fn look(&self, is_hovered: bool, color: Color32) -> (String, Color32) {
+        return self
+            .button
+            .as_ref()
+            .filter(|_| return is_hovered)
+            .map_or_else(
+                || return (self.text.clone(), color),
+                |button| return (format!("{} {}", button.word, self.text), button.color),
+            );
+    }
+
+    /// A badge without a button.
+    const fn text(text: String) -> Self {
+        return Self { button: None, text };
+    }
+}
+
+/// What a click on a badge does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BadgeButton {
+    action: ItemAction,
+    color: Color32,
+    /// The tooltip.
+    hint: String,
+    /// It shows under the pointer, before the text of the badge.
+    word: &'static str,
 }
 
 /// The items of a project, in the order of the screen.
@@ -121,21 +164,19 @@ enum RowDrag {
 
 /// How a row looks.
 struct RowLook {
-    /// The texts on the right, such as "↑ 2" and "↓ 5".
-    badges: Vec<String>,
+    /// On the right, such as "↑ 2" and "↓ 5".
+    badges: Vec<Badge>,
     /// The color of the icon and of the name. None gives the colors of the text.
     color: Option<Color32>,
     /// None for the branch of a worktree: the title of the card has the icon.
     icon: Option<&'static str>,
     name: String,
-    /// What a click on the last badge, "↓ 5", asks for.
-    pull: Option<PullOrder>,
 }
 
-/// A row on the screen, and a click on its badge "↓ 5".
+/// A row on the screen, and what a click on one of its badges asks for.
 struct RowResponse {
-    is_pulled: bool,
-    /// The row and its button: a right-click opens the menu on both.
+    action: Option<ItemAction>,
+    /// The row and its buttons: a right-click opens the menu on all of them.
     menu: egui::Response,
     row: egui::Response,
 }
@@ -209,12 +250,35 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
     return rows_card(ui, snap, &parts.remote, remote_row).or(action);
 }
 
+/// The button over a badge that has one. `right` is the end of the text of the badge.
+fn badge_button(
+    ui: &egui::Ui,
+    row: &egui::Response,
+    badge: &Badge,
+    right: f32,
+) -> Option<egui::Response> {
+    let asked = badge.button.as_ref().or_none()?;
+    let half = BADGE_GAP / 2.0;
+    let left = right - text_width(ui, &badge.text, BADGE_FONT) - half;
+    let rect = row
+        .rect
+        .with_min_x(left)
+        .with_max_x(row.rect.right().min(right + half));
+    // The icon and not the word: the button stays the same after its click
+    let id = row.id.with(badge.text.chars().next());
+    let button = ui.interact(rect, id, egui::Sense::click());
+    return Some(
+        button
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(&asked.hint),
+    );
+}
+
 /// The texts on the right of the branch of a worktree: its changes, then its distance to its upstream.
-fn branch_badges(slot: &Slot<'_>) -> Vec<String> {
+fn branch_badges(snap: &RepoSnapshot, slot: &Slot<'_>) -> Vec<Badge> {
     let distance = slot
         .item
-        .and_then(|item| return item.divergence)
-        .map_or_default(divergence_badges);
+        .map_or_default(|item| return divergence_badges(snap, item));
     return changes_badge(slot.worktree)
         .into_iter()
         .chain(distance)
@@ -237,13 +301,12 @@ fn branch_row(
     let state = row_drag(item, dragged.as_ref(), offer.as_ref());
     let shown = item_row(ui, look, &state);
     let response = shown.row.on_hover_text(hint);
-    let pull = look.pull.clone().filter(|_| return shown.is_pulled);
     // A detached HEAD has no branch to drag
     if item.key.starts_with("refs/") {
         drag::start(&response, DragKind::Branch(item.key.clone()), &snap.path);
     }
     return drag::accept(&response, offer)
-        .or_else(|| return pull.map(ItemAction::Pull))
+        .or(shown.action)
         .or_else(|| return item_action(&response, &shown.menu, item));
 }
 
@@ -256,9 +319,9 @@ fn card_frame(visuals: &egui::Visuals) -> egui::Frame {
 }
 
 /// The badge of the files of a worktree that are not committed. No file gives no badge.
-fn changes_badge(worktree: &WorktreeInfo) -> Option<String> {
+fn changes_badge(worktree: &WorktreeInfo) -> Option<Badge> {
     let count = changes_count(worktree);
-    return (count > 0).then(|| return format!("{} {count}", icons::CHANGES));
+    return (count > 0).then(|| return Badge::text(format!("{} {count}", icons::CHANGES)));
 }
 
 /// The number of files of a worktree that are not committed. A file that is staged and changed again
@@ -285,15 +348,30 @@ fn changes_hint(worktree: &WorktreeInfo) -> Option<String> {
     }
 }
 
-/// The badges of a distance, such as "↑ 2" and "↓ 5". A count of zero gives no badge.
-fn divergence_badges(divergence: Divergence) -> Vec<String> {
+/// The badges of the distance of a branch, such as "↑ 2" and "↓ 5". A count of zero gives no badge.
+fn divergence_badges(snap: &RepoSnapshot, item: &Item) -> Vec<Badge> {
+    let distance = item.divergence.unwrap_or_default();
+    let push = push_button(snap, item);
+    let pull = pull_order(snap, item).map(|order| {
+        return BadgeButton {
+            color: ACTION_COLOR,
+            hint: pull_hint(&order),
+            word: "Pull",
+            action: ItemAction::Pull(order),
+        };
+    });
     return [
-        (icons::AHEAD, divergence.ahead),
-        (icons::BEHIND, divergence.behind),
+        (icons::AHEAD, distance.ahead, push),
+        (icons::BEHIND, distance.behind, pull),
     ]
     .into_iter()
-    .filter(|(_, count)| return *count > 0)
-    .map(|(icon, count)| return format!("{icon} {count}"))
+    .filter(|(_, count, _)| return *count > 0)
+    .map(|(icon, count, button)| {
+        return Badge {
+            button,
+            text: format!("{icon} {count}"),
+        };
+    })
     .collect();
 }
 
@@ -350,28 +428,36 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         icon_color,
     );
     let mut right = rect.right() - END_GAP;
-    let button = pull_button(ui, &response, look, state);
-    let is_pull = button.as_ref().is_some_and(|found| return found.hovered());
-    if is_pull {
-        let badge = painter.text(
-            egui::pos2(right, middle),
-            egui::Align2::RIGHT_CENTER,
-            format!("Pull {}", look.badges.last().map_or("", String::as_str)),
-            egui::FontId::proportional(BADGE_FONT),
-            PULL_COLOR,
-        );
-        right = badge.left() - BADGE_GAP;
-    }
+    // The buttons keep their place when a word shows: the pointer can go from one to the other
+    let mut button_end = right;
+    let mut action = None;
+    let mut menu = response.clone();
     let (badges, badge_color) = row_badges(visuals, look, state);
-    for text in badges.iter().rev().skip(usize::from(is_pull)) {
-        let badge = painter.text(
+    for badge in badges.iter().rev() {
+        let button = badge_button(ui, &response, badge, button_end);
+        button_end -= text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
+        let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
+        let (text, color) = badge.look(is_hovered, badge_color);
+        let shown = painter.text(
             egui::pos2(right, middle),
             egui::Align2::RIGHT_CENTER,
             text,
             egui::FontId::proportional(BADGE_FONT),
-            badge_color,
+            color,
         );
-        right = badge.left() - BADGE_GAP;
+        right = shown.left() - BADGE_GAP;
+        match button {
+            None => {}
+            Some(found) => {
+                if found.clicked() {
+                    action = badge
+                        .button
+                        .as_ref()
+                        .map(|asked| return asked.action.clone());
+                }
+                menu = menu.union(found);
+            }
+        }
     }
     // egui puts the text on a whole pixel: it can end a little after its width
     ui.painter_at(rect.with_max_x(right + 2.0)).text(
@@ -381,13 +467,8 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         egui::FontId::proportional(NAME_FONT),
         text_color,
     );
-    let is_pulled = button.as_ref().is_some_and(|found| return found.clicked());
-    let menu = button.map_or_else(
-        || return response.clone(),
-        |found| return response.union(found),
-    );
     return RowResponse {
-        is_pulled,
+        action,
         menu,
         row: response.on_hover_cursor(CursorIcon::PointingHand),
     };
@@ -451,29 +532,6 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     };
 }
 
-/// The button over the last badge of a row, "↓ 5". It keeps its place when the word "Pull" shows: the
-/// pointer can go to the badge on its left.
-fn pull_button(
-    ui: &egui::Ui,
-    row: &egui::Response,
-    look: &RowLook,
-    state: &RowDrag,
-) -> Option<egui::Response> {
-    let badge = look
-        .badges
-        .last()
-        .filter(|_| return look.pull.is_some() && matches!(state, RowDrag::Idle))
-        .or_none()?;
-    let width = END_GAP + text_width(ui, badge, BADGE_FONT) + BADGE_GAP / 2.0;
-    let rect = row.rect.with_min_x(row.rect.right() - width);
-    let button = ui.interact(rect, row.id.with("pull"), egui::Sense::click());
-    return Some(
-        button
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(look.pull.as_ref().map_or_default(pull_hint)),
-    );
-}
-
 /// The tooltip of the button of a pull.
 fn pull_hint(order: &PullOrder) -> String {
     return order.rebase_onto.as_ref().map_or_else(
@@ -512,6 +570,40 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
     });
 }
 
+/// The button of the commits to push. With commits to pull too, it pulls first, or replaces the commits
+/// that a rebase wrote again.
+fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
+    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let distance = item
+        .divergence
+        .filter(|found| return found.ahead > 0)
+        .or_none()?;
+    if item.is_rewritten {
+        return Some(BadgeButton {
+            action: ItemAction::Open(Topic::ForcePush(branch.to_owned())),
+            color: FORCE_COLOR,
+            hint: "The pushed commits were written again: replace them, after a confirmation"
+                .to_owned(),
+            word: "Force push…",
+        });
+    }
+    if distance.behind == 0 {
+        return Some(BadgeButton {
+            action: ItemAction::Push(branch.to_owned()),
+            color: ACTION_COLOR,
+            hint: "Push the commits to the upstream of the branch".to_owned(),
+            word: "Push",
+        });
+    }
+    let order = pull_order(snap, item).or_none()?;
+    return Some(BadgeButton {
+        color: ACTION_COLOR,
+        hint: format!("The upstream has new commits. {}", pull_hint(&order)),
+        word: "Pull first",
+        action: ItemAction::Pull(order),
+    });
+}
+
 /// How a remote branch looks. A branch of `origin` shows without "origin/".
 fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
     let name = item.name.strip_prefix(ORIGIN_PREFIX).unwrap_or(&item.name);
@@ -520,7 +612,6 @@ fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
         color: item_color(snap, item),
         icon: Some(icons::REMOTE_BRANCH),
         name: name.to_owned(),
-        pull: None,
     };
 }
 
@@ -559,11 +650,16 @@ fn remove_button(ui: &mut egui::Ui, slot: &Slot<'_>, card: &egui::Response) -> O
 }
 
 /// The texts on the right of a row, and their color.
-fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> (Vec<String>, Color32) {
+fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> (Vec<Badge>, Color32) {
     match state {
         RowDrag::Idle => return (look.badges.clone(), visuals.weak_text_color()),
-        RowDrag::Moved => return (vec!["dragged".to_owned()], visuals.weak_text_color()),
-        RowDrag::Target(label, color) => return (vec![(*label).to_owned()], *color),
+        RowDrag::Moved => {
+            return (
+                vec![Badge::text("dragged".to_owned())],
+                visuals.weak_text_color(),
+            );
+        }
+        RowDrag::Target(label, color) => return (vec![Badge::text((*label).to_owned())], *color),
     }
 }
 
@@ -601,7 +697,7 @@ fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
     let badges: f32 = look
         .badges
         .iter()
-        .map(|text| return text_width(ui, text, BADGE_FONT) + BADGE_GAP)
+        .map(|badge| return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP)
         .sum();
     return name_left(look) + text_width(ui, &look.name, NAME_FONT) + badges + END_GAP;
 }
@@ -629,11 +725,10 @@ fn rows_card(
 /// How a local branch that no worktree has looks.
 fn shelf_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
     return RowLook {
-        badges: item.divergence.map_or_default(divergence_badges),
+        badges: divergence_badges(snap, item),
         color: item_color(snap, item),
         icon: Some(icons::LOCAL_BRANCH),
         name: item.name.clone(),
-        pull: pull_order(snap, item),
     };
 }
 
@@ -734,7 +829,7 @@ fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
 
 /// How the item of a slot looks: its branch, "detached at <id>" in the warning color, or "no commit".
 fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> RowLook {
-    let badges = branch_badges(slot);
+    let badges = branch_badges(snap, slot);
     match slot.item {
         None => {
             return RowLook {
@@ -742,7 +837,6 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 color: Some(visuals.weak_text_color()),
                 icon: None,
                 name: "no commit".to_owned(),
-                pull: None,
             };
         }
         Some(item) if item.key.starts_with(LOCAL_PREFIX) => {
@@ -751,7 +845,6 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 color: item_color(snap, item),
                 icon: None,
                 name: item.name.clone(),
-                pull: pull_order(snap, item),
             };
         }
         Some(item) => {
@@ -760,7 +853,6 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 color: Some(visuals.warn_fg_color),
                 icon: Some(icons::DETACHED),
                 name: format!("detached at {}", git::short_id(item.tip)),
-                pull: None,
             };
         }
     }
@@ -977,14 +1069,17 @@ mod tests {
         let mut found = worktree("main", false);
         assert_eq!(changes_badge(&found), None, "no change");
         found.changes.staged = vec![file("a")];
-        assert_eq!(changes_badge(&found), Some(format!("{} 1", icons::CHANGES)));
+        assert_eq!(
+            changes_badge(&found).map(|badge| return badge.text),
+            Some(format!("{} 1", icons::CHANGES))
+        );
         assert_eq!(
             changes_hint(&found),
             Some("1 file is not committed".to_owned())
         );
         found.changes.unstaged = vec![file("a"), file("b")];
         assert_eq!(
-            changes_badge(&found),
+            changes_badge(&found).map(|badge| return badge.text),
             Some(format!("{} 2", icons::CHANGES)),
             "a is staged and changed again"
         );
@@ -1045,15 +1140,8 @@ mod tests {
     }
 
     #[test]
-    fn divergence_shows_only_the_counts_that_are_not_zero() {
+    fn distance_hints_give_the_two_counts() {
         let of = |ahead: usize, behind: usize| return Divergence { ahead, behind };
-        let [up, down] = [icons::AHEAD, icons::BEHIND];
-        assert!(divergence_badges(of(0, 0)).is_empty(), "up to date");
-        assert_eq!(divergence_badges(of(2, 0)), [format!("{up} 2")]);
-        assert_eq!(
-            divergence_badges(of(2, 5)),
-            [format!("{up} 2"), format!("{down} 5")]
-        );
         assert_eq!(
             divergence_hint(of(1, 5)),
             "1 commit to push, 5 commits to pull"
@@ -1066,9 +1154,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn divergence_badges_have_a_button_for_each_case() {
+        let mut snap = snapshot();
+        snap.settings
+            .upstreams
+            .insert("fix".to_owned(), "origin/main".to_owned());
+        let mut badges = |ahead: usize, behind: usize, is_rewritten: bool| {
+            snap.items[0].divergence = Some(Divergence { ahead, behind });
+            snap.items[0].is_rewritten = is_rewritten;
+            return divergence_badges(&snap, &snap.items[0])
+                .into_iter()
+                .map(|badge| {
+                    let button = badge.button.unwrap();
+                    return (format!("{} {}", button.word, badge.text), button.action);
+                })
+                .collect::<Vec<_>>();
+        };
+        let (up, down) = (icons::AHEAD, icons::BEHIND);
+        let pull = |rebase_onto: Option<&str>| {
+            return ItemAction::Pull(PullOrder {
+                branch: "fix".to_owned(),
+                rebase_onto: rebase_onto.map(str::to_owned),
+            });
+        };
+        let rebase = pull(Some("refs/remotes/origin/main"));
+        assert_eq!(badges(0, 0, false), [], "up to date");
+        let push = ItemAction::Push("fix".to_owned());
+        assert_eq!(badges(2, 0, false), [(format!("Push {up} 2"), push)]);
+        assert_eq!(
+            badges(0, 5, false),
+            [(format!("Pull {down} 5"), pull(None))]
+        );
+        assert_eq!(
+            badges(2, 5, false),
+            [
+                (format!("Pull first {up} 2"), rebase.clone()),
+                (format!("Pull {down} 5"), rebase.clone()),
+            ]
+        );
+        let force = ItemAction::Open(Topic::ForcePush("fix".to_owned()));
+        assert_eq!(
+            badges(2, 5, true),
+            [
+                (format!("Force push… {up} 2"), force),
+                (format!("Pull {down} 5"), rebase),
+            ]
+        );
+    }
+
     fn item(key: &str, kind: ItemKind, worktree: Option<usize>) -> Item {
         return Item {
             divergence: None,
+            is_rewritten: false,
             key: key.to_owned(),
             kind,
             name: item_name(key).to_owned(),

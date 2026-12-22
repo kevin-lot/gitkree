@@ -2,9 +2,7 @@
 //! helpers of the user.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::path::Path;
-use std::process::Stdio;
 
 use git2::{
     Direction,
@@ -13,10 +11,7 @@ use git2::{
     Remote,
     Repository,
 };
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use gitkree_exit::OrError as _;
 
 use crate::git::{
     self,
@@ -27,12 +22,7 @@ use crate::git_program::{
     RunError,
 };
 
-/// The number of the lines of `git` that an error shows.
-const MAX_LINES: usize = 3;
 const ORIGIN: &str = "origin";
-/// The app has no terminal: ssh must fail and not ask, and a dead connection must end.
-const SSH_OPTIONS: &str = "-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15";
-
 /// Why a fetch fails.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -108,74 +98,21 @@ fn branches(repo: &Repository) -> Result<BTreeMap<String, Oid>, git2::Error> {
     return Ok(found);
 }
 
-/// The SSH command that the user chose. `git` reads its config itself: libgit2 does not know all the
-/// conditions of `includeIf`.
-fn configured_ssh(repo: &Repository) -> Option<String> {
-    return env::var("GIT_SSH_COMMAND").ok().or_else(|| {
-        let output = git_program::command(repo)
-            .args(["config", "--get", "core.sshCommand"])
-            .stdin(Stdio::null())
-            .output()
-            .ok()
-            .or_none()?;
-        let command = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        return (!command.is_empty()).then_some(command);
-    });
-}
-
-/// The error of `git` and the lines before it, on one line and without the passwords of the URLs. The
-/// warnings of ssh come first, and the advice of `git` comes after its error.
-fn error_text(messages: &str) -> String {
-    let lines: Vec<&str> = messages
-        .lines()
-        .filter(|line| return !line.trim().is_empty())
-        .collect();
-    let end = lines
-        .iter()
-        .position(|line| return line.starts_with("fatal:"))
-        .map_or(lines.len(), |position| return position.saturating_add(1));
-    let words: Vec<String> = lines
-        .iter()
-        .take(end)
-        .skip(end.saturating_sub(MAX_LINES))
-        .flat_map(|line| return line.split_whitespace())
-        .map(without_password)
-        .collect();
-    if words.is_empty() {
-        return "git fetch failed, without a message".to_owned();
-    }
-    return words.join(" ");
-}
-
 /// Runs `git fetch` and waits for its end.
 fn run(repo: &Repository, prunes: bool) -> Result<(), Refusal> {
-    let mut command = git_program::command(repo);
+    let mut command = git_program::network_command(repo);
     command
-        // A dead HTTPS connection must end
-        .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120"])
         .args(["fetch", "--quiet"])
         .args(prunes.then_some("--prune"))
-        .arg(ORIGIN)
-        .env("GIT_ASKPASS", "")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        // The errors are in English: `error_text` looks for `fatal:`
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null());
-    let configured = configured_ssh(repo);
-    // GIT_SSH is a program without options: git uses it only without a command
-    if configured.is_some() || env::var_os("GIT_SSH").is_none() {
-        command.env("GIT_SSH_COMMAND", ssh_command(configured.as_deref()));
-    }
+        .arg(ORIGIN);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());
     }
-    return Err(Refusal::Failed(error_text(&ended.messages)));
-}
-
-/// The SSH command of the user, with the options that stop the questions.
-fn ssh_command(configured: Option<&str>) -> String {
-    return format!("{} {SSH_OPTIONS}", configured.unwrap_or("ssh"));
+    return Err(Refusal::Failed(git_program::error_text(
+        &ended.messages,
+        "git fetch failed, without a message",
+    )));
 }
 
 /// The refs that a fetch of the remote writes, such as `refs/remotes/origin/*`.
@@ -188,19 +125,6 @@ fn targets(remote: &Remote<'_>) -> Vec<String> {
         .collect();
 }
 
-/// Removes the user and the password of a URL.
-fn without_password(word: &str) -> String {
-    let (start, rest) = match word.split_once("://") {
-        None => return word.to_owned(),
-        Some(parts) => parts,
-    };
-    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let place = host
-        .rsplit_once('@')
-        .map_or(host, |(_, place)| return place);
-    return format!("{start}://{place}{path}");
-}
-
 /// Tells if a target of a fetch is in `refs/heads`, such as in a clone with `--mirror`. A short name is
 /// a local branch.
 fn writes_local_branches(target: &str) -> bool {
@@ -211,10 +135,7 @@ fn writes_local_branches(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use git2::{
-        ConfigLevel,
         Signature,
         Time,
     };
@@ -238,48 +159,6 @@ mod tests {
         return repo
             .commit(Some(reference), &author, &author, "test", &tree, &links)
             .unwrap();
-    }
-
-    #[test]
-    fn configured_ssh_reads_an_include_with_a_condition_on_the_url() {
-        let (dir, _server, repo) = repositories();
-        let include = dir.path().join("include");
-        fs::write(&include, "[core]\n\tsshCommand = ssh -i work\n").unwrap();
-        let mut config = repo
-            .config()
-            .unwrap()
-            .open_level(ConfigLevel::Local)
-            .unwrap();
-        config
-            .set_str(
-                "includeIf.hasconfig:remote.*.url:git@example.invalid:work/**.path",
-                include.to_str().unwrap(),
-            )
-            .unwrap();
-        repo.remote_set_url(ORIGIN, "git@example.invalid:work/a.git")
-            .unwrap();
-        assert_eq!(configured_ssh(&repo).as_deref(), Some("ssh -i work"));
-    }
-
-    #[test]
-    fn error_text_has_the_error_and_no_password() {
-        assert_eq!(
-            error_text(
-                "fatal: Authentication failed for 'https://ann:secret@example.invalid/a.git/'\n"
-            ),
-            "fatal: Authentication failed for 'https://example.invalid/a.git/'"
-        );
-        assert_eq!(error_text("one\n\ntwo\nthree\nfour\n"), "two three four");
-        let refused = "** WARNING: one\n** two\n** three\n\
-            ann@example.invalid: Permission denied (publickey).\r\n\
-            fatal: Could not read from remote repository.\n\n\
-            Please make sure you have the correct access rights\n";
-        assert_eq!(
-            error_text(refused),
-            "** three ann@example.invalid: Permission denied (publickey). \
-             fatal: Could not read from remote repository."
-        );
-        assert_eq!(error_text("\n"), "git fetch failed, without a message");
     }
 
     #[test]
@@ -358,14 +237,5 @@ mod tests {
         let clone = Repository::init(dir.path().join("clone")).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         return (dir, server, clone);
-    }
-
-    #[test]
-    fn ssh_command_keeps_the_command_of_the_user() {
-        assert_eq!(ssh_command(None), format!("ssh {SSH_OPTIONS}"));
-        assert_eq!(
-            ssh_command(Some("ssh -i key")),
-            format!("ssh -i key {SSH_OPTIONS}")
-        );
     }
 }

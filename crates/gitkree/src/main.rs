@@ -14,6 +14,7 @@ mod graph_view;
 mod icons;
 mod notifications;
 mod options_dialog;
+mod push_dialog;
 mod rebase_dialog;
 mod remove_dialog;
 mod reset_dialog;

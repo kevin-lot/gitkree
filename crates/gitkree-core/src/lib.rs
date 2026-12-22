@@ -13,6 +13,7 @@ pub mod graph;
 pub mod people;
 pub mod pick;
 pub mod pull;
+pub mod push;
 pub mod rebase;
 pub mod reset;
 pub mod settings;

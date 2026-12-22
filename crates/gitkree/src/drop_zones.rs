@@ -257,6 +257,7 @@ mod tests {
         let item = |key: &str, worktree: Option<usize>| {
             return Item {
                 divergence: None,
+                is_rewritten: false,
                 key: key.to_owned(),
                 kind: ItemKind::LocalBranch,
                 name: short_name(key).to_owned(),

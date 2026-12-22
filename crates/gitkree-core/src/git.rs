@@ -38,6 +38,7 @@ use crate::people::{
     self,
     Person,
 };
+use crate::push;
 use crate::settings::{
     self,
     Settings,
@@ -45,11 +46,10 @@ use crate::settings::{
 
 /// The prefix of the local branches.
 pub const LOCAL_PREFIX: &str = "refs/heads/";
+/// The names of the main branch, after the default branch of `origin`.
+pub(crate) const MAIN_NAMES: [&str; 2] = ["main", "master"];
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
 pub const MAX_WORKTREES: usize = 64;
-
-/// The names of the main branch, after the default branch of `origin`.
-const MAIN_NAMES: [&str; 2] = ["main", "master"];
 
 /// The prefix of the branches of `origin`.
 const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
@@ -93,6 +93,8 @@ pub struct Item {
     /// The distance to the upstream of a local branch. None without an upstream, or when the
     /// upstream branch is missing.
     pub divergence: Option<Divergence>,
+    /// true when only a force push can send the local branch: its pushed commits were written again.
+    pub is_rewritten: bool,
     /// The key that stays the same between two loads: the full ref name, or
     /// "worktree:<path>" for a worktree without a branch.
     pub key: String,
@@ -264,12 +266,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         .and_then(|head| return head.symbolic_target().ok().flatten().map(str::to_owned));
     let main_tip = main_tip(&refs.branches, origin_head.as_deref());
     let mut items = collect_items(refs.branches, &worktrees);
-    for item in &mut items {
-        item.divergence = item
-            .key
-            .strip_prefix(LOCAL_PREFIX)
-            .and_then(|branch| return divergence(&repo, branch, item.tip));
-    }
+    set_divergences(&repo, &mut items);
 
     let index: HashMap<Oid, usize> = commits
         .iter()
@@ -455,6 +452,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             };
             return Item {
                 divergence: None,
+                is_rewritten: false,
                 key: branch.full,
                 kind,
                 name: branch.name,
@@ -472,6 +470,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             (false, Some(tip)) => {
                 items.push(Item {
                     divergence: None,
+                    is_rewritten: false,
                     key: format!("worktree:{}", worktree.path.display()),
                     name: format!("{} (detached)", worktree.name),
                     kind: ItemKind::Worktree,
@@ -666,6 +665,24 @@ where
         }
     }
     return owners;
+}
+
+/// Gives each local branch its distance to its upstream.
+fn set_divergences(repo: &Repository, items: &mut [Item]) {
+    for item in items {
+        item.divergence = item
+            .key
+            .strip_prefix(LOCAL_PREFIX)
+            .and_then(|branch| return divergence(repo, branch, item.tip));
+        let is_split = item
+            .divergence
+            .is_some_and(|distance| return distance.ahead > 0 && distance.behind > 0);
+        item.is_rewritten = is_split
+            && item
+                .key
+                .strip_prefix(LOCAL_PREFIX)
+                .is_some_and(|branch| return push::is_rewritten(repo, branch));
+    }
 }
 
 /// Gives each linked worktree its distance to the main worktree.
@@ -1122,6 +1139,7 @@ mod tests {
         let tip = |name: &str, id: u8| {
             return Item {
                 divergence: None,
+                is_rewritten: false,
                 key: format!("refs/heads/{name}"),
                 kind: ItemKind::LocalBranch,
                 name: name.to_owned(),
