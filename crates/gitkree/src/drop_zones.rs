@@ -34,7 +34,7 @@ pub(crate) const HEIGHT: f32 = ZONE_H + REASON_H;
 const GAP: f32 = 8.0;
 const LABEL_FONT: f32 = 12.0;
 const REASON_H: f32 = 22.0;
-const ZONE_H: f32 = 60.0;
+const ZONE_H: f32 = 44.0;
 
 /// A button that accepts a branch, or tells why it does not.
 struct Zone {
@@ -108,7 +108,7 @@ fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic
     let (fill, text) = zone_colors(ui.visuals(), &shown, is_pointed);
     let painter = ui.painter();
     painter.rect_filled(rect, egui::CornerRadius::same(10), fill);
-    for (part, font_size, height) in [(shown.icon, 18.0, 0.34), (shown.label, LABEL_FONT, 0.72)] {
+    for (part, font_size, height) in [(shown.icon, 16.0, 0.32), (shown.label, LABEL_FONT, 0.72)] {
         painter.text(
             egui::pos2(rect.center().x, egui::lerp(rect.y_range(), height)),
             egui::Align2::CENTER_CENTER,
