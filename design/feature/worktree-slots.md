@@ -37,6 +37,8 @@ slots: the rule of git becomes visible, and needs no text.
 - A gray trash icon (Phosphor `trash`) is on the right of the name of a linked worktree. Under the pointer,
   it becomes "remove…" in red, as the arrow of a [push](branch-push.md). A click opens the confirmation of the removal
   ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no icon.
+- "prune 2" is on the right of the name of the main worktree when the folders of two worktrees are missing. A
+  click forgets these worktrees.
 - A click on a slot shows its last commit, as a click on a row does today.
 - A double-click on an object on the shelf switches the main worktree, as today
   ([branch switch](branch-switch.md)).
@@ -48,9 +50,9 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
   counts: "switch" in green, "rebase onto" in purple, "cherry-pick" in blue.
 - The place under the pointer has a background in this color. No place has a dashed line.
 - The row that the user drags shows "dragged", and its name follows the pointer.
-- Three buttons show side by side under the remote branches during the drag of a branch
+- Buttons show under the remote branches during the drag of a branch or of one commit
   ([0021](../decision/0021-the-look-of-the-app.md)). A button that is off is gray, and gives the reason under
-  the pointer.
+  the pointer. "rename" and "set upstream" are always gray: they only open a dialog.
 
 | Drag | Drop on | Result | Git |
 |---|---|---|---|
@@ -60,7 +62,11 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 | A branch that no worktree has | "new worktree" | A dialog for the name of the folder. | `git worktree add` |
 | A local branch that no worktree has | "delete branch" | A confirmation. | `git branch -D` |
 | A branch of a remote | "delete branch" | The [confirmation](branch-delete-on-remote.md) with the name of the branch. | `git push <remote> --delete` |
-| A commit of the graph | The name of a worktree, or its branch | The commit is applied on the branch. | `git cherry-pick` |
+| A local branch | "rename" | The [rename](branch-rename.md) dialog. | `git branch --move` |
+| A local branch | "set upstream" | The [upstream](branch-upstream.md) dialog. | `git branch --set-upstream-to` |
+| Commits of the graph | A local branch that does not have them | They are applied on the branch, the oldest first. | `git cherry-pick` |
+| One commit of the graph | "new branch" | A dialog for the name, empty. | `git branch` |
+| One commit of the graph | "new worktree" | A dialog for the name of a new branch, empty. The folder gets this name. | `git worktree add -b` |
 
 A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go
 into a worktree.
@@ -94,7 +100,7 @@ Each stage is a pull request. A write needs a decision record first.
 Good: the user drags `fix/file-click` from the shelf to "new worktree", and presses Enter. A new slot
 `fix-file-click` appears with this branch, and `fix/file-click` is not on the shelf any more.
 
-Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is
+Good: the user drags a commit of `main` onto the branch `feat/history-search`. The commit is
 applied on `feat/history-search`, and the files of this worktree follow.
 
 Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows "switch". `main` is in

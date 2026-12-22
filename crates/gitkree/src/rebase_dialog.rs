@@ -153,6 +153,14 @@ pub(crate) fn commits_text(count: usize) -> String {
     return format!("{count} commits");
 }
 
+/// The warning for commits that a remote has and that the branch loses or writes again.
+pub(crate) fn pushed_warning(count: usize) -> String {
+    return format!(
+        "Warning: {} already pushed. The next push needs git push --force-with-lease.",
+        commits_text(count)
+    );
+}
+
 /// The name of a branch without the start of its full name.
 pub(crate) fn short_name(full: &str) -> &str {
     return full
@@ -178,10 +186,7 @@ fn plan_text(plan: &Plan) -> String {
     if plan.pushed == 0 {
         return text;
     }
-    return format!(
-        "{text}\n\nWarning: {} already pushed. The next push needs git push --force-with-lease.",
-        commits_text(plan.pushed)
-    );
+    return format!("{text}\n\n{}", pushed_warning(plan.pushed));
 }
 
 /// What the dialog waits for.

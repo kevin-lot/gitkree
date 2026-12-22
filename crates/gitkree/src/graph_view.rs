@@ -28,12 +28,12 @@ use std::f32::consts::TAU;
 use std::path::Path;
 use std::time::Duration;
 
+use git2::Oid;
 use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
 use gitkree_core::git::{
     CommitRow,
-    Item,
     RefKind,
     RefLabel,
     RepoSnapshot,
@@ -42,9 +42,9 @@ use gitkree_core::graph::Row;
 
 use gitkree_exit::OrNone as _;
 
-use crate::dialog::{
+use crate::commit_menu::{
     self,
-    Topic,
+    CommitAction,
 };
 use crate::drag::{
     self,
@@ -119,23 +119,23 @@ pub(crate) struct UncommittedRow<'view> {
 }
 
 pub(crate) struct ViewState<'view> {
+    /// What the user chooses in the menu of the commits.
+    pub action: &'view mut Option<CommitAction>,
     /// The rows of the last commits of the worktrees: they get a ring.
     pub heads: &'view [usize],
     /// For each row, the masks of the lanes at its top.
     pub lane_masks: &'view [Vec<u64>],
+    /// The commits that the user selected together, the last one first. Empty for one commit.
+    pub marked: &'view mut Vec<Oid>,
     /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
     /// main branch have no bit: they are gray.
     pub masks: &'view [u64],
-    /// The local branch whose label has the menu.
-    pub menu_branch: &'view mut Option<String>,
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
     pub reveal: &'view mut Option<usize>,
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
     /// The full name of the branch that the user double-clicks.
     pub switch: &'view mut Option<String>,
-    /// The dialog that the user chooses in the menu of a branch.
-    pub topic: &'view mut Option<Topic>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
@@ -185,6 +185,13 @@ impl RowKind<'_> {
         match self {
             Self::Commit(commit) => return ChangeSet::Commit(commit.oid),
             Self::Uncommitted(changes) => return ChangeSet::Worktree(changes.folder.to_path_buf()),
+        }
+    }
+
+    fn is_marked(self, marked: &[Oid]) -> bool {
+        match self {
+            Self::Commit(commit) => return marked.contains(&commit.oid),
+            Self::Uncommitted(_) => return false,
         }
     }
 
@@ -495,19 +502,6 @@ impl<'view> Scene<'view> {
         return view.rect.left() + self.branches_w + px(lane) * LANE_W + LANE_W / 2.0;
     }
 
-    /// The short name of the local branch whose label is at `x` in a row.
-    fn local_at(&self, painter: &egui::Painter, kind: RowKind<'_>, x: f32) -> Option<String> {
-        match kind {
-            RowKind::Commit(commit) => {
-                let (branches, _) = split_refs(&commit.refs);
-                let width = widest_w(painter, &branches, &self.linked_branches);
-                let full = branch_at(&branches, width, x).or_none()?;
-                return full.strip_prefix("refs/heads/").map(str::to_owned);
-            }
-            RowKind::Uncommitted(_) => return None,
-        }
-    }
-
     /// The first color of a mask, or gray when the mask is empty: the main branch.
     fn mask_color(&self, mask: u64) -> Color32 {
         if mask == 0 {
@@ -658,21 +652,29 @@ pub(crate) fn reveal_row(ui: &egui::Ui, (first, row): (usize, usize), row_h: f32
     ui.scroll_to_rect(rect, None);
 }
 
+/// The commit of a selection. The changes of a worktree have none.
+pub(crate) const fn selected_commit(change_set: &ChangeSet) -> Option<Oid> {
+    match change_set {
+        ChangeSet::Commit(oid) => return Some(*oid),
+        ChangeSet::Staged(_) | ChangeSet::Unstaged(_) | ChangeSet::Worktree(_) => return None,
+    }
+}
+
 pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>) {
     if snap.commits.is_empty() {
         ui.centered_and_justified(|center| return center.label("No commits"));
         return;
     }
     let ViewState {
+        action,
         heads,
         lane_masks,
+        marked,
         masks,
-        menu_branch,
         reveal,
         scroll_to,
         selected,
         switch,
-        topic,
         uncommitted,
     } = state;
     let scene = Scene::new(ui, snap, heads, uncommitted);
@@ -705,10 +707,12 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             let (rect, area_response) =
                 list.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click_and_drag());
             let response = area_response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            // A commit dropped on a slot goes on its branch
+            // A commit dropped on a branch goes on it
             match &kind {
                 RowKind::Commit(commit) => {
-                    drag::start(&response, DragKind::Commit(commit.oid), &snap.path);
+                    let mut commits = acted_on(commit.oid, marked);
+                    commits.reverse();
+                    drag::start(&response, snap, DragKind::Commits(commits));
                 }
                 RowKind::Uncommitted(_) => {}
             }
@@ -716,14 +720,16 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 continue;
             }
             let painter = list.painter_at(rect);
-            let fill = match (kind.is_selected(selected.as_ref()), response.hovered()) {
+            let is_marked = kind.is_selected(selected.as_ref()) || kind.is_marked(marked);
+            let fill = match (is_marked, response.hovered()) {
                 (true, _) => scene.selected_fill,
                 (false, true) => scene.hover_fill,
                 (false, false) => Color32::TRANSPARENT,
             };
             painter.rect_filled(rect, CornerRadius::ZERO, fill);
             if response.clicked() {
-                *selected = Some(kind.change_set());
+                let modifiers = list.input(|input| return input.modifiers);
+                click(snap, kind, modifiers, (selected, marked));
             }
             match (&kind, response.interact_pointer_pos()) {
                 (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
@@ -736,19 +742,8 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
             }
 
-            if response.secondary_clicked() {
-                *menu_branch = response.interact_pointer_pos().and_then(|clicked_at| {
-                    return scene.local_at(&painter, kind, clicked_at.x - rect.left());
-                });
-            }
-            let branch = menu_branch.as_deref();
-            if branch.is_some() || matches!(kind, RowKind::Commit(_)) {
-                response.context_menu(|menu| {
-                    *topic =
-                        row_menu(menu, kind, branch, &snap.items).or_else(|| return topic.take());
-                });
-            }
-
+            *action = row_menu(&response, snap, kind, (selected, marked))
+                .or_else(|| return action.take());
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
                 is_hovered: response.hovered(),
@@ -764,6 +759,14 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             }
         }
     });
+}
+
+/// The commits of an action on a row: the marked ones when it is one of them.
+fn acted_on(oid: Oid, marked: &[Oid]) -> Vec<Oid> {
+    if marked.contains(&oid) {
+        return marked.to_vec();
+    }
+    return vec![oid];
 }
 
 /// The full name of the branch whose label is at this distance from the left of the row: the first
@@ -792,6 +795,28 @@ fn circle(center: Pos2) -> Vec<Pos2> {
             );
         })
         .collect();
+}
+
+/// Selects the row of a click. With Ctrl or Shift, a commit joins the selected one.
+fn click(
+    snap: &RepoSnapshot,
+    kind: RowKind<'_>,
+    modifiers: egui::Modifiers,
+    (selected, marked): (&mut Option<ChangeSet>, &mut Vec<Oid>),
+) {
+    match kind {
+        RowKind::Commit(commit) if modifiers.command || modifiers.shift => {
+            let before = selected.as_ref().and_then(selected_commit);
+            let (marks, shown) =
+                commit_menu::mark(snap, (marked.as_slice(), before), commit.oid, modifiers);
+            *selected = Some(ChangeSet::Commit(shown));
+            *marked = marks;
+        }
+        RowKind::Commit(_) | RowKind::Uncommitted(_) => {
+            *selected = Some(kind.change_set());
+            marked.clear();
+        }
+    }
 }
 
 /// The text of the counter label: the number of labels after the first one.
@@ -889,25 +914,26 @@ fn row_kind<'view>(
     }
 }
 
-/// The menu of a row: the one of the local branch under the pointer, then the one of the commit.
+/// The menu of a commit. It acts on the selection: a different commit becomes the selection.
 fn row_menu(
-    ui: &mut egui::Ui,
+    response: &egui::Response,
+    snap: &RepoSnapshot,
     kind: RowKind<'_>,
-    branch: Option<&str>,
-    items: &[Item],
-) -> Option<Topic> {
-    let from_branch = branch.and_then(|name| return dialog::branch_menu(ui, name));
-    match kind {
-        RowKind::Commit(commit) => {
-            if branch.is_some() {
-                ui.separator();
-            }
-            // Drawn in all the cases: the menu shows the button
-            let from_commit = dialog::commit_menu(ui, commit.oid, items);
-            return from_branch.or(from_commit);
-        }
-        RowKind::Uncommitted(_) => return from_branch,
+    (selected, marked): (&mut Option<ChangeSet>, &mut Vec<Oid>),
+) -> Option<CommitAction> {
+    let commit = match kind {
+        RowKind::Commit(commit) => commit,
+        RowKind::Uncommitted(_) => return None,
+    };
+    if response.secondary_clicked() && !marked.contains(&commit.oid) {
+        *selected = Some(kind.change_set());
+        marked.clear();
     }
+    let mut action = None;
+    response.context_menu(|menu| {
+        action = commit_menu::show(menu, snap, &acted_on(commit.oid, marked));
+    });
+    return action;
 }
 
 fn s_curve(painter: &egui::Painter, segment: &Segment) {

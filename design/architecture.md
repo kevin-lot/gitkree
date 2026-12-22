@@ -21,7 +21,10 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
 | `gitkree-core/src/push.rs` | Pushes a branch to its upstream: the normal push, and the force push with its plan. |
 | `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, the new commits in memory, then the move of the branch. |
+| `gitkree-core/src/rewrite.rs` | Changes the commits of a branch: move, squash, message, revert. |
 | `gitkree-core/src/settings.rs` | Reads and writes the name and the upstream of a branch, and the URL of `origin`. |
+| `gitkree-core/src/tag.rs` | Creates a tag, and pushes it. |
+| `gitkree-core/src/undo.rs` | Puts a branch back where it was before an action. |
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
 | `gitkree-core/src/people.rs` | Gives the author, the committer and the co-authors of a commit. |
 | `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
@@ -37,16 +40,19 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
+| `gitkree/src/commit_menu.rs` | The selection of several commits, and the menu of the graph. |
 | `gitkree/src/delete_remote_branch_dialog.rs` | The confirmation of the deletion of a branch of a remote: its name. |
-| `gitkree/src/dialog.rs` | The dialog that is open, and the menu of a branch. |
-| `gitkree/src/drag.rs` | The drag of a branch or of a commit: what a drop does in each place of the sidebar. |
-| `gitkree/src/drop_zones.rs` | The three buttons of the sidebar during the drag of a branch. |
+| `gitkree/src/dialog.rs` | The dialog that is open. |
+| `gitkree/src/drag.rs` | The drag of a branch or of commits: what a drop does in each place of the sidebar. |
+| `gitkree/src/drop_zones.rs` | The buttons of the sidebar during the drag of a branch or of a commit. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
 | `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
+| `gitkree/src/rewrite_dialog.rs` | The message of a changed commit, or the confirmation of a move. |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
-| `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: the name of its folder. |
+| `gitkree/src/tag_dialog.rs` | The dialog of a new tag. |
+| `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: the name of its folder, or of its new branch. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon of each kind of item and label. |
@@ -64,11 +70,12 @@ The app reads the local repositories, and it writes only to switch the branch of
 ([0008](decision/0008-stage-and-unstage.md)), to switch any worktree and create a worktree
 ([0009](decision/0009-switch-and-add-a-worktree.md)), to remove and prune worktrees
 ([0010](decision/0010-remove-a-worktree.md)), to cherry-pick a commit
-([0012](decision/0012-cherry-pick-a-commit-on-a-slot.md)), and to delete a local branch
-([0013](decision/0013-delete-a-branch.md)).
+([0012](decision/0012-cherry-pick-a-commit-on-a-slot.md)), to delete a local branch
+([0013](decision/0013-delete-a-branch.md)), and to change the commits of a branch and create a tag
+([0025](decision/0025-change-the-history-from-the-graph.md)).
 
 Three actions run the `git` program (`git_program.rs`): the fetch of the remotes and the push, which also
-deletes a branch of a remote ([0022](decision/0022-act-on-each-remote.md)), for the SSH
+sends a tag and deletes a branch of a remote ([0022](decision/0022-act-on-each-remote.md)), for the SSH
 config and the credentials of the user ([0014](decision/0014-run-git-for-the-network.md),
 [0019](decision/0019-push-a-branch.md)), and the commit, for the hooks and the signature
 ([0015](decision/0015-commit-the-staged-files.md)).

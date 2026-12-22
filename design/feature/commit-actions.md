@@ -1,0 +1,59 @@
+# Commit actions
+- Date: 2026-12-22
+- Status: accepted
+
+## Context
+The user prepares a branch before its pull request: the order of the commits, their number and their messages. See
+[0025](../decision/0025-change-the-history-from-the-graph.md).
+
+## Feature
+
+### Selection
+| Gesture on a commit | Result |
+|---|---|
+| Click | Selects this commit only. |
+| Ctrl+click (Cmd on macOS) | Adds the commit to the selection, or takes it away. |
+| Shift+click | Selects the commits between the two, when one is after the other in the same line. |
+| Right-click on a different commit | Selects this commit only, then opens the menu. |
+
+### Menu of one commit
+The menu has a block for each checked out branch that has the commit, with the name of the branch. An action that is
+not possible does not show.
+
+| Action | Shows when | Result |
+|---|---|---|
+| Move up | The commit has a commit after it. | The commit goes after its child. |
+| Move down | Its parent is not the first commit, and is not a merge. | The commit goes before its parent. |
+| Reset to here… | The commit is not the last one. | The [soft reset](branch-reset.md). |
+| Edit message… | No merge is after it. | The commit gets a new message. |
+| Revert… | The commit is not a merge. | A new commit does the opposite, at the end of the branch. |
+
+"Create tag…" is always at the end: see [create a tag](tag-create.md).
+
+### Menu of several commits
+"Squash N commits…" makes one commit of them. The dialog has their messages, the oldest first. The commits must follow
+each other in a checked out branch. If not, the menu tells it.
+
+### Dialog
+- A message has a text field. The button is off when the text is empty.
+- A move has no dialog. When a remote has the commits, its text ends with "…" and a dialog gives the warning.
+- The warning: "Warning: 2 commits already pushed. The next push needs git push --force-with-lease."
+
+### Refusals
+Nothing changes when:
+
+- a commit has a conflict: the notification gives the commit and the files;
+- the two commits of a move change the same lines;
+- the worktree has changes that are not committed;
+- the branch moved after the click;
+- `commit.gpgsign` is on: gitkree does not sign.
+
+### Undo
+The notification has the button "undo": see [notifications](notifications.md#undo).
+
+## Examples
+Good: the user selects "login form" and "fix the login form", and squashes them. `feat/login` has one commit less, and
+its files are the same. A click on "undo" brings the two commits back.
+
+Bad: the menu of a commit shows "Move up" for `fix/typo`, a branch that no worktree has. The user does not see
+which files the move changes.

@@ -169,13 +169,23 @@ pub(crate) fn run(
     source: &str,
 ) -> Result<(), Refusal> {
     let linked = linked_worktree(repo, branch);
-    let mut command = git_program::network_command(linked.as_ref().unwrap_or(repo));
     let spec = format!("{source}:{LOCAL_PREFIX}{branch}");
+    return send(linked.as_ref().unwrap_or(repo), remote, options, &spec);
+}
+
+/// Pushes a refspec to a remote, and waits for the end.
+pub(crate) fn send(
+    repo: &Repository,
+    remote: &str,
+    options: &[&str],
+    spec: &str,
+) -> Result<(), Refusal> {
+    let mut command = git_program::network_command(repo);
     command
         .args(["push", "--quiet"])
         .args(options)
         // The name cannot be read as an option
-        .args(["--", remote, &spec]);
+        .args(["--", remote, spec]);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());

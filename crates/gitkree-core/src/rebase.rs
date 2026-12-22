@@ -53,6 +53,15 @@ pub struct Plan {
     pub tip: Oid,
 }
 
+/// What a rebase did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rebased {
+    /// The number of the new commits.
+    pub commits: usize,
+    /// The last commit of the branch after the rebase.
+    pub new_tip: Oid,
+}
+
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -87,23 +96,48 @@ pub enum Refusal {
     UpToDate,
 }
 
-/// Does the rebase that the user confirmed, and gives the number of the new commits. A commit whose
-/// changes are already there is dropped.
+/// Does the rebase that the user confirmed. A commit whose changes are already there is dropped.
 ///
 /// # Errors
 /// When a commit has a conflict, when a branch moved after the plan, or for a reason of [`plan`].
 /// Nothing changes then. An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &Path, confirmed: &Plan) -> Result<usize, Refusal> {
+pub fn apply(project: &Path, confirmed: &Plan) -> Result<Rebased, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let current = make_plan(&repo, &confirmed.branch, &confirmed.onto).or_error()?;
     if current != *confirmed {
         return Err(Refusal::Moved);
     }
-    let (new_tip, count) = replay(&repo, confirmed).or_error()?;
+    let (new_tip, commits) = replay(&repo, confirmed).or_error()?;
     let message = format!("rebase: onto {} ({})", confirmed.onto, confirmed.onto_tip);
     let tips = [confirmed.tip, new_tip];
     finish(&repo, &confirmed.branch, tips, &message).or_error()?;
-    return Ok(count);
+    return Ok(Rebased { commits, new_tip });
+}
+
+/// Refuses a branch whose commits gitkree cannot write again: it does not sign, and the worktree must
+/// have no change. `onto` is a commit whose files the worktree gets.
+pub(crate) fn check_branch(repo: &Repository, branch: &str, onto: Oid) -> Result<(), Refusal> {
+    if signs(repo) {
+        return Err(Refusal::Signed);
+    }
+    if settings::is_in_progress(repo, branch) {
+        return Err(Refusal::InProgress("rebase or a bisect"));
+    }
+    match checkout::worktree_of(repo, branch) {
+        None => return Ok(()),
+        Some(folder) => return check_worktree(&folder, onto),
+    }
+}
+
+/// Refuses the files of a commit that has a conflict.
+pub(crate) fn check_index(index: &Index, commit: &Commit<'_>) -> Result<(), Refusal> {
+    if !index.has_conflicts() {
+        return Ok(());
+    }
+    return Err(Refusal::Conflict {
+        commit: title(commit),
+        files: conflicts(index).map_err(Refusal::Git).or_error()?,
+    });
 }
 
 /// Refuses a worktree whose state does not permit a write of its files.
@@ -181,12 +215,7 @@ pub(crate) fn pick<'repo>(
         .cherrypick_commit(commit, parent, 0, None)
         .map_err(Refusal::Git)
         .or_error()?;
-    if index.has_conflicts() {
-        return Err(Refusal::Conflict {
-            commit: title(commit),
-            files: conflicts(&index).map_err(Refusal::Git).or_error()?,
-        });
-    }
+    check_index(&index, commit).or_error()?;
     return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
 }
 
@@ -664,7 +693,7 @@ mod tests {
 
     fn rebase(dir: &TempDir, branch: &str, onto: &str) -> Result<usize, Refusal> {
         let confirmed = plan(dir.path(), branch, onto).or_error()?;
-        return apply(dir.path(), &confirmed);
+        return apply(dir.path(), &confirmed).map(|done| return done.commits);
     }
 
     /// A repository with a commit, on `main`.

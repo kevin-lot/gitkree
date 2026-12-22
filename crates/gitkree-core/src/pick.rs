@@ -1,12 +1,15 @@
-//! Applies one commit on a local branch, as `git cherry-pick`. The new commit is made in memory, as a
-//! rebase: the branch and its files change only when it applies. A conflict changes nothing.
+//! Applies commits on a local branch, as `git cherry-pick`. The new commits are made in memory, as a
+//! rebase: the branch and its files change only when they all apply. A conflict changes nothing.
 
 use std::path::Path;
 
-use git2::Oid;
+use git2::{
+    Commit,
+    Oid,
+    Repository,
+};
 use gitkree_exit::OrError as _;
 
-use crate::checkout;
 use crate::git::{
     self,
     OpenError,
@@ -15,7 +18,6 @@ use crate::rebase::{
     self,
     Refusal as RebaseRefusal,
 };
-use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
@@ -44,31 +46,51 @@ pub enum Refusal {
     Root,
 }
 
-/// Applies the commit `commit` on the local branch `branch`, a short name. The new commit keeps the
-/// author and the message.
+/// Applies commits on the local branch `branch`, a short name: the first one of `commits` first. The new
+/// commits keep the author and the message.
 ///
 /// # Errors
-/// When the branch has the changes already, when the commit has a conflict or is a merge, when the
+/// When the branch has the changes already, when a commit has a conflict or is a merge, when the
 /// worktree of the branch has changes that are not committed, or when git refuses. Nothing changes
 /// then. An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &Path, commit: Oid, branch: &str) -> Result<Picked, Refusal> {
+pub fn apply(project: &Path, commits: &[Oid], branch: &str) -> Result<Picked, Refusal> {
     let repo = git::open_main(project).or_error()?;
-    if rebase::signs(&repo) {
-        return Err(Refusal::Rebase(RebaseRefusal::Signed));
-    }
-    if settings::is_in_progress(&repo, branch) {
-        return Err(Refusal::Rebase(RebaseRefusal::InProgress(
-            "rebase or a bisect",
-        )));
-    }
     let old_tip = repo
         .refname_to_id(&format!("{LOCAL_PREFIX}{branch}"))
         .map_err(Refusal::Git)
         .or_error()?;
+    let picked = commits
+        .iter()
+        .map(|commit| return pickable(&repo, *commit, old_tip))
+        .collect::<Result<Vec<Commit<'_>>, Refusal>>()
+        .or_error()?;
+    for commit in &picked {
+        rebase::check_branch(&repo, branch, commit.id()).or_error()?;
+    }
+    let committer = repo.signature().map_err(Refusal::Git).or_error()?;
+    let mut last = repo.find_commit(old_tip).map_err(Refusal::Git).or_error()?;
+    for commit in &picked {
+        last = rebase::pick(&repo, commit, &last, &committer)
+            .or_error()?
+            .ok_or(Refusal::AlreadyThere)
+            .or_error()?;
+    }
+    let new_tip = last.id();
+    let names: Vec<String> = commits
+        .iter()
+        .map(|oid| return git::short_id(*oid))
+        .collect();
+    let message = format!("cherry-pick: {}", names.join(" "));
+    rebase::finish(&repo, branch, [old_tip, new_tip], &message).or_error()?;
+    return Ok(Picked { new_tip, old_tip });
+}
+
+/// Reads a commit that the branch does not have and that has one parent.
+fn pickable(repo: &Repository, commit: Oid, tip: Oid) -> Result<Commit<'_>, Refusal> {
     let picked = repo.find_commit(commit).map_err(Refusal::Git).or_error()?;
-    let is_in = old_tip == commit
+    let is_in = tip == commit
         || repo
-            .graph_descendant_of(old_tip, commit)
+            .graph_descendant_of(tip, commit)
             .map_err(Refusal::Git)
             .or_error()?;
     if is_in {
@@ -76,23 +98,9 @@ pub fn apply(project: &Path, commit: Oid, branch: &str) -> Result<Picked, Refusa
     }
     match picked.parent_count() {
         0 => return Err(Refusal::Root),
-        1 => {}
+        1 => return Ok(picked),
         _ => return Err(Refusal::Merge),
     }
-    match checkout::worktree_of(&repo, branch) {
-        None => {}
-        Some(folder) => rebase::check_worktree(&folder, commit).or_error()?,
-    }
-    let parent = repo.find_commit(old_tip).map_err(Refusal::Git).or_error()?;
-    let committer = repo.signature().map_err(Refusal::Git).or_error()?;
-    let new_tip = rebase::pick(&repo, &picked, &parent, &committer)
-        .or_error()?
-        .ok_or(Refusal::AlreadyThere)
-        .or_error()?
-        .id();
-    let message = format!("cherry-pick: {}", git::short_id(commit));
-    rebase::finish(&repo, branch, [old_tip, new_tip], &message).or_error()?;
-    return Ok(Picked { new_tip, old_tip });
 }
 
 #[cfg(test)]
@@ -101,8 +109,6 @@ mod tests {
 
     use git2::build::CheckoutBuilder;
     use git2::{
-        Commit,
-        Repository,
         Signature,
         Time,
     };
@@ -121,7 +127,7 @@ mod tests {
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.set_head(FEATURE).unwrap();
         let own = commit(&repo, FEATURE, "own", &[("a", "1"), ("c", "3")], &[root]);
-        let picked = apply(dir.path(), fix, "feature").unwrap();
+        let picked = apply(dir.path(), &[fix], "feature").unwrap();
         assert_eq!(picked.old_tip, own);
         assert_eq!(repo.refname_to_id(FEATURE).unwrap(), picked.new_tip);
         let new = repo.find_commit(picked.new_tip).unwrap();
@@ -137,14 +143,14 @@ mod tests {
         let (dir, repo) = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
         let fix = commit(&repo, MAIN, "fix", &[("a", "fixed")], &[root]);
-        let in_main = apply(dir.path(), fix, "main").unwrap_err();
+        let in_main = apply(dir.path(), &[fix], "main").unwrap_err();
         assert!(matches!(in_main, Refusal::AlreadyThere), "{in_main}");
-        let first = apply(dir.path(), root, "main").unwrap_err();
+        let first = apply(dir.path(), &[root], "main").unwrap_err();
         assert!(matches!(first, Refusal::AlreadyThere), "{first}");
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.set_head(FEATURE).unwrap();
         let other = commit(&repo, FEATURE, "other", &[("a", "other")], &[root]);
-        let conflict = apply(dir.path(), fix, "feature").unwrap_err();
+        let conflict = apply(dir.path(), &[fix], "feature").unwrap_err();
         assert!(
             matches!(
                 &conflict,
@@ -154,7 +160,7 @@ mod tests {
             "{conflict}"
         );
         fs::write(dir.path().join("new"), "mine").unwrap();
-        let changed = apply(dir.path(), fix, "feature").unwrap_err();
+        let changed = apply(dir.path(), &[fix], "feature").unwrap_err();
         assert!(
             matches!(changed, Refusal::Rebase(RebaseRefusal::Uncommitted(_))),
             "{changed}"
@@ -191,6 +197,26 @@ mod tests {
         repo.checkout_head(Some(CheckoutBuilder::new().force()))
             .unwrap();
         return oid;
+    }
+
+    #[test]
+    fn commits_go_on_a_free_branch_in_their_order_or_not_at_all() {
+        let (dir, repo) = repository();
+        let root = repo.refname_to_id(MAIN).unwrap();
+        repo.reference(FEATURE, root, false, "test").unwrap();
+        let one = commit(&repo, MAIN, "one", &[("a", "1"), ("b", "1")], &[root]);
+        let two = commit(&repo, MAIN, "two", &[("a", "1"), ("b", "2")], &[one]);
+        // The second one needs the first one
+        let wrong = apply(dir.path(), &[two, one], "feature").unwrap_err();
+        assert!(
+            matches!(wrong, Refusal::Rebase(RebaseRefusal::Conflict { .. })),
+            "{wrong}"
+        );
+        assert_eq!(repo.refname_to_id(FEATURE).unwrap(), root);
+        let picked = apply(dir.path(), &[one, two], "feature").unwrap();
+        let last = repo.find_commit(picked.new_tip).unwrap();
+        assert_eq!(last.summary().unwrap(), Some("two"));
+        assert_eq!(last.parent(0).unwrap().parent_id(0).unwrap(), root);
     }
 
     fn repository() -> (TempDir, Repository) {

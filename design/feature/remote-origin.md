@@ -6,7 +6,8 @@
 A repository moves, or starts without a remote. The URL of `origin` needed a terminal.
 
 ## Feature
-"Remote origin…", in the menu of a right-click on a project, opens a dialog with the URL of `origin`:
+The word "edit url" shows on the title of `origin`, in the sidebar, when the pointer is on it. Without `origin`, the
+line of the open project has the word "add origin". The two words open a dialog with the URL of `origin`:
 see [0004](../decision/0004-write-the-settings-of-the-branches.md).
 
 - The field is empty when `origin` does not exist. "Save" then creates it.

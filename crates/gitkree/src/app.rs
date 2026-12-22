@@ -7,6 +7,7 @@ use std::collections::{
 };
 use std::fs;
 use std::iter;
+use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -32,6 +33,10 @@ use serde::{
 };
 
 use crate::commit_form::Draft;
+use crate::commit_menu::{
+    self,
+    CommitAction,
+};
 use crate::console;
 use crate::dialog::{
     Dialog,
@@ -41,7 +46,10 @@ use crate::diff_view::{
     DiffMode,
     DiffText,
 };
-use crate::drag;
+use crate::drag::{
+    self,
+    commits_name,
+};
 use crate::drop_zones;
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{
@@ -117,11 +125,16 @@ use gitkree_core::push::{
 };
 use gitkree_core::rebase::{
     Plan,
+    Rebased,
     Refusal,
 };
 use gitkree_core::reset::{
     self,
     Order,
+};
+use gitkree_core::rewrite::{
+    self,
+    Edit,
 };
 use gitkree_core::settings::{
     Change,
@@ -132,7 +145,11 @@ use gitkree_core::stage::{
     Action,
     Files,
 };
-use gitkree_core::worktree;
+use gitkree_core::{
+    tag,
+    undo,
+    worktree,
+};
 use gitkree_exit::{
     OrError as _,
     OrNone as _,
@@ -203,8 +220,8 @@ pub(crate) struct GitkreeApp {
     followed: Option<PathBuf>,
     /// A text field had the focus at the end of the last frame.
     is_typing: bool,
-    /// The local branch whose label in the graph has the menu.
-    menu_branch: Option<String>,
+    /// The commits that the user selected together, the last one first. Empty for one commit.
+    marked: Vec<Oid>,
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
@@ -247,7 +264,7 @@ impl GitkreeApp {
             diff: None,
             dialog: None,
             is_typing: false,
-            menu_branch: None,
+            marked: Vec::new(),
             drafts: BTreeMap::new(),
             fetching: BTreeSet::new(),
             files: None,
@@ -467,20 +484,22 @@ impl GitkreeApp {
             .filter_map(|head| return snap.graph_row(head))
             .collect();
         let uncommitted = uncommitted_rows(snap, ui.visuals().weak_text_color());
-        let (mut switch, mut topic) = (None, None);
+        let shown = self.selected.as_ref().and_then(graph_view::selected_commit);
+        self.marked = commit_menu::valid_marks(snap, mem::take(&mut self.marked), shown);
+        let (mut switch, mut action) = (None, None);
         graph_view::show(
             ui,
             snap,
             graph_view::ViewState {
+                action: &mut action,
                 heads: &heads,
                 lane_masks: &colors.lane_masks,
+                marked: &mut self.marked,
                 masks: &colors.masks,
-                menu_branch: &mut self.menu_branch,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
                 switch: &mut switch,
-                topic: &mut topic,
                 uncommitted: &uncommitted,
             },
         );
@@ -488,9 +507,12 @@ impl GitkreeApp {
             None => {}
             Some(full) => self.switch_branch(snap, full),
         }
-        match (topic, &self.saved.active) {
+        match (action, &self.saved.active) {
             (None, _) | (_, None) => {}
-            (Some(chosen), Some(project)) => {
+            (Some(CommitAction::Run(order)), Some(project)) => {
+                self.worker.send(Request::Rewrite(project.clone(), order));
+            }
+            (Some(CommitAction::Open(chosen)), Some(project)) => {
                 self.dialog = Some(Dialog::open(project, snap, &self.saved.options, chosen));
             }
         }
@@ -593,11 +615,17 @@ impl GitkreeApp {
 
     /// Adds a notification with the name of the project.
     fn notify(&mut self, project: &Path, kind: Kind, text: String) {
+        self.notify_with(project, kind, text, None);
+    }
+
+    /// Adds a notification with the name of the project, and the button that sends `undo`.
+    fn notify_with(&mut self, project: &Path, kind: Kind, text: String, undo: Option<Request>) {
         let name = match self.repos.get(project) {
             Some(RepoState::Ready(snap)) => snap.name.clone(),
             None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
         };
-        self.notifications.push(Notification::new(kind, name, text));
+        self.notifications
+            .push(Notification::new(kind, name, text).with_undo(undo));
     }
 
     /// Opens a dialog for a loaded project.
@@ -717,8 +745,8 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
-            Response::Picked(project, oid, branch, result) => {
-                self.receive_picked(&project, oid, &branch, &result);
+            Response::Picked(project, commits, branch, result) => {
+                self.receive_picked(&project, &commits, &branch, &result);
             }
             Response::Planned(project, branch, onto, plan) => {
                 self.receive_plan(
@@ -753,9 +781,18 @@ impl GitkreeApp {
             Response::Reset(project, order, result) => {
                 self.receive_reset(&project, &order, &result);
             }
+            Response::Rewritten(project, order, result) => {
+                self.receive_rewritten(&project, &order, &result);
+            }
             Response::Set(project, change, result) => self.receive_set(&project, &change, &result),
             Response::Staged(project, result) => self.receive_stage(&project, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
+            Response::Tagged(project, order, result) => {
+                self.receive_tagged(&project, &order, &result);
+            }
+            Response::Undone(project, order, result) => {
+                self.receive_undone(&project, &order, &result);
+            }
         }
     }
 
@@ -800,7 +837,9 @@ impl GitkreeApp {
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
                 | Dialog::Reset(_)
+                | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
+                | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::Delete(shown)) => shown.receive(project, branch, plan),
@@ -889,7 +928,9 @@ impl GitkreeApp {
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
                 | Dialog::Reset(_)
+                | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
+                | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::Push(shown)) => shown.receive(project, branch, plan),
@@ -900,7 +941,7 @@ impl GitkreeApp {
     fn receive_picked(
         &mut self,
         project: &Path,
-        oid: Oid,
+        commits: &[Oid],
         branch: &str,
         result: &Result<Picked, pick::Refusal>,
     ) {
@@ -908,7 +949,11 @@ impl GitkreeApp {
             Err(_) => Kind::Error,
             Ok(_) => Kind::Info,
         };
-        self.notify(project, kind, picked_text(oid, branch, result));
+        let undo = result
+            .as_ref()
+            .ok()
+            .map(|picked| return undo_to(project, branch, [picked.new_tip, picked.old_tip]));
+        self.notify_with(project, kind, picked_text(commits, branch, result), undo);
     }
 
     /// Gives the plan to the dialog that asked for it.
@@ -928,7 +973,9 @@ impl GitkreeApp {
                 | Dialog::Push(_)
                 | Dialog::Remove(_)
                 | Dialog::Reset(_)
+                | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
+                | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
@@ -970,12 +1017,16 @@ impl GitkreeApp {
     }
 
     /// Shows the result of a rebase.
-    fn receive_rebase(&mut self, project: &Path, plan: &Plan, result: &Result<usize, Refusal>) {
+    fn receive_rebase(&mut self, project: &Path, plan: &Plan, result: &Result<Rebased, Refusal>) {
         let kind = match result {
             Err(_) => Kind::Error,
             Ok(_) => Kind::Info,
         };
-        self.notify(project, kind, rebase_text(plan, result));
+        let undo = result
+            .as_ref()
+            .ok()
+            .map(|done| return undo_to(project, &plan.branch, [done.new_tip, plan.tip]));
+        self.notify_with(project, kind, rebase_text(plan, result), undo);
     }
 
     /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
@@ -994,7 +1045,9 @@ impl GitkreeApp {
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
                 | Dialog::Reset(_)
+                | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
+                | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::DeleteOnRemote(shown)) => shown.receive(project, target, plan),
@@ -1026,7 +1079,33 @@ impl GitkreeApp {
             Err(_) => Kind::Error,
             Ok(()) => Kind::Info,
         };
-        self.notify(project, kind, reset_text(order, result));
+        let undo = result.as_ref().ok().map(|()| {
+            let back = Order {
+                branch: order.branch.clone(),
+                target: order.tip,
+                tip: order.target,
+            };
+            return Request::Reset(project.to_path_buf(), back);
+        });
+        self.notify_with(project, kind, reset_text(order, result), undo);
+    }
+
+    /// Shows the result of a change in the history of a branch.
+    fn receive_rewritten(
+        &mut self,
+        project: &Path,
+        order: &rewrite::Order,
+        result: &Result<Oid, rewrite::Refusal>,
+    ) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        let undo = result
+            .as_ref()
+            .ok()
+            .map(|new_tip| return undo_to(project, &order.branch, [*new_tip, order.tip]));
+        self.notify_with(project, kind, rewritten_text(order, result), undo);
     }
 
     /// Shows the result of the change of a setting.
@@ -1099,6 +1178,37 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, result_text(result));
+    }
+
+    /// Shows the result of the creation of a tag, and gives the button of the fetch back after its push.
+    fn receive_tagged(
+        &mut self,
+        project: &Path,
+        order: &tag::Order,
+        result: &Result<(), tag::Refusal>,
+    ) {
+        if order.remote.is_some() {
+            self.fetching.remove(project);
+        }
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(()) => Kind::Info,
+        };
+        self.notify(project, kind, tagged_text(order, result));
+    }
+
+    /// Shows the result of an undo.
+    fn receive_undone(
+        &mut self,
+        project: &Path,
+        order: &undo::Order,
+        result: &Result<(), Refusal>,
+    ) {
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(()) => Kind::Info,
+        };
+        self.notify(project, kind, undone_text(order, result));
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
@@ -1252,6 +1362,12 @@ impl GitkreeApp {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::ForcePush(project, plan));
             }
+            Some(Request::Tag(project, order)) => {
+                if order.remote.is_some() {
+                    self.fetching.insert(project.clone());
+                }
+                self.worker.send(Request::Tag(project, order));
+            }
             Some(request) => self.worker.send(request),
         }
         match outcome.options {
@@ -1292,7 +1408,7 @@ impl GitkreeApp {
                 let state = self.repos.get(project);
                 // An accordion: only the active project is open
                 if self.saved.active.as_ref() != Some(project) {
-                    action = project_header(list, project, state, false)
+                    action = project_title(list, project, state, false, false)
                         .or_else(|| return action.take());
                     continue;
                 }
@@ -1324,8 +1440,8 @@ impl GitkreeApp {
             Some(ProjectAction::Open(project, Topic::ForcePush(_)))
                 if self.fetching.contains(&project) => {}
             Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
-            Some(ProjectAction::Pick(project, oid, branch)) => {
-                self.worker.send(Request::Pick(project, oid, branch));
+            Some(ProjectAction::Pick(project, commits, branch)) => {
+                self.worker.send(Request::Pick(project, commits, branch));
             }
             Some(ProjectAction::Prune(project)) => self.worker.send(Request::Prune(project)),
             Some(ProjectAction::Pull(project, order)) => self.pull(project, order),
@@ -1666,7 +1782,10 @@ impl eframe::App for GitkreeApp {
         }
         self.show_dialog(ui.ctx());
         self.is_typing = ui.ctx().egui_wants_keyboard_input();
-        self.notifications.show(ui.ctx(), footer_h);
+        match self.notifications.show(ui.ctx(), footer_h) {
+            None => {}
+            Some(undo) => self.worker.send(undo),
+        }
     }
 }
 
@@ -1788,8 +1907,8 @@ enum ProjectAction {
     Fetch(PathBuf),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
-    /// Apply a commit of a project on a local branch: its short name.
-    Pick(PathBuf, Oid, String),
+    /// Apply commits of a project on a local branch, the oldest first: its short name.
+    Pick(PathBuf, Vec<Oid>, String),
     /// Forget the worktrees of a project whose folder is missing.
     Prune(PathBuf),
     /// Pull a branch of a project.
@@ -2168,15 +2287,15 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool
     return is_closed;
 }
 
-/// Keeps the place of the drop buttons under the items of the project, during the drag of a branch.
+/// Keeps the place of the drop buttons under the items of the project, during a drag that has some.
 fn drop_place(ui: &mut egui::Ui, state: Option<&RepoState>) -> Option<egui::Rect> {
     let snap = match state {
         None | Some(RepoState::Error(_) | RepoState::Loading) => return None,
         Some(RepoState::Ready(snap)) => snap,
     };
-    drag::current_branch(ui.ctx(), snap).or_none()?;
+    let height = drop_zones::height(ui.ctx(), snap).or_none()?;
     return Some(sidebar::section(ui, |part| {
-        let size = egui::vec2(part.available_width(), drop_zones::HEIGHT);
+        let size = egui::vec2(part.available_width(), height);
         return part.allocate_exact_size(size, egui::Sense::hover()).0;
     }));
 }
@@ -2585,13 +2704,13 @@ fn person_text(person: &Person) -> String {
 }
 
 /// The text of the result of a cherry-pick. It gives the old commit of the branch, to undo it.
-fn picked_text(oid: Oid, branch: &str, result: &Result<Picked, pick::Refusal>) -> String {
+fn picked_text(commits: &[Oid], branch: &str, result: &Result<Picked, pick::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No cherry-pick on {branch}: {refusal}"),
         Ok(picked) => {
             return format!(
                 "Applied {} on {branch}. It was at {}",
-                git::short_id(oid),
+                commits_name(commits),
                 git::short_id(picked.old_tip)
             );
         }
@@ -2602,7 +2721,9 @@ fn picked_text(oid: Oid, branch: &str, result: &Result<Picked, pick::Refusal>) -
 fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
     match asked {
         ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
-        ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
+        ItemAction::Pick(commits, branch) => {
+            return ProjectAction::Pick(project, commits, branch);
+        }
         ItemAction::Prune => return ProjectAction::Prune(project),
         ItemAction::Pull(order) => return ProjectAction::Pull(project, order),
         ItemAction::Push(branch) => return ProjectAction::Push(project, branch),
@@ -2667,7 +2788,7 @@ fn project_card(
         .show(ui, |card| {
             card.spacing_mut().item_spacing.y = 0.0;
             let title = band.show(card, |line| {
-                return project_title(line, project, state, is_fetching);
+                return project_title(line, project, state, true, is_fetching);
             });
             let action = project_body(card, project, state).or(title.inner);
             return (action, drop_place(card, state));
@@ -2701,27 +2822,16 @@ fn project_header(
     let button = egui::Button::selectable(is_active, text)
         .right_text("")
         .truncate();
-    let response = ui.add_sized([ui.available_width(), PROJECT_H], button);
-    let mut action = response
+    // Its own id: the words before it come and go
+    let response = ui
+        .push_id("name", |name| {
+            return name.add_sized([name.available_width(), PROJECT_H], button);
+        })
+        .inner;
+    return response
+        .on_hover_text(project.display().to_string())
         .clicked()
         .then(|| return ProjectAction::Activate(project.to_path_buf()));
-    response
-        .on_hover_text(project.display().to_string())
-        .context_menu(|menu| {
-            let is_ready = matches!(state, Some(RepoState::Ready(_)));
-            if is_ready && menu.button("Remote origin…").clicked() {
-                action = Some(ProjectAction::Open(
-                    project.to_path_buf(),
-                    Topic::Setting(Field::Origin),
-                ));
-                menu.close();
-            }
-            if menu.button("Remove from the list").clicked() {
-                action = Some(ProjectAction::Remove(project.to_path_buf()));
-                menu.close();
-            }
-        });
-    return action;
 }
 
 /// The mark of the accordion before the name of a project.
@@ -2732,26 +2842,43 @@ const fn project_icon(is_active: bool) -> &'static str {
     return icons::CLOSED;
 }
 
-/// Shows the line of the open project: its name, then the button that fetches its remotes.
+/// Shows the line of a project: its name, then its buttons. "remove" shows only under the pointer. The open
+/// project also has the fetch of its remotes, and "add origin" when it has no `origin`.
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
+    is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
-    let has_remote =
-        matches!(state, Some(RepoState::Ready(snap)) if !snap.settings.remotes.is_empty());
-    if !has_remote {
-        return project_header(ui, project, state, true);
-    }
+    let remotes = match state {
+        Some(RepoState::Ready(snap)) if is_active => Some(&snap.settings.remotes),
+        None | Some(RepoState::Error(_) | RepoState::Loading | RepoState::Ready(_)) => None,
+    };
     let size = egui::vec2(ui.available_width(), PROJECT_H);
-    // From the right: the name takes the width that the button leaves
+    // From the right: the name takes the width that the buttons leave
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     return ui
         .allocate_ui_with_layout(size, layout, |line| {
-            let fetch = fetch_button(line, is_fetching)
+            let is_pointed = line.rect_contains_pointer(line.max_rect());
+            let has_remote = remotes.is_some_and(|names| return !names.is_empty());
+            let fetch = (has_remote && fetch_button(line, is_fetching))
                 .then(|| return ProjectAction::Fetch(project.to_path_buf()));
-            return project_header(line, project, state, true).or(fetch);
+            let has_no_origin = remotes
+                .is_some_and(|names| return !names.iter().any(|name| return name == "origin"));
+            let add = (has_no_origin
+                && title_word(line, is_active, "add origin", "Give the URL of origin"))
+            .then(|| {
+                let topic = Topic::Setting(Field::Origin);
+                return ProjectAction::Open(project.to_path_buf(), topic);
+            });
+            let hint = "Remove the project from the list: its folder stays";
+            let remove = (is_pointed && title_word(line, is_active, "remove", hint))
+                .then(|| return ProjectAction::Remove(project.to_path_buf()));
+            return project_header(line, project, state, is_active)
+                .or(fetch)
+                .or(add)
+                .or(remove);
         })
         .inner;
 }
@@ -2795,15 +2922,15 @@ fn quiet_button(ui: &egui::Ui, text: String) -> egui::Button<'static> {
 }
 
 /// The text of the result of a rebase. It gives the old commit, to undo the rebase.
-fn rebase_text(plan: &Plan, result: &Result<usize, Refusal>) -> String {
+fn rebase_text(plan: &Plan, result: &Result<Rebased, Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No rebase of {}: {refusal}", plan.branch),
-        Ok(count) => {
+        Ok(done) => {
             return format!(
                 "Rebased {} onto {}: {}. It was at {}",
                 plan.branch,
                 short_name(&plan.onto),
-                commits_text(*count),
+                commits_text(done.commits),
                 git::short_id(plan.tip)
             );
         }
@@ -2838,6 +2965,34 @@ fn result_text(result: &Result<String, SwitchError>) -> String {
     match result {
         Err(error) => return format!("No switch: {error}"),
         Ok(local) => return format!("Switched to {local}"),
+    }
+}
+
+/// The text of the result of a change in the history of a branch. It gives the old commit, to undo it.
+fn rewritten_text(order: &rewrite::Order, result: &Result<Oid, rewrite::Refusal>) -> String {
+    let branch = &order.branch;
+    let (done, name) = match &order.edit {
+        Edit::Message { commit, .. } => (
+            format!("Changed the message of {}", git::short_id(*commit)),
+            "new message",
+        ),
+        Edit::MoveDown(commit) => (format!("Moved {} down", git::short_id(*commit)), "move"),
+        Edit::MoveUp(commit) => (format!("Moved {} up", git::short_id(*commit)), "move"),
+        Edit::Revert { commit, .. } => (format!("Reverted {}", git::short_id(*commit)), "revert"),
+        Edit::Squash { newest, oldest, .. } => (
+            format!(
+                "Squashed {} to {}",
+                git::short_id(*oldest),
+                git::short_id(*newest)
+            ),
+            "squash",
+        ),
+    };
+    match result {
+        Err(refusal) => return format!("No {name} on {branch}: {refusal}"),
+        Ok(_) => {
+            return format!("{done} on {branch}. It was at {}", git::short_id(order.tip));
+        }
     }
 }
 
@@ -2901,6 +3056,39 @@ fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
     }
 }
 
+/// The text of the result of the creation of a tag.
+fn tagged_text(order: &tag::Order, result: &Result<(), tag::Refusal>) -> String {
+    let name = &order.name;
+    match (result, &order.remote) {
+        (Err(refusal), _) => return format!("Tag {name}: {refusal}"),
+        (Ok(()), None) => {
+            return format!("Created the tag {name} at {}", git::short_id(order.at));
+        }
+        (Ok(()), Some(remote)) => {
+            return format!("Created the tag {name}, and pushed it to {remote}");
+        }
+    }
+}
+
+/// The color of the words on the line of a project.
+fn title_color(visuals: &egui::Visuals, is_active: bool) -> Color32 {
+    if is_active {
+        return visuals.selection.stroke.color;
+    }
+    return visuals.weak_text_color();
+}
+
+/// A word on the line of a project: only the pointer shows its background.
+fn title_word(ui: &mut egui::Ui, is_active: bool, word: &str, hint: &str) -> bool {
+    let text = RichText::new(word)
+        .small()
+        .color(title_color(ui.visuals(), is_active));
+    return ui
+        .add(egui::Button::new(text).frame_when_inactive(false))
+        .on_hover_text(hint)
+        .clicked();
+}
+
 /// A tool button with an icon. A button that is on has the background of a selection.
 fn tool_button(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(icon).size(TOOL_ICON_SIZE))
@@ -2947,6 +3135,24 @@ fn uncommitted_rows(snap: &RepoSnapshot, gray: Color32) -> Vec<graph_view::Uncom
             });
         })
         .collect();
+}
+
+/// The request that moves a branch back, with its files.
+fn undo_to(project: &Path, branch: &str, [from, to]: [Oid; 2]) -> Request {
+    let order = undo::Order {
+        branch: branch.to_owned(),
+        from,
+        to,
+    };
+    return Request::Undo(project.to_path_buf(), order);
+}
+
+/// The text of the result of an undo.
+fn undone_text(order: &undo::Order, result: &Result<(), Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No undo on {}: {refusal}", order.branch),
+        Ok(()) => return format!("{} is back at {}", order.branch, git::short_id(order.to)),
+    }
 }
 
 /// How the diffs show a file: the choice of the user.
@@ -3284,6 +3490,7 @@ mod tests {
             co_authors: Vec::new(),
             committer: Person::default(),
             description: String::new(),
+            message: String::new(),
             heads_of: Vec::new(),
             oid,
             owner: None,
@@ -3405,7 +3612,7 @@ mod tests {
             files: None,
             followed: None,
             is_typing: false,
-            menu_branch: None,
+            marked: Vec::new(),
             notifications: Notifications::default(),
             picker: FolderPicker::new(theme::tests::context()),
             touchpad: Touchpad::default(),
@@ -3694,6 +3901,7 @@ mod tests {
             co_authors: Vec::new(),
             committer: Person::default(),
             description: String::new(),
+            message: String::new(),
             heads_of: Vec::new(),
             oid,
             owner: None,
@@ -3901,11 +4109,11 @@ mod tests {
             old_tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
         assert_eq!(
-            picked_text(oid, "feature", &Ok(picked)),
+            picked_text(&[oid], "feature", &Ok(picked)),
             "Applied 03030303 on feature. It was at 01010101"
         );
         assert_eq!(
-            picked_text(oid, "feature", &Err(pick::Refusal::Merge)),
+            picked_text(&[oid], "feature", &Err(pick::Refusal::Merge)),
             "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
         );
     }
@@ -3921,7 +4129,7 @@ mod tests {
             };
             let mut action = None;
             let mut output = ctx.run_ui(input, |ui| {
-                action = project_title(ui, &project, Some(state), is_fetching);
+                action = project_title(ui, &project, Some(state), true, is_fetching);
             });
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
@@ -3937,6 +4145,7 @@ mod tests {
         let mut snap = empty_snapshot(&project);
         snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
+        // Each frame gives the place of "Fetch"
         assert!(frame(&local, false, Vec::new()).1.is_none(), "no remote");
         assert!(frame(&remote, true, Vec::new()).1.is_none(), "in progress");
         let pos = frame(&remote, false, Vec::new()).1.unwrap();
@@ -3958,6 +4167,58 @@ mod tests {
             matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
             "a click fetches"
         );
+    }
+
+    #[test]
+    fn project_title_shows_its_words_when_they_are_useful() {
+        let project = PathBuf::from("/project");
+        let ctx = theme::tests::context();
+        let frame = |state: &RepoState, is_active: bool, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                action = project_title(ui, &project, Some(state), is_active, false);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let words: Vec<(String, egui::Pos2)> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| return text_place(&clipped.shape))
+                .filter(|(text, _)| return ["add origin", "remove"].contains(&text.as_str()))
+                .collect();
+            return (action, words);
+        };
+        let texts = |words: &[(String, egui::Pos2)]| -> Vec<String> {
+            return words.iter().map(|(text, _)| return text.clone()).collect();
+        };
+        let mut snap = empty_snapshot(&project);
+        let without = RepoState::Ready(empty_snapshot(&project));
+        snap.settings.remotes = vec!["origin".to_owned()];
+        let with = RepoState::Ready(snap);
+        assert_eq!(texts(&frame(&without, true, Vec::new()).1), ["add origin"]);
+        assert_eq!(texts(&frame(&without, false, Vec::new()).1), [""; 0]);
+        assert_eq!(texts(&frame(&with, true, Vec::new()).1), [""; 0]);
+        let title = egui::pos2(20.0, 20.0);
+        frame(&with, false, vec![egui::Event::PointerMoved(title)]);
+        let (_, words) = frame(&with, false, Vec::new());
+        assert_eq!(texts(&words), ["remove"], "under the pointer");
+        let pos = words[0].1;
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(&with, false, vec![egui::Event::PointerMoved(pos)]);
+        frame(&with, false, vec![click(true)]);
+        let (action, _) = frame(&with, false, vec![click(false)]);
+        assert!(matches!(action, Some(ProjectAction::Remove(found)) if found == project));
     }
 
     #[test]
@@ -4065,7 +4326,13 @@ mod tests {
             tip,
         };
         assert_eq!(
-            rebase_text(&plan, &Ok(1)),
+            rebase_text(
+                &plan,
+                &Ok(Rebased {
+                    commits: 1,
+                    new_tip: tip
+                })
+            ),
             "Rebased feature onto origin/main: 1 commit. It was at 01010101"
         );
         let refused = rebase_text(&plan, &Err(Refusal::Moved));
@@ -4155,6 +4422,24 @@ mod tests {
         );
         let refused = reset_text(&order, &Err(reset::Refusal::Moved));
         assert!(refused.starts_with("No reset of feature: "), "{refused}");
+    }
+
+    #[test]
+    fn rewritten_text_gives_the_old_commit() {
+        let at = Oid::from_bytes(&[1; 20]).unwrap();
+        let order = rewrite::Order {
+            branch: "shop".to_owned(),
+            edit: Edit::MoveUp(at),
+            tip: at,
+        };
+        assert_eq!(
+            rewritten_text(&order, &Ok(at)),
+            "Moved 01010101 up on shop. It was at 01010101"
+        );
+        assert_eq!(
+            rewritten_text(&order, &Err(rewrite::Refusal::SameLines)),
+            "No move on shop: the two commits change the same lines"
+        );
     }
 
     #[test]
@@ -4269,6 +4554,25 @@ mod tests {
         assert!((width - SIDEBAR_W).abs() < 2.0, "{width}");
     }
 
+    /// The text of a shape, and the center of its place.
+    #[test]
+    fn tagged_text_tells_if_the_tag_is_pushed() {
+        let mut order = tag::Order {
+            at: Oid::from_bytes(&[1; 20]).unwrap(),
+            name: "v1".to_owned(),
+            remote: None,
+        };
+        assert_eq!(
+            tagged_text(&order, &Ok(())),
+            "Created the tag v1 at 01010101"
+        );
+        order.remote = Some("origin".to_owned());
+        assert_eq!(
+            tagged_text(&order, &Ok(())),
+            "Created the tag v1, and pushed it to origin"
+        );
+    }
+
     #[test]
     fn take_active_snapshot_takes_only_a_loaded_project() {
         let project = PathBuf::from("/project");
@@ -4285,7 +4589,6 @@ mod tests {
         assert!(app.repos.is_empty());
     }
 
-    /// The text of a shape, and the center of its place.
     fn text_place(shape: &egui::Shape) -> Option<(String, egui::Pos2)> {
         #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
         match shape {

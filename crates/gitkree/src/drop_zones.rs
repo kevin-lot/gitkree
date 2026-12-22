@@ -1,11 +1,12 @@
-//! The three buttons under the items of the sidebar during the drag of a branch: a new branch from it, a new
-//! worktree for it, and its deletion.
+//! The buttons under the items of the sidebar during a drag. A branch or a commit gives a new branch or a new
+//! worktree. A branch can also go away, and a local branch gets a new name or a new upstream.
 
 use eframe::egui::{
     self,
     Color32,
     RichText,
 };
+use gitkree_core::checkout::Start;
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::{
     LOCAL_PREFIX,
@@ -16,6 +17,7 @@ use gitkree_exit::OrNone as _;
 use crate::dialog::Topic;
 use crate::drag::{
     self,
+    DragKind,
     Dragged,
 };
 use crate::rebase_dialog::short_name;
@@ -26,21 +28,29 @@ use crate::sidebar::{
 };
 use crate::theme;
 
-/// The height of the buttons, and of the line below them that tells why one is off.
-pub(crate) const HEIGHT: f32 = ZONE_H + REASON_H;
-
 /// The space between two buttons.
 const GAP: f32 = 6.0;
 const LABEL_FONT: f32 = 12.0;
+/// The color of a button that creates and deletes nothing.
+const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
+/// The line below the buttons that tells why one is off.
 const REASON_H: f32 = 22.0;
 const ZONE_H: f32 = 28.0;
 
-/// A button that accepts a branch, or tells why it does not.
+/// A button that accepts the dragged thing, or tells why it does not.
 struct Zone {
     color: Color32,
     label: &'static str,
     /// What a drop opens, or why the button is off.
     state: Result<Topic, String>,
+}
+
+/// The height of the buttons for the dragged thing, and of the line below them. None without a button.
+pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
+    let dragged = drag::current(ctx, snap).or_none()?;
+    let lines = zones(snap, &dragged.kind).or_none()?;
+    let buttons: f32 = lines.iter().map(|_| return ZONE_H + GAP).sum();
+    return Some(buttons + REASON_H);
 }
 
 /// The place of the buttons on the screen: `place`, or the bottom of the list when `place` is below it.
@@ -52,10 +62,10 @@ pub(crate) fn pinned(place: egui::Rect, list: egui::Rect) -> egui::Rect {
     return place.translate(egui::vec2(0.0, top - place.top()));
 }
 
-/// Shows the buttons in `place` during the drag of a branch, and gives the dialog that a drop opens.
+/// Shows the buttons in `place` during a drag, and gives the dialog that a drop opens.
 pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) -> Option<Topic> {
-    let full = drag::current_branch(ctx, snap).or_none()?;
-    let zones = zones(snap, &full).or_none()?;
+    let dragged = drag::current(ctx, snap).or_none()?;
+    let lines = zones(snap, &dragged.kind).or_none()?;
     return egui::Area::new(egui::Id::unique("drop_zones"))
         .order(egui::Order::Foreground)
         .fixed_pos(place.min)
@@ -67,11 +77,55 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
                 .show(area, |card| {
                     card.set_min_size(place.size());
                     card.set_max_width(place.width());
-                    return zone_line(card, zones);
+                    return zone_lines(card, lines);
                 })
                 .inner;
         })
         .inner;
+}
+
+/// The buttons for a branch: its full name. None when the snapshot does not have it any more.
+fn branch_zones(snap: &RepoSnapshot, full: &str) -> Option<Vec<Vec<Zone>>> {
+    let item = snap
+        .items
+        .iter()
+        .find(|item| return item.key == full)
+        .or_none()?;
+    let taken = drag::holder(snap, full).map(|worktree| {
+        return format!(
+            "{} is in {}",
+            drag::local_name(full),
+            folder_name(&worktree.path)
+        );
+    });
+    let new = new_zones(
+        Field::Create(item.tip, Some(short_name(full).to_owned())),
+        taken
+            .clone()
+            .map_or_else(|| return Ok(Start::Branch(full.to_owned())), Err),
+    );
+    let delete = Zone {
+        color: theme::RED,
+        label: "delete branch",
+        state: deletion(snap, full, taken),
+    };
+    match full.strip_prefix(LOCAL_PREFIX) {
+        None => return Some(vec![new.into_iter().chain([delete]).collect()]),
+        Some(branch) => {
+            let [rename, upstream] = [
+                ("rename", Field::Rename(branch.to_owned())),
+                ("set upstream", Field::Upstream(branch.to_owned())),
+            ]
+            .map(|(label, field)| {
+                return Zone {
+                    color: NEUTRAL,
+                    label,
+                    state: Ok(Topic::Setting(field)),
+                };
+            });
+            return Some(vec![new.into(), vec![rename, upstream, delete]]);
+        }
+    }
 }
 
 /// What deletes the branch, or why nothing can. `taken` tells which worktree has a local branch: a branch of a
@@ -98,7 +152,23 @@ fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<To
     return Err(format!("The project has no remote {remote}"));
 }
 
-/// Draws one button, and gives its dialog when the user drops the branch on it, or why it is off when the
+/// The buttons that create a branch or a worktree. `start` is where the worktree starts, or why it cannot.
+fn new_zones(branch: Field, start: Result<Start, String>) -> [Zone; 2] {
+    return [
+        Zone {
+            color: theme::BLUE,
+            label: "new branch",
+            state: Ok(Topic::Setting(branch)),
+        },
+        Zone {
+            color: theme::GREEN,
+            label: "new worktree",
+            state: start.map(Topic::NewWorktree),
+        },
+    ];
+}
+
+/// Draws one button, and gives its dialog when the user drops the thing on it, or why it is off when the
 /// pointer is on it.
 fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic, String>> {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -136,16 +206,26 @@ fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Colo
     return (fill, theme::ink(visuals, shown.color));
 }
 
-/// Draws the three buttons on one line, and the reason of the one under the pointer below them.
-fn zone_line(ui: &mut egui::Ui, zones: [Zone; 3]) -> Option<Topic> {
-    ui.spacing_mut().item_spacing = egui::vec2(GAP, 4.0);
-    let size = egui::vec2((ui.available_width() - 2.0 * GAP) / 3.0, ZONE_H);
+/// Draws a line of buttons that share the width.
+fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String>> {
+    let count: f32 = zones.iter().map(|_| return 1.0).sum();
+    let size = egui::vec2((ui.available_width() - (count - 1.0) * GAP) / count, ZONE_H);
     let mut found = None;
     ui.horizontal(|line| {
         for shown in zones {
             found = zone(line, shown, size).or_else(|| return found.take());
         }
     });
+    return found;
+}
+
+/// Draws the lines of buttons, and the reason of the one under the pointer below them.
+fn zone_lines(ui: &mut egui::Ui, lines: Vec<Vec<Zone>>) -> Option<Topic> {
+    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+    let mut found = None;
+    for zones in lines {
+        found = zone_line(ui, zones).or_else(|| return found.take());
+    }
     match found.or_none()? {
         Err(reason) => {
             let text = RichText::new(reason).size(LABEL_FONT).weak();
@@ -156,42 +236,20 @@ fn zone_line(ui: &mut egui::Ui, zones: [Zone; 3]) -> Option<Topic> {
     }
 }
 
-/// The buttons for a branch: its full name. None when the snapshot does not have it any more.
-fn zones(snap: &RepoSnapshot, full: &str) -> Option<[Zone; 3]> {
-    let item = snap
-        .items
-        .iter()
-        .find(|item| return item.key == full)
-        .or_none()?;
-    let taken = drag::holder(snap, full).map(|worktree| {
-        return format!(
-            "{} is in {}",
-            drag::local_name(full),
-            folder_name(&worktree.path)
-        );
-    });
-    return Some([
-        Zone {
-            color: theme::BLUE,
-            label: "new branch",
-            state: Ok(Topic::Setting(Field::Create(
-                item.tip,
-                Some(short_name(full).to_owned()),
-            ))),
-        },
-        Zone {
-            color: theme::GREEN,
-            label: "new worktree",
-            state: taken
-                .clone()
-                .map_or_else(|| return Ok(Topic::NewWorktree(full.to_owned())), Err),
-        },
-        Zone {
-            color: theme::RED,
-            label: "delete branch",
-            state: deletion(snap, full, taken),
-        },
-    ]);
+/// The lines of buttons for the dragged thing. More than one commit has none: only a branch gets them.
+fn zones(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Zone>>> {
+    match kind {
+        DragKind::Branch(full) => return branch_zones(snap, full),
+        DragKind::Commits(commits) => {
+            let at = commits.first().copied().or_none()?;
+            let start = Start::Commit {
+                at,
+                name: String::new(),
+            };
+            return (commits.len() == 1)
+                .then(|| return vec![new_zones(Field::Create(at, None), Ok(start)).into()]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -210,10 +268,13 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::drag::DragKind;
+
+    fn branch(full: &str) -> DragKind {
+        return DragKind::Branch(full.to_owned());
+    }
 
     /// Drags a branch, drops it on each zone in turn, and gives what each drop opens.
-    fn drops(full: &str) -> [Option<Topic>; 3] {
+    fn drops(kind: &DragKind) -> Vec<Option<Topic>> {
         let snap = snapshot();
         let ctx = theme::tests::context();
         let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(700.0, 600.0));
@@ -240,14 +301,15 @@ mod tests {
                 pressed,
             };
         };
-        let labels = zones(&snap, full).unwrap().map(|zone| return zone.label);
-        return labels.map(|label| {
+        let labels = zones(&snap, kind).unwrap().into_iter().flatten();
+        return labels.map(|zone| return zone.label).map(|label| {
             let start = egui::pos2(10.0, 10.0);
             frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
             egui::DragAndDrop::set_payload(
                 &ctx,
                 Dragged {
-                    kind: DragKind::Branch(full.to_owned()),
+                    holders: Vec::new(),
+                    kind: kind.clone(),
                     project: snap.path.clone(),
                 },
             );
@@ -265,7 +327,8 @@ mod tests {
             let (_, after) = frame(Vec::new());
             assert!(after.is_empty(), "no zone after the drop");
             return topic;
-        });
+        })
+        .collect();
     }
 
     fn new_branch(from: &str) -> Topic {
@@ -286,14 +349,13 @@ mod tests {
     fn pinned_keeps_the_buttons_in_the_list() {
         let list = egui::Rect::from_min_max(egui::pos2(0.0, 50.0), egui::pos2(300.0, 450.0));
         let top = |start: f32| {
-            let place =
-                egui::Rect::from_min_size(egui::pos2(10.0, start), egui::vec2(280.0, HEIGHT));
+            let place = egui::Rect::from_min_size(egui::pos2(10.0, start), egui::vec2(280.0, 50.0));
             let shown = pinned(place, list);
             assert_eq!(shown.size(), place.size());
             return shown.top();
         };
         assert_eq!(top(200.0), 200.0, "at their place");
-        assert!((top(900.0) + HEIGHT - 450.0).abs() < 0.01, "below the list");
+        assert!((top(900.0) + 50.0 - 450.0).abs() < 0.01, "below the list");
         assert_eq!(top(-300.0), 50.0, "above the list");
     }
 
@@ -347,31 +409,39 @@ mod tests {
     fn zones_accept_what_git_can_do_with_the_branch() {
         let free = "refs/heads/fix";
         assert_eq!(
-            drops(free),
+            drops(&branch(free)),
             [
                 Some(new_branch("fix")),
-                Some(Topic::NewWorktree(free.to_owned())),
+                Some(Topic::NewWorktree(Start::Branch(free.to_owned()))),
+                Some(Topic::Setting(Field::Rename("fix".to_owned()))),
+                Some(Topic::Setting(Field::Upstream("fix".to_owned()))),
                 Some(Topic::DeleteBranch("fix".to_owned())),
             ]
         );
         assert_eq!(
-            drops("refs/heads/feat/cart"),
-            [Some(new_branch("feat/cart")), None, None],
+            drops(&branch("refs/heads/feat/cart")),
+            [
+                Some(new_branch("feat/cart")),
+                None,
+                Some(Topic::Setting(Field::Rename("feat/cart".to_owned()))),
+                Some(Topic::Setting(Field::Upstream("feat/cart".to_owned()))),
+                None,
+            ],
             "a worktree has it"
         );
         let remote = "refs/remotes/origin/new";
         assert_eq!(
-            drops(remote),
+            drops(&branch(remote)),
             [
                 Some(new_branch("origin/new")),
-                Some(Topic::NewWorktree(remote.to_owned())),
+                Some(Topic::NewWorktree(Start::Branch(remote.to_owned()))),
                 Some(on_remote("origin", "new")),
             ]
         );
-        let [_, _, on_fork] = drops("refs/remotes/fork/new");
-        assert_eq!(on_fork, Some(on_remote("fork", "new")));
+        let on_fork = drops(&branch("refs/remotes/fork/new")).pop();
+        assert_eq!(on_fork, Some(Some(on_remote("fork", "new"))));
         assert_eq!(
-            drops("refs/remotes/origin/feat/cart"),
+            drops(&branch("refs/remotes/origin/feat/cart")),
             [
                 Some(new_branch("origin/feat/cart")),
                 None,
@@ -382,15 +452,35 @@ mod tests {
     }
 
     #[test]
+    fn zones_of_a_commit_create_and_the_ones_of_a_selection_are_missing() {
+        let at = Oid::from_bytes(&[2; 20]).unwrap();
+        let start = Start::Commit {
+            at,
+            name: String::new(),
+        };
+        assert_eq!(
+            drops(&DragKind::Commits(vec![at])),
+            [
+                Some(Topic::Setting(Field::Create(at, None))),
+                Some(Topic::NewWorktree(start)),
+            ]
+        );
+        assert!(zones(&snapshot(), &DragKind::Commits(vec![at, at])).is_none());
+    }
+
+    #[test]
     fn zones_tell_why_they_are_off() {
         let reasons = |full: &str| {
-            let found = zones(&snapshot(), full).unwrap();
-            return found.map(|zone| return zone.state.err());
+            let found = zones(&snapshot(), &branch(full)).unwrap().into_iter();
+            return found
+                .flatten()
+                .map(|zone| return zone.state.err())
+                .collect::<Vec<Option<String>>>();
         };
         let taken = Some("feat/cart is in cart".to_owned());
         assert_eq!(
             reasons("refs/heads/feat/cart"),
-            [None, taken.clone(), taken]
+            [None, taken.clone(), None, None, taken]
         );
         assert_eq!(
             reasons("refs/remotes/deleted/new"),
@@ -400,6 +490,6 @@ mod tests {
                 Some("The project has no remote deleted".to_owned())
             ]
         );
-        assert!(zones(&snapshot(), "refs/heads/gone").is_none());
+        assert!(zones(&snapshot(), &branch("refs/heads/gone")).is_none());
     }
 }

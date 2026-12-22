@@ -13,6 +13,8 @@ use eframe::egui::{
     RichText,
 };
 
+use crate::worker::Request;
+
 /// The seconds that an error stays on the screen.
 const ERROR_SECONDS: f32 = 10.0;
 /// The seconds that an information stays on the screen.
@@ -43,6 +45,8 @@ pub(crate) struct Notification {
     /// The name of the project that the notification is about.
     project: String,
     text: String,
+    /// What puts things back: the card then has a button.
+    undo: Option<Request>,
 }
 
 impl Notification {
@@ -51,7 +55,22 @@ impl Notification {
             kind,
             project,
             text,
+            undo: None,
         };
+    }
+
+    /// Adds the button that sends this request.
+    pub(crate) fn with_undo(mut self, undo: Option<Request>) -> Self {
+        self.undo = undo;
+        return self;
+    }
+
+    /// A card with a button stays as long as an error.
+    const fn seconds(&self) -> f32 {
+        if self.undo.is_some() {
+            return ERROR_SECONDS;
+        }
+        return self.kind.seconds();
     }
 }
 
@@ -71,18 +90,23 @@ impl Notifications {
     }
 
     /// Shows the notification of the moment at the bottom right, above the `bottom` pixels of the
-    /// footer, then counts the time of the frame.
-    pub(crate) fn show(&mut self, ctx: &egui::Context, bottom: f32) {
+    /// footer, then counts the time of the frame. Gives the request of the button after a click.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, bottom: f32) -> Option<Request> {
         let seconds = ctx.input(|input| return input.stable_dt.min(MAX_FRAME_SECONDS));
-        let is_hovered = match &self.shown {
-            None => false,
+        let (is_hovered, is_clicked) = match &self.shown {
+            None => (false, false),
             Some(shown) => card(ctx, shown, bottom),
         };
+        let undo = self
+            .shown
+            .take_if(|_| return is_clicked)
+            .and_then(|shown| return shown.notification.undo);
         self.tick(seconds, is_hovered);
         if self.shown.is_some() {
             // The bar moves, and the next notification comes without an input
             ctx.request_repaint();
         }
+        return undo;
     }
 
     /// The texts of the notification on the screen, then of the ones that wait.
@@ -106,7 +130,7 @@ impl Notifications {
                 if !is_hovered {
                     shown.elapsed += seconds.max(0.0);
                 }
-                if shown.elapsed >= shown.notification.kind.seconds() {
+                if shown.elapsed >= shown.notification.seconds() {
                     self.shown = None;
                 }
             }
@@ -136,17 +160,19 @@ struct Shown {
 impl Shown {
     /// The part of the time that is left, from 1 to 0.
     fn left(&self) -> f32 {
-        let seconds = self.notification.kind.seconds();
+        let seconds = self.notification.seconds();
         return ((seconds - self.elapsed) / seconds).clamp(0.0, 1.0);
     }
 }
 
-/// Draws the card above the `bottom` pixels of the window, and tells if the pointer is on it.
-fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> bool {
+/// Draws the card above the `bottom` pixels of the window. Tells if the pointer is on it, and if the user clicks its
+/// button.
+fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> (bool, bool) {
     let area = egui::Area::new(shown.id)
         .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN - bottom])
         .order(Order::Foreground)
         .show(ctx, |ui| {
+            let mut is_clicked = false;
             Frame::popup(ui.style()).show(ui, |inside| {
                 inside.set_width(WIDTH);
                 let notification = &shown.notification;
@@ -156,6 +182,9 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> bool {
                     Kind::Info => inside.visuals().text_color(),
                 };
                 inside.add(egui::Label::new(RichText::new(&notification.text).color(color)).wrap());
+                if notification.undo.is_some() {
+                    is_clicked = inside.button("undo").clicked();
+                }
                 inside.add_space(4.0);
                 inside.add(
                     ProgressBar::new(shown.left())
@@ -164,12 +193,15 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> bool {
                         .fill(color),
                 );
             });
+            return is_clicked;
         });
-    return area.response.contains_pointer();
+    return (area.response.contains_pointer(), area.inner);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::theme;
 
@@ -218,6 +250,55 @@ mod tests {
     }
 
     #[test]
+    fn the_button_gives_its_request_one_time_and_closes_the_card() {
+        let ctx = theme::tests::context();
+        let mut notifications = Notifications::default();
+        let undo = Request::Prune(PathBuf::from("/demo"));
+        notifications.push(notification(Kind::Info, "moved").with_undo(Some(undo)));
+        notifications.tick(0.0, false);
+        notifications.tick(INFO_SECONDS, false);
+        assert_eq!(notifications.texts(), ["moved"], "more time for the button");
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut request = None;
+            let mut output = ctx.run_ui(input, |ui| request = notifications.show(ui.ctx(), 30.0));
+            output.textures_delta.clear();
+            let place = output
+                .shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "undo");
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+            return (request, place);
+        };
+        frame(Vec::new());
+        frame(Vec::new());
+        let pos = frame(Vec::new()).1.unwrap();
+        let button = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![button(true)]);
+        let (request, _) = frame(vec![button(false)]);
+        assert!(matches!(request, Some(Request::Prune(_))));
+        assert!(frame(Vec::new()).0.is_none());
+        assert_eq!(notifications.texts(), Vec::<&str>::new());
+    }
+
+    #[test]
     fn the_card_stays_above_the_footer() {
         let ctx = theme::tests::context();
         let mut notifications = Notifications::default();
@@ -230,7 +311,9 @@ mod tests {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| notifications.show(ui.ctx(), 30.0));
+            let mut output = ctx.run_ui(input, |ui| {
+                assert!(notifications.show(ui.ctx(), 30.0).is_none());
+            });
             output.textures_delta.clear();
         }
         let id = notifications

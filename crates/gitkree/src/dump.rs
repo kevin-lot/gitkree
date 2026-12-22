@@ -108,6 +108,7 @@ mod tests {
             co_authors: Vec::new(),
             committer: Person::default(),
             description: String::new(),
+            message: String::new(),
             heads_of: Vec::new(),
             oid: zero,
             owner: None,
