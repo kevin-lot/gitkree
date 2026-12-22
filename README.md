@@ -22,6 +22,7 @@ gitkree shows the git history of more than one project in one window, with their
 - **Pull**: a click on `↓ 5` fetches, then moves the branch forward, or asks to confirm a rebase.
 - **Push**: a click on `↑ 2` pushes the branch. After a rebase of pushed commits, it asks to confirm a
   force push.
+- **Delete on origin**: a drop of a branch of `origin` deletes it, after you type its name.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
   worktree to switch this worktree. A trash button on its card removes a linked worktree.
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
@@ -36,7 +37,8 @@ gitkree shows the git history of more than one project in one window, with their
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local
 repositories, switches the branch of a worktree, creates and removes worktrees, changes the settings
-of a branch or of `origin`, rebases a branch, commits, fetches `origin`, pulls and pushes.
+of a branch or of `origin`, rebases a branch, commits, fetches `origin`, pulls and pushes, and
+deletes a branch of `origin`.
 
 ## Install
 

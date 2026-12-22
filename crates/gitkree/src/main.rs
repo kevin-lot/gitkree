@@ -4,6 +4,7 @@ mod app;
 mod commit_form;
 mod console;
 mod delete_dialog;
+mod delete_origin_dialog;
 mod dialog;
 mod diff_view;
 mod drag;

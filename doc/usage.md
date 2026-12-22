@@ -60,6 +60,7 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 | "New branch", over the graph | A [new branch](#new-branch) from the dragged one. |
 | "New worktree", over the graph | A [new worktree](#new-worktree) for the branch. |
 | "Delete branch", over the graph | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
+| "Delete on origin", over the graph | The [deletion](#delete-a-branch-of-origin) of a branch of `origin`, after a confirmation. |
 
 A place that shows no text does not accept the branch. A gray zone tells why: a branch can be in one
 worktree only. Press Esc to stop the drag.
@@ -132,7 +133,16 @@ of the main worktree or in the upstream of the branch.
 
 The notification gives the last commit of the branch: `git branch <name> <commit>` brings it back.
 gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
-or a bisect of the branch is in progress. A remote branch cannot be deleted: that is a push.
+or a bisect of the branch is in progress.
+
+### Delete a branch of origin
+Drag a branch of `origin` onto "Delete on origin", over the graph. The branch goes away for the whole team, and
+its open pull request closes. The dialog gives the number of the commits that no other branch of `origin` has.
+Type the name of the branch, then click "Delete on origin".
+
+The dialog [fetches](#fetch) `origin` first. Your local branch stays. The notification gives the command that brings the branch back. gitkree refuses the
+deletion, and changes nothing, for the main branch, or when a person pushed on the branch since this
+fetch.
 
 ### Fetch
 Click "Fetch", on the right of the name of the project, to get the new commits of `origin`. It runs
@@ -165,8 +175,8 @@ Hover `↑ 2`, on the right of a local branch: a word tells what a click does.
   many commits `origin` loses and gets. Click "Force push" to confirm. The server refuses it when a person
   pushed in the meantime. The main branch has no force push.
 
-The hook `pre-push` runs in the worktree of the branch. As for a [fetch](#fetch), gitkree cannot ask for a password. A branch without an
-upstream has no arrow: push it one time with `git push -u origin <branch>`.
+The hook `pre-push` runs in the worktree of the branch. As for a [fetch](#fetch), gitkree cannot ask for a
+password. A branch without an upstream has no arrow: push it one time with `git push -u origin <branch>`.
 
 ### Rebase
 Drag a local branch onto the name of the other branch, local or remote. gitkree tells how many commits it

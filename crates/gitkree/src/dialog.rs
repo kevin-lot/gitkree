@@ -18,6 +18,10 @@ use crate::delete_dialog::{
     self,
     DeleteDialog,
 };
+use crate::delete_origin_dialog::{
+    self,
+    DeleteOriginDialog,
+};
 use crate::options_dialog::{
     self,
     Options,
@@ -52,6 +56,7 @@ use crate::worktree_dialog::{
 
 pub(crate) enum Dialog {
     Delete(DeleteDialog),
+    DeleteOnOrigin(DeleteOriginDialog),
     Options(OptionsDialog),
     Push(PushDialog),
     Rebase(RebaseDialog),
@@ -72,6 +77,9 @@ impl Dialog {
         match topic {
             Topic::DeleteBranch(branch) => {
                 return Self::Delete(DeleteDialog::new(project, branch));
+            }
+            Topic::DeleteOnOrigin(branch) => {
+                return Self::DeleteOnOrigin(DeleteOriginDialog::new(project, branch));
             }
             Topic::ForcePush(branch) => return Self::Push(PushDialog::new(project, branch)),
             Topic::NewWorktree(branch) => {
@@ -97,6 +105,7 @@ impl Dialog {
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
             Self::Delete(dialog) => return show_delete(dialog, ctx),
+            Self::DeleteOnOrigin(dialog) => return show_delete_on_origin(dialog, ctx),
             Self::Options(dialog) => return show_options(dialog, ctx),
             Self::Push(dialog) => return show_push(dialog, ctx),
             Self::Rebase(dialog) => return show_rebase(dialog, ctx),
@@ -123,6 +132,8 @@ pub(crate) struct Outcome {
 pub(crate) enum Topic {
     /// The deletion of a local branch: its short name.
     DeleteBranch(String),
+    /// The deletion of a branch of `origin`: its short name, without `origin/`.
+    DeleteOnOrigin(String),
     /// The force push of a local branch: its short name.
     ForcePush(String),
     /// A new worktree for a branch: its full name.
@@ -214,6 +225,29 @@ fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
         delete_dialog::Answer::Plan => (false, Some(Request::PlanDelete(project, branch))),
         delete_dialog::Answer::Run(tip) => {
             (true, Some(Request::DeleteBranch(project, branch, tip)))
+        }
+    };
+    return Outcome {
+        closes,
+        options: None,
+        request,
+    };
+}
+
+fn show_delete_on_origin(dialog: &mut DeleteOriginDialog, ctx: &egui::Context) -> Outcome {
+    let answer = match dialog.show(ctx) {
+        None => return Outcome::default(),
+        Some(answer) => answer,
+    };
+    let project = dialog.project().to_path_buf();
+    let (closes, request) = match answer {
+        delete_origin_dialog::Answer::Close => (true, None),
+        delete_origin_dialog::Answer::Plan => {
+            let branch = dialog.branch().to_owned();
+            (false, Some(Request::PlanDeleteOnOrigin(project, branch)))
+        }
+        delete_origin_dialog::Answer::Run(plan) => {
+            (true, Some(Request::DeleteOnOrigin(project, plan)))
         }
     };
     return Outcome {
