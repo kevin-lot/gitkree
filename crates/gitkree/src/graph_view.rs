@@ -378,10 +378,7 @@ impl<'view> Scene<'view> {
     /// is at the height `middle`. `color` is the one of their commit.
     fn draw_popup(&self, x: f32, middle: f32, refs: &[&RefLabel], color: Color32) {
         let visuals = &self.popup.ctx().global_style().visuals;
-        let width = refs
-            .iter()
-            .map(|label| return ref_w(&self.popup, label, &self.linked_branches))
-            .fold(0.0, f32::max);
+        let width = widest_w(&self.popup, refs, &self.linked_branches);
         let height = px(refs.len()) * (CHIP_H + CHIP_GAP) - CHIP_GAP;
         let back = Rect::from_min_size(
             Pos2::new(x - POPUP_PAD, middle - CHIP_H / 2.0 - POPUP_PAD),
@@ -468,13 +465,6 @@ impl<'view> Scene<'view> {
         );
     }
 
-    /// The width of the first label of a row.
-    fn first_w(&self, painter: &egui::Painter, branches: &[&RefLabel]) -> f32 {
-        return branches.first().map_or(0.0, |label| {
-            return ref_w(painter, label, &self.linked_branches);
-        });
-    }
-
     /// The painter of the graph column.
     fn graph_painter(&self, view: &RowView<'_>) -> egui::Painter {
         let left = view.rect.left() + self.branches_w;
@@ -510,7 +500,7 @@ impl<'view> Scene<'view> {
         match kind {
             RowKind::Commit(commit) => {
                 let (branches, _) = split_refs(&commit.refs);
-                let width = self.first_w(painter, &branches);
+                let width = widest_w(painter, &branches, &self.linked_branches);
                 let full = branch_at(&branches, width, x).or_none()?;
                 return full.strip_prefix("refs/heads/").map(str::to_owned);
             }
@@ -738,7 +728,8 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             match (&kind, response.interact_pointer_pos()) {
                 (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
                     let (branches, _) = split_refs(&commit.refs);
-                    let label_w = scene.first_w(&painter, &branches);
+                    // Under the pointer, all the labels have the width of the widest one
+                    let label_w = widest_w(&painter, &branches, &scene.linked_branches);
                     *switch = branch_at(&branches, label_w, clicked_at.x - rect.left())
                         .or_else(|| return switch.take());
                 }
@@ -985,6 +976,14 @@ fn uncommitted_text(count: usize) -> String {
     return format!("Uncommitted changes ({count})");
 }
 
+/// The width of the widest label: the popup gives it to all the labels of a row.
+fn widest_w(painter: &egui::Painter, refs: &[&RefLabel], linked_branches: &HashSet<&str>) -> f32 {
+    return refs
+        .iter()
+        .map(|label| return ref_w(painter, label, linked_branches))
+        .fold(0.0, f32::max);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1084,5 +1083,25 @@ mod tests {
         assert_eq!(names, ["main", "origin/main"]);
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].name, "v1.0");
+    }
+
+    #[test]
+    fn widest_w_covers_the_first_label_of_the_popup() {
+        let ctx = theme::tests::context();
+        let mut widths = [0.0; 3];
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (short, long) = (
+                label("dev", RefKind::LocalBranch),
+                label("origin/feat/search", RefKind::RemoteBranch),
+            );
+            let linked = HashSet::new();
+            widths = [vec![&short], vec![&long], vec![&short, &long]]
+                .map(|refs| return widest_w(ui.painter(), &refs, &linked));
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let [short, long, group] = widths;
+        assert!(short < long, "{short} {long}");
+        assert!((group - long).abs() < 0.01, "{group} {long}");
     }
 }

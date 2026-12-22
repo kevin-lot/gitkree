@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use git2::{
+    Config,
     Direction,
     ErrorCode,
     Oid,
@@ -61,10 +62,7 @@ pub fn all(project: &Path) -> Result<usize, Refusal> {
     let mut failures = Vec::new();
     for name in names.iter().flatten() {
         // The user can keep a remote out of `git fetch --all`
-        if config
-            .get_bool(&format!("remote.{name}.skipFetchAll"))
-            .unwrap_or(false)
-        {
+        if is_skipped(&config, name) {
             continue;
         }
         match remote(project, name) {
@@ -149,6 +147,15 @@ fn failures_text(failures: &[(String, Refusal)]) -> String {
     return lines.join("\n");
 }
 
+/// True when `git fetch --all` does not fetch the remote. The two keys are synonyms for git.
+fn is_skipped(config: &Config, name: &str) -> bool {
+    return ["skipDefaultUpdate", "skipFetchAll"].iter().any(|key| {
+        return config
+            .get_bool(&format!("remote.{name}.{key}"))
+            .unwrap_or(false);
+    });
+}
+
 /// Runs `git fetch` and waits for its end.
 fn run(repo: &Repository, remote: &str, prunes: bool) -> Result<(), Refusal> {
     let mut command = git_program::network_command(repo);
@@ -217,9 +224,15 @@ mod tests {
                 .unwrap();
         }
         let mut config = repo.config().unwrap();
-        config.set_bool("remote.backup.skipFetchAll", true).unwrap();
-        commit(&server, MAIN, &[server.refname_to_id(MAIN).unwrap()]);
-        assert_eq!(all(&project).unwrap(), 2, "main of the two remotes");
+        for key in [
+            "remote.backup.skipDefaultUpdate",
+            "remote.backup.skipFetchAll",
+        ] {
+            config.set_bool(key, true).unwrap();
+            commit(&server, MAIN, &[server.refname_to_id(MAIN).unwrap()]);
+            assert_eq!(all(&project).unwrap(), 2, "main of the two remotes");
+            config.remove(key).unwrap();
+        }
     }
 
     fn commit(repo: &Repository, reference: &str, parents: &[Oid]) -> Oid {
