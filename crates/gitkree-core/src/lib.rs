@@ -3,6 +3,7 @@
 
 pub mod changes;
 pub mod checkout;
+pub mod colors;
 pub mod commit;
 pub mod delete;
 pub mod delete_remote_branch;

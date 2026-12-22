@@ -65,12 +65,16 @@ name of the branch in gray. On its right, it shows these counts. A count of zero
 - The folder of the project opens from the [footer](footer.md).
 
 ### Labels of the graph
-The labels of the graph have the icons `link` and `cloud` before the name. A local branch in no linked
-worktree has no icon. A tag label has the Phosphor `tag` icon.
-The label of a local branch has the color of its commit, on a soft background. The remote branches and the
-tags are gray. A label is as wide as its text, up to a limit.
+| Label | Look |
+|---|---|
+| Branch of a worktree | A text and a frame, in the color of the branch. |
+| Other local branch, branch of a remote | A text in the color of the branch. |
+| Tag | A gray text on the right of the row, before the age. |
 
-The look of the app is in [0021](../decision/0021-the-look-of-the-app.md).
+A label has no icon and no background. It is as wide as its text, up to a limit.
+
+The look of the app is in [0021](../decision/0021-the-look-of-the-app.md), and the one of the graph in
+[0026](../decision/0026-the-look-of-the-graph.md).
 
 ## Examples
 Good: the section of the linked worktree `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`.

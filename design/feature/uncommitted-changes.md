@@ -11,7 +11,7 @@ The first rows of the graph show "Uncommitted changes (n)": one row for each wor
 where `n` is the number of files. A clean worktree has no row.
 
 ### Row
-- The label on the left has the name of the worktree, as in the sidebar.
+- The row has no label: the dashed line goes to the branch. The details show the name of the worktree.
 - The node is a dashed circle, and a dashed line goes to the last commit of the worktree. They have
   the color of the last commit of the worktree, as in the sidebar.
 - The main worktree is the first one. The others keep the order of git.

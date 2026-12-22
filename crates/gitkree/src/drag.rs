@@ -296,6 +296,7 @@ mod tests {
             };
         };
         return RepoSnapshot {
+            colors: Vec::new(),
             commits: Vec::new(),
             git_dir: PathBuf::new(),
             graph: Layout::default(),

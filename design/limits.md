@@ -3,7 +3,7 @@
 What the app does not do, and why.
 
 - The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitkree/src/app.rs`).
-- The branches have 12 colors: two branches can have the same color.
+- The branches have 12 colors: with more branches, two of them can have the same color.
 - The app does not find a file that a commit renames and changes when the added files × the deleted
   files of the commit are more than 1 000 000 (`MAX_COMPARED_PAIRS` in
   `crates/gitkree-core/src/changes.rs`). This search takes seconds. Git has the same limit.

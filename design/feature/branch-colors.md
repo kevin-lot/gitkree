@@ -21,18 +21,22 @@ shows its last commit.
   - When two branches are at the same distance, the first one of the sidebar gives the color.
 - A commit that no branch reaches along the first parents, such as the side of a merge whose branch
   is deleted, is gray.
-- The color of a branch comes from its name: a branch keeps its color between two loads. The
-  colors are less bright than the text. There are 12 colors: see the [limits](../limits.md).
+- A local branch and its branch on a remote have the same color: the one with the same name, or its upstream.
+- The color comes from the name of the branch. When two branches would have the same color, the second one takes a
+  free one. There are 12 colors: see the [limits](../limits.md).
+- A branch can change its color when a branch appears or goes away.
 
-### Lines and rings
+### Lines
 - A line goes from a commit to its parent, and it has the color of the commit. A line that joins the
   lane of another line takes the color of this lane: the line of the main branch stays gray.
-- A ring marks the last commit of each worktree, in the color of this commit.
+- The line of an active branch is thick. A branch is active when a worktree has it. Its line is its last commit and
+  the first parents, down to the first commit.
+- The other lines are thin, such as the line from a merge to its second parent.
 - The uncommitted changes of a worktree have the color of its last commit.
 
 ### Sidebar
 - The dot of an item has the color of its last commit. The dot of an item on the main branch is gray.
-- So two items on the same commit, such as `feat/x` and `origin/feat/x`, have a dot of the same color.
+- So `feat/x` and `origin/feat/x` have a dot of the same color.
 - A click on an item selects its last commit in the details, and scrolls the graph to it. The item
   of another project activates this project.
 - A double-click on a branch switches the main worktree to it: see [branch switch](branch-switch.md).

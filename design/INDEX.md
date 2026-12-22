@@ -26,6 +26,7 @@
 - [decision/0023-one-frame-for-the-open-project.md](decision/0023-one-frame-for-the-open-project.md)
 - [decision/0024-show-the-last-git-command.md](decision/0024-show-the-last-git-command.md)
 - [decision/0025-change-the-history-from-the-graph.md](decision/0025-change-the-history-from-the-graph.md)
+- [decision/0026-the-look-of-the-graph.md](decision/0026-the-look-of-the-graph.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)

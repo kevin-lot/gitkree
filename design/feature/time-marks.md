@@ -29,7 +29,7 @@ A month has 30 days and a year has 365 days.
 - The marks move with the time, without a load of the project.
 
 ### Columns
-The text has its column at the right end of the row. The graph does not show the id of the commits:
+The text has its column at the right end of the row, always in the view. The tags are before it. The graph does not show the id of the commits:
 the details show it.
 
 ## Examples

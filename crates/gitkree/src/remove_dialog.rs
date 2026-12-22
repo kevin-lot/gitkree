@@ -165,6 +165,7 @@ mod tests {
 
     fn snapshot() -> RepoSnapshot {
         return RepoSnapshot {
+            colors: Vec::new(),
             commits: Vec::new(),
             git_dir: PathBuf::from("/project/.git"),
             graph: graph::Layout::default(),
