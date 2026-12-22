@@ -17,6 +17,8 @@ use gitkree_core::git::{
 };
 use gitkree_core::reset::Order;
 
+use crate::theme;
+
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
@@ -51,8 +53,7 @@ impl ResetDialog {
 
     /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("reset")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "reset").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -127,7 +128,7 @@ mod tests {
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
         let mut shown = ResetDialog::new(Path::new("/project"), &snapshot(), order.clone());
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut frame = || {
             let input = egui::RawInput {
                 events: vec![egui::Event::Key {

@@ -24,10 +24,11 @@ The app saves the projects every 30 seconds, and when it stops.
 The sidebar is an accordion: click the title of a project to open it, and the others close. The active
 project is always open. A project shows cards:
 
-1. **The main worktree.** The name of its folder, underlined, then its branch.
+1. **The main worktree.** The name of its folder, then its branch.
 2. **The linked worktrees.** One card for each of them, with a link icon before the name.
 3. **The local branches** that are in no worktree, with a laptop icon.
-4. **The remote branches**, with a cloud icon. A branch of `origin` shows without `origin/`.
+4. **The remotes.** One card for each remote that has a branch, `origin` first: a cloud icon and the name of
+   the remote, then its branches.
 
 A branch can be in one worktree only, and a worktree has one branch at a time. A worktree without a
 branch shows "detached at <id>" in orange.
@@ -41,7 +42,7 @@ On the right of a branch:
 A count of zero does not show. The arrows compare the branch with its upstream, as it was at the last
 [fetch](#fetch). Hover the branch of a linked worktree to see its distance to the main worktree.
 
-An item has the color of its branch in the graph. Click an item to see its last commit: the graph
+The dot of an item has the color of its branch in the graph. Click an item to see its last commit: the graph
 scrolls to it, and the details show it. Hover the name of a worktree to see its folder.
 
 In the graph, a link is a branch that is checked out in a linked worktree, and a cloud is a remote
@@ -55,14 +56,15 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 
 | Drop on | Result |
 |---|---|
-| The name of a worktree: "Switch" | The worktree [switches](#switch) to the branch. |
-| The name of a branch: "Rebase onto" | The [rebase](#rebase) dialog opens. |
-| "New branch", over the graph | A [new branch](#new-branch) from the dragged one. |
-| "New worktree", over the graph | A [new worktree](#new-worktree) for the branch. |
-| "Delete branch", over the graph | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
-| "Delete on origin", over the graph | The [deletion](#delete-a-branch-of-origin) of a branch of `origin`, after a confirmation. |
+| The name of a worktree: "switch" | The worktree [switches](#switch) to the branch. |
+| The name of a branch: "rebase onto" | The [rebase](#rebase) dialog opens. |
+| "New branch", under the branches | A [new branch](#new-branch) from the dragged one. |
+| "New worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
+| "Delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
+| "Delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
 
-A place that shows no text does not accept the branch. A gray zone tells why: a branch can be in one
+A place that shows no text does not accept the branch. Put the
+pointer on a gray button to see why: a branch can be in one
 worktree only. Press Esc to stop the drag.
 
 ### Switch
@@ -89,7 +91,7 @@ The folder is in `.worktrees/<project>`, next to the project. To use a different
 projects, click the gear at the bottom of the sidebar.
 
 ### Remove a worktree
-Put the pointer on the card of a linked worktree, click the trash button, and confirm. gitkree
+Hover the trash icon on the card of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
 deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
 The main worktree cannot be removed.
 
@@ -127,7 +129,7 @@ does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 get the branches of the new repository.
 
 ### Delete a branch
-Drag a local branch onto "Delete branch", over the graph, and confirm. It deletes the branch and its
+Drag a local branch onto "Delete branch" and confirm. It deletes the branch and its
 settings, such as its upstream. The confirmation gives the number of the commits that are not in the HEAD
 of the main worktree or in the upstream of the branch.
 
@@ -135,18 +137,18 @@ The notification gives the last commit of the branch: `git branch <name> <commit
 gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
 or a bisect of the branch is in progress.
 
-### Delete a branch of origin
-Drag a branch of `origin` onto "Delete on origin", over the graph. The branch goes away for the whole team, and
-its open pull request closes. The dialog gives the number of the commits that no other branch of `origin` has.
-Type the name of the branch, then click "Delete on origin".
+### Delete a branch of a remote
+Drag a branch of `origin`, or of a different remote, onto "Delete branch". The branch goes away for the whole
+team, and its open pull request closes. The dialog gives the number of the commits that no other branch of the
+remote has. Type the name of the branch, then click "Delete on origin".
 
-The dialog [fetches](#fetch) `origin` first. Your local branch stays. The notification gives the command that brings the branch back. gitkree refuses the
-deletion, and changes nothing, for the main branch, or when a person pushed on the branch since this
+The dialog [fetches](#fetch) the remote first. Your local branch stays. The notification gives the command that
+brings the branch back. gitkree refuses the deletion, and changes nothing, for the main branch, or when a person pushed on the branch since this
 fetch.
 
 ### Fetch
-Click "Fetch", on the right of the name of the project, to get the new commits of `origin`. It runs
-`git fetch --prune origin`: the remote branches that the server does not have any more go away. Your
+Click "Fetch", on the right of the name of the project, to get the new commits of all the remotes, as
+`git fetch --all --prune`. The remote branches that the server does not have any more go away. Your
 local branches, your tags and your files stay. A notification gives the result, and the graph changes.
 
 The fetch needs the `git` program. It uses your SSH config, your SSH agent and your credential helpers.
@@ -156,23 +158,23 @@ gitkree cannot ask for a password: when git needs one, the fetch stops with the 
 - For a new server, run `git fetch` one time in a terminal, to accept its key.
 
 ### Pull
-Hover `↓ 5`, on the right of a local branch: it becomes "Pull". Click it to get the new commits of its
-upstream. gitkree [fetches](#fetch) `origin` first.
+Hover `↓ 5`, on the right of a local branch: it becomes "pull". Click it to get the new commits of its
+upstream. gitkree [fetches](#fetch) the remote of the upstream first.
 
 - **The branch has no commit of its own**: it moves forward, with the files of its worktree. Your changes
   that are not committed stay. When the pull would lose one of them, it is refused and nothing changes.
 - **The branch has commits of its own** (`↑ 2 ↓ 5`): the [rebase](#rebase) dialog opens. Click "Rebase" to
   confirm.
 
-The notification gives the old commit of the branch. A branch whose upstream is not on `origin` is refused.
+The notification gives the old commit of the branch.
 
 ### Push
 Hover `↑ 2`, on the right of a local branch: a word tells what a click does.
 
-- **Push**: the commits go to the branch of `origin` with the same name.
-- **Pull first**: the upstream has commits that the branch does not have. The click [pulls](#pull) them.
-- **Force push…**: you wrote pushed commits again, for example with a [rebase](#rebase). A dialog tells how
-  many commits `origin` loses and gets. Click "Force push" to confirm. The server refuses it when a person
+- **push**: the commits go to the upstream, on `origin` or on a different remote.
+- **pull first**: the upstream has commits that the branch does not have. The click [pulls](#pull) them.
+- **force push…**: you wrote pushed commits again, for example with a [rebase](#rebase). A dialog tells how
+  many commits the remote loses and gets. Click "Force push" to confirm. The server refuses it when a person
   pushed in the meantime. The main branch has no force push.
 
 The hook `pre-push` runs in the worktree of the branch. As for a [fetch](#fetch), gitkree cannot ask for a

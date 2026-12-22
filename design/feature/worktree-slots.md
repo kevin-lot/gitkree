@@ -23,20 +23,20 @@ slots: the rule of git becomes visible, and needs no text.
 |---|---|
 | Worktree | A slot: a card with the name of its folder, then its branch. |
 | Main worktree | The first slot, without an icon. The linked worktrees have one. |
-| Branch of a worktree | The object in the slot, with the color of the branch. |
+| Branch of a worktree | The object in the slot, with a dot in the color of the branch. |
 | Worktree without a branch | An object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
 | Local branch in a worktree | Only in its slot, not on the shelf. |
-| Remote branch | A row in a card under the shelf. |
+| Remote branch | A row in the card of its remote, under the shelf. |
 
 ### Slot
 - The header gives the name of the folder.
 - The object gives the branch, the number of the changes, and the distance of the branch to its
   upstream ([sidebar items](sidebar-items.md)). The tooltip gives the distance to the branch of the
   main worktree.
-- When the pointer is on the card of a linked worktree, a trash button (Phosphor `trash`) shows on the
-  right of its name. It opens the confirmation of the removal
-  ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no button.
+- A gray trash icon (Phosphor `trash`) is on the right of the name of a linked worktree. Under the pointer,
+  it becomes "remove…" in red, as the arrow of a [push](branch-push.md). A click opens the confirmation of the removal
+  ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no icon.
 - A click on a slot shows its last commit, as a click on a row does today.
 - A double-click on an object on the shelf switches the main worktree, as today
   ([branch switch](branch-switch.md)).
@@ -45,20 +45,21 @@ slots: the rule of git becomes visible, and needs no text.
 The screen tells the result before the drop ([0017](../decision/0017-act-on-a-branch-with-a-drag.md)):
 
 - The name of the action shows on the right of each place that accepts the drop, in the place of the
-  counts: "Switch" in green, "Rebase onto" in purple, "Cherry-pick" in blue.
+  counts: "switch" in green, "rebase onto" in purple, "cherry-pick" in blue.
 - The place under the pointer has a background in this color. No place has a dashed line.
 - The row that the user drags shows "dragged", and its name follows the pointer.
-- Three zones show over the graph during the drag of a branch. A zone that is off is gray, and gives the
-  reason.
+- Three buttons show side by side under the remote branches during the drag of a branch
+  ([0021](../decision/0021-the-look-of-the-app.md)). A button that is off is gray, and gives the reason under
+  the pointer.
 
 | Drag | Drop on | Result | Git |
 |---|---|---|---|
 | A branch that no worktree has | The name of a worktree | The worktree switches to the branch. | `git switch` in this worktree |
-| A local branch | The name of a different branch, also of `origin` | The [rebase](branch-rebase.md) dialog. | `git rebase` |
+| A local branch | The name of a different branch, also of a remote | The [rebase](branch-rebase.md) dialog. | `git rebase` |
 | A branch | "New branch" | A dialog for the name. The new branch starts at the last commit of the branch. | `git branch` |
 | A branch that no worktree has | "New worktree" | A dialog for the name of the folder. | `git worktree add` |
 | A local branch that no worktree has | "Delete branch" | A confirmation. | `git branch -D` |
-| A branch of `origin` | "Delete on origin" | The [confirmation](branch-delete-on-origin.md) with the name of the branch. | `git push origin --delete` |
+| A branch of a remote | "Delete branch" | The [confirmation](branch-delete-on-remote.md) with the name of the branch. | `git push <remote> --delete` |
 | A commit of the graph | The name of a worktree, or its branch | The commit is applied on the branch. | `git cherry-pick` |
 
 A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go
@@ -96,8 +97,8 @@ Good: the user drags `fix/file-click` from the shelf to "New worktree", and pres
 Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is
 applied on `feat/history-search`, and the files of this worktree follow.
 
-Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows "Switch". `main` is in
+Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows "switch". `main` is in
 the main worktree. A second checkout of `main` would get files that do not match it after the next
 commit.
 
-Bad: each card shows a trash button at all times. The user reads a button that they almost never use.
+Bad: the trash icon is red at all times. The user looks at a thing that they almost never use.

@@ -1,4 +1,4 @@
-//! Pulls a local branch: a fetch of `origin`, then the branch moves forward to its upstream. A branch with
+//! Pulls a local branch: a fetch of the remote of its upstream, then the branch moves forward to its upstream. A branch with
 //! commits of its own needs a rebase, which the user confirms: see [`rebase`].
 
 use std::path::Path;
@@ -22,9 +22,6 @@ use crate::rebase::{
 use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
-/// The name that git gives to the remote of an upstream that is a local branch.
-const LOCAL_REMOTE: &str = ".";
-const ORIGIN: &str = "origin";
 
 /// What a pull did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +43,6 @@ pub enum Refusal {
     NoUpstream,
     #[error(transparent)]
     Open(#[from] OpenError),
-    #[error("its upstream is on {0}: gitkree fetches only origin")]
-    OtherRemote(String),
     /// The history of the upstream changed during the fetch: only a rebase can bring its commits.
     #[error("the branch has commits that its upstream does not have: pull again to rebase it")]
     OwnCommits,
@@ -59,21 +54,17 @@ pub enum Refusal {
 /// local branch needs no fetch. It blocks until the end of the fetch.
 ///
 /// # Errors
-/// When the branch has no upstream, when its remote is not `origin`, or when the fetch fails.
+/// When the branch has no upstream, or when the fetch fails.
 pub fn fetch(project: &Path, branch: &str) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let remote = repo
-        .branch_upstream_remote(&format!("{LOCAL_PREFIX}{branch}"))
-        .map_err(|_none| return Refusal::NoUpstream)
+    let remote = settings::upstream_remote(&repo, branch)
+        .ok_or(Refusal::NoUpstream)
         .or_error()?;
-    match remote.as_str().unwrap_or_default() {
-        LOCAL_REMOTE => return Ok(()),
-        ORIGIN => {
-            fetch::origin(project).or_error()?;
-            return Ok(());
-        }
-        other => return Err(Refusal::OtherRemote(other.to_owned())),
+    if remote == settings::LOCAL_REMOTE {
+        return Ok(());
     }
+    fetch::remote(project, &remote).or_error()?;
+    return Ok(());
 }
 
 /// Moves the local branch `branch`, a short name, forward to its upstream, as `git merge --ff-only` does.
@@ -157,6 +148,7 @@ mod tests {
     use crate::checkout::SwitchError;
 
     const MAIN: &str = "refs/heads/main";
+    const ORIGIN: &str = "origin";
     const REMOTE: &str = "refs/remotes/origin/main";
 
     #[test]
@@ -206,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_upstream_or_an_other_remote_is_refused() {
+    fn a_missing_upstream_or_an_unknown_remote_is_refused() {
         let (dir, server, clone) = repositories();
         let root = tip(&server, MAIN);
         clone
@@ -223,7 +215,7 @@ mod tests {
         config.set_str("branch.main.remote", "fork").unwrap();
         let other = pull(&dir, "main").unwrap_err();
         assert!(
-            matches!(&other, Refusal::OtherRemote(name) if name == "fork"),
+            matches!(&other, Refusal::Fetch(fetch::Refusal::Unknown(name)) if name == "fork"),
             "{other}"
         );
     }
@@ -241,6 +233,19 @@ mod tests {
         assert_eq!(text, "3");
         assert!(clone.statuses(None).unwrap().is_empty(), "a clean worktree");
         assert_eq!(pull(&dir, "main").unwrap().commits, 0, "nothing new");
+    }
+
+    #[test]
+    fn a_pull_uses_the_remote_of_the_upstream() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        clone.remote_rename(ORIGIN, "fork").unwrap();
+        // The pull does not need it
+        clone.remote(ORIGIN, "/no/such/repository").unwrap();
+        let new = commit(&server, "two", &[("a", "2")], &[root]);
+        assert_eq!(pull(&dir, "main").unwrap().commits, 1);
+        assert_eq!(tip(&clone, MAIN), new);
+        assert_eq!(tip(&clone, "refs/remotes/fork/main"), new);
     }
 
     #[test]
@@ -333,7 +338,7 @@ mod tests {
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         let mut config = clone.config().unwrap();
         config.set_bool("commit.gpgsign", false).unwrap();
-        fetch::origin(&dir.path().join("clone")).unwrap();
+        fetch::remote(&dir.path().join("clone"), ORIGIN).unwrap();
         clone.reference(MAIN, root, false, "clone").unwrap();
         clone
             .checkout_head(Some(CheckoutBuilder::new().force()))

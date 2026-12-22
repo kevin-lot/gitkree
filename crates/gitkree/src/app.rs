@@ -19,7 +19,6 @@ use eframe::egui::{
     Frame,
     Margin,
     RichText,
-    style::ScrollStyle,
 };
 use git2::Oid;
 use jiff::{
@@ -68,6 +67,7 @@ use crate::sidebar::{
     ItemAction,
     PullOrder,
 };
+use crate::theme;
 use crate::touchpad::Touchpad;
 use crate::worker::{
     Request,
@@ -85,7 +85,7 @@ use gitkree_core::changes::{
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
-use gitkree_core::delete_origin;
+use gitkree_core::delete_remote_branch;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{
     Context,
@@ -225,8 +225,7 @@ impl GitkreeApp {
             None => Persisted::default(),
             Some(storage) => eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default(),
         };
-        cc.egui_ctx.all_styles_mut(set_style);
-        icons::set_fonts(&cc.egui_ctx);
+        theme::set(&cc.egui_ctx);
         let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
         let mut app = Self {
             colors: HashMap::new(),
@@ -355,6 +354,20 @@ impl GitkreeApp {
             ) => self.worktree_details(ui, snap, &folder),
         }
         self.reveals_file = false;
+    }
+
+    /// Shows the drop buttons at their place, or at the bottom of the list when the place is below it.
+    fn drop_buttons(&mut self, ctx: &egui::Context, place: Option<egui::Rect>, list: egui::Rect) {
+        let (project, below) = match (self.saved.active.clone(), place) {
+            (None, _) | (_, None) => return,
+            (Some(project), Some(below)) => (project, below),
+        };
+        let shown = drop_zones::pinned(below, list);
+        let dropped = match self.repos.get(&project) {
+            None | Some(RepoState::Error(_) | RepoState::Loading) => None,
+            Some(RepoState::Ready(snap)) => drop_zones::show(ctx, shown, snap),
+        };
+        self.open_dropped(&project, dropped);
     }
 
     /// Asks the worker to follow the active project, when the window has the focus.
@@ -580,15 +593,14 @@ impl GitkreeApp {
         }
     }
 
-    /// Opens the dialog of a drop on a zone of the graph.
+    /// Opens the dialog of a drop on a button of the sidebar.
     fn open_dropped(&mut self, project: &Path, dropped: Option<Topic>) {
         match dropped {
             None => {}
             // One fetch or push of a project at a time: this dialog starts with a fetch
-            Some(Topic::DeleteOnOrigin(branch)) if !self.fetching.insert(project.to_path_buf()) => {
-                let text = format!(
-                    "No deletion of origin/{branch}: wait for the end of the fetch or push"
-                );
+            Some(Topic::DeleteOnRemote(target)) if !self.fetching.insert(project.to_path_buf()) => {
+                let text =
+                    format!("No deletion of {target}: wait for the end of the fetch or push");
                 self.notify(project, Kind::Error, text);
             }
             Some(topic) => self.open_dialog(project, topic),
@@ -657,15 +669,15 @@ impl GitkreeApp {
             Response::DeletePlanned(project, branch, plan) => {
                 self.receive_delete_plan(&project, &branch, plan);
             }
-            Response::DeletePlannedOnOrigin(project, branch, plan) => {
+            Response::DeletePlannedOnRemote(project, target, plan) => {
                 self.fetching.remove(&project);
-                self.receive_origin_plan(&project, &branch, plan);
+                self.receive_remote_plan(&project, &target, plan);
             }
             Response::Deleted(project, branch, result) => {
                 self.receive_deleted(&project, &branch, &result);
             }
-            Response::DeletedOnOrigin(project, plan, result) => {
-                self.receive_pushed(&project, &result, deleted_on_origin_text(&plan, &result));
+            Response::DeletedOnRemote(project, plan, result) => {
+                self.receive_pushed(&project, &result, deleted_on_remote_text(&plan, &result));
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, (&file, shown_view), result);
@@ -760,7 +772,7 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::DeleteOnOrigin(_)
+                Dialog::DeleteOnRemote(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
@@ -850,7 +862,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
-                | Dialog::DeleteOnOrigin(_)
+                | Dialog::DeleteOnRemote(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
@@ -859,29 +871,6 @@ impl GitkreeApp {
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::Push(shown)) => shown.receive(project, branch, plan),
-        }
-    }
-
-    /// Gives the plan of a deletion on `origin` to its dialog, if the user did not close it.
-    fn receive_origin_plan(
-        &mut self,
-        project: &Path,
-        branch: &str,
-        plan: Result<delete_origin::Plan, delete_origin::Refusal>,
-    ) {
-        match &mut self.dialog {
-            None
-            | Some(
-                Dialog::Delete(_)
-                | Dialog::Options(_)
-                | Dialog::Push(_)
-                | Dialog::Rebase(_)
-                | Dialog::Remove(_)
-                | Dialog::Reset(_)
-                | Dialog::Setting(_)
-                | Dialog::Worktree(_),
-            ) => {}
-            Some(Dialog::DeleteOnOrigin(shown)) => shown.receive(project, branch, plan),
         }
     }
 
@@ -912,7 +901,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
-                | Dialog::DeleteOnOrigin(_)
+                | Dialog::DeleteOnRemote(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Remove(_)
@@ -948,7 +937,7 @@ impl GitkreeApp {
         self.notify(project, kind, pulled_text(branch, result));
     }
 
-    /// Shows the result of a push or of a deletion on `origin`, and gives the button of the fetch back.
+    /// Shows the result of a push or of a deletion on a remote, and gives the button of the fetch back.
     fn receive_pushed<T, E>(&mut self, project: &Path, result: &Result<T, E>, text: String) {
         self.fetching.remove(project);
         let kind = match result {
@@ -965,6 +954,29 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, rebase_text(plan, result));
+    }
+
+    /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
+    fn receive_remote_plan(
+        &mut self,
+        project: &Path,
+        target: &delete_remote_branch::Target,
+        plan: Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
+    ) {
+        match &mut self.dialog {
+            None
+            | Some(
+                Dialog::Delete(_)
+                | Dialog::Options(_)
+                | Dialog::Push(_)
+                | Dialog::Rebase(_)
+                | Dialog::Remove(_)
+                | Dialog::Reset(_)
+                | Dialog::Setting(_)
+                | Dialog::Worktree(_),
+            ) => {}
+            Some(Dialog::DeleteOnRemote(shown)) => shown.receive(project, target, plan),
+        }
     }
 
     /// Shows the result of the removal of a worktree.
@@ -1209,9 +1221,9 @@ impl GitkreeApp {
         };
         match outcome.request {
             None => {}
-            Some(Request::DeleteOnOrigin(project, plan)) => {
+            Some(Request::DeleteOnRemote(project, plan)) => {
                 self.fetching.insert(project.clone());
-                self.worker.send(Request::DeleteOnOrigin(project, plan));
+                self.worker.send(Request::DeleteOnRemote(project, plan));
             }
             Some(Request::ForcePush(project, plan)) => {
                 self.fetching.insert(project.clone());
@@ -1251,7 +1263,8 @@ impl GitkreeApp {
         }
 
         let mut action = None;
-        egui::ScrollArea::vertical().show(ui, |list| {
+        let mut place = None;
+        let shown = egui::ScrollArea::vertical().show(ui, |list| {
             for project in &self.saved.projects {
                 let is_active = self.saved.active.as_ref() == Some(project);
                 let state = self.repos.get(project);
@@ -1266,11 +1279,13 @@ impl GitkreeApp {
                         return project_body(body, project, state);
                     });
                     action = body.inner.or_else(|| return action.take());
+                    place = drop_place(list, state);
                     list.add_space(8.0);
                 }
             }
         });
 
+        self.drop_buttons(ui.ctx(), place, shown.inner_rect);
         match action {
             None => {}
             Some(ProjectAction::Activate(project)) => {
@@ -1306,13 +1321,13 @@ impl GitkreeApp {
     /// The bottom of the sidebar: the button that adds a repository, and the options.
     fn sidebar_bottom(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|line| {
-            let add = egui::Button::new(format!("{} Add repository…", icons::ADD));
+            let add = quiet_button(line, format!("{} Add repository…", icons::ADD));
             if line.add_enabled(!self.picker.is_open(), add).clicked() {
                 self.picker.open();
             }
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |end| {
-                let gear = egui::Button::new(icons::OPTIONS).frame_when_inactive(false);
+                let gear = quiet_button(end, icons::OPTIONS.to_owned());
                 if end.add(gear).on_hover_text("Options").clicked() {
                     let dialog = OptionsDialog::new(&self.saved.options);
                     self.dialog = Some(Dialog::Options(dialog));
@@ -1597,7 +1612,7 @@ impl eframe::App for GitkreeApp {
         }
         self.close_old_diff(taken.as_deref());
 
-        let middle = egui::CentralPanel::default()
+        egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
             .show(ui, |panel| {
                 match &self.diff {
@@ -1621,20 +1636,13 @@ impl eframe::App for GitkreeApp {
                     .as_ref()
                     .and_then(|project| return self.repos.get(project));
                 empty_view(panel, state);
-            })
-            .response
-            .rect;
-        let dropped = taken
-            .as_deref()
-            .and_then(|snap| return drop_zones::show(ui.ctx(), middle, snap));
+            });
         drag::ghost(ui.ctx());
 
         match (active, taken) {
             (None, _) | (_, None) => {}
             (Some(project), Some(snap)) => {
-                self.repos.insert(project.clone(), RepoState::Ready(snap));
-                // The dialog reads the snapshot: it opens after its return
-                self.open_dropped(&project, dropped);
+                self.repos.insert(project, RepoState::Ready(snap));
             }
         }
         self.show_dialog(ui.ctx());
@@ -1757,7 +1765,7 @@ struct Persisted {
 /// What the user asks for with the title of a project.
 enum ProjectAction {
     Activate(PathBuf),
-    /// Fetch `origin` of a project.
+    /// Fetch the remotes of a project.
     Fetch(PathBuf),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
@@ -1954,19 +1962,19 @@ fn date_text(seconds: i64) -> String {
     });
 }
 
-/// The text of a deletion on `origin`. It gives the command that brings the branch back.
-fn deleted_on_origin_text(
-    plan: &delete_origin::Plan,
-    result: &Result<(), delete_origin::Refusal>,
+/// The text of a deletion on a remote. It gives the command that brings the branch back.
+fn deleted_on_remote_text(
+    plan: &delete_remote_branch::Plan,
+    result: &Result<(), delete_remote_branch::Refusal>,
 ) -> String {
-    let branch = &plan.branch;
+    let target = &plan.target;
     match result {
-        Err(refusal) => return format!("No deletion of origin/{branch}: {refusal}"),
+        Err(refusal) => return format!("No deletion of {target}: {refusal}"),
         Ok(()) => {
             let id = git::short_id(plan.tip);
             return format!(
-                "Deleted origin/{branch}. It was at {id}: git push origin {id}:refs/heads/{branch} \
-                 brings it back"
+                "Deleted {target}. It was at {id}: git push {} {id}:refs/heads/{} brings it back",
+                target.remote, target.branch
             );
         }
     }
@@ -2116,6 +2124,17 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, saved: &mut Persisted) -> bool
     return is_closed;
 }
 
+/// Keeps the place of the drop buttons under the items of the project, during the drag of a branch.
+fn drop_place(ui: &mut egui::Ui, state: Option<&RepoState>) -> Option<egui::Rect> {
+    let snap = match state {
+        None | Some(RepoState::Error(_) | RepoState::Loading) => return None,
+        Some(RepoState::Ready(snap)) => snap,
+    };
+    drag::current_branch(ui.ctx(), snap).or_none()?;
+    let size = egui::vec2(ui.available_width(), drop_zones::HEIGHT);
+    return Some(ui.allocate_exact_size(size, egui::Sense::hover()).0);
+}
+
 /// What the center shows when no repository is ready.
 fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
     ui.centered_and_justified(|center| match state {
@@ -2138,7 +2157,7 @@ fn escapes_diff(ctx: &egui::Context) -> bool {
         && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
-/// Shows the button that fetches `origin`, and tells if the user clicks it. A spinner replaces it during
+/// Shows the button that fetches the remotes, and tells if the user clicks it. A spinner replaces it during
 /// a fetch, with the same width.
 fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
     let size = [FETCH_W, PROJECT_H];
@@ -2148,18 +2167,18 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
         return false;
     }
     return ui
-        .add_sized(size, egui::Button::new(format!("{} Fetch", icons::FETCH)))
-        .on_hover_text("git fetch --prune origin")
+        .add_sized(size, quiet_button(ui, format!("{} Fetch", icons::FETCH)))
+        .on_hover_text("git fetch --all --prune")
         .clicked();
 }
 
 /// The text of the result of a fetch.
 fn fetched_text(result: &Result<usize, fetch::Refusal>) -> String {
     match result {
-        Err(refusal) => return format!("No fetch of origin: {refusal}"),
-        Ok(0) => return "Fetched origin: nothing new".to_owned(),
-        Ok(1) => return "Fetched origin: 1 branch changed".to_owned(),
-        Ok(count) => return format!("Fetched origin: {count} branches changed"),
+        Err(refusal) => return format!("Fetch failed: {refusal}"),
+        Ok(0) => return "Fetched: nothing new".to_owned(),
+        Ok(1) => return "Fetched: 1 branch changed".to_owned(),
+        Ok(count) => return format!("Fetched: {count} branches changed"),
     }
 }
 
@@ -2324,15 +2343,16 @@ fn footer_text(snap: &RepoSnapshot) -> String {
     return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
 }
 
-/// The text of the result of a force push. It gives the old commit of `origin`, to undo the push.
+/// The text of the result of a force push. It gives the old commit of the remote, to undo the push.
 fn forced_text(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No force push of {}: {refusal}", plan.branch),
         Ok(()) => {
             return format!(
-                "Force pushed {}: {}. origin was at {}",
+                "Force pushed {}: {}. {} was at {}",
                 plan.branch,
                 commits_text(plan.commits),
+                plan.remote,
                 git::short_id(plan.old)
             );
         }
@@ -2553,15 +2573,18 @@ fn project_header(
             .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
         Some(RepoState::Ready(snap)) => snap.name.clone(),
     };
-    let mut text = RichText::new(title).strong();
+    let mut text = theme::strong(title);
+    if !is_active {
+        text = text.color(ui.visuals().weak_text_color());
+    }
     // The error itself shows only when the project is open
     if matches!(state, Some(RepoState::Error(_))) {
         text = text.color(ui.visuals().error_fg_color);
     }
+    // The empty text on the right puts the name on the left
     let button = egui::Button::selectable(is_active, text)
-        .frame_when_inactive(true)
+        .right_text("")
         .truncate();
-    // The size of the place centers the text
     let response = ui.add_sized([ui.available_width(), PROJECT_H], button);
     let mut action = response
         .clicked()
@@ -2585,16 +2608,16 @@ fn project_header(
     return action;
 }
 
-/// Shows the line of a project: its name, then the button that fetches `origin` when it is open.
+/// Shows the line of a project: its name, then the button that fetches the remotes when it is open.
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
     (is_active, is_fetching): (bool, bool),
 ) -> Option<ProjectAction> {
-    let has_origin =
-        matches!(state, Some(RepoState::Ready(snap)) if snap.settings.origin.is_some());
-    if !is_active || !has_origin {
+    let has_remote =
+        matches!(state, Some(RepoState::Ready(snap)) if !snap.settings.remotes.is_empty());
+    if !is_active || !has_remote {
         return project_header(ui, project, state, is_active);
     }
     let size = egui::vec2(ui.available_width(), PROJECT_H);
@@ -2639,6 +2662,12 @@ fn pushed_text(branch: &str, result: &Result<usize, push::Refusal>) -> String {
         Ok(0) => return format!("Pushed {branch}: nothing new"),
         Ok(count) => return format!("Pushed {branch}: {}", commits_text(*count)),
     }
+}
+
+/// A button without a frame, such as "Fetch": only the pointer shows its background.
+fn quiet_button(ui: &egui::Ui, text: String) -> egui::Button<'static> {
+    let text = RichText::new(text).color(ui.visuals().weak_text_color());
+    return egui::Button::new(text).frame_when_inactive(false);
 }
 
 /// The text of the result of a rebase. It gives the old commit, to undo the rebase.
@@ -2715,21 +2744,6 @@ fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
             });
         }
     }
-}
-
-/// Gives more space to the widgets than the egui defaults, and removes the vertical line on the
-/// left of an indented list.
-fn set_style(style: &mut egui::Style) {
-    style.visuals.indent_has_left_vline = false;
-    // A hand on the buttons and on the other widgets that do an action
-    style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
-    let spacing = &mut style.spacing;
-    spacing.item_spacing = egui::vec2(10.0, 8.0);
-    spacing.button_padding = egui::vec2(12.0, 5.0);
-    spacing.interact_size.y = 26.0;
-    spacing.indent = 22.0;
-    // A fixed bar: the floating one of egui only shows itself on a hover, with an animation
-    spacing.scroll = ScrollStyle::solid();
 }
 
 /// The text of the result of the change of a setting. It does not show the URL: it can have a
@@ -3155,7 +3169,7 @@ mod tests {
             time: 0,
             wt_mask: 0,
         };
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut target = egui::Pos2::ZERO;
         let mut copied = Vec::new();
         // The first frame gives the place of the id, the others click on it
@@ -3209,21 +3223,21 @@ mod tests {
     }
 
     #[test]
-    fn deleted_on_origin_text_gives_the_command_that_brings_the_branch_back() {
-        let plan = delete_origin::Plan {
-            branch: "feat/cart".to_owned(),
+    fn deleted_on_remote_text_gives_the_command_that_brings_the_branch_back() {
+        let plan = delete_remote_branch::Plan {
             keeper: None,
             lost: 1,
+            target: remote_branch("feat/cart"),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
         assert_eq!(
-            deleted_on_origin_text(&plan, &Ok(())),
-            "Deleted origin/feat/cart. It was at 01010101: git push origin \
+            deleted_on_remote_text(&plan, &Ok(())),
+            "Deleted fork/feat/cart. It was at 01010101: git push fork \
              01010101:refs/heads/feat/cart brings it back"
         );
         assert_eq!(
-            deleted_on_origin_text(&plan, &Err(delete_origin::Refusal::MainBranch)),
-            "No deletion of origin/feat/cart: gitkree never deletes the main branch of origin"
+            deleted_on_remote_text(&plan, &Err(delete_remote_branch::Refusal::MainBranch)),
+            "No deletion of fork/feat/cart: gitkree never deletes the main branch"
         );
     }
 
@@ -3267,7 +3281,7 @@ mod tests {
             is_typing: false,
             menu_branch: None,
             notifications: Notifications::default(),
-            picker: FolderPicker::new(egui::Context::default()),
+            picker: FolderPicker::new(theme::tests::context()),
             touchpad: Touchpad::default(),
             repos: BTreeMap::new(),
             reveal_row: None,
@@ -3275,7 +3289,7 @@ mod tests {
             saved: Persisted::default(),
             scroll_to: None,
             selected: None,
-            worker: Worker::spawn(egui::Context::default(), 1).unwrap(),
+            worker: Worker::spawn(theme::tests::context(), 1).unwrap(),
         };
     }
 
@@ -3298,7 +3312,7 @@ mod tests {
     #[test]
     fn escapes_diff_with_the_key_and_without_a_menu() {
         let is_escaped = |key: egui::Key, has_menu: bool| {
-            let ctx = egui::Context::default();
+            let ctx = theme::tests::context();
             let mut is_escaped = false;
             let mut run = |events: Vec<egui::Event>| {
                 let input = egui::RawInput {
@@ -3332,20 +3346,19 @@ mod tests {
 
     #[test]
     fn fetched_text_gives_the_number_of_the_branches() {
-        assert_eq!(fetched_text(&Ok(0)), "Fetched origin: nothing new");
-        assert_eq!(fetched_text(&Ok(1)), "Fetched origin: 1 branch changed");
-        assert_eq!(fetched_text(&Ok(3)), "Fetched origin: 3 branches changed");
+        assert_eq!(fetched_text(&Ok(0)), "Fetched: nothing new");
+        assert_eq!(fetched_text(&Ok(1)), "Fetched: 1 branch changed");
+        assert_eq!(fetched_text(&Ok(3)), "Fetched: 3 branches changed");
         assert_eq!(
-            fetched_text(&Err(fetch::Refusal::NoOrigin)),
-            "No fetch of origin: the project has no origin"
+            fetched_text(&Err(fetch::Refusal::NoRemote)),
+            "Fetch failed: the project has no remote"
         );
     }
 
     #[test]
     fn file_row_gives_the_click_of_its_button_apart() {
         let file = changed_file("doc/usage.md");
-        let ctx = egui::Context::default();
-        ctx.all_styles_mut(set_style);
+        let ctx = theme::tests::context();
         let frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
@@ -3386,8 +3399,7 @@ mod tests {
     #[test]
     fn file_row_has_the_height_that_the_list_expects() {
         let file = changed_file("doc/usage.md");
-        let ctx = egui::Context::default();
-        ctx.all_styles_mut(set_style);
+        let ctx = theme::tests::context();
         let mut height = 0.0;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             height = file_row(ui, &file, false, Some(Action::Stage))
@@ -3434,8 +3446,7 @@ mod tests {
 
     #[test]
     fn first_list_height_is_its_rows_and_half_of_the_space_at_most() {
-        let ctx = egui::Context::default();
-        ctx.all_styles_mut(set_style);
+        let ctx = theme::tests::context();
         let mut heights = Vec::new();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let bar_h = ui.spacing().scroll.allocated_width();
@@ -3459,7 +3470,7 @@ mod tests {
 
     #[test]
     fn folder_link_opens_with_a_click() {
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let path = Path::new("/project");
         let frame = |events: Vec<egui::Event>| {
             let mut found = (None, egui::Rect::NOTHING);
@@ -3596,7 +3607,7 @@ mod tests {
 
     #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let key = |modifiers: egui::Modifiers| {
             let input = egui::RawInput {
                 events: vec![
@@ -3656,25 +3667,25 @@ mod tests {
     }
 
     #[test]
-    fn open_dropped_deletes_on_origin_only_after_the_fetch() {
+    fn open_dropped_deletes_on_remote_only_after_the_fetch() {
         let mut app = empty_app();
         let project = Path::new("/project");
         app.repos.insert(
             project.to_path_buf(),
             RepoState::Ready(changed_snapshot(project, Vec::new())),
         );
-        let topic = || return Some(Topic::DeleteOnOrigin("fix".to_owned()));
+        let topic = || return Some(Topic::DeleteOnRemote(remote_branch("fix")));
         app.fetching.insert(project.to_path_buf());
         app.open_dropped(project, topic());
         assert!(app.dialog.is_none());
         app.fetching.clear();
         app.open_dropped(project, topic());
-        assert!(matches!(app.dialog, Some(Dialog::DeleteOnOrigin(_))));
+        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
         assert!(app.fetching.contains(project), "the plan does a fetch");
-        app.receive(Response::DeletePlannedOnOrigin(
+        app.receive(Response::DeletePlannedOnRemote(
             project.to_path_buf(),
-            "fix".to_owned(),
-            Err(delete_origin::Refusal::Gone),
+            remote_branch("fix"),
+            Err(delete_remote_branch::Refusal::Gone),
         ));
         assert!(app.fetching.is_empty(), "also after a refusal");
     }
@@ -3718,9 +3729,9 @@ mod tests {
     }
 
     #[test]
-    fn project_title_has_a_fetch_button_only_with_an_origin_and_no_fetch() {
+    fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = PathBuf::from("/project");
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let frame = |state: &RepoState, flags: (bool, bool), events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
@@ -3742,10 +3753,10 @@ mod tests {
         };
         let local = RepoState::Ready(empty_snapshot(&project));
         let mut snap = empty_snapshot(&project);
-        snap.settings.origin = Some("git@example.invalid:a.git".to_owned());
+        snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
         let open = (true, false);
-        assert!(frame(&local, open, Vec::new()).1.is_none(), "no origin");
+        assert!(frame(&local, open, Vec::new()).1.is_none(), "no remote");
         assert!(
             frame(&remote, (true, true), Vec::new()).1.is_none(),
             "in progress"
@@ -3821,11 +3832,11 @@ mod tests {
         assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
         let refused = pulled_text(
             "feature",
-            &Err(pull::Refusal::OtherRemote("fork".to_owned())),
+            &Err(fetch::Refusal::Unknown("fork".to_owned()).into()),
         );
         assert_eq!(
             refused,
-            "No pull of feature: its upstream is on fork: gitkree fetches only origin"
+            "No pull of feature: the project has no remote with the name fork"
         );
     }
 
@@ -3847,6 +3858,7 @@ mod tests {
             commits: 2,
             lost: 1,
             old: oid,
+            remote: "origin".to_owned(),
             tip: oid,
         };
         app.fetching.insert(project.clone());
@@ -3933,6 +3945,13 @@ mod tests {
         );
     }
 
+    fn remote_branch(branch: &str) -> delete_remote_branch::Target {
+        return delete_remote_branch::Target {
+            branch: branch.to_owned(),
+            remote: "fork".to_owned(),
+        };
+    }
+
     #[test]
     fn remove_and_prune_texts_give_the_folder_and_the_count() {
         let folder = Path::new("/dev/.worktrees/project-feature");
@@ -3962,13 +3981,6 @@ mod tests {
         );
         let refused = reset_text(&order, &Err(reset::Refusal::Moved));
         assert!(refused.starts_with("No reset of feature: "), "{refused}");
-    }
-
-    #[test]
-    fn scroll_bars_are_always_shown() {
-        let mut style = egui::Style::default();
-        set_style(&mut style);
-        assert!(!style.spacing.scroll.floating);
     }
 
     #[test]
@@ -4018,18 +4030,13 @@ mod tests {
             }];
             app.repos.insert(project.clone(), RepoState::Ready(snap));
         }
-        let ctx = egui::Context::default();
-        ctx.all_styles_mut(set_style);
+        let ctx = theme::tests::context();
         let mut frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
             };
-            let mut width = 0.0;
-            let mut output = ctx.run_ui(input, |ui| {
-                width = ui.max_rect().center().x;
-                app.sidebar(ui);
-            });
+            let mut output = ctx.run_ui(input, |ui| app.sidebar(ui));
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
             let places: HashMap<String, egui::Pos2> = output
@@ -4037,13 +4044,12 @@ mod tests {
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
                 .collect();
-            return (places, width);
+            return places;
         };
-        let (places, middle) = frame(Vec::new());
+        let places = frame(Vec::new());
         assert!(places.contains_key("branch-first"), "open");
         assert!(!places.contains_key("branch-second"), "closed");
         let title = places["title-second"];
-        assert!((title.x - middle).abs() < 10.0, "the title is centered");
         let gap = places["title-third"].y - title.y;
         assert!(
             gap > PROJECT_H + 4.0,
@@ -4061,7 +4067,7 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(egui::pos2(20.0, title.y))]);
         frame(vec![click(true)]);
         frame(vec![click(false)]);
-        let (after, _) = frame(Vec::new());
+        let after = frame(Vec::new());
         assert!(after.contains_key("branch-second"), "the click opens it");
         assert!(!after.contains_key("branch-first"), "the other one closes");
     }
@@ -4069,7 +4075,7 @@ mod tests {
     #[test]
     fn sidebar_panel_keeps_its_first_width_without_a_project() {
         let mut app = empty_app();
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut frame = || {
             let mut width = 0.0;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -4203,8 +4209,7 @@ mod tests {
         for unstaged in [Vec::new(), many.clone()] {
             let mut app = empty_app();
             let mut snap = changed_snapshot(&folder, unstaged);
-            let ctx = egui::Context::default();
-            ctx.all_styles_mut(set_style);
+            let ctx = theme::tests::context();
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,

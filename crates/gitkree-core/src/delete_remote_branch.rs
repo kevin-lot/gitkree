@@ -1,6 +1,11 @@
-//! Deletes a branch of `origin`, with the `git` program, after a confirmation: the branch goes away for
+//! Deletes a branch of a remote, with the `git` program, after a confirmation: the branch goes away for
 //! all the people who use it.
 
+use std::fmt::{
+    self,
+    Display,
+    Formatter,
+};
 use std::path::Path;
 
 use git2::{
@@ -21,34 +26,34 @@ use crate::git::{
     OpenError,
 };
 use crate::push;
+use crate::settings;
 
-const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
+const REMOTES_PREFIX: &str = "refs/remotes/";
 
-/// What the deletion of a branch of `origin` loses. The user confirms it.
+/// What the deletion of a branch of a remote loses. The user confirms it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// The short name of the branch, without `origin/`.
-    pub branch: String,
     /// A local branch that has all the commits of the branch.
     pub keeper: Option<String>,
-    /// The number of the commits that no other branch of `origin` has.
+    /// The number of the commits that no other branch of the remote has.
     pub lost: usize,
+    pub target: Target,
     /// The last commit of the branch: a confirmation is for this commit only.
     pub tip: Oid,
 }
 
-/// Why a branch of `origin` stays.
+/// Why a branch of a remote stays.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
     #[error(transparent)]
     Fetch(#[from] fetch::Refusal),
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
-    #[error("origin does not have the branch any more")]
+    #[error("the remote does not have the branch any more")]
     Gone,
-    #[error("gitkree never deletes the main branch of origin")]
+    #[error("gitkree never deletes the main branch")]
     MainBranch,
-    #[error("the branch moved on origin, or is not there any more: fetch, then try again")]
+    #[error("the branch moved on the remote, or is not there any more: fetch, then try again")]
     Moved,
     #[error(transparent)]
     Open(#[from] OpenError),
@@ -56,7 +61,29 @@ pub enum Refusal {
     Push(#[from] push::Refusal),
 }
 
-/// Deletes the branch of `origin` that the user confirmed. The server refuses it when the branch moved since
+/// A branch of a remote. It shows as `origin/feat/x`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// The short name of the branch, without the remote.
+    pub branch: String,
+    /// The name of the remote, such as `origin`.
+    pub remote: String,
+}
+
+impl Target {
+    /// The full name of the local copy of the branch.
+    fn full(&self) -> String {
+        return format!("{REMOTES_PREFIX}{self}");
+    }
+}
+
+impl Display for Target {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return write!(f, "{}/{}", self.remote, self.branch);
+    }
+}
+
+/// Deletes the branch of the remote that the user confirmed. The server refuses it when the branch moved since
 /// the last fetch. The local branches stay. It blocks until the end of the push.
 ///
 /// # Errors
@@ -64,47 +91,47 @@ pub enum Refusal {
 /// refuses. The branch stays then.
 pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let branch = &confirmed.branch;
-    if deletable(&repo, branch).or_error()? != confirmed.tip {
+    let target = &confirmed.target;
+    if deletable(&repo, target).or_error()? != confirmed.tip {
         return Err(Refusal::Moved);
     }
-    let lease = push::lease(branch, confirmed.tip);
+    let lease = push::lease(&target.branch, confirmed.tip);
     // A push of nothing deletes the branch
-    match push::run(&repo, branch, &[&lease], "") {
+    match push::run(&repo, [&target.remote, &target.branch], &[&lease], "") {
         Err(push::Refusal::Rejected) => return Err(Refusal::Moved),
         Err(refusal) => return Err(Refusal::Push(refusal)),
         Ok(()) => return Ok(()),
     }
 }
 
-/// Fetches `origin`, then tells what the deletion of one of its branches loses: its short name, without
-/// `origin/`. It blocks until the end of the fetch.
+/// Fetches the remote, then tells what the deletion of one of its branches loses. It blocks until the end of
+/// the fetch.
 ///
 /// # Errors
-/// When it is the main branch, when `origin` does not have it, or when the fetch fails.
-pub fn plan(project: &Path, branch: &str) -> Result<Plan, Refusal> {
+/// When it is the main branch, when the remote does not have it, or when the fetch fails.
+pub fn plan(project: &Path, target: &Target) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
-    if push::is_main(&repo, branch) {
+    if push::is_main(&repo, &target.branch) {
         return Err(Refusal::MainBranch);
     }
     // The other branches can be gone on the server: they do not keep the commits then
-    fetch::origin(project).or_error()?;
-    let tip = deletable(&repo, branch).or_error()?;
-    let lost = lost(&repo, branch, tip).map_err(Refusal::Git).or_error()?;
+    fetch::remote(project, &target.remote).or_error()?;
+    let tip = deletable(&repo, target).or_error()?;
+    let lost = lost(&repo, target, tip).map_err(Refusal::Git).or_error()?;
     return Ok(Plan {
-        branch: branch.to_owned(),
-        keeper: keeper(&repo, branch, tip),
+        keeper: keeper(&repo, &target.branch, tip),
         lost,
+        target: target.clone(),
         tip,
     });
 }
 
-/// The last commit of a branch of `origin` that the app can delete, as the last fetch saw it.
-fn deletable(repo: &Repository, branch: &str) -> Result<Oid, Refusal> {
-    if push::is_main(repo, branch) {
+/// The last commit of a branch of a remote that the app can delete, as the last fetch saw it.
+fn deletable(repo: &Repository, target: &Target) -> Result<Oid, Refusal> {
+    if push::is_main(repo, &target.branch) {
         return Err(Refusal::MainBranch);
     }
-    match repo.refname_to_id(&format!("{ORIGIN_PREFIX}{branch}")) {
+    match repo.refname_to_id(&target.full()) {
         Err(error) if error.code() == ErrorCode::NotFound => return Err(Refusal::Gone),
         Err(error) => return Err(Refusal::Git(error)),
         Ok(tip) => return Ok(tip),
@@ -120,6 +147,17 @@ fn has_commit(repo: &Repository, local: &str, commit: Oid) -> bool {
         });
 }
 
+/// True when a ref is a different branch of the same remote. `team/shop/x` is not a branch of the remote `team`
+/// when `team/shop` is a remote too.
+fn is_other_branch(repo: &Repository, target: &Target, full: &str) -> bool {
+    return full
+        .strip_prefix(REMOTES_PREFIX)
+        .and_then(|name| return settings::parse_upstream(repo, name))
+        .is_some_and(|(remote, branch)| {
+            return remote == target.remote && branch != target.branch;
+        });
+}
+
 /// A local branch that has the commit: the one with the same name first.
 fn keeper(repo: &Repository, branch: &str, commit: Oid) -> Option<String> {
     if has_commit(repo, branch, commit) {
@@ -132,17 +170,20 @@ fn keeper(repo: &Repository, branch: &str, commit: Oid) -> Option<String> {
         .find(|name| return has_commit(repo, name, commit));
 }
 
-/// The number of the commits of the branch that no other branch of `origin` has.
-fn lost(repo: &Repository, branch: &str, tip: Oid) -> Result<usize, git2::Error> {
-    let own = format!("{ORIGIN_PREFIX}{branch}");
+/// The number of the commits of the branch that no other branch of the remote has.
+fn lost(repo: &Repository, target: &Target, tip: Oid) -> Result<usize, git2::Error> {
     let mut walk = repo.revwalk().or_error()?;
     walk.push(tip).or_error()?;
     for reference in repo
-        .references_glob(&format!("{ORIGIN_PREFIX}*"))
+        .references_glob(&format!("{REMOTES_PREFIX}{}/*", target.remote))
         .or_error()?
     {
         let reference = reference.or_error()?;
-        if reference.name_bytes() == own.as_bytes() {
+        if !is_other_branch(
+            repo,
+            target,
+            &String::from_utf8_lossy(reference.name_bytes()),
+        ) {
             continue;
         }
         // origin/HEAD has no target: it gives the name of an other branch
@@ -169,20 +210,21 @@ mod tests {
     use crate::fetch;
 
     const FEATURE: &str = "refs/heads/feature";
+    const ORIGIN: &str = "origin";
     const SHOP: &str = "refs/heads/shop";
 
     #[test]
-    fn a_branch_goes_away_from_origin_and_the_local_one_stays() {
+    fn a_branch_goes_away_from_its_remote_and_the_local_one_stays() {
         let (dir, server, clone) = repositories();
         let tip = server.refname_to_id(FEATURE).unwrap();
         clone.reference(FEATURE, tip, false, "test").unwrap();
-        let confirmed = plan(&project(&dir), "feature").unwrap();
+        let confirmed = plan(&project(&dir), &on_origin("feature")).unwrap();
         assert_eq!(
             confirmed,
             Plan {
-                branch: "feature".to_owned(),
                 keeper: Some("feature".to_owned()),
                 lost: 1,
+                target: on_origin("feature"),
                 tip,
             }
         );
@@ -194,22 +236,40 @@ mod tests {
             "without a fetch"
         );
         assert_eq!(clone.refname_to_id(FEATURE).unwrap(), tip);
-        let gone = plan(&project(&dir), "feature").unwrap_err();
+        let gone = plan(&project(&dir), &on_origin("feature")).unwrap_err();
         assert!(matches!(gone, Refusal::Gone), "{gone}");
     }
 
     #[test]
     fn a_branch_that_moved_on_the_server_stays() {
         let (dir, server, _clone) = repositories();
-        let confirmed = plan(&project(&dir), "feature").unwrap();
+        let confirmed = plan(&project(&dir), &on_origin("feature")).unwrap();
         let theirs = commit(&server, FEATURE, "theirs", &[confirmed.tip]);
         let unknown = branch(&project(&dir), &confirmed).unwrap_err();
         assert!(matches!(unknown, Refusal::Moved), "{unknown}");
         assert_eq!(server.refname_to_id(FEATURE).unwrap(), theirs);
-        fetch::origin(&project(&dir)).unwrap();
+        fetch::remote(&project(&dir), ORIGIN).unwrap();
         let fetched = branch(&project(&dir), &confirmed).unwrap_err();
         assert!(matches!(fetched, Refusal::Moved), "{fetched}");
         assert_eq!(server.refname_to_id(FEATURE).unwrap(), theirs);
+    }
+
+    #[test]
+    fn a_remote_does_not_have_the_branches_of_an_other_one() {
+        let (dir, server, clone) = repositories();
+        clone.remote_rename(ORIGIN, "team").unwrap();
+        clone
+            .remote("team/eu", server.path().to_str().unwrap())
+            .unwrap();
+        fetch::remote(&project(&dir), "team/eu").unwrap();
+        let target = Target {
+            branch: "feature".to_owned(),
+            remote: "team".to_owned(),
+        };
+        let confirmed = plan(&project(&dir), &target).unwrap();
+        assert_eq!(confirmed.lost, 1, "team/eu/feature is on an other remote");
+        branch(&project(&dir), &confirmed).unwrap();
+        assert!(server.find_reference(FEATURE).is_err());
     }
 
     fn commit(repo: &Repository, full: &str, message: &str, parents: &[Oid]) -> Oid {
@@ -229,11 +289,18 @@ mod tests {
         return oid;
     }
 
+    fn on_origin(branch: &str) -> Target {
+        return Target {
+            branch: branch.to_owned(),
+            remote: ORIGIN.to_owned(),
+        };
+    }
+
     #[test]
     fn plan_tells_which_places_keep_the_commits() {
         let (dir, server, clone) = repositories();
         let places = || {
-            let found = plan(&project(&dir), "feature").unwrap();
+            let found = plan(&project(&dir), &on_origin("feature")).unwrap();
             return (found.lost, found.keeper);
         };
         assert_eq!(places(), (1, None), "only this branch");
@@ -258,8 +325,8 @@ mod tests {
         let root = commit(&server, SHOP, "root", &[]);
         commit(&server, FEATURE, "feature", &[root]);
         let clone = Repository::init(project(&dir)).unwrap();
-        clone.remote("origin", folder.to_str().unwrap()).unwrap();
-        fetch::origin(&project(&dir)).unwrap();
+        clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
+        fetch::remote(&project(&dir), ORIGIN).unwrap();
         return (dir, server, clone);
     }
 
@@ -271,7 +338,7 @@ mod tests {
             .reference_symbolic("refs/remotes/origin/HEAD", target, true, "test")
             .unwrap();
         for name in ["main", "master", "shop"] {
-            let refused = plan(&project(&dir), name).unwrap_err();
+            let refused = plan(&project(&dir), &on_origin(name)).unwrap_err();
             assert!(matches!(refused, Refusal::MainBranch), "{refused}");
         }
     }

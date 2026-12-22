@@ -1,4 +1,4 @@
-//! Pushes a local branch to its upstream on `origin`, with the `git` program. A branch whose pushed commits
+//! Pushes a local branch to its upstream, with the `git` program. A branch whose pushed commits
 //! were written again needs a force push, which the user confirms.
 
 use std::path::Path;
@@ -25,21 +25,20 @@ use crate::git_program::{
 };
 use crate::settings;
 
-const ORIGIN: &str = "origin";
-const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
-
-/// What a force push replaces on `origin`. The user confirms it, then [`force`] refuses to do something
+/// What a force push replaces on the remote. The user confirms it, then [`force`] refuses to do something
 /// different.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForcePlan {
     /// The short name of the branch.
     pub branch: String,
-    /// The number of the commits that `origin` gets.
+    /// The number of the commits that the remote gets.
     pub commits: usize,
-    /// The number of the commits that the branch of `origin` loses.
+    /// The number of the commits that the branch of the remote loses.
     pub lost: usize,
-    /// The last commit of the branch of `origin`, before the push.
+    /// The last commit of the branch of the remote, before the push.
     pub old: Oid,
+    /// The remote of the upstream, such as `origin`.
+    pub remote: String,
     /// The last commit of the branch.
     pub tip: Oid,
 }
@@ -54,6 +53,8 @@ pub enum Refusal {
     Git(#[source] git2::Error),
     #[error("a rebase or a bisect of the branch is in progress")]
     InProgress,
+    #[error("its upstream is a local branch: there is no server to push to")]
+    LocalUpstream,
     #[error("gitkree never replaces the commits of the main branch")]
     MainBranch,
     #[error("a branch moved after the confirmation: start again")]
@@ -65,8 +66,6 @@ pub enum Refusal {
     /// As the mode `simple` of git: a push to a branch with an other name is often a mistake.
     #[error("its upstream has an other name, {0}: push it with git")]
     OtherName(String),
-    #[error("its upstream is not on origin")]
-    OtherRemote,
     #[error("its upstream has commits that the branch does not have: pull first")]
     PullFirst,
     #[error("the server has commits that gitkree does not know: fetch, then try again")]
@@ -75,12 +74,14 @@ pub enum Refusal {
     Run(#[from] RunError),
 }
 
-/// A local branch and its upstream on `origin`.
+/// A local branch and its upstream.
 struct Target {
     ahead: usize,
     behind: usize,
     /// The last commit of the upstream, as the last fetch or push saw it.
     old: Oid,
+    /// The remote of the upstream.
+    remote: String,
     tip: Oid,
 }
 
@@ -88,7 +89,7 @@ struct Target {
 /// commits. It blocks until the end of the push.
 ///
 /// # Errors
-/// When the upstream is not the branch of `origin` with the same name, when it has commits that the branch
+/// When the upstream is not a branch of a remote with the same name, when it has commits that the branch
 /// does not have, or when `git`, a hook or the server refuses.
 pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
@@ -100,7 +101,13 @@ pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
         return Ok(0);
     }
     // The commit and not the branch: the branch can get an other one during the push
-    run(&repo, branch, &[], &target.tip.to_string()).or_error()?;
+    run(
+        &repo,
+        [&target.remote, branch],
+        &[],
+        &target.tip.to_string(),
+    )
+    .or_error()?;
     return Ok(target.ahead);
 }
 
@@ -108,7 +115,7 @@ pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
 /// fetch. It blocks until the end of the push.
 ///
 /// # Errors
-/// When a branch moved after the plan, or for a reason of [`plan`] or of [`branch`]. `origin` keeps its
+/// When a branch moved after the plan, or for a reason of [`plan`] or of [`branch`]. The remote keeps its
 /// commits then.
 pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
@@ -117,22 +124,25 @@ pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
         return Err(Refusal::Moved);
     }
     let lease = lease(branch, confirmed.old);
-    return run(&repo, branch, &[&lease], &confirmed.tip.to_string());
+    return run(
+        &repo,
+        [&confirmed.remote, branch],
+        &[&lease],
+        &confirmed.tip.to_string(),
+    );
 }
 
-/// True for the default branch of `origin`, and for the usual names of a main branch.
+/// True for the default branch of any remote, and for the usual names of a main branch.
 pub(crate) fn is_main(repo: &Repository, branch: &str) -> bool {
-    return git::MAIN_NAMES.contains(&branch)
-        || origin_default(repo).is_some_and(|name| return name == branch);
+    return git::MAIN_NAMES.contains(&branch) || is_default(repo, branch);
 }
 
 /// True when the branch had the last commit of its upstream, and lost it: a rebase or a reset wrote its
 /// pushed commits again. False for the main branch, which never gets a force push.
 pub(crate) fn is_rewritten(repo: &Repository, branch: &str) -> bool {
-    return !is_main(repo, branch)
-        && target(repo, branch).is_ok_and(|found| {
-            return found.ahead > 0 && found.behind > 0 && had_commit(repo, branch, found.old);
-        });
+    return target(repo, branch).is_ok_and(|found| {
+        return found.ahead > 0 && found.behind > 0 && had_commit(repo, branch, found.old);
+    }) && !is_main(repo, branch);
 }
 
 /// The option that makes the server refuse the push when its branch is not at the commit `old` any more.
@@ -150,11 +160,11 @@ pub fn plan(project: &Path, branch: &str) -> Result<ForcePlan, Refusal> {
     return make_plan(&repo, branch);
 }
 
-/// Pushes a commit to the branch of `origin`, and waits for the end. An empty `source` deletes the branch.
+/// Pushes a commit to a branch of a remote, and waits for the end. An empty `source` deletes the branch.
 /// It runs in the worktree of the branch: the hook `pre-push` can test its files.
 pub(crate) fn run(
     repo: &Repository,
-    branch: &str,
+    [remote, branch]: [&str; 2],
     options: &[&str],
     source: &str,
 ) -> Result<(), Refusal> {
@@ -164,7 +174,8 @@ pub(crate) fn run(
     command
         .args(["push", "--quiet"])
         .args(options)
-        .args([ORIGIN, &spec]);
+        // The name cannot be read as an option
+        .args(["--", remote, &spec]);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());
@@ -190,6 +201,16 @@ fn had_commit(repo: &Repository, branch: &str, commit: Oid) -> bool {
         });
 }
 
+/// True for the default branch of a remote. A remote that was added later does not tell its default branch: the
+/// one of `origin` also protects the branch of a fork.
+fn is_default(repo: &Repository, branch: &str) -> bool {
+    return repo.remotes().is_ok_and(|names| {
+        return names.iter().flatten().any(|remote| {
+            return remote_default(repo, remote).is_some_and(|name| return name == branch);
+        });
+    });
+}
+
 /// The linked worktree of the branch. None for the main worktree, or when its folder is missing.
 fn linked_worktree(repo: &Repository, branch: &str) -> Option<Repository> {
     let folder = checkout::checked_out_elsewhere(repo, branch).or_none()?;
@@ -212,28 +233,30 @@ fn make_plan(repo: &Repository, branch: &str) -> Result<ForcePlan, Refusal> {
         commits: target.ahead,
         lost: target.behind,
         old: target.old,
+        remote: target.remote,
         tip: target.tip,
     });
 }
 
-/// The short name of the default branch of `origin`.
-fn origin_default(repo: &Repository) -> Option<String> {
+/// The short name of the default branch of a remote.
+fn remote_default(repo: &Repository, remote: &str) -> Option<String> {
     let head = repo
-        .find_reference("refs/remotes/origin/HEAD")
+        .find_reference(&format!("refs/remotes/{remote}/HEAD"))
         .ok()
         .or_none()?;
     let full = head.symbolic_target().ok().flatten().or_none()?;
-    return full.strip_prefix(ORIGIN_PREFIX).map(str::to_owned);
+    return full
+        .strip_prefix(&format!("refs/remotes/{remote}/"))
+        .map(str::to_owned);
 }
 
 fn target(repo: &Repository, branch: &str) -> Result<Target, Refusal> {
     let full = format!("{LOCAL_PREFIX}{branch}");
-    let remote = repo
-        .branch_upstream_remote(&full)
-        .map_err(|_none| return Refusal::NoUpstream)
+    let remote = settings::upstream_remote(repo, branch)
+        .ok_or(Refusal::NoUpstream)
         .or_error()?;
-    if remote.as_str().unwrap_or_default() != ORIGIN {
-        return Err(Refusal::OtherRemote);
+    if remote == settings::LOCAL_REMOTE {
+        return Err(Refusal::LocalUpstream);
     }
     let merge = repo
         .branch_upstream_merge(&full)
@@ -254,6 +277,7 @@ fn target(repo: &Repository, branch: &str) -> Result<Target, Refusal> {
         ahead,
         behind,
         old,
+        remote,
         tip,
     });
 }
@@ -290,6 +314,7 @@ mod tests {
     use crate::fetch;
 
     const FEATURE: &str = "refs/heads/feature";
+    const ORIGIN: &str = "origin";
     const REMOTE: &str = "refs/remotes/origin/feature";
 
     #[test]
@@ -315,7 +340,7 @@ mod tests {
         let root = tip(&server, FEATURE);
         let theirs = commit(&server, FEATURE, "theirs", &[root]);
         commit(&clone, FEATURE, "mine", &[root]);
-        fetch::origin(&project(&dir)).unwrap();
+        fetch::remote(&project(&dir), ORIGIN).unwrap();
         assert!(!is_rewritten(&clone, "feature"));
         let first = plan(&project(&dir), "feature").unwrap_err();
         assert!(matches!(first, Refusal::PullFirst), "{first}");
@@ -339,6 +364,7 @@ mod tests {
                 commits: 1,
                 lost: 1,
                 old,
+                remote: ORIGIN.to_owned(),
                 tip: new,
             }
         );
@@ -369,6 +395,30 @@ mod tests {
         assert!(
             matches!(&failed, Refusal::Failed(text) if text.contains("/no/such/repository")),
             "{failed}"
+        );
+    }
+
+    #[test]
+    fn a_push_goes_to_the_remote_of_the_upstream() {
+        let (dir, server, clone) = repositories();
+        clone.remote_rename(ORIGIN, "fork").unwrap();
+        // The push does not need it
+        clone.remote(ORIGIN, "/no/such/repository").unwrap();
+        let (_, new) = rewrite(&dir, &clone);
+        assert!(is_rewritten(&clone, "feature"));
+        let confirmed = plan(&project(&dir), "feature").unwrap();
+        assert_eq!(confirmed.remote, "fork");
+        force(&project(&dir), &confirmed).unwrap();
+        assert_eq!(tip(&server, FEATURE), new);
+        assert_eq!(tip(&clone, "refs/remotes/fork/feature"), new);
+        let target = "refs/remotes/origin/feature";
+        clone
+            .reference_symbolic("refs/remotes/origin/HEAD", target, true, "test")
+            .unwrap();
+        let refused = plan(&project(&dir), "feature").unwrap_err();
+        assert!(
+            matches!(refused, Refusal::MainBranch),
+            "the default of origin protects the fork: {refused}"
         );
     }
 
@@ -464,7 +514,7 @@ mod tests {
         let root = commit(&server, FEATURE, "root", &[]);
         let clone = Repository::init(project(&dir)).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
-        fetch::origin(&project(&dir)).unwrap();
+        fetch::remote(&project(&dir), ORIGIN).unwrap();
         clone.reference(FEATURE, root, false, "clone").unwrap();
         clone
             .find_branch("feature", BranchType::Local)
@@ -497,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn the_upstream_must_be_the_same_branch_on_origin() {
+    fn the_upstream_must_be_the_same_branch_on_a_remote() {
         let (dir, _server, clone) = repositories();
         let mut config = clone.config().unwrap();
         config
@@ -508,9 +558,9 @@ mod tests {
             matches!(&name, Refusal::OtherName(found) if found == "shop"),
             "{name}"
         );
-        config.set_str("branch.feature.remote", "fork").unwrap();
+        config.set_str("branch.feature.remote", ".").unwrap();
         let remote = branch(&project(&dir), "feature").unwrap_err();
-        assert!(matches!(remote, Refusal::OtherRemote), "{remote}");
+        assert!(matches!(remote, Refusal::LocalUpstream), "{remote}");
         config.remove("branch.feature.remote").unwrap();
         let none = branch(&project(&dir), "feature").unwrap_err();
         assert!(matches!(none, Refusal::NoUpstream), "{none}");

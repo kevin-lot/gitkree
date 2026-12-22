@@ -31,9 +31,8 @@ shows its last commit.
 - The uncommitted changes of a worktree have the color of its last commit.
 
 ### Sidebar
-- The icon and the name of an item have the color of its last commit. An item on the main branch
-  has the colors of the text.
-- So two items on the same commit, such as `feat/x` and `origin/feat/x`, have the same color.
+- The dot of an item has the color of its last commit. The dot of an item on the main branch is gray.
+- So two items on the same commit, such as `feat/x` and `origin/feat/x`, have a dot of the same color.
 - A click on an item selects its last commit in the details, and scrolls the graph to it. The item
   of another project activates this project.
 - A double-click on a branch switches the main worktree to it: see [branch switch](branch-switch.md).

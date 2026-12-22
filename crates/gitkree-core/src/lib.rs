@@ -5,7 +5,7 @@ pub mod changes;
 pub mod checkout;
 pub mod commit;
 pub mod delete;
-pub mod delete_origin;
+pub mod delete_remote_branch;
 pub mod fetch;
 pub mod file_diff;
 pub mod git;

@@ -171,6 +171,7 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme;
 
     #[test]
     fn an_error_stays_longer_than_an_information() {
@@ -218,7 +219,7 @@ mod tests {
 
     #[test]
     fn the_card_stays_above_the_footer() {
-        let ctx = egui::Context::default();
+        let ctx = theme::tests::context();
         let mut notifications = Notifications::default();
         notifications.push(notification(Kind::Info, "info"));
         notifications.tick(0.0, false);

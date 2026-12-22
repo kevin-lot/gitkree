@@ -17,6 +17,8 @@ use serde::{
     Serialize,
 };
 
+use crate::theme;
+
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
@@ -66,8 +68,7 @@ impl OptionsDialog {
 
     /// Shows the dialog over the window. Enter saves the options, and Esc closes the dialog.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("options")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "options").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner

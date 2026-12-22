@@ -13,6 +13,8 @@ use eframe::egui::{
 use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 
+use crate::theme;
+
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
@@ -83,8 +85,7 @@ impl RebaseDialog {
 
     /// Shows the dialog over the window. Esc closes it.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            egui::Modal::new(egui::Id::unique("rebase")).show(ctx, |ui| return self.content(ui));
+        let modal = theme::modal(ctx, "rebase").show(ctx, |ui| return self.content(ui));
         let closes = modal.should_close();
         return modal
             .inner
@@ -249,7 +250,7 @@ mod tests {
             (pull, Answer::PlanPull(main)),
         ];
         for (mut shown, expected) in cases {
-            let ctx = egui::Context::default();
+            let ctx = theme::tests::context();
             let mut frame = || {
                 let mut answer = None;
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
