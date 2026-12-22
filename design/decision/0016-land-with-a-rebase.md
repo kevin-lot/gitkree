@@ -12,8 +12,8 @@ does the same two things, for all the branches. Two ways to do one thing made th
 - To put `feat/cart` on `main`: "Rebase onto…" of `feat/cart`, then `main`.
 - To move `main` forward to `feat/cart`: "Rebase onto…" of `main`, then `feat/cart`. When `main` has no
   commit of its own, no commit is written again: this is a fast-forward.
-- A rebase that is only a fast-forward is also possible when `commit.gpgsign` is on: there is no new
-  commit to sign.
+- A rebase that is only a fast-forward is also possible when `commit.gpgsign` is on, and without a
+  `user.name`: there is no new commit.
 
 ## Other options
 - Keep "Land in main" only: one more button on each card, for one case of the rebase.

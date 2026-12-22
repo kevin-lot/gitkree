@@ -119,7 +119,8 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
         .iter()
         .map(|item| return row_width(ui, &remote_look(snap, item)));
     let widest = slots.chain(shelf).chain(remote).fold(0.0, f32::max);
-    return widest + 2.0 * f32::from(CARD_MARGIN);
+    // With the border of the card
+    return widest + card_frame(ui.visuals()).total_margin().sum().x;
 }
 
 /// Starts the drag of a thing of a project.
@@ -328,7 +329,8 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
         );
         right = badge.left() - BADGE_GAP;
     }
-    ui.painter_at(rect.with_max_x(right)).text(
+    // egui puts the text on a whole pixel: it can end a little after its width
+    ui.painter_at(rect.with_max_x(right + 2.0)).text(
         egui::pos2(rect.left() + name_left(look), middle),
         egui::Align2::LEFT_CENTER,
         &look.name,
@@ -836,6 +838,42 @@ mod tests {
         let short = width(&snap);
         snap.items[2].name = "origin/a-branch-with-a-name-that-is-very-long".to_owned();
         assert!(width(&snap) > short, "a remote branch counts");
+    }
+
+    #[test]
+    fn content_width_shows_the_longest_name_without_a_cut() {
+        let long = "a-branch-with-a-name-that-is-very-long-for-a-sidebar";
+        // The branch at 0 has counts, and the one at 2 has none
+        for position in [0, 2] {
+            let mut snap = snapshot();
+            snap.items[0].divergence = Some(Divergence {
+                ahead: 12,
+                behind: 3,
+            });
+            snap.items[position].name = long.to_owned();
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let width = content_width(ui, &snap);
+                ui.allocate_ui(egui::vec2(width, 600.0), |list| {
+                    project_items(list, &snap);
+                });
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let row = output
+                .shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == long);
+                })
+                .unwrap();
+            let right = row.shape.visual_bounding_rect().right();
+            assert!(
+                right <= row.clip_rect.right(),
+                "{right} {}",
+                row.clip_rect.right()
+            );
+        }
     }
 
     #[test]

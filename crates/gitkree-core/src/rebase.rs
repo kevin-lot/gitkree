@@ -292,10 +292,14 @@ fn own_commits(
 
 /// Writes all the commits of the plan again. It gives the last new commit, and their number.
 fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
-    let committer = repo.signature().map_err(Refusal::Git).or_error()?;
     let commits = own_commits(repo, plan.tip, plan.onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
+    // No commit to write: git needs no user name to move a branch forward
+    if commits.is_empty() {
+        return Ok((plan.onto_tip, 0));
+    }
+    let committer = repo.signature().map_err(Refusal::Git).or_error()?;
     let mut last = repo
         .find_commit(plan.onto_tip)
         .map_err(Refusal::Git)
@@ -384,10 +388,10 @@ mod tests {
         repo.branch("late", &repo.find_commit(old).unwrap(), false)
             .unwrap();
         let new = commit(&repo, MAIN, "three", &[("a", "3")], &[old]);
-        repo.config()
-            .unwrap()
-            .set_bool("commit.gpgsign", true)
-            .unwrap();
+        // No signature and no user name: there is no new commit
+        let mut config = repo.config().unwrap();
+        config.set_bool("commit.gpgsign", true).unwrap();
+        config.set_str("user.name", "").unwrap();
         assert_eq!(rebase(&dir, "late", MAIN).unwrap(), 0);
         assert_eq!(tip(&repo, "refs/heads/late"), new);
     }
