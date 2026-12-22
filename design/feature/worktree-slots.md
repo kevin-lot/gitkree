@@ -21,13 +21,13 @@ slots: the rule of git becomes visible, and needs no text.
 ### Model
 | Thing | Shows as |
 |---|---|
-| Worktree | A slot: a card with the name of its folder, then its branch. |
+| Worktree | A slot: a section with the name of its folder, then its branch. |
 | Main worktree | The first slot, without an icon. The linked worktrees have one. |
 | Branch of a worktree | The object in the slot, with a dot in the color of the branch. |
 | Worktree without a branch | An object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
 | Local branch in a worktree | Only in its slot, not on the shelf. |
-| Remote branch | A row in the card of its remote, under the shelf. |
+| Remote branch | A row in the section of its remote, under the shelf. |
 
 ### Slot
 - The header gives the name of the folder.

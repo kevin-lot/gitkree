@@ -63,7 +63,7 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
         .fixed_pos(place.min)
         .show(ctx, |area| {
             // Over the rows of a long list
-            let back = area.visuals().panel_fill;
+            let back = area.visuals().window_fill;
             return egui::Frame::new()
                 .fill(back)
                 .show(area, |card| {
@@ -130,7 +130,7 @@ fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic
 fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Color32, Color32) {
     if shown.state.is_err() {
         let text = visuals.weak_text_color().gamma_multiply(0.6);
-        return (visuals.window_fill, text);
+        return (visuals.widgets.inactive.weak_bg_fill, text);
     }
     let fill = theme::tint(visuals, shown.color);
     if is_pointed {

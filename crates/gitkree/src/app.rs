@@ -15,6 +15,7 @@ use std::path::{
 use eframe::egui::{
     self,
     Color32,
+    CornerRadius,
     CursorIcon,
     Frame,
     Margin,
@@ -1266,22 +1267,21 @@ impl GitkreeApp {
         let mut place = None;
         let shown = egui::ScrollArea::vertical().show(ui, |list| {
             for project in &self.saved.projects {
-                let is_active = self.saved.active.as_ref() == Some(project);
                 let state = self.repos.get(project);
-                let is_fetching = self.fetching.contains(project);
-                action = project_title(list, project, state, (is_active, is_fetching))
-                    .or_else(|| return action.take());
                 // An accordion: only the active project is open
-                if is_active {
-                    list.add_space(4.0);
-                    // Its own ids and spacing: the titles below do not change with its rows
-                    let body = list.push_id(project, |body| {
-                        return project_body(body, project, state);
-                    });
-                    action = body.inner.or_else(|| return action.take());
-                    place = drop_place(list, state);
-                    list.add_space(8.0);
+                if self.saved.active.as_ref() != Some(project) {
+                    action = project_header(list, project, state, false)
+                        .or_else(|| return action.take());
+                    continue;
                 }
+                let is_fetching = self.fetching.contains(project);
+                // Its own ids: the titles below do not change with its rows
+                let card = list.push_id(project, |card| {
+                    return project_card(card, project, state, is_fetching);
+                });
+                let (asked, below) = card.inner;
+                action = asked.or_else(|| return action.take());
+                place = below;
             }
         });
 
@@ -2131,8 +2131,10 @@ fn drop_place(ui: &mut egui::Ui, state: Option<&RepoState>) -> Option<egui::Rect
         Some(RepoState::Ready(snap)) => snap,
     };
     drag::current_branch(ui.ctx(), snap).or_none()?;
-    let size = egui::vec2(ui.available_width(), drop_zones::HEIGHT);
-    return Some(ui.allocate_exact_size(size, egui::Sense::hover()).0);
+    return Some(sidebar::section(ui, |part| {
+        let size = egui::vec2(part.available_width(), drop_zones::HEIGHT);
+        return part.allocate_exact_size(size, egui::Sense::hover()).0;
+    }));
 }
 
 /// What the center shows when no repository is ready.
@@ -2166,8 +2168,11 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
             .on_hover_text("git fetch is in progress");
         return false;
     }
+    // The color of the name, on the same background
+    let text =
+        RichText::new(format!("{} Fetch", icons::FETCH)).color(ui.visuals().selection.stroke.color);
     return ui
-        .add_sized(size, quiet_button(ui, format!("{} Fetch", icons::FETCH)))
+        .add_sized(size, egui::Button::new(text).frame_when_inactive(false))
         .on_hover_text("git fetch --all --prune")
         .clicked();
 }
@@ -2539,24 +2544,57 @@ fn project_body(
 ) -> Option<ProjectAction> {
     match state {
         None | Some(RepoState::Loading) => {
-            ui.horizontal(|line| {
-                line.spinner();
-                line.label("Loading…");
+            sidebar::section(ui, |part| {
+                part.horizontal(|line| {
+                    line.spinner();
+                    line.label("Loading…");
+                });
             });
             return None;
         }
         Some(RepoState::Error(error)) => {
-            ui.colored_label(Color32::LIGHT_RED, error.to_string());
-            return ui
-                .button("Retry")
-                .clicked()
-                .then(|| return ProjectAction::Retry(project.to_path_buf()));
+            return sidebar::section(ui, |part| {
+                part.colored_label(part.visuals().error_fg_color, error.to_string());
+                return part
+                    .button("Retry")
+                    .clicked()
+                    .then(|| return ProjectAction::Retry(project.to_path_buf()));
+            });
         }
         Some(RepoState::Ready(snap)) => {
             return sidebar::project_items(ui, snap)
                 .map(|asked| return project_action(project.to_path_buf(), asked));
         }
     }
+}
+
+/// Shows the open project in one frame: its title, then its items. Gives also the place of the drop buttons.
+fn project_card(
+    ui: &mut egui::Ui,
+    project: &Path,
+    state: Option<&RepoState>,
+    is_fetching: bool,
+) -> (Option<ProjectAction>, Option<egui::Rect>) {
+    let frame = sidebar::project_frame(ui.visuals());
+    let band = Frame::new()
+        .fill(ui.visuals().selection.bg_fill)
+        .corner_radius(CornerRadius {
+            ne: sidebar::PROJECT_RADIUS,
+            nw: sidebar::PROJECT_RADIUS,
+            se: 0,
+            sw: 0,
+        })
+        .inner_margin(Margin::symmetric(0, 2));
+    return frame
+        .show(ui, |card| {
+            card.spacing_mut().item_spacing.y = 0.0;
+            let title = band.show(card, |line| {
+                return project_title(line, project, state, is_fetching);
+            });
+            let action = project_body(card, project, state).or(title.inner);
+            return (action, drop_place(card, state));
+        })
+        .inner;
 }
 
 /// Shows the name of a project over the available width, and gives what the user asks for. A click opens
@@ -2573,7 +2611,7 @@ fn project_header(
             .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
         Some(RepoState::Ready(snap)) => snap.name.clone(),
     };
-    let mut text = theme::strong(title);
+    let mut text = theme::strong(format!("{} {title}", project_icon(is_active)));
     if !is_active {
         text = text.color(ui.visuals().weak_text_color());
     }
@@ -2608,17 +2646,25 @@ fn project_header(
     return action;
 }
 
-/// Shows the line of a project: its name, then the button that fetches the remotes when it is open.
+/// The mark of the accordion before the name of a project.
+const fn project_icon(is_active: bool) -> &'static str {
+    if is_active {
+        return icons::OPEN;
+    }
+    return icons::CLOSED;
+}
+
+/// Shows the line of the open project: its name, then the button that fetches its remotes.
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
-    (is_active, is_fetching): (bool, bool),
+    is_fetching: bool,
 ) -> Option<ProjectAction> {
     let has_remote =
         matches!(state, Some(RepoState::Ready(snap)) if !snap.settings.remotes.is_empty());
-    if !is_active || !has_remote {
-        return project_header(ui, project, state, is_active);
+    if !has_remote {
+        return project_header(ui, project, state, true);
     }
     let size = egui::vec2(ui.available_width(), PROJECT_H);
     // From the right: the name takes the width that the button leaves
@@ -2627,7 +2673,7 @@ fn project_title(
         .allocate_ui_with_layout(size, layout, |line| {
             let fetch = fetch_button(line, is_fetching)
                 .then(|| return ProjectAction::Fetch(project.to_path_buf()));
-            return project_header(line, project, state, is_active).or(fetch);
+            return project_header(line, project, state, true).or(fetch);
         })
         .inner;
 }
@@ -3732,14 +3778,14 @@ mod tests {
     fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = PathBuf::from("/project");
         let ctx = theme::tests::context();
-        let frame = |state: &RepoState, flags: (bool, bool), events: Vec<egui::Event>| {
+        let frame = |state: &RepoState, is_fetching: bool, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
             };
             let mut action = None;
             let mut output = ctx.run_ui(input, |ui| {
-                action = project_title(ui, &project, Some(state), flags);
+                action = project_title(ui, &project, Some(state), is_fetching);
             });
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
@@ -3755,17 +3801,9 @@ mod tests {
         let mut snap = empty_snapshot(&project);
         snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
-        let open = (true, false);
-        assert!(frame(&local, open, Vec::new()).1.is_none(), "no remote");
-        assert!(
-            frame(&remote, (true, true), Vec::new()).1.is_none(),
-            "in progress"
-        );
-        assert!(
-            frame(&remote, (false, false), Vec::new()).1.is_none(),
-            "closed"
-        );
-        let pos = frame(&remote, open, Vec::new()).1.unwrap();
+        assert!(frame(&local, false, Vec::new()).1.is_none(), "no remote");
+        assert!(frame(&remote, true, Vec::new()).1.is_none(), "in progress");
+        let pos = frame(&remote, false, Vec::new()).1.unwrap();
         let click = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -3776,10 +3814,10 @@ mod tests {
         };
         frame(
             &remote,
-            open,
+            false,
             vec![egui::Event::PointerMoved(pos), click(true)],
         );
-        let (action, _) = frame(&remote, open, vec![click(false)]);
+        let (action, _) = frame(&remote, false, vec![click(false)]);
         assert!(
             matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
             "a click fetches"
@@ -4043,6 +4081,11 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
+                .map(|(text, place)| {
+                    // Without the mark of the accordion
+                    let name = text.rsplit(' ').next().unwrap_or_default();
+                    return (name.to_owned(), place);
+                })
                 .collect();
             return places;
         };

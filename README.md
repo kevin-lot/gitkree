@@ -2,8 +2,8 @@
 
 gitkree shows the git history of more than one project in one window, with their worktrees.
 
-- **Sidebar**: each project with a card for each worktree and its branch, then a card for its other
-  local branches and a card for its remote branches.
+- **Sidebar**: the open project in one frame, with a section for each worktree and its branch, then one for
+  its other local branches and one for each remote.
 - **Graph**: the history with its lanes (the main branch on the left), merges, branches, tags and time marks ("1 day ago").
 - **Colors**: each branch that leaves the main branch has its color, in the graph and in the
   sidebar. The main branch is gray.
@@ -24,7 +24,7 @@ gitkree shows the git history of more than one project in one window, with their
   force push.
 - **Delete a remote branch**: a drop of a branch of `origin` or of a different remote deletes it, after you type its name.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
-  worktree to switch this worktree. The trash icon on its card removes a linked worktree.
+  worktree to switch this worktree. The trash icon next to its name removes a linked worktree.
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
   of its own. Three buttons in the sidebar create a branch from it, create a worktree for it, or
   delete it.

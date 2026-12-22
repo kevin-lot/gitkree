@@ -23,6 +23,7 @@
 - [decision/0020-delete-a-branch-of-origin.md](decision/0020-delete-a-branch-of-origin.md)
 - [decision/0021-the-look-of-the-app.md](decision/0021-the-look-of-the-app.md)
 - [decision/0022-act-on-each-remote.md](decision/0022-act-on-each-remote.md)
+- [decision/0023-one-frame-for-the-open-project.md](decision/0023-one-frame-for-the-open-project.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)

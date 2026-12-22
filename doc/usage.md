@@ -22,12 +22,12 @@ The app saves the projects every 30 seconds, and when it stops.
 
 ### Sidebar
 The sidebar is an accordion: click the title of a project to open it, and the others close. The active
-project is always open. A project shows cards:
+project is always open, in a frame. A line separates its parts:
 
 1. **The main worktree.** The name of its folder, then its branch.
-2. **The linked worktrees.** One card for each of them, with a link icon before the name.
+2. **The linked worktrees.** One part for each of them, with a link icon before the name.
 3. **The local branches** that are in no worktree, with a laptop icon.
-4. **The remotes.** One card for each remote that has a branch, `origin` first: a cloud icon and the name of
+4. **The remotes.** One part for each remote that has a branch, `origin` first: a cloud icon and the name of
    the remote, then its branches.
 
 A branch can be in one worktree only, and a worktree has one branch at a time. A worktree without a
@@ -91,14 +91,14 @@ The folder is in `.worktrees/<project>`, next to the project. To use a different
 projects, click the gear at the bottom of the sidebar.
 
 ### Remove a worktree
-Hover the trash icon on the card of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
+Hover the trash icon next to the name of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
 deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
 The main worktree cannot be removed.
 
 The removal is refused, and changes nothing, when the worktree has changes that are not committed
 (new files too), when it is locked (`git worktree lock`), or when it has an initialized submodule.
 
-A worktree whose folder is missing has no card. The tooltip of a folder name then gives their
+A worktree whose folder is missing does not show. The tooltip of a folder name then gives their
 number, and its menu has "Prune N missing worktrees", as `git worktree prune`. A locked worktree
 stays.
 
