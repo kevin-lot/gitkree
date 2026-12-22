@@ -165,7 +165,7 @@ Hover `↑ 2`, on the right of a local branch: a word tells what a click does.
   many commits `origin` loses and gets. Click "Force push" to confirm. The server refuses it when a person
   pushed in the meantime. The main branch has no force push.
 
-The hook `pre-push` runs. As for a [fetch](#fetch), gitkree cannot ask for a password. A branch without an
+The hook `pre-push` runs in the worktree of the branch. As for a [fetch](#fetch), gitkree cannot ask for a password. A branch without an
 upstream has no arrow: push it one time with `git push -u origin <branch>`.
 
 ### Rebase

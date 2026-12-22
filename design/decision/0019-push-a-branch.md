@@ -13,6 +13,7 @@ already have: a normal push then fails.
 ### The push
 - The command is `git push --quiet origin <commit>:refs/heads/<branch>`: the hook `pre-push` and the SSH
   config of the user stay in use. No question, as for the fetch.
+- It runs in the worktree that has the branch, if there is one: the hook tests the files of this branch.
 - It sends a branch only to the branch of `origin` with the same name, as the mode `simple` of git. A
   branch made from `origin/main` can have it as its upstream: its commits must not go there by mistake.
 - A branch with commits to pull is not pushed: the button pulls first ([0018](0018-pull-a-branch.md)).

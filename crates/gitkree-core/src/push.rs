@@ -13,6 +13,7 @@ use gitkree_exit::{
     OrNone as _,
 };
 
+use crate::checkout;
 use crate::git::{
     self,
     LOCAL_PREFIX,
@@ -98,7 +99,7 @@ pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
     if target.ahead == 0 {
         return Ok(0);
     }
-    run(&repo, &[], &refspec(target.tip, branch)).or_error()?;
+    run(&repo, branch, &[], target.tip).or_error()?;
     return Ok(target.ahead);
 }
 
@@ -118,7 +119,7 @@ pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
         "--force-with-lease={LOCAL_PREFIX}{branch}:{}",
         confirmed.old
     );
-    return run(&repo, &[&lease], &refspec(confirmed.tip, branch));
+    return run(&repo, branch, &[&lease], confirmed.tip);
 }
 
 /// True when the branch had the last commit of its upstream, and lost it: a rebase or a reset wrote its
@@ -157,6 +158,12 @@ fn is_main(repo: &Repository, branch: &str) -> bool {
         || origin_default(repo).is_some_and(|name| return name == branch);
 }
 
+/// The linked worktree of the branch. None for the main worktree, or when its folder is missing.
+fn linked_worktree(repo: &Repository, branch: &str) -> Option<Repository> {
+    let folder = checkout::checked_out_elsewhere(repo, branch).or_none()?;
+    return git::open(&folder).ok();
+}
+
 fn make_plan(repo: &Repository, branch: &str) -> Result<ForcePlan, Refusal> {
     if is_main(repo, branch) {
         return Err(Refusal::MainBranch);
@@ -187,26 +194,23 @@ fn origin_default(repo: &Repository) -> Option<String> {
     return full.strip_prefix(ORIGIN_PREFIX).map(str::to_owned);
 }
 
-/// A push of this commit only: the branch can get an other one during the push.
-fn refspec(tip: Oid, branch: &str) -> String {
-    return format!("{tip}:{LOCAL_PREFIX}{branch}");
-}
-
-/// Runs `git push` and waits for its end.
-fn run(repo: &Repository, options: &[&str], spec: &str) -> Result<(), Refusal> {
-    let mut command = git_program::network_command(repo);
+/// Pushes the commit `tip` to the branch of `origin`, and waits for the end. It runs in the worktree of the
+/// branch: the hook `pre-push` can test its files.
+fn run(repo: &Repository, branch: &str, options: &[&str], tip: Oid) -> Result<(), Refusal> {
+    let linked = linked_worktree(repo, branch);
+    let mut command = git_program::network_command(linked.as_ref().unwrap_or(repo));
+    // The commit and not the branch: the branch can get an other one during the push
+    let spec = format!("{tip}:{LOCAL_PREFIX}{branch}");
     command
         .args(["push", "--quiet"])
         .args(options)
-        .args([ORIGIN, spec]);
+        .args([ORIGIN, &spec]);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());
     }
-    let is_rejected = ["(fetch first)", "(non-fast-forward)", "(stale info)"]
-        .iter()
-        .any(|reason| return ended.messages.contains(reason));
-    if is_rejected {
+    // git refuses with "[rejected]", and the server with "[remote rejected]": a fetch does not help then
+    if ended.messages.contains("! [rejected]") {
         return Err(Refusal::Rejected);
     }
     return Err(Refusal::Failed(git_program::error_text(
@@ -262,6 +266,8 @@ fn upstream_tip(repo: &Repository, full: &str) -> Result<Oid, Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::fs;
     use std::path::PathBuf;
 
     use git2::{
@@ -269,6 +275,7 @@ mod tests {
         Commit,
         Signature,
         Time,
+        WorktreeAddOptions,
     };
     use tempfile::TempDir;
 
@@ -277,6 +284,23 @@ mod tests {
 
     const FEATURE: &str = "refs/heads/feature";
     const REMOTE: &str = "refs/remotes/origin/feature";
+
+    #[test]
+    fn a_force_push_gives_the_refusal_of_a_server_that_forbids_it() {
+        let (dir, server, clone) = repositories();
+        let (old, _) = rewrite(&dir, &clone);
+        let mut config = server.config().unwrap();
+        config
+            .set_bool("receive.denyNonFastForwards", true)
+            .unwrap();
+        let confirmed = plan(&project(&dir), "feature").unwrap();
+        let refused = force(&project(&dir), &confirmed).unwrap_err();
+        assert!(
+            matches!(&refused, Refusal::Failed(text) if text.contains("remote rejected")),
+            "{refused}"
+        );
+        assert_eq!(tip(&server, FEATURE), old);
+    }
 
     #[test]
     fn a_force_push_needs_a_commit_that_the_branch_had() {
@@ -338,6 +362,46 @@ mod tests {
         assert!(
             matches!(&failed, Refusal::Failed(text) if text.contains("/no/such/repository")),
             "{failed}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_push_runs_the_hook_in_the_worktree_of_the_branch() {
+        use std::fs::Permissions;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (dir, _server, clone) = repositories();
+        let root = tip(&clone, FEATURE);
+        commit(&clone, "refs/heads/main", "main", &[root]);
+        clone.set_head("refs/heads/main").unwrap();
+        let folder = dir.path().join("linked");
+        let feature = clone.find_reference(FEATURE).unwrap();
+        clone
+            .worktree(
+                "linked",
+                &folder,
+                Some(WorktreeAddOptions::new().reference(Some(&feature))),
+            )
+            .unwrap();
+        commit(&clone, FEATURE, "mine", &[root]);
+        let hooks = dir.path().join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        let hook = hooks.join("pre-push");
+        let seen = dir.path().join("seen");
+        let script = format!("#!/bin/sh\necho \"$PWD|$LC_ALL\" > '{}'\n", seen.display());
+        fs::write(&hook, script).unwrap();
+        fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
+        let mut config = clone.config().unwrap();
+        config
+            .set_str("core.hooksPath", hooks.to_str().unwrap())
+            .unwrap();
+        assert_eq!(branch(&project(&dir), "feature").unwrap(), 1);
+        let place = fs::canonicalize(&folder).unwrap();
+        let language = env::var("LC_ALL").unwrap_or_default();
+        assert_eq!(
+            fs::read_to_string(&seen).unwrap().trim(),
+            format!("{}|{language}", place.display())
         );
     }
 

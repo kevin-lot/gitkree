@@ -84,8 +84,8 @@ pub(crate) fn network_command(repo: &Repository) -> Command {
         .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120"])
         .env("GIT_ASKPASS", "")
         .env("GIT_TERMINAL_PROMPT", "0")
-        // The errors are in English: `error_text` reads them
-        .env("LC_ALL", "C")
+        // The errors are in English: `error_text` reads them. The hooks keep the locale of the user
+        .env("LANGUAGE", "C")
         .stdin(Stdio::null());
     let configured = configured_ssh(repo);
     // GIT_SSH is a program without options: git uses it only without a command

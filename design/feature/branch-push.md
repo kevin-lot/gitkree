@@ -18,6 +18,7 @@ is [0019](../decision/0019-push-a-branch.md).
 
 - The main branch never shows `Force push…`.
 - The spinner of [Fetch](remote-fetch.md) shows during the push. A click then does nothing.
+- The hook `pre-push` runs in the worktree of the branch, or in the main worktree when none has it.
 - A notification gives the number of the pushed commits, or the error of git, of a hook or of the server.
 - When the server has commits that the app does not know, the push is refused and nothing changes.
 - A branch whose upstream has a different name, or is not on `origin`, is refused.
