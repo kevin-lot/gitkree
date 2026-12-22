@@ -35,7 +35,6 @@ use crate::commit_form::Draft;
 use crate::console;
 use crate::dialog::{
     Dialog,
-    Opened,
     Topic,
 };
 use crate::diff_view::{
@@ -455,8 +454,7 @@ impl GitkreeApp {
         match (topic, &self.saved.active) {
             (None, _) | (_, None) => {}
             (Some(chosen), Some(project)) => {
-                let opened = Dialog::open(project, snap, &self.saved.options, chosen);
-                place(&mut self.dialog, &self.worker, opened);
+                self.dialog = Some(Dialog::open(project, snap, &self.saved.options, chosen));
             }
         }
     }
@@ -570,8 +568,7 @@ impl GitkreeApp {
         match self.repos.get(project) {
             None | Some(RepoState::Error(_) | RepoState::Loading) => {}
             Some(RepoState::Ready(snap)) => {
-                let opened = Dialog::open(project, snap, &self.saved.options, topic);
-                place(&mut self.dialog, &self.worker, opened);
+                self.dialog = Some(Dialog::open(project, snap, &self.saved.options, topic));
             }
         }
     }
@@ -624,7 +621,7 @@ impl GitkreeApp {
                 self.receive_committed(&project, worktree, &result);
             }
             Response::DeletePlanned(project, branch, plan) => {
-                self.receive_delete_plan(&project, branch, plan);
+                self.receive_delete_plan(&project, &branch, plan);
             }
             Response::Deleted(project, branch, result) => {
                 self.receive_deleted(&project, &branch, &result);
@@ -691,24 +688,24 @@ impl GitkreeApp {
         self.notify(project, kind, committed_text(result));
     }
 
-    /// Asks the user to confirm the deletion of a branch, or tells why it is refused.
+    /// Gives the plan of a deletion to the dialog that asked for it.
     fn receive_delete_plan(
         &mut self,
         project: &Path,
-        branch: String,
+        branch: &str,
         plan: Result<delete::Unmerged, delete::Refusal>,
     ) {
-        match plan {
-            Err(refusal) => {
-                let text = deleted_text(&branch, &Err(refusal));
-                self.notify(project, Kind::Error, text);
-            }
-            // Enter confirms the deletion: it must not take the Enter of an other dialog
-            Ok(_) if self.dialog.is_some() => {
-                let text = format!("No deletion of {branch}: an other dialog is open");
-                self.notify(project, Kind::Error, text);
-            }
-            Ok(unmerged) => self.open_dialog(project, Topic::ConfirmDelete { branch, unmerged }),
+        match &mut self.dialog {
+            None
+            | Some(
+                Dialog::Options(_)
+                | Dialog::Rebase(_)
+                | Dialog::Remove(_)
+                | Dialog::Reset(_)
+                | Dialog::Setting(_)
+                | Dialog::Worktree(_),
+            ) => {}
+            Some(Dialog::Delete(shown)) => shown.receive(project, branch, plan),
         }
     }
 
@@ -2311,14 +2308,6 @@ fn picked_text(oid: Oid, branch: &str, result: &Result<Picked, pick::Refusal>) -
     }
 }
 
-/// Keeps the dialog of a topic, or sends its request when it needs no dialog.
-fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
-    match opened {
-        Opened::Dialog(shown) => *dialog = Some(shown),
-        Opened::Request(request) => worker.send(request),
-    }
-}
-
 /// Adds the project to what the user asks for with one of its items.
 fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
     match asked {
@@ -3549,24 +3538,15 @@ mod tests {
     }
 
     #[test]
-    fn receive_delete_plan_does_not_replace_an_open_dialog() {
+    fn receive_delete_plan_opens_no_dialog() {
         let mut app = empty_app();
         let project = Path::new("/repo");
         let ready = RepoState::Ready(empty_snapshot(project));
         app.repos.insert(project.to_path_buf(), ready);
-        let plan = || {
-            return Ok(delete::Unmerged {
-                count: 0,
-                main: "main".to_owned(),
-                tip: Oid::from_bytes(&[1; 20]).unwrap(),
-            });
-        };
-        app.dialog = Some(Dialog::Options(OptionsDialog::new(&Options::default())));
-        app.receive_delete_plan(project, "fix".to_owned(), plan());
-        assert!(matches!(app.dialog, Some(Dialog::Options(_))));
-        app.dialog = None;
-        app.receive_delete_plan(project, "fix".to_owned(), plan());
-        assert!(matches!(app.dialog, Some(Dialog::Delete(_))));
+        app.receive_delete_plan(project, "fix", Err(delete::Refusal::Head));
+        assert!(app.dialog.is_none(), "the user closed it");
+        app.open_dialog(project, Topic::DeleteBranch("fix".to_owned()));
+        assert!(matches!(app.dialog, Some(Dialog::Delete(_))), "at once");
     }
 
     #[test]

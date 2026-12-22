@@ -29,7 +29,8 @@ branches any more: the drop gives the branch.
 
 ### The confirmation of a deletion
 Each deletion asks for a confirmation: a drop can be a mistake. The dialog tells how many commits are lost,
-or that no commit is lost. This replaces "is deleted at once" of 0013. Its refusals stay.
+or that no commit is lost. It opens at the drop, and Enter confirms only when it shows this text. This
+replaces "is deleted at once" of 0013. Its refusals stay.
 
 ## Other options
 - Keep the menu entries too: two ways to do one thing, and a longer menu.

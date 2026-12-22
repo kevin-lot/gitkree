@@ -12,7 +12,10 @@ use eframe::egui::{
     RichText,
 };
 use git2::Oid;
-use gitkree_core::delete::Unmerged;
+use gitkree_core::delete::{
+    Refusal,
+    Unmerged,
+};
 use gitkree_core::git;
 
 use crate::rebase_dialog::commits_text;
@@ -23,16 +26,21 @@ const WIDTH: f32 = 420.0;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Close,
+    /// Read the commits that the deletion loses.
+    Plan,
     /// Delete the branch, when its last commit is still this one.
     Run(Oid),
 }
 
 pub(crate) struct DeleteDialog {
     branch: String,
-    /// True until the first frame ends: the Enter that opened the dialog does not confirm it.
+    /// The first frame asks for the plan.
     is_new: bool,
+    /// A frame showed the plan: Enter confirms only what the user can read.
+    is_read: bool,
+    /// The commits that the deletion loses, or why it is refused.
+    plan: Option<Result<Unmerged, Refusal>>,
     project: PathBuf,
-    unmerged: Unmerged,
 }
 
 impl DeleteDialog {
@@ -40,17 +48,30 @@ impl DeleteDialog {
         return &self.branch;
     }
 
-    pub(crate) fn new(project: &Path, branch: String, unmerged: Unmerged) -> Self {
+    pub(crate) fn new(project: &Path, branch: String) -> Self {
         return Self {
             branch,
             is_new: true,
+            is_read: false,
+            plan: None,
             project: project.to_path_buf(),
-            unmerged,
         };
     }
 
     pub(crate) fn project(&self) -> &Path {
         return &self.project;
+    }
+
+    /// Keeps the plan, when it is the one of this dialog.
+    pub(crate) fn receive(
+        &mut self,
+        project: &Path,
+        branch: &str,
+        plan: Result<Unmerged, Refusal>,
+    ) {
+        if self.project == project && self.branch == branch {
+            self.plan = Some(plan);
+        }
     }
 
     /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
@@ -66,28 +87,43 @@ impl DeleteDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         ui.heading(format!("Delete {}", self.branch));
-        ui.label(loss_text(&self.unmerged));
-        ui.label(
-            RichText::new(format!(
-                "The notification gives its last commit, {}: git branch {} {} brings it back.",
-                git::short_id(self.unmerged.tip),
-                self.branch,
-                git::short_id(self.unmerged.tip)
-            ))
-            .weak(),
-        );
-        let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
+        self.summary(ui);
+        let tip = self
+            .plan
+            .as_ref()
+            .and_then(|plan| return plan.as_ref().ok())
+            .map(|unmerged| return unmerged.tip);
+        let is_entered = self.is_read && ui.input(|input| return input.key_pressed(Key::Enter));
+        self.is_read = tip.is_some();
+        let mut answer = self.is_new.then_some(Answer::Plan);
         self.is_new = false;
-        let mut answer = None;
         ui.horizontal(|line| {
-            if line.button("Delete").clicked() || is_entered {
-                answer = Some(Answer::Run(self.unmerged.tip));
+            let delete = line.add_enabled(tip.is_some(), egui::Button::new("Delete"));
+            if delete.clicked() || is_entered {
+                answer = tip.map(Answer::Run);
             }
             if line.button("Cancel").clicked() {
                 answer = Some(Answer::Close);
             }
         });
         return answer;
+    }
+
+    /// Tells what the deletion loses, or why it is refused.
+    fn summary(&self, ui: &mut egui::Ui) {
+        match &self.plan {
+            None => {
+                ui.label(RichText::new("Reading the commits…").weak());
+            }
+            Some(Err(refusal)) => {
+                let color = ui.visuals().error_fg_color;
+                ui.label(RichText::new(refusal.to_string()).color(color));
+            }
+            Some(Ok(unmerged)) => {
+                ui.label(loss_text(unmerged));
+                ui.label(RichText::new(undo_text(&self.branch, unmerged.tip)).weak());
+            }
+        }
     }
 }
 
@@ -107,16 +143,24 @@ fn loss_text(unmerged: &Unmerged) -> String {
     );
 }
 
+/// How the user brings the branch back.
+fn undo_text(branch: &str, tip: Oid) -> String {
+    let id = git::short_id(tip);
+    return format!(
+        "The notification gives its last commit, {id}: git branch {branch} {id} brings it back."
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn enter_confirms_only_after_the_first_frame() {
+    fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
-        let mut shown = DeleteDialog::new(Path::new("/project"), "feature".to_owned(), unmerged());
+        let mut shown = DeleteDialog::new(Path::new("/project"), "feature".to_owned());
         let ctx = egui::Context::default();
-        let mut frame = || {
+        let frame = |dialog: &mut DeleteDialog| {
             let input = egui::RawInput {
                 events: vec![egui::Event::Key {
                     key: Key::Enter,
@@ -128,13 +172,23 @@ mod tests {
                 ..Default::default()
             };
             let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
+            let mut output = ctx.run_ui(input, |ui| answer = dialog.show(ui.ctx()));
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
             return answer;
         };
-        assert_eq!(frame(), None, "the Enter that opened the dialog");
-        assert_eq!(frame(), Some(Answer::Run(tip)));
+        let project = Path::new("/project");
+        assert_eq!(frame(&mut shown), Some(Answer::Plan), "the first frame");
+        assert_eq!(frame(&mut shown), None, "one request only, and no plan");
+        shown.receive(project, "other", Ok(unmerged()));
+        assert_eq!(frame(&mut shown), None, "the plan of an other branch");
+        assert_eq!(frame(&mut shown), None);
+        shown.receive(project, "feature", Err(Refusal::Head));
+        assert_eq!(frame(&mut shown), None, "a refusal");
+        assert_eq!(frame(&mut shown), None);
+        shown.receive(project, "feature", Ok(unmerged()));
+        assert_eq!(frame(&mut shown), None, "the first frame with the plan");
+        assert_eq!(frame(&mut shown), Some(Answer::Run(tip)));
     }
 
     #[test]

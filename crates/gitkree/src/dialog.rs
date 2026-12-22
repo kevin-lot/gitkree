@@ -7,7 +7,6 @@ use std::path::{
 
 use eframe::egui;
 use git2::Oid;
-use gitkree_core::delete::Unmerged;
 use gitkree_core::git::{
     Item,
     LOCAL_PREFIX,
@@ -58,34 +57,32 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
-    /// Opens the dialog of a topic. A topic that needs no dialog gives its request at once.
+    /// Opens the dialog of a topic.
     pub(crate) fn open(
         project: &Path,
         snap: &RepoSnapshot,
         options: &Options,
         topic: Topic,
-    ) -> Opened {
-        let dialog = match topic {
-            Topic::ConfirmDelete { branch, unmerged } => {
-                Self::Delete(DeleteDialog::new(project, branch, unmerged))
-            }
-            // The confirmation needs the commits that the deletion loses: the worker reads them
+    ) -> Self {
+        match topic {
             Topic::DeleteBranch(branch) => {
-                return Opened::Request(Request::PlanDelete(project.to_path_buf(), branch));
+                return Self::Delete(DeleteDialog::new(project, branch));
             }
-            Topic::NewWorktree(branch) => Self::Worktree(WorktreeDialog::new(
-                project,
-                branch,
-                options.worktrees_of(project),
-            )),
+            Topic::NewWorktree(branch) => {
+                let parent = options.worktrees_of(project);
+                return Self::Worktree(WorktreeDialog::new(project, branch, parent));
+            }
             Topic::Rebase { branch, onto } => {
-                Self::Rebase(RebaseDialog::new(project, branch, onto))
+                return Self::Rebase(RebaseDialog::new(project, branch, onto));
             }
-            Topic::RemoveWorktree(folder) => Self::Remove(RemoveDialog::new(project, snap, folder)),
-            Topic::Reset(order) => Self::Reset(ResetDialog::new(project, snap, order)),
-            Topic::Setting(field) => Self::Setting(SettingsDialog::new(project, snap, field)),
-        };
-        return Opened::Dialog(dialog);
+            Topic::RemoveWorktree(folder) => {
+                return Self::Remove(RemoveDialog::new(project, snap, folder));
+            }
+            Topic::Reset(order) => return Self::Reset(ResetDialog::new(project, snap, order)),
+            Topic::Setting(field) => {
+                return Self::Setting(SettingsDialog::new(project, snap, field));
+            }
+        }
     }
 
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Outcome {
@@ -101,13 +98,6 @@ impl Dialog {
     }
 }
 
-/// What a topic opens.
-pub(crate) enum Opened {
-    Dialog(Dialog),
-    /// A request for the worker, with no dialog.
-    Request(Request),
-}
-
 /// What the app does after a frame of the dialog.
 #[derive(Default)]
 pub(crate) struct Outcome {
@@ -121,11 +111,6 @@ pub(crate) struct Outcome {
 /// What a dialog is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
-    /// The confirmation of the deletion of a local branch.
-    ConfirmDelete {
-        branch: String,
-        unmerged: Unmerged,
-    },
     /// The deletion of a local branch: its short name.
     DeleteBranch(String),
     /// A new worktree for a branch: its full name.
@@ -204,16 +189,17 @@ fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
         None => return Outcome::default(),
         Some(answer) => answer,
     };
-    let request = match answer {
-        delete_dialog::Answer::Close => None,
-        delete_dialog::Answer::Run(tip) => Some(Request::DeleteBranch(
-            dialog.project().to_path_buf(),
-            dialog.branch().to_owned(),
-            tip,
-        )),
+    let project = dialog.project().to_path_buf();
+    let branch = dialog.branch().to_owned();
+    let (closes, request) = match answer {
+        delete_dialog::Answer::Close => (true, None),
+        delete_dialog::Answer::Plan => (false, Some(Request::PlanDelete(project, branch))),
+        delete_dialog::Answer::Run(tip) => {
+            (true, Some(Request::DeleteBranch(project, branch, tip)))
+        }
     };
     return Outcome {
-        closes: true,
+        closes,
         options: None,
         request,
     };
