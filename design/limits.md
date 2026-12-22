@@ -30,5 +30,7 @@ What the app does not do, and why.
   in a repository with a sparse checkout, or whose `.gitattributes` use a filter of files (Git LFS):
   libgit2 does not know them
   ([0003](decision/0003-switch-the-main-worktree.md)).
+- A commit runs the hooks with the `PATH` of the app, not the one of a terminal: a hook can miss a tool.
+  The app cannot stop a hook that does not end.
 - The app loads 64 worktrees of a repository at most, with the main worktree. A
   [reach mask](architecture.md#data-model) has one bit for each.

@@ -57,8 +57,9 @@ The app reads the local repositories, and it writes only to switch the branch of
 ([0012](decision/0012-cherry-pick-a-commit-on-a-slot.md)), and to delete a local branch
 ([0013](decision/0013-delete-a-branch.md)).
 
-One action runs the `git` program, for the SSH config and the credentials of the user: the fetch of
-`origin` ([0014](decision/0014-run-git-for-the-network.md)). The app cannot push.
+Two actions run the `git` program (`git_program.rs`): the fetch of `origin`, for the SSH config and the
+credentials of the user ([0014](decision/0014-run-git-for-the-network.md)), and the commit, for the hooks
+and the signature ([0015](decision/0015-commit-the-staged-files.md)). The app cannot push.
 
 ## Threads
 
@@ -73,8 +74,8 @@ clicks it, without the wait of a load. It switches the branch when the user doub
 writes a setting or rebases a branch when the user validates the dialog. It then loads the project
 again.
 
-A fetch can take minutes: the worker starts a thread for it, and this thread sends the result to the
-worker.
+A fetch or a commit can take minutes: the worker starts a thread for it, and this thread sends the
+result to the worker.
 
 The worker watches the common `.git` folder, with the refs, `HEAD`, the index and `worktrees/`. It
 ignores the `.lock` files. When no new event comes for 300 ms, it loads the repository again.
@@ -94,7 +95,9 @@ The error types use `thiserror`. The error of a `Result` is never a `String` or 
 | `FilesError` (`changes.rs`) | Why the changed files cannot be read. |
 | `DiffError` (`file_diff.rs`) | Why the diff of a file cannot be read. |
 | `SwitchError` (`checkout.rs`) | Why the switch of a branch is refused. |
+| `Refusal` (`commit.rs`) | Why there is no commit. |
 | `Refusal` (`fetch.rs`) | Why a fetch fails. |
+| `RunError` (`git_program.rs`) | Why the `git` program gives no result. |
 | `Refusal` (`rebase.rs`) | Why a rebase is refused. |
 | `WriteError` (`settings.rs`) | Why a setting is not written. |
 | `SpawnError` (`worker.rs`) | Why the worker thread does not start. |

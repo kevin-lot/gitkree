@@ -3,10 +3,12 @@
 
 pub mod changes;
 pub mod checkout;
+pub mod commit;
 pub mod delete;
 pub mod fetch;
 pub mod file_diff;
 pub mod git;
+pub mod git_program;
 pub mod graph;
 pub mod land;
 pub mod people;

@@ -11,6 +11,7 @@ use git2::Oid;
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::commit_form::Draft;
 use crate::console;
 use crate::dialog::{Dialog, Opened, Topic};
 use crate::diff_view::{DiffMode, DiffText};
@@ -25,6 +26,7 @@ use crate::touchpad::Touchpad;
 use crate::worker::{Request, Response, SpawnError, Worker};
 use gitkree_core::changes::{ChangeKind, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::SwitchError;
+use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{Context, DiffError, FileDiff, View, Whitespace};
@@ -82,12 +84,16 @@ pub(crate) struct GitkreeApp {
     dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
     diff: Option<OpenDiff>,
+    /// worktree -> the commit that the user writes. It does not stay after a restart.
+    drafts: BTreeMap<PathBuf, Draft>,
     /// The projects whose fetch is in progress.
     fetching: BTreeSet<PathBuf>,
     /// The files of the last commit that the details showed.
     files: Option<CommitFiles>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<PathBuf>,
+    /// A text field had the focus at the end of the last frame.
+    is_typing: bool,
     /// The local branch whose label in the graph has the menu.
     menu_branch: Option<String>,
     /// The notifications: the one on the screen, and the ones that wait.
@@ -131,7 +137,9 @@ impl GitkreeApp {
             scroll_to: None,
             diff: None,
             dialog: None,
+            is_typing: false,
             menu_branch: None,
+            drafts: BTreeMap::new(),
             fetching: BTreeSet::new(),
             files: None,
             followed: None,
@@ -507,6 +515,9 @@ impl GitkreeApp {
         match response {
             Response::Added(project, result) => self.receive_added(&project, &result),
             Response::Checked(project) => self.refresh_diff(&project),
+            Response::Committed(project, worktree, result) => {
+                self.receive_committed(&project, worktree, &result);
+            }
             Response::Deleted(project, branch, result) => {
                 self.receive_deleted(&project, &branch, result);
             }
@@ -557,6 +568,22 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, added_text(result));
+    }
+
+    /// Shows the result of a commit. The form keeps the message of a commit that fails.
+    fn receive_committed(
+        &mut self,
+        project: &Path,
+        worktree: PathBuf,
+        result: &Result<commit::Created, commit::Refusal>,
+    ) {
+        let error = result.as_ref().err().map(ToString::to_string);
+        self.drafts.entry(worktree).or_default().finish(error);
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, committed_text(result));
     }
 
     /// Shows the result of the deletion of a branch. A branch with commits of its own asks for a
@@ -1164,13 +1191,22 @@ impl GitkreeApp {
         });
         ui.separator();
         let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
+        let branch = snap
+            .worktrees
+            .iter()
+            .find(|worktree| return worktree.path == folder)
+            .and_then(|worktree| return worktree.branch.as_deref());
+        let draft = self.drafts.entry(folder.to_path_buf()).or_default();
+        let form_h = draft.height(ui);
+        // A change of the index during the hooks would go in the commit
+        let can_stage = !draft.is_running();
         // Two lists share the height: the first one takes half of it at most
         let has_two = !changes.staged.is_empty() && !changes.unstaged.is_empty();
         let lists = [
             (
                 ChangeSet::Staged(folder.to_path_buf()),
                 "Staged",
-                first_list_height(has_two, ui, changes.staged.len()),
+                first_list_height(has_two, ui, changes.staged.len(), form_h),
                 Action::Unstage,
             ),
             (
@@ -1181,6 +1217,7 @@ impl GitkreeApp {
             ),
         ];
         let mut clicked = None;
+        let mut message = None;
         for (change_set, title, max_height, action) in lists {
             let files = changes.of(&change_set);
             if files.is_empty() {
@@ -1192,7 +1229,7 @@ impl GitkreeApp {
                 .filter(|diff| return diff.change_set == change_set)
                 .map(|diff| return &diff.file);
             let list = FileList {
-                action: Some(action),
+                action: can_stage.then_some(action),
                 change_set: &change_set,
                 files,
                 max_height,
@@ -1203,6 +1240,17 @@ impl GitkreeApp {
             clicked = clicked.or_else(|| {
                 return found.map(|click| return (change_set.clone(), action, click));
             });
+            if action == Action::Unstage {
+                message = draft.show(ui, folder, branch);
+            }
+        }
+        match message {
+            None => {}
+            Some(text) => {
+                let worktree = folder.to_path_buf();
+                self.worker
+                    .send(Request::Commit(snap.path.clone(), worktree, text));
+            }
         }
         match clicked {
             None => {}
@@ -1246,7 +1294,8 @@ impl eframe::App for GitkreeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // An open dialog keeps the keys
         if self.dialog.is_none() {
-            if escapes_diff(ui.ctx()) {
+            // `Esc` in a text field only leaves the field
+            if !self.is_typing && escapes_diff(ui.ctx()) {
                 self.hide_diff();
             }
             self.navigate_active(navigation_key(ui.ctx()));
@@ -1320,6 +1369,7 @@ impl eframe::App for GitkreeApp {
             }
         }
         self.show_dialog(ui.ctx());
+        self.is_typing = ui.ctx().egui_wants_keyboard_input();
         self.notifications.show(ui.ctx(), footer_h);
     }
 }
@@ -1592,6 +1642,20 @@ fn commit_limit(is_truncated: bool) -> String {
         return format!(" (limited to {MAX_COMMITS})");
     }
     return String::new();
+}
+
+/// The text of the result of a commit. The messages of a hook can be long: the form shows them all.
+fn committed_text(result: &Result<commit::Created, commit::Refusal>) -> String {
+    match result {
+        Err(refusal) => {
+            let messages = refusal.to_string();
+            return format!("No commit: {}", messages.lines().last().unwrap_or_default());
+        }
+        Ok(created) => {
+            let id = git::short_id(created.oid);
+            return format!("Committed {id} on {}", created.branch);
+        }
+    }
 }
 
 /// What the diffs show around the changes.
@@ -1894,16 +1958,18 @@ fn file_text(file: &ChangedFile) -> String {
     );
 }
 
-/// The most height of the first of the lists of a worktree: the height of its `rows`, and half of the
-/// space at most when there are two lists.
-fn first_list_height(has_two: bool, ui: &egui::Ui, rows: usize) -> f32 {
+/// The most height of the first of the lists of a worktree. The commit form is under it, with the
+/// height `form_h`. With two lists, it has the height of its `rows`, and half of the space at most.
+fn first_list_height(has_two: bool, ui: &egui::Ui, rows: usize, form_h: f32) -> f32 {
+    let space = (ui.available_height() - form_h).max(0.0);
     if has_two {
         let rows_h = f32::from(u16::try_from(rows).unwrap_or(u16::MAX)) * FILE_ROW_H;
         // A long path adds a horizontal bar, which takes its own height
         let bar_h = ui.spacing().scroll.allocated_width();
-        return (rows_h + bar_h).min(ui.available_height() / 2.0);
+        return (rows_h + bar_h).min(space / 2.0);
     }
-    return f32::INFINITY;
+    let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
+    return (space - title_h).max(FILE_ROW_H);
 }
 
 /// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
@@ -2770,6 +2836,18 @@ mod tests {
     }
 
     #[test]
+    fn committed_text_gives_the_last_line_of_a_hook() {
+        let failed = commit::Refusal::Failed("a: bad format\nfailed".to_owned());
+        assert_eq!(committed_text(&Err(failed)), "No commit: failed");
+        let created = commit::Created {
+            branch: "main".to_owned(),
+            oid: Oid::from_bytes(&[0xab; 20]).unwrap(),
+        };
+        let text = committed_text(&Ok(created));
+        assert!(text.starts_with("Committed abab") && text.ends_with(" on main"));
+    }
+
+    #[test]
     fn date_text_has_the_time_then_the_day_and_is_empty_out_of_range() {
         let text = date_text(0);
         assert_eq!(text.len(), "01:00, 1970-01-01".len());
@@ -2806,9 +2884,11 @@ mod tests {
             colors: HashMap::new(),
             diff: None,
             dialog: None,
+            drafts: BTreeMap::new(),
             fetching: BTreeSet::new(),
             files: None,
             followed: None,
+            is_typing: false,
             menu_branch: None,
             notifications: Notifications::default(),
             picker: FolderPicker::new(egui::Context::default()),
@@ -2983,12 +3063,14 @@ mod tests {
         let mut heights = Vec::new();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let bar_h = ui.spacing().scroll.allocated_width();
-            assert!(first_list_height(false, ui, 2).is_infinite(), "one list");
             heights = vec![
-                (first_list_height(true, ui, 2), 2.0 * FILE_ROW_H + bar_h),
                 (
-                    first_list_height(true, ui, 1000),
-                    ui.available_height() / 2.0,
+                    first_list_height(true, ui, 2, 100.0),
+                    2.0 * FILE_ROW_H + bar_h,
+                ),
+                (
+                    first_list_height(true, ui, 1000, 100.0),
+                    (ui.available_height() - 100.0) / 2.0,
                 ),
             ];
         });
@@ -3564,6 +3646,47 @@ mod tests {
             next_row(&snap, Some(&staged), Step::Forward).map(|(_, row)| return row),
             Some(1)
         );
+    }
+
+    #[test]
+    fn the_commit_form_is_in_the_panel_under_the_staged_files() {
+        let folder = PathBuf::from("/repo");
+        let many: Vec<ChangedFile> = (0_u8..200)
+            .map(|index| return changed_file(&format!("file{index}")))
+            .collect();
+        for unstaged in [Vec::new(), many.clone()] {
+            let mut app = empty_app();
+            let mut snap = changed_snapshot(&folder, unstaged);
+            let ctx = egui::Context::default();
+            ctx.all_styles_mut(set_style);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 700.0),
+                )),
+                ..Default::default()
+            };
+            let find = |tested: &mut GitkreeApp, shown: &RepoSnapshot, name: &str| {
+                let mut output = ctx.run_ui(input.clone(), |ui| {
+                    tested.worktree_details(ui, shown, &folder);
+                });
+                // egui stops the test when nothing draws the textures
+                output.textures_delta.clear();
+                return output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| return text_place(&clipped.shape))
+                    .find(|(text, _)| return text == name);
+            };
+            assert!(find(&mut app, &snap, "Commit").is_none(), "no staged file");
+            snap.worktrees[0].changes.staged = many.clone();
+            let (_, place) = find(&mut app, &snap, "Commit").unwrap();
+            assert!(place.y < 680.0, "{place}");
+            let unstage_all = icons::stage_all(Action::Unstage);
+            assert!(find(&mut app, &snap, unstage_all).is_some());
+            app.drafts.insert(folder.clone(), Draft::running());
+            assert!(find(&mut app, &snap, unstage_all).is_none(), "in progress");
+        }
     }
 
     #[test]

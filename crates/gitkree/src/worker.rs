@@ -16,10 +16,12 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 use git2::Oid;
 use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::{self, SwitchError};
+use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
+use gitkree_core::git_program::RunError;
 use gitkree_core::land::{self, Landed};
 use gitkree_core::pick::{self, Picked};
 use gitkree_core::rebase::{self, Plan, Refusal};
@@ -38,6 +40,8 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) enum Request {
     /// Create a worktree of this repository for a branch: its full name.
     AddWorktree(PathBuf, String),
+    /// Commit the staged files of a worktree of this repository, with this message.
+    Commit(PathBuf, PathBuf, String),
     /// Delete a local branch of this repository: its short name, and its last commit when the user
     /// confirmed the loss of its commits.
     DeleteBranch(PathBuf, String, Option<Oid>),
@@ -83,6 +87,8 @@ pub(crate) enum Response {
     Added(PathBuf, Result<(String, PathBuf), SwitchError>),
     /// The worktrees of the followed repository are read: the text of their files can be different.
     Checked(PathBuf),
+    /// The commit of a worktree of this repository, or the refusal.
+    Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
     /// The deletion of a local branch of this repository: its short name, and its last commit or the
     /// refusal.
     Deleted(PathBuf, String, Result<Oid, delete::Refusal>),
@@ -175,6 +181,8 @@ impl Worker {
 }
 
 enum Msg {
+    /// A commit is at its end: the project, the worktree and the result.
+    Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
     EventsLost,
     /// A fetch is at its end: the project and the result.
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
@@ -223,6 +231,21 @@ impl State {
         self.check_at = Instant::now().checked_add(CHECK_INTERVAL);
     }
 
+    /// Commits in a thread of its own: a hook can take minutes, and the worker must not wait.
+    fn commit(&self, project: PathBuf, worktree: PathBuf, message: String) {
+        let (owner, folder) = (project.clone(), worktree.clone());
+        let started = self.start("gitkree-commit", move || {
+            let result = commit::create(&folder, &message);
+            return Msg::Committed(owner, folder, result);
+        });
+        match started {
+            Err(error) => {
+                self.reply(Response::Committed(project, worktree, Err(error.into())));
+            }
+            Ok(()) => {}
+        }
+    }
+
     /// The time to wait for the next message before the load of the pending projects.
     fn delay(&self) -> Duration {
         return self.load_by.map_or(DEBOUNCE, |end| {
@@ -232,22 +255,14 @@ impl State {
 
     /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
     fn fetch(&self, project: PathBuf) {
-        let (messages, folder) = (self.messages.clone(), project.clone());
-        let started = thread::Builder::new()
-            .name("gitkree-fetch".into())
-            .spawn(move || {
-                let result = fetch::origin(&folder);
-                // An error is possible only when the worker is stopped
-                drop(messages.send(Msg::Fetched(folder, result)));
-            });
+        let folder = project.clone();
+        let started = self.start("gitkree-fetch", move || {
+            let result = fetch::origin(&folder);
+            return Msg::Fetched(folder, result);
+        });
         match started {
-            Err(error) => {
-                self.reply(Response::Fetched(
-                    project,
-                    Err(fetch::Refusal::Start(error)),
-                ));
-            }
-            Ok(_) => {}
+            Err(error) => self.reply(Response::Fetched(project, Err(error.into()))),
+            Ok(()) => {}
         }
     }
 
@@ -271,12 +286,14 @@ impl State {
 
     fn handle(&mut self, message: Msg) {
         match message {
+            Msg::Committed(project, worktree, result) => {
+                // Also after a refusal: a hook can change the files
+                self.request_known_load(&project);
+                self.reply(Response::Committed(project, worktree, result));
+            }
             Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
             Msg::Fetched(project, result) => {
-                // The user can remove the project during the fetch: a load would watch it again
-                if self.changes.contains_key(&project) {
-                    self.request_load(project.clone());
-                }
+                self.request_known_load(&project);
                 self.reply(Response::Fetched(project, result));
             }
             Msg::FsChanged(path) => {
@@ -293,6 +310,9 @@ impl State {
                 // Also without a watcher: the sidebar shows the new slot
                 self.request_load(project.clone());
                 self.reply(Response::Added(project, result));
+            }
+            Msg::Ui(Request::Commit(project, worktree, message)) => {
+                self.commit(project, worktree, message);
             }
             Msg::Ui(Request::DeleteBranch(project, branch, confirmed)) => {
                 let result = delete::branch(&project, &branch, confirmed);
@@ -400,12 +420,37 @@ impl State {
         }
     }
 
+    /// Loads a project after a thread. The user can remove the project during it: a load would watch it
+    /// again.
+    fn request_known_load(&mut self, project: &Path) {
+        if self.changes.contains_key(project) {
+            self.request_load(project.to_path_buf());
+        }
+    }
+
     /// Loads a project at the end of the debounce window.
     fn request_load(&mut self, project: PathBuf) {
         self.pending.insert(project);
         if self.load_by.is_none() {
             self.load_by = Instant::now().checked_add(DEBOUNCE);
         }
+    }
+
+    /// Runs a job in a thread of its own, which sends its end to the worker.
+    fn start<F>(&self, name: &str, job: F) -> Result<(), RunError>
+    where
+        F: FnOnce() -> Msg + Send + 'static,
+    {
+        let messages = self.messages.clone();
+        thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                // An error is possible only when the worker is stopped
+                drop(messages.send(job()));
+            })
+            .map_err(RunError::Start)
+            .or_error()?;
+        return Ok(());
     }
 
     /// Watches at each load: notify then repairs the watch of a folder that was deleted and
@@ -590,6 +635,7 @@ mod tests {
                     Ok(
                         Response::Added(..)
                         | Response::Checked(_)
+                        | Response::Committed(..)
                         | Response::Deleted(..)
                         | Response::Diff(..)
                         | Response::Fetched(..)
@@ -645,6 +691,34 @@ mod tests {
     }
 
     #[test]
+    fn a_commit_gives_its_result_then_loads_again() {
+        let project = Project::loaded();
+        let mut config = project.repo.config().unwrap();
+        config.set_str("user.name", "Ann").unwrap();
+        config.set_str("user.email", "ann@example.invalid").unwrap();
+        config.set_bool("commit.gpgSign", false).unwrap();
+        config.set_str("core.hooksPath", "no-hooks").unwrap();
+        fs::write(project.dir.path().join("new.txt"), "new").unwrap();
+        let mut index = project.repo.index().unwrap();
+        index.add_path(Path::new("new.txt")).unwrap();
+        index.write().unwrap();
+        project.wait_until_quiet();
+        project.worker.send(Request::Commit(
+            project.path(),
+            project.path(),
+            "feat: new".to_owned(),
+        ));
+        let committed = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::Committed(..)));
+        assert!(matches!(committed, Some(Response::Committed(_, _, Ok(_)))));
+        project.wait_for(|snap| {
+            return snap.commits.len() == 2 && snap.worktrees[0].changes.is_empty();
+        });
+    }
+
+    #[test]
     fn a_commit_in_a_nested_git_folder_loads_both_projects() {
         let project = Project::loaded();
         let path = project.repo.path().join("modules/sub");
@@ -661,6 +735,7 @@ mod tests {
             match response {
                 Response::Added(..)
                 | Response::Checked(_)
+                | Response::Committed(..)
                 | Response::Deleted(..)
                 | Response::Diff(..)
                 | Response::Failed(..)
@@ -769,6 +844,7 @@ mod tests {
             }
             Response::Added(..)
             | Response::Checked(_)
+            | Response::Committed(..)
             | Response::Deleted(..)
             | Response::Diff(..)
             | Response::Failed(..)
@@ -920,6 +996,7 @@ mod tests {
                 match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
                     Response::Added(..)
                     | Response::Checked(_)
+                    | Response::Committed(..)
                     | Response::Deleted(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)

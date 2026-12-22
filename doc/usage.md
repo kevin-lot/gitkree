@@ -226,6 +226,16 @@ The ⊕ button of a file in "Not staged" stages it, and the ⊖ button of a file
 changes: the files on the disk stay. A file with a filter driver, such as Git LFS, is refused: stage
 it with git.
 
+### Commit
+Write the message under the list "Staged", then click "Commit" or press Ctrl+Enter. The commit has only
+the staged files. It needs the `git` program: your hooks run, and git signs if your config asks for it.
+
+- When a hook fails or git cannot sign, the messages show under the button, and your text stays.
+- A worktree without a branch, or with a merge or a rebase in progress, gets no commit.
+- A staged submodule is refused, because the lists do not show the submodules: commit it with git.
+- If a hook does not find a tool, start gitkree from a terminal: the hook gets the `PATH` of the app.
+- The text is lost when you close the app.
+
 ### Keyboard
 
 | Key | Action |
