@@ -61,7 +61,7 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 | "New branch", under the branches | A [new branch](#new-branch) from the dragged one. |
 | "New worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
 | "Delete branch", under the branches | The [deletion](#delete-a-branch) of the branch, after a confirmation. |
-| "Delete on origin", under the branches | The [deletion](#delete-a-branch-of-origin) of a branch of `origin`, after a confirmation. |
+| "Delete branch", with a branch of a remote | The [deletion](#delete-a-branch-of-a-remote) on the remote, after a confirmation. |
 
 A place that shows no text does not accept the branch. Put the
 pointer on a gray button to see why: a branch can be in one
@@ -129,7 +129,7 @@ does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 get the branches of the new repository.
 
 ### Delete a branch
-Drag a local branch onto "Delete branch", over the graph, and confirm. It deletes the branch and its
+Drag a local branch onto "Delete branch" and confirm. It deletes the branch and its
 settings, such as its upstream. The confirmation gives the number of the commits that are not in the HEAD
 of the main worktree or in the upstream of the branch.
 
@@ -137,18 +137,18 @@ The notification gives the last commit of the branch: `git branch <name> <commit
 gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
 or a bisect of the branch is in progress.
 
-### Delete a branch of origin
-Drag a branch of `origin` onto "Delete on origin", over the graph. The branch goes away for the whole team, and
-its open pull request closes. The dialog gives the number of the commits that no other branch of `origin` has.
-Type the name of the branch, then click "Delete on origin".
+### Delete a branch of a remote
+Drag a branch of `origin`, or of a different remote, onto "Delete branch". The branch goes away for the whole
+team, and its open pull request closes. The dialog gives the number of the commits that no other branch of the
+remote has. Type the name of the branch, then click "Delete on origin".
 
-The dialog [fetches](#fetch) `origin` first. Your local branch stays. The notification gives the command that brings the branch back. gitkree refuses the
-deletion, and changes nothing, for the main branch, or when a person pushed on the branch since this
+The dialog [fetches](#fetch) the remote first. Your local branch stays. The notification gives the command that
+brings the branch back. gitkree refuses the deletion, and changes nothing, for the main branch, or when a person pushed on the branch since this
 fetch.
 
 ### Fetch
-Click "Fetch", on the right of the name of the project, to get the new commits of `origin`. It runs
-`git fetch --prune origin`: the remote branches that the server does not have any more go away. Your
+Click "Fetch", on the right of the name of the project, to get the new commits of all the remotes, as
+`git fetch --all --prune`. The remote branches that the server does not have any more go away. Your
 local branches, your tags and your files stay. A notification gives the result, and the graph changes.
 
 The fetch needs the `git` program. It uses your SSH config, your SSH agent and your credential helpers.
@@ -159,22 +159,22 @@ gitkree cannot ask for a password: when git needs one, the fetch stops with the 
 
 ### Pull
 Hover `↓ 5`, on the right of a local branch: it becomes "pull". Click it to get the new commits of its
-upstream. gitkree [fetches](#fetch) `origin` first.
+upstream. gitkree [fetches](#fetch) the remote of the upstream first.
 
 - **The branch has no commit of its own**: it moves forward, with the files of its worktree. Your changes
   that are not committed stay. When the pull would lose one of them, it is refused and nothing changes.
 - **The branch has commits of its own** (`↑ 2 ↓ 5`): the [rebase](#rebase) dialog opens. Click "Rebase" to
   confirm.
 
-The notification gives the old commit of the branch. A branch whose upstream is not on `origin` is refused.
+The notification gives the old commit of the branch.
 
 ### Push
 Hover `↑ 2`, on the right of a local branch: a word tells what a click does.
 
-- **push**: the commits go to the branch of `origin` with the same name.
+- **push**: the commits go to the upstream, on `origin` or on a different remote.
 - **pull first**: the upstream has commits that the branch does not have. The click [pulls](#pull) them.
 - **force push…**: you wrote pushed commits again, for example with a [rebase](#rebase). A dialog tells how
-  many commits `origin` loses and gets. Click "Force push" to confirm. The server refuses it when a person
+  many commits the remote loses and gets. Click "Force push" to confirm. The server refuses it when a person
   pushed in the meantime. The main branch has no force push.
 
 The hook `pre-push` runs in the worktree of the branch. As for a [fetch](#fetch), gitkree cannot ask for a

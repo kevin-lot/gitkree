@@ -47,7 +47,7 @@ use gitkree_core::checkout::{
 };
 use gitkree_core::commit;
 use gitkree_core::delete;
-use gitkree_core::delete_origin;
+use gitkree_core::delete_remote_branch;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{
     self,
@@ -105,11 +105,11 @@ pub(crate) enum Request {
     /// Delete a local branch of this repository: its short name, and the last commit that the user
     /// confirmed.
     DeleteBranch(PathBuf, String, Oid),
-    /// Do the deletion of a branch of `origin` that the user confirmed.
-    DeleteOnOrigin(PathBuf, delete_origin::Plan),
+    /// Do the deletion of a branch of a remote that the user confirmed.
+    DeleteOnRemote(PathBuf, delete_remote_branch::Plan),
     /// Read the diff of a file of a change set of this repository.
     Diff(PathBuf, ChangeSet, ChangedFile, View),
-    /// Fetch `origin` of this repository.
+    /// Fetch the remotes of this repository.
     Fetch(PathBuf),
     /// Read the files that a commit of this repository changes.
     Files(PathBuf, Oid),
@@ -126,11 +126,11 @@ pub(crate) enum Request {
     Pick(PathBuf, Oid, String),
     /// Tell what the deletion of a local branch of this repository loses: its short name.
     PlanDelete(PathBuf, String),
-    /// Fetch `origin`, then tell what the deletion of one of its branches loses: its short name, without `origin/`.
-    PlanDeleteOnOrigin(PathBuf, String),
+    /// Fetch the remote of the branch, then tell what its deletion loses.
+    PlanDeleteOnRemote(PathBuf, delete_remote_branch::Target),
     /// Tell what the force push of a local branch of this repository replaces: its short name.
     PlanForce(PathBuf, String),
-    /// Fetch `origin` of this repository, then tell what the rebase of a local branch onto its upstream
+    /// Fetch the remote of the upstream, then tell what the rebase of a local branch onto its upstream
     /// does: the short name of the branch, and the full name of the upstream.
     PlanPull(PathBuf, String, String),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
@@ -138,7 +138,7 @@ pub(crate) enum Request {
     PlanRebase(PathBuf, String, String),
     /// Forget the linked worktrees of this repository whose folder is missing.
     Prune(PathBuf),
-    /// Fetch `origin` of this repository, then move a local branch forward to its upstream: its short
+    /// Fetch the remote of the upstream, then move a local branch of this repository forward to it: its short
     /// name.
     Pull(PathBuf, String),
     /// Push a local branch of this repository to its upstream: its short name.
@@ -168,20 +168,20 @@ pub(crate) enum Response {
     /// What the deletion of a local branch of this repository loses: its short name, and the commits or
     /// the refusal.
     DeletePlanned(PathBuf, String, Result<delete::Unmerged, delete::Refusal>),
-    /// What the deletion of a branch of `origin` loses, or why it is refused.
-    DeletePlannedOnOrigin(
+    /// What the deletion of a branch of a remote loses, or why it is refused.
+    DeletePlannedOnRemote(
         PathBuf,
-        String,
-        Result<delete_origin::Plan, delete_origin::Refusal>,
+        delete_remote_branch::Target,
+        Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ),
     /// The deletion of a local branch of this repository: its short name, and its last commit or the
     /// refusal.
     Deleted(PathBuf, String, Result<Oid, delete::Refusal>),
-    /// The deletion of a branch of `origin` is done, or is refused.
-    DeletedOnOrigin(
+    /// The deletion of a branch of a remote is done, or is refused.
+    DeletedOnRemote(
         PathBuf,
-        delete_origin::Plan,
-        Result<(), delete_origin::Refusal>,
+        delete_remote_branch::Plan,
+        Result<(), delete_remote_branch::Refusal>,
     ),
     /// The diff of a file of a change set of this repository, or the error.
     Diff(
@@ -192,7 +192,7 @@ pub(crate) enum Response {
         Result<FileDiff, DiffError>,
     ),
     Failed(PathBuf, LoadError),
-    /// The fetch of `origin` of this repository: the number of its branches that changed, or the
+    /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
     Fetched(PathBuf, Result<usize, fetch::Refusal>),
     /// The files that a commit of this repository changes, or the error.
@@ -284,18 +284,18 @@ impl Worker {
 enum Msg {
     /// A commit is at its end: the project, the worktree and the result.
     Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
-    /// The fetch and the plan of a deletion on `origin` are at their end: the project, the branch and the
+    /// The fetch and the plan of a deletion on a remote are at their end: the project, the branch and the
     /// plan.
-    DeletePlannedOnOrigin(
+    DeletePlannedOnRemote(
         PathBuf,
-        String,
-        Result<delete_origin::Plan, delete_origin::Refusal>,
+        delete_remote_branch::Target,
+        Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ),
-    /// A deletion on `origin` is at its end: the project, the plan and the result.
-    DeletedOnOrigin(
+    /// A deletion on a remote is at its end: the project, the plan and the result.
+    DeletedOnRemote(
         PathBuf,
-        delete_origin::Plan,
-        Result<(), delete_origin::Refusal>,
+        delete_remote_branch::Plan,
+        Result<(), delete_remote_branch::Refusal>,
     ),
     EventsLost,
     /// A fetch is at its end: the project and the result.
@@ -354,7 +354,7 @@ impl State {
                 self.request_load(project.clone());
                 self.reply(Response::Deleted(project, branch, result));
             }
-            Request::DeleteOnOrigin(project, plan) => self.delete_on_origin(project, plan),
+            Request::DeleteOnRemote(project, plan) => self.delete_on_remote(project, plan),
             Request::Diff(project, change_set, file, view) => {
                 let diff = file_diff::read(&project, &change_set, &file, view);
                 self.reply(Response::Diff(project, change_set, file, view, diff));
@@ -381,8 +381,8 @@ impl State {
                 let plan = delete::plan(&project, &branch);
                 self.reply(Response::DeletePlanned(project, branch, plan));
             }
-            Request::PlanDeleteOnOrigin(project, branch) => {
-                self.plan_delete_on_origin(project, branch);
+            Request::PlanDeleteOnRemote(project, target) => {
+                self.plan_delete_on_remote(project, target);
             }
             Request::PlanForce(project, branch) => {
                 let plan = push::plan(&project, &branch);
@@ -483,18 +483,18 @@ impl State {
         });
     }
 
-    /// Deletes a branch of `origin` in a thread of its own, as [`State::push`].
-    fn delete_on_origin(&self, project: PathBuf, plan: delete_origin::Plan) {
+    /// Deletes a branch of a remote in a thread of its own, as [`State::push`].
+    fn delete_on_remote(&self, project: PathBuf, plan: delete_remote_branch::Plan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
         self.start(
             "gitkree-delete",
             move || {
-                let result = delete_origin::branch(&folder, &confirmed);
-                return Msg::DeletedOnOrigin(folder, confirmed, result);
+                let result = delete_remote_branch::branch(&folder, &confirmed);
+                return Msg::DeletedOnRemote(folder, confirmed, result);
             },
             |error| {
                 let refusal = push::Refusal::from(error).into();
-                return Response::DeletedOnOrigin(project, plan, Err(refusal));
+                return Response::DeletedOnRemote(project, plan, Err(refusal));
             },
         );
     }
@@ -505,7 +505,7 @@ impl State {
         self.start(
             "gitkree-fetch",
             move || {
-                let result = fetch::origin(&folder);
+                let result = fetch::all(&folder);
                 return Msg::Fetched(folder, result);
             },
             |error| {
@@ -587,13 +587,13 @@ impl State {
                 self.request_known_load(&project);
                 self.reply(Response::Committed(project, worktree, result));
             }
-            Msg::DeletePlannedOnOrigin(project, branch, plan) => {
+            Msg::DeletePlannedOnRemote(project, target, plan) => {
                 self.request_known_load(&project);
-                self.reply(Response::DeletePlannedOnOrigin(project, branch, plan));
+                self.reply(Response::DeletePlannedOnRemote(project, target, plan));
             }
-            Msg::DeletedOnOrigin(project, plan, result) => {
+            Msg::DeletedOnRemote(project, plan, result) => {
                 self.request_known_load(&project);
-                self.reply(Response::DeletedOnOrigin(project, plan, result));
+                self.reply(Response::DeletedOnRemote(project, plan, result));
             }
             Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
             Msg::Fetched(project, result) => {
@@ -647,18 +647,18 @@ impl State {
         }
     }
 
-    /// Fetches, then makes the plan of a deletion on `origin`, in a thread of its own.
-    fn plan_delete_on_origin(&self, project: PathBuf, branch: String) {
-        let (folder, name) = (project.clone(), branch.clone());
+    /// Fetches, then makes the plan of a deletion on a remote, in a thread of its own.
+    fn plan_delete_on_remote(&self, project: PathBuf, target: delete_remote_branch::Target) {
+        let (folder, asked) = (project.clone(), target.clone());
         self.start(
             "gitkree-plan",
             move || {
-                let plan = delete_origin::plan(&folder, &name);
-                return Msg::DeletePlannedOnOrigin(folder, name, plan);
+                let plan = delete_remote_branch::plan(&folder, &asked);
+                return Msg::DeletePlannedOnRemote(folder, asked, plan);
             },
             |error| {
                 let refusal = fetch::Refusal::from(error).into();
-                return Response::DeletePlannedOnOrigin(project, branch, Err(refusal));
+                return Response::DeletePlannedOnRemote(project, target, Err(refusal));
             },
         );
     }
@@ -906,9 +906,9 @@ mod tests {
                         | Response::Checked(_)
                         | Response::Committed(..)
                         | Response::DeletePlanned(..)
-                        | Response::DeletePlannedOnOrigin(..)
+                        | Response::DeletePlannedOnRemote(..)
                         | Response::Deleted(..)
-                        | Response::DeletedOnOrigin(..)
+                        | Response::DeletedOnRemote(..)
                         | Response::Diff(..)
                         | Response::Fetched(..)
                         | Response::Files(..)
@@ -1013,9 +1013,9 @@ mod tests {
                 | Response::Checked(_)
                 | Response::Committed(..)
                 | Response::DeletePlanned(..)
-                | Response::DeletePlannedOnOrigin(..)
+                | Response::DeletePlannedOnRemote(..)
                 | Response::Deleted(..)
-                | Response::DeletedOnOrigin(..)
+                | Response::DeletedOnRemote(..)
                 | Response::Diff(..)
                 | Response::Failed(..)
                 | Response::Fetched(..)
@@ -1051,7 +1051,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deletion_on_origin_gives_its_result_then_loads_again() {
+    fn a_deletion_on_remote_gives_its_result_then_loads_again() {
         let project = Project::loaded();
         let server = TempDir::new().unwrap();
         let bare = Repository::init_bare(server.path()).unwrap();
@@ -1066,17 +1066,21 @@ mod tests {
         let remote = "refs/remotes/origin/fix";
         project.repo.reference(remote, root, true, "test").unwrap();
         project.wait_for(|snap| return snap.items.iter().any(|item| return item.key == remote));
-        let plan = delete_origin::plan(&project.path(), "fix").unwrap();
+        let target = delete_remote_branch::Target {
+            branch: "fix".to_owned(),
+            remote: "origin".to_owned(),
+        };
+        let plan = delete_remote_branch::plan(&project.path(), &target).unwrap();
         project
             .worker
-            .send(Request::DeleteOnOrigin(project.path(), plan));
+            .send(Request::DeleteOnRemote(project.path(), plan));
         let deleted = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         })
-        .find(|response| return matches!(response, Response::DeletedOnOrigin(..)));
+        .find(|response| return matches!(response, Response::DeletedOnRemote(..)));
         assert!(matches!(
             deleted,
-            Some(Response::DeletedOnOrigin(_, _, Ok(())))
+            Some(Response::DeletedOnRemote(_, _, Ok(())))
         ));
         assert!(bare.find_reference("refs/heads/fix").is_err());
         project.wait_for(|snap| return snap.items.iter().all(|item| return item.key != remote));
@@ -1246,9 +1250,9 @@ mod tests {
             | Response::Checked(_)
             | Response::Committed(..)
             | Response::DeletePlanned(..)
-            | Response::DeletePlannedOnOrigin(..)
+            | Response::DeletePlannedOnRemote(..)
             | Response::Deleted(..)
-            | Response::DeletedOnOrigin(..)
+            | Response::DeletedOnRemote(..)
             | Response::Diff(..)
             | Response::Failed(..)
             | Response::Fetched(..)
@@ -1405,9 +1409,9 @@ mod tests {
                     | Response::Checked(_)
                     | Response::Committed(..)
                     | Response::DeletePlanned(..)
-                    | Response::DeletePlannedOnOrigin(..)
+                    | Response::DeletePlannedOnRemote(..)
                     | Response::Deleted(..)
-                    | Response::DeletedOnOrigin(..)
+                    | Response::DeletedOnRemote(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)
                     | Response::Files(..)

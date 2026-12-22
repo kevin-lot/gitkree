@@ -85,7 +85,7 @@ use gitkree_core::changes::{
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
-use gitkree_core::delete_origin;
+use gitkree_core::delete_remote_branch;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{
     Context,
@@ -598,10 +598,9 @@ impl GitkreeApp {
         match dropped {
             None => {}
             // One fetch or push of a project at a time: this dialog starts with a fetch
-            Some(Topic::DeleteOnOrigin(branch)) if !self.fetching.insert(project.to_path_buf()) => {
-                let text = format!(
-                    "No deletion of origin/{branch}: wait for the end of the fetch or push"
-                );
+            Some(Topic::DeleteOnRemote(target)) if !self.fetching.insert(project.to_path_buf()) => {
+                let text =
+                    format!("No deletion of {target}: wait for the end of the fetch or push");
                 self.notify(project, Kind::Error, text);
             }
             Some(topic) => self.open_dialog(project, topic),
@@ -670,15 +669,15 @@ impl GitkreeApp {
             Response::DeletePlanned(project, branch, plan) => {
                 self.receive_delete_plan(&project, &branch, plan);
             }
-            Response::DeletePlannedOnOrigin(project, branch, plan) => {
+            Response::DeletePlannedOnRemote(project, target, plan) => {
                 self.fetching.remove(&project);
-                self.receive_origin_plan(&project, &branch, plan);
+                self.receive_remote_plan(&project, &target, plan);
             }
             Response::Deleted(project, branch, result) => {
                 self.receive_deleted(&project, &branch, &result);
             }
-            Response::DeletedOnOrigin(project, plan, result) => {
-                self.receive_pushed(&project, &result, deleted_on_origin_text(&plan, &result));
+            Response::DeletedOnRemote(project, plan, result) => {
+                self.receive_pushed(&project, &result, deleted_on_remote_text(&plan, &result));
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, (&file, shown_view), result);
@@ -773,7 +772,7 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::DeleteOnOrigin(_)
+                Dialog::DeleteOnRemote(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
@@ -863,7 +862,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
-                | Dialog::DeleteOnOrigin(_)
+                | Dialog::DeleteOnRemote(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
@@ -872,29 +871,6 @@ impl GitkreeApp {
                 | Dialog::Worktree(_),
             ) => {}
             Some(Dialog::Push(shown)) => shown.receive(project, branch, plan),
-        }
-    }
-
-    /// Gives the plan of a deletion on `origin` to its dialog, if the user did not close it.
-    fn receive_origin_plan(
-        &mut self,
-        project: &Path,
-        branch: &str,
-        plan: Result<delete_origin::Plan, delete_origin::Refusal>,
-    ) {
-        match &mut self.dialog {
-            None
-            | Some(
-                Dialog::Delete(_)
-                | Dialog::Options(_)
-                | Dialog::Push(_)
-                | Dialog::Rebase(_)
-                | Dialog::Remove(_)
-                | Dialog::Reset(_)
-                | Dialog::Setting(_)
-                | Dialog::Worktree(_),
-            ) => {}
-            Some(Dialog::DeleteOnOrigin(shown)) => shown.receive(project, branch, plan),
         }
     }
 
@@ -925,7 +901,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
-                | Dialog::DeleteOnOrigin(_)
+                | Dialog::DeleteOnRemote(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Remove(_)
@@ -961,7 +937,7 @@ impl GitkreeApp {
         self.notify(project, kind, pulled_text(branch, result));
     }
 
-    /// Shows the result of a push or of a deletion on `origin`, and gives the button of the fetch back.
+    /// Shows the result of a push or of a deletion on a remote, and gives the button of the fetch back.
     fn receive_pushed<T, E>(&mut self, project: &Path, result: &Result<T, E>, text: String) {
         self.fetching.remove(project);
         let kind = match result {
@@ -978,6 +954,29 @@ impl GitkreeApp {
             Ok(_) => Kind::Info,
         };
         self.notify(project, kind, rebase_text(plan, result));
+    }
+
+    /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
+    fn receive_remote_plan(
+        &mut self,
+        project: &Path,
+        target: &delete_remote_branch::Target,
+        plan: Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
+    ) {
+        match &mut self.dialog {
+            None
+            | Some(
+                Dialog::Delete(_)
+                | Dialog::Options(_)
+                | Dialog::Push(_)
+                | Dialog::Rebase(_)
+                | Dialog::Remove(_)
+                | Dialog::Reset(_)
+                | Dialog::Setting(_)
+                | Dialog::Worktree(_),
+            ) => {}
+            Some(Dialog::DeleteOnRemote(shown)) => shown.receive(project, target, plan),
+        }
     }
 
     /// Shows the result of the removal of a worktree.
@@ -1222,9 +1221,9 @@ impl GitkreeApp {
         };
         match outcome.request {
             None => {}
-            Some(Request::DeleteOnOrigin(project, plan)) => {
+            Some(Request::DeleteOnRemote(project, plan)) => {
                 self.fetching.insert(project.clone());
-                self.worker.send(Request::DeleteOnOrigin(project, plan));
+                self.worker.send(Request::DeleteOnRemote(project, plan));
             }
             Some(Request::ForcePush(project, plan)) => {
                 self.fetching.insert(project.clone());
@@ -1766,7 +1765,7 @@ struct Persisted {
 /// What the user asks for with the title of a project.
 enum ProjectAction {
     Activate(PathBuf),
-    /// Fetch `origin` of a project.
+    /// Fetch the remotes of a project.
     Fetch(PathBuf),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
@@ -1963,19 +1962,19 @@ fn date_text(seconds: i64) -> String {
     });
 }
 
-/// The text of a deletion on `origin`. It gives the command that brings the branch back.
-fn deleted_on_origin_text(
-    plan: &delete_origin::Plan,
-    result: &Result<(), delete_origin::Refusal>,
+/// The text of a deletion on a remote. It gives the command that brings the branch back.
+fn deleted_on_remote_text(
+    plan: &delete_remote_branch::Plan,
+    result: &Result<(), delete_remote_branch::Refusal>,
 ) -> String {
-    let branch = &plan.branch;
+    let target = &plan.target;
     match result {
-        Err(refusal) => return format!("No deletion of origin/{branch}: {refusal}"),
+        Err(refusal) => return format!("No deletion of {target}: {refusal}"),
         Ok(()) => {
             let id = git::short_id(plan.tip);
             return format!(
-                "Deleted origin/{branch}. It was at {id}: git push origin {id}:refs/heads/{branch} \
-                 brings it back"
+                "Deleted {target}. It was at {id}: git push {} {id}:refs/heads/{} brings it back",
+                target.remote, target.branch
             );
         }
     }
@@ -2158,7 +2157,7 @@ fn escapes_diff(ctx: &egui::Context) -> bool {
         && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
-/// Shows the button that fetches `origin`, and tells if the user clicks it. A spinner replaces it during
+/// Shows the button that fetches the remotes, and tells if the user clicks it. A spinner replaces it during
 /// a fetch, with the same width.
 fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
     let size = [FETCH_W, PROJECT_H];
@@ -2169,17 +2168,17 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
     }
     return ui
         .add_sized(size, quiet_button(ui, format!("{} Fetch", icons::FETCH)))
-        .on_hover_text("git fetch --prune origin")
+        .on_hover_text("git fetch --all --prune")
         .clicked();
 }
 
 /// The text of the result of a fetch.
 fn fetched_text(result: &Result<usize, fetch::Refusal>) -> String {
     match result {
-        Err(refusal) => return format!("No fetch of origin: {refusal}"),
-        Ok(0) => return "Fetched origin: nothing new".to_owned(),
-        Ok(1) => return "Fetched origin: 1 branch changed".to_owned(),
-        Ok(count) => return format!("Fetched origin: {count} branches changed"),
+        Err(refusal) => return format!("Fetch failed: {refusal}"),
+        Ok(0) => return "Fetched: nothing new".to_owned(),
+        Ok(1) => return "Fetched: 1 branch changed".to_owned(),
+        Ok(count) => return format!("Fetched: {count} branches changed"),
     }
 }
 
@@ -2344,15 +2343,16 @@ fn footer_text(snap: &RepoSnapshot) -> String {
     return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
 }
 
-/// The text of the result of a force push. It gives the old commit of `origin`, to undo the push.
+/// The text of the result of a force push. It gives the old commit of the remote, to undo the push.
 fn forced_text(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No force push of {}: {refusal}", plan.branch),
         Ok(()) => {
             return format!(
-                "Force pushed {}: {}. origin was at {}",
+                "Force pushed {}: {}. {} was at {}",
                 plan.branch,
                 commits_text(plan.commits),
+                plan.remote,
                 git::short_id(plan.old)
             );
         }
@@ -2608,16 +2608,16 @@ fn project_header(
     return action;
 }
 
-/// Shows the line of a project: its name, then the button that fetches `origin` when it is open.
+/// Shows the line of a project: its name, then the button that fetches the remotes when it is open.
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
     (is_active, is_fetching): (bool, bool),
 ) -> Option<ProjectAction> {
-    let has_origin =
-        matches!(state, Some(RepoState::Ready(snap)) if snap.settings.origin.is_some());
-    if !is_active || !has_origin {
+    let has_remote =
+        matches!(state, Some(RepoState::Ready(snap)) if !snap.settings.remotes.is_empty());
+    if !is_active || !has_remote {
         return project_header(ui, project, state, is_active);
     }
     let size = egui::vec2(ui.available_width(), PROJECT_H);
@@ -3223,21 +3223,21 @@ mod tests {
     }
 
     #[test]
-    fn deleted_on_origin_text_gives_the_command_that_brings_the_branch_back() {
-        let plan = delete_origin::Plan {
-            branch: "feat/cart".to_owned(),
+    fn deleted_on_remote_text_gives_the_command_that_brings_the_branch_back() {
+        let plan = delete_remote_branch::Plan {
             keeper: None,
             lost: 1,
+            target: remote_branch("feat/cart"),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
         assert_eq!(
-            deleted_on_origin_text(&plan, &Ok(())),
-            "Deleted origin/feat/cart. It was at 01010101: git push origin \
+            deleted_on_remote_text(&plan, &Ok(())),
+            "Deleted fork/feat/cart. It was at 01010101: git push fork \
              01010101:refs/heads/feat/cart brings it back"
         );
         assert_eq!(
-            deleted_on_origin_text(&plan, &Err(delete_origin::Refusal::MainBranch)),
-            "No deletion of origin/feat/cart: gitkree never deletes the main branch of origin"
+            deleted_on_remote_text(&plan, &Err(delete_remote_branch::Refusal::MainBranch)),
+            "No deletion of fork/feat/cart: gitkree never deletes the main branch"
         );
     }
 
@@ -3346,12 +3346,12 @@ mod tests {
 
     #[test]
     fn fetched_text_gives_the_number_of_the_branches() {
-        assert_eq!(fetched_text(&Ok(0)), "Fetched origin: nothing new");
-        assert_eq!(fetched_text(&Ok(1)), "Fetched origin: 1 branch changed");
-        assert_eq!(fetched_text(&Ok(3)), "Fetched origin: 3 branches changed");
+        assert_eq!(fetched_text(&Ok(0)), "Fetched: nothing new");
+        assert_eq!(fetched_text(&Ok(1)), "Fetched: 1 branch changed");
+        assert_eq!(fetched_text(&Ok(3)), "Fetched: 3 branches changed");
         assert_eq!(
-            fetched_text(&Err(fetch::Refusal::NoOrigin)),
-            "No fetch of origin: the project has no origin"
+            fetched_text(&Err(fetch::Refusal::NoRemote)),
+            "Fetch failed: the project has no remote"
         );
     }
 
@@ -3667,25 +3667,25 @@ mod tests {
     }
 
     #[test]
-    fn open_dropped_deletes_on_origin_only_after_the_fetch() {
+    fn open_dropped_deletes_on_remote_only_after_the_fetch() {
         let mut app = empty_app();
         let project = Path::new("/project");
         app.repos.insert(
             project.to_path_buf(),
             RepoState::Ready(changed_snapshot(project, Vec::new())),
         );
-        let topic = || return Some(Topic::DeleteOnOrigin("fix".to_owned()));
+        let topic = || return Some(Topic::DeleteOnRemote(remote_branch("fix")));
         app.fetching.insert(project.to_path_buf());
         app.open_dropped(project, topic());
         assert!(app.dialog.is_none());
         app.fetching.clear();
         app.open_dropped(project, topic());
-        assert!(matches!(app.dialog, Some(Dialog::DeleteOnOrigin(_))));
+        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
         assert!(app.fetching.contains(project), "the plan does a fetch");
-        app.receive(Response::DeletePlannedOnOrigin(
+        app.receive(Response::DeletePlannedOnRemote(
             project.to_path_buf(),
-            "fix".to_owned(),
-            Err(delete_origin::Refusal::Gone),
+            remote_branch("fix"),
+            Err(delete_remote_branch::Refusal::Gone),
         ));
         assert!(app.fetching.is_empty(), "also after a refusal");
     }
@@ -3729,7 +3729,7 @@ mod tests {
     }
 
     #[test]
-    fn project_title_has_a_fetch_button_only_with_an_origin_and_no_fetch() {
+    fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = PathBuf::from("/project");
         let ctx = theme::tests::context();
         let frame = |state: &RepoState, flags: (bool, bool), events: Vec<egui::Event>| {
@@ -3753,10 +3753,10 @@ mod tests {
         };
         let local = RepoState::Ready(empty_snapshot(&project));
         let mut snap = empty_snapshot(&project);
-        snap.settings.origin = Some("git@example.invalid:a.git".to_owned());
+        snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
         let open = (true, false);
-        assert!(frame(&local, open, Vec::new()).1.is_none(), "no origin");
+        assert!(frame(&local, open, Vec::new()).1.is_none(), "no remote");
         assert!(
             frame(&remote, (true, true), Vec::new()).1.is_none(),
             "in progress"
@@ -3832,11 +3832,11 @@ mod tests {
         assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
         let refused = pulled_text(
             "feature",
-            &Err(pull::Refusal::OtherRemote("fork".to_owned())),
+            &Err(fetch::Refusal::Unknown("fork".to_owned()).into()),
         );
         assert_eq!(
             refused,
-            "No pull of feature: its upstream is on fork: gitkree fetches only origin"
+            "No pull of feature: the project has no remote with the name fork"
         );
     }
 
@@ -3858,6 +3858,7 @@ mod tests {
             commits: 2,
             lost: 1,
             old: oid,
+            remote: "origin".to_owned(),
             tip: oid,
         };
         app.fetching.insert(project.clone());
@@ -3942,6 +3943,13 @@ mod tests {
             2,
             "the refusal comes after the switch"
         );
+    }
+
+    fn remote_branch(branch: &str) -> delete_remote_branch::Target {
+        return delete_remote_branch::Target {
+            branch: branch.to_owned(),
+            remote: "fork".to_owned(),
+        };
     }
 
     #[test]

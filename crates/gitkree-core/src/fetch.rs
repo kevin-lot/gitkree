@@ -1,4 +1,4 @@
-//! Fetches `origin` with the `git` program: it knows the SSH config, the agent and the credential
+//! Fetches the remotes with the `git` program: it knows the SSH config, the agent and the credential
 //! helpers of the user.
 
 use std::collections::BTreeMap;
@@ -22,7 +22,6 @@ use crate::git_program::{
     RunError,
 };
 
-const ORIGIN: &str = "origin";
 /// Why a fetch fails.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -31,26 +30,67 @@ pub enum Refusal {
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
     /// A mirror: the fetch would write the local branches, and the prune would delete them.
-    #[error("origin writes the local branches (a mirror): use git fetch")]
+    #[error("the remote writes the local branches (a mirror): use git fetch")]
     Mirror,
-    #[error("the project has no origin")]
-    NoOrigin,
+    #[error("the project has no remote")]
+    NoRemote,
     #[error(transparent)]
     Open(#[from] OpenError),
+    /// The remotes whose fetch failed, and why. The others are up to date.
+    #[error("{}", failures_text(.0))]
+    Remotes(Vec<(String, Self)>),
     #[error(transparent)]
     Run(#[from] RunError),
+    #[error("the project has no remote with the name {0}")]
+    Unknown(String),
 }
 
-/// Fetches `origin`, as `git fetch --prune origin`, and gives the number of its branches that
+/// Fetches each remote, as `git fetch --all --prune`, and gives the number of their branches that changed.
+/// It blocks until the end of the last fetch. A remote that fails does not stop the others.
+///
+/// # Errors
+/// When the project has no remote, or for the remotes that fail: see [`remote`].
+pub fn all(project: &Path) -> Result<usize, Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    let names = repo.remotes().map_err(Refusal::Git).or_error()?;
+    if names.is_empty() {
+        return Err(Refusal::NoRemote);
+    }
+    let config = repo.config().map_err(Refusal::Git).or_error()?;
+    let mut changed = 0_usize;
+    let mut failures = Vec::new();
+    for name in names.iter().flatten() {
+        // The user can keep a remote out of `git fetch --all`
+        if config
+            .get_bool(&format!("remote.{name}.skipFetchAll"))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        match remote(project, name) {
+            Err(refusal) => failures.push((name.to_owned(), refusal)),
+            Ok(count) => changed = changed.saturating_add(count),
+        }
+    }
+    if failures.is_empty() {
+        return Ok(changed);
+    }
+    return Err(Refusal::Remotes(failures));
+}
+
+/// Fetches the remote `name`, as `git fetch --prune <name>`, and gives the number of its branches that
 /// changed. The local branches and the files stay. It blocks until the end of the fetch.
 ///
 /// # Errors
-/// When the project has no `origin`, when `origin` is a mirror, when `git` does not start, or when
+/// When the project does not have the remote, when it is a mirror, when `git` does not start, or when
 /// the fetch fails, for example without the network or without a key.
-pub fn origin(project: &Path) -> Result<usize, Refusal> {
+pub fn remote(project: &Path, name: &str) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let remote = match repo.find_remote(ORIGIN) {
-        Err(error) if error.code() == ErrorCode::NotFound => return Err(Refusal::NoOrigin),
+    let remote = match repo.find_remote(name) {
+        // The config can also give a URL in place of a name
+        Err(error) if matches!(error.code(), ErrorCode::InvalidSpec | ErrorCode::NotFound) => {
+            return Err(Refusal::Unknown(name.to_owned()));
+        }
         Err(error) => return Err(Refusal::Git(error)),
         Ok(remote) => remote,
     };
@@ -65,23 +105,25 @@ pub fn origin(project: &Path) -> Result<usize, Refusal> {
     let prunes = targets
         .iter()
         .all(|target| return target.starts_with("refs/remotes/"));
-    let before = branches(&repo).map_err(Refusal::Git).or_error()?;
-    run(&repo, prunes).or_error()?;
-    let after = branches(&repo).map_err(Refusal::Git).or_error()?;
+    let before = branches(&repo, name).map_err(Refusal::Git).or_error()?;
+    run(&repo, name, prunes).or_error()?;
+    let after = branches(&repo, name).map_err(Refusal::Git).or_error()?;
     let changed = after
         .iter()
-        .filter(|(name, oid)| return before.get(*name) != Some(oid))
+        .filter(|(branch, oid)| return before.get(*branch) != Some(oid))
         .count();
     let gone = before
         .keys()
-        .filter(|name| return !after.contains_key(*name))
+        .filter(|branch| return !after.contains_key(*branch))
         .count();
     return Ok(changed.saturating_add(gone));
 }
 
-/// The branches of `origin` and their last commits. `origin/HEAD` is not a branch.
-fn branches(repo: &Repository) -> Result<BTreeMap<String, Oid>, git2::Error> {
-    let references = repo.references_glob("refs/remotes/origin/*").or_error()?;
+/// The branches of a remote and their last commits. `origin/HEAD` is not a branch.
+fn branches(repo: &Repository, remote: &str) -> Result<BTreeMap<String, Oid>, git2::Error> {
+    let references = repo
+        .references_glob(&format!("refs/remotes/{remote}/*"))
+        .or_error()?;
     let mut found = BTreeMap::new();
     for reference in references {
         let reference = reference.or_error()?;
@@ -98,13 +140,23 @@ fn branches(repo: &Repository) -> Result<BTreeMap<String, Oid>, git2::Error> {
     return Ok(found);
 }
 
+/// One line for each remote that failed.
+fn failures_text(failures: &[(String, Refusal)]) -> String {
+    let lines: Vec<String> = failures
+        .iter()
+        .map(|(name, refusal)| return format!("{name}: {refusal}"))
+        .collect();
+    return lines.join("\n");
+}
+
 /// Runs `git fetch` and waits for its end.
-fn run(repo: &Repository, prunes: bool) -> Result<(), Refusal> {
+fn run(repo: &Repository, remote: &str, prunes: bool) -> Result<(), Refusal> {
     let mut command = git_program::network_command(repo);
     command
         .args(["fetch", "--quiet"])
         .args(prunes.then_some("--prune"))
-        .arg(ORIGIN);
+        // The name cannot be read as an option
+        .args(["--", remote]);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());
@@ -145,6 +197,30 @@ mod tests {
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
+    const ORIGIN: &str = "origin";
+
+    #[test]
+    fn all_fetches_each_remote_and_names_the_ones_that_fail() {
+        let (dir, server, repo) = repositories();
+        let project = dir.path().join("clone");
+        repo.remote("backup", "/no/such/repository").unwrap();
+        repo.remote("fork", server.path().to_str().unwrap())
+            .unwrap();
+        let failed = all(&project).unwrap_err();
+        assert!(
+            matches!(&failed, Refusal::Remotes(names) if names.len() == 1 && names[0].0 == "backup"),
+            "{failed}"
+        );
+        assert!(failed.to_string().starts_with("backup: "), "{failed}");
+        for name in ["fork", ORIGIN] {
+            repo.find_reference(&format!("refs/remotes/{name}/main"))
+                .unwrap();
+        }
+        let mut config = repo.config().unwrap();
+        config.set_bool("remote.backup.skipFetchAll", true).unwrap();
+        commit(&server, MAIN, &[server.refname_to_id(MAIN).unwrap()]);
+        assert_eq!(all(&project).unwrap(), 2, "main of the two remotes");
+    }
 
     fn commit(repo: &Repository, reference: &str, parents: &[Oid]) -> Oid {
         let tree = repo
@@ -162,10 +238,10 @@ mod tests {
     }
 
     #[test]
-    fn origin_gives_the_error_of_git() {
+    fn remote_gives_the_error_of_git() {
         let (dir, server, repo) = repositories();
         repo.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
-        let failed = origin(&dir.path().join("clone")).unwrap_err();
+        let failed = remote(&dir.path().join("clone"), ORIGIN).unwrap_err();
         assert!(
             matches!(&failed, Refusal::Failed(text) if text.contains("/no/such/repository")),
             "{failed}"
@@ -174,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_keeps_the_local_tags_with_a_refspec_for_the_tags() {
+    fn remote_keeps_the_local_tags_with_a_refspec_for_the_tags() {
         let (dir, server, repo) = repositories();
         repo.remote_add_fetch(ORIGIN, "+refs/tags/*:refs/tags/*")
             .unwrap();
@@ -187,35 +263,48 @@ mod tests {
                 "test",
             )
             .unwrap();
-        origin(&dir.path().join("clone")).unwrap();
+        remote(&dir.path().join("clone"), ORIGIN).unwrap();
         assert_eq!(repo.refname_to_id("refs/tags/draft").unwrap(), own);
         repo.find_reference("refs/tags/v1").unwrap();
     }
 
     #[test]
-    fn origin_refuses_a_mirror_and_a_project_without_origin() {
+    fn remote_refuses_a_mirror_and_an_unknown_name() {
         let (dir, _server, repo) = repositories();
         let project = dir.path().join("clone");
         repo.remote_add_fetch(ORIGIN, "+refs/*:refs/*").unwrap();
-        let mirror = origin(&project).unwrap_err();
+        let mirror = remote(&project, ORIGIN).unwrap_err();
         assert!(matches!(mirror, Refusal::Mirror), "{mirror}");
         repo.remote_delete(ORIGIN).unwrap();
-        let none = origin(&project).unwrap_err();
-        assert!(matches!(none, Refusal::NoOrigin), "{none}");
+        let none = remote(&project, ORIGIN).unwrap_err();
+        assert!(
+            matches!(&none, Refusal::Unknown(name) if name == ORIGIN),
+            "{none}"
+        );
+        let empty = all(&project).unwrap_err();
+        assert!(matches!(empty, Refusal::NoRemote), "{empty}");
     }
 
     #[test]
-    fn origin_updates_and_prunes_the_remote_branches_only() {
+    fn remote_updates_and_prunes_the_remote_branches_only() {
         let (dir, server, repo) = repositories();
         let project = dir.path().join("clone");
         let root = server.refname_to_id(MAIN).unwrap();
         server.reference(FEATURE, root, false, "test").unwrap();
-        assert_eq!(origin(&project).unwrap(), 2, "main and feature are new");
-        assert_eq!(origin(&project).unwrap(), 0, "nothing new");
+        assert_eq!(
+            remote(&project, ORIGIN).unwrap(),
+            2,
+            "main and feature are new"
+        );
+        assert_eq!(remote(&project, ORIGIN).unwrap(), 0, "nothing new");
         repo.reference(FEATURE, root, false, "test").unwrap();
         let next = commit(&server, MAIN, &[root]);
         server.find_reference(FEATURE).unwrap().delete().unwrap();
-        assert_eq!(origin(&project).unwrap(), 2, "main moved, feature is gone");
+        assert_eq!(
+            remote(&project, ORIGIN).unwrap(),
+            2,
+            "main moved, feature is gone"
+        );
         assert_eq!(
             repo.refname_to_id("refs/remotes/origin/main").unwrap(),
             next

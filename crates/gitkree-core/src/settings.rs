@@ -33,6 +33,9 @@ use crate::git::{
     OpenError,
 };
 
+/// The name that git gives to the remote of an upstream that is a local branch.
+pub(crate) const LOCAL_REMOTE: &str = ".";
+
 const LOCAL_PREFIX: &str = "refs/heads/";
 /// The remote whose URL the user can change.
 const ORIGIN: &str = "origin";
@@ -122,8 +125,38 @@ pub(crate) fn is_in_progress(repo: &Repository, branch: &str) -> bool {
 }
 
 /// Reads the settings. A config that cannot be read gives none.
+/// The remote and the branch of a name such as `origin/feat/x`. The name of a remote can have a `/`:
+/// the longest one wins.
+pub(crate) fn parse_upstream<'name>(
+    repo: &Repository,
+    name: &'name str,
+) -> Option<(String, &'name str)> {
+    let remotes = repo.remotes().ok().or_none()?;
+    return remotes
+        .iter()
+        .flatten()
+        .filter_map(|remote| {
+            let branch = name
+                .strip_prefix(remote)
+                .and_then(|rest| return rest.strip_prefix('/'))
+                .or_none()?;
+            return Some((remote.to_owned(), branch));
+        })
+        .max_by_key(|(remote, _)| return remote.len());
+}
+
 pub(crate) fn read(repo: &Repository) -> Settings {
     return read_config(repo).unwrap_or_default();
+}
+
+/// The name of the remote of the upstream of a local branch, a short name. An upstream that is a local branch
+/// has the remote [`LOCAL_REMOTE`].
+pub(crate) fn upstream_remote(repo: &Repository, branch: &str) -> Option<String> {
+    let name = repo
+        .branch_upstream_remote(&format!("{LOCAL_PREFIX}{branch}"))
+        .ok()
+        .or_none()?;
+    return name.as_str().ok().map(str::to_owned);
 }
 
 /// Creates a local branch at a commit. A branch with this name stays as it is.
@@ -216,23 +249,6 @@ fn move_section(repo: &Repository, from: &str, to: &str) -> Result<(), git2::Err
     return Ok(());
 }
 
-/// The remote and the branch of a name such as `origin/feat/x`. The name of a remote can have a `/`:
-/// the longest one wins.
-fn parse_upstream<'name>(repo: &Repository, name: &'name str) -> Option<(String, &'name str)> {
-    let remotes = repo.remotes().ok().or_none()?;
-    return remotes
-        .iter()
-        .flatten()
-        .filter_map(|remote| {
-            let branch = name
-                .strip_prefix(remote)
-                .and_then(|rest| return rest.strip_prefix('/'))
-                .or_none()?;
-            return Some((remote.to_owned(), branch));
-        })
-        .max_by_key(|(remote, _)| return remote.len());
-}
-
 fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
     let mut live = repo.config().or_error()?;
     let config = live.snapshot().or_error()?;
@@ -266,7 +282,7 @@ fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
             let name = merge.strip_prefix(LOCAL_PREFIX).or_none()?;
             let upstream = match remotes.get(&branch).or_none()?.as_str() {
                 // The upstream is another local branch
-                "." => name.to_owned(),
+                LOCAL_REMOTE => name.to_owned(),
                 remote => format!("{remote}/{name}"),
             };
             return Some((branch, upstream));

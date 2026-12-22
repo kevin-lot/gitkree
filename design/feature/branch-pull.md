@@ -7,18 +7,18 @@
 terminal, also for a branch that no worktree has.
 
 ## Feature
-`↓ 5`, on the row of a local branch, is a button. Under the pointer it becomes `pull ↓ 5`. The decision is
-[0018](../decision/0018-pull-a-branch.md).
+`↓ 5`, on the row of a local branch, is a button. Under the pointer it becomes `pull ↓ 5`. The decisions are
+[0018](../decision/0018-pull-a-branch.md) and [0022](../decision/0022-act-on-each-remote.md).
 
 | Case | Result of a click |
 |---|---|
 | No commit of its own | A fetch, then the branch and its files move forward. |
 | Commits of its own, `↑ 2 ↓ 5` | A fetch, then the [rebase](branch-rebase.md) dialog shows its plan. |
 | The pull would lose a change that is not committed | Refused, with the names of the files. |
-| The upstream is not on `origin` | Refused. |
 | The server does not have the upstream any more | Refused. |
 | A fetch of the project is in progress | Nothing. |
 
+- The fetch is for the remote of the upstream, such as `origin` or `fork`.
 - The spinner of [Fetch](remote-fetch.md) shows during the fetch.
 - A notification gives the number of the new commits, and the old commit of the branch.
 - A double-click on the button does not switch the branch.

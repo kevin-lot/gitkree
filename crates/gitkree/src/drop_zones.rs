@@ -6,6 +6,7 @@ use eframe::egui::{
     Color32,
     RichText,
 };
+use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::{
     LOCAL_PREFIX,
     RepoSnapshot,
@@ -20,7 +21,10 @@ use crate::drag::{
 use crate::icons;
 use crate::rebase_dialog::short_name;
 use crate::settings_dialog::Field;
-use crate::sidebar::folder_name;
+use crate::sidebar::{
+    folder_name,
+    remote_parts,
+};
 use crate::theme;
 
 /// The height of the buttons, and of the line below them that tells why one is off.
@@ -29,7 +33,6 @@ pub(crate) const HEIGHT: f32 = ZONE_H + REASON_H;
 /// The space between two buttons.
 const GAP: f32 = 8.0;
 const LABEL_FONT: f32 = 12.0;
-const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
 const REASON_H: f32 = 22.0;
 const ZONE_H: f32 = 60.0;
 
@@ -73,29 +76,28 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
         .inner;
 }
 
-/// The button that deletes the branch. `taken` tells which worktree has a local branch: a branch of `origin` can
-/// go away also then.
-fn deletion_zone(full: &str, taken: Option<String>) -> Zone {
-    let on_origin = full.strip_prefix(ORIGIN_PREFIX).map(|branch| {
-        return Zone {
-            color: theme::RED,
-            icon: icons::TRASH,
-            label: "Delete on origin",
-            state: Ok(Topic::DeleteOnOrigin(branch.to_owned())),
-        };
-    });
-    return on_origin.unwrap_or_else(|| {
-        let topic = full
-            .strip_prefix(LOCAL_PREFIX)
-            .ok_or_else(|| return "Not a branch of origin".to_owned())
-            .map(|branch| return Topic::DeleteBranch(branch.to_owned()));
-        return Zone {
-            color: theme::RED,
-            icon: icons::TRASH,
-            label: "Delete branch",
-            state: topic.and_then(|found| return taken.map_or(Ok(found), Err)),
-        };
-    });
+/// What deletes the branch, or why nothing can. `taken` tells which worktree has a local branch: a branch of a
+/// remote can go away also then.
+fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<Topic, String> {
+    match full.strip_prefix(LOCAL_PREFIX) {
+        None => {}
+        Some(branch) => {
+            return taken.map_or_else(|| return Ok(Topic::DeleteBranch(branch.to_owned())), Err);
+        }
+    }
+    let (remote, branch) = remote_parts(snap, short_name(full));
+    if snap
+        .settings
+        .remotes
+        .iter()
+        .any(|name| return name == remote)
+    {
+        return Ok(Topic::DeleteOnRemote(Target {
+            branch: branch.to_owned(),
+            remote: remote.to_owned(),
+        }));
+    }
+    return Err(format!("The project has no remote {remote}"));
 }
 
 /// Draws one button, and gives its dialog when the user drops the branch on it, or why it is off when the
@@ -190,7 +192,12 @@ fn zones(snap: &RepoSnapshot, full: &str) -> Option<[Zone; 3]> {
                 .clone()
                 .map_or_else(|| return Ok(Topic::NewWorktree(full.to_owned())), Err),
         },
-        deletion_zone(full, taken),
+        Zone {
+            color: theme::RED,
+            icon: icons::TRASH,
+            label: "Delete branch",
+            state: deletion(snap, full, taken),
+        },
     ]);
 }
 
@@ -275,6 +282,13 @@ mod tests {
         ));
     }
 
+    fn on_remote(remote: &str, branch: &str) -> Topic {
+        return Topic::DeleteOnRemote(Target {
+            branch: branch.to_owned(),
+            remote: remote.to_owned(),
+        });
+    }
+
     #[test]
     fn pinned_keeps_the_buttons_in_the_list() {
         let list = egui::Rect::from_min_max(egui::pos2(0.0, 50.0), egui::pos2(300.0, 450.0));
@@ -310,13 +324,17 @@ mod tests {
             items: vec![
                 item("refs/heads/feat/cart", Some(0)),
                 item("refs/heads/fix", None),
+                item("refs/remotes/deleted/new", None),
                 item("refs/remotes/fork/new", None),
                 item("refs/remotes/origin/feat/cart", None),
                 item("refs/remotes/origin/new", None),
             ],
             name: String::new(),
             path: PathBuf::from("/wt/shop"),
-            settings: Settings::default(),
+            settings: Settings {
+                remotes: vec!["fork".to_owned(), "origin".to_owned()],
+                ..Settings::default()
+            },
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {
@@ -354,15 +372,17 @@ mod tests {
             [
                 Some(new_branch("origin/new")),
                 Some(Topic::NewWorktree(remote.to_owned())),
-                Some(Topic::DeleteOnOrigin("new".to_owned())),
+                Some(on_remote("origin", "new")),
             ]
         );
+        let [_, _, on_fork] = drops("refs/remotes/fork/new");
+        assert_eq!(on_fork, Some(on_remote("fork", "new")));
         assert_eq!(
             drops("refs/remotes/origin/feat/cart"),
             [
                 Some(new_branch("origin/feat/cart")),
                 None,
-                Some(Topic::DeleteOnOrigin("feat/cart".to_owned())),
+                Some(on_remote("origin", "feat/cart")),
             ],
             "a worktree has its local branch, which stays"
         );
@@ -380,8 +400,12 @@ mod tests {
             [None, taken.clone(), taken]
         );
         assert_eq!(
-            reasons("refs/remotes/fork/new"),
-            [None, None, Some("Not a branch of origin".to_owned())]
+            reasons("refs/remotes/deleted/new"),
+            [
+                None,
+                None,
+                Some("The project has no remote deleted".to_owned())
+            ]
         );
         assert!(zones(&snapshot(), "refs/heads/gone").is_none());
     }

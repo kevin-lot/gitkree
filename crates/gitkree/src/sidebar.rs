@@ -278,6 +278,25 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
     return action;
 }
 
+/// The remote of a name such as `origin/feat/x`, and the name of the branch on it. The name of a remote can have a `/`:
+/// the longest one wins. The branch of a deleted remote has the text before its first `/`.
+pub(crate) fn remote_parts<'snap>(
+    snap: &'snap RepoSnapshot,
+    full: &'snap str,
+) -> (&'snap str, &'snap str) {
+    return snap
+        .settings
+        .remotes
+        .iter()
+        .filter_map(|remote| {
+            let rest = full.strip_prefix(remote.as_str()).or_none()?;
+            return Some((remote.as_str(), rest.strip_prefix('/').or_none()?));
+        })
+        .max_by_key(|(remote, _)| return remote.len())
+        .or_else(|| return full.split_once('/'))
+        .unwrap_or(("", full));
+}
+
 /// The button over a badge that has one. `right` is the end of the text of the badge.
 fn badge_button(
     ui: &egui::Ui,
@@ -572,10 +591,10 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
 /// The tooltip of the button of a pull.
 fn pull_hint(order: &PullOrder) -> String {
     return order.rebase_onto.as_ref().map_or_else(
-        || return "Fetch origin, then move the branch forward to its upstream".to_owned(),
+        || return "Fetch, then move the branch forward to its upstream".to_owned(),
         |onto| {
             return format!(
-                "Fetch origin, then rebase the branch onto {}, after a confirmation",
+                "Fetch, then rebase the branch onto {}, after a confirmation",
                 short_name(onto)
             );
         },
@@ -658,7 +677,7 @@ fn remote_card(ui: &mut egui::Ui, snap: &RepoSnapshot, remote: &Remote<'_>) -> O
 
 /// How a remote branch looks. Its name does not have the remote: the title of the card gives it.
 fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
-    let (_, name) = remote_parts(snap, item);
+    let (_, name) = remote_parts(snap, &item.name);
     return RowLook {
         badges: Vec::new(),
         dot: Some(dot_color(visuals, snap, item)),
@@ -667,22 +686,6 @@ fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Row
         is_warning: false,
         name: name.to_owned(),
     };
-}
-
-/// The remote of a remote branch, and the name of the branch on it. The name of a remote can have a `/`:
-/// the longest one wins. The branch of a deleted remote has the text before its first `/`.
-fn remote_parts<'snap>(snap: &'snap RepoSnapshot, item: &'snap Item) -> (&'snap str, &'snap str) {
-    return snap
-        .settings
-        .remotes
-        .iter()
-        .filter_map(|remote| {
-            let rest = item.name.strip_prefix(remote.as_str()).or_none()?;
-            return Some((remote.as_str(), rest.strip_prefix('/').or_none()?));
-        })
-        .max_by_key(|(remote, _)| return remote.len())
-        .or_else(|| return item.name.split_once('/'))
-        .unwrap_or(("", &item.name));
 }
 
 /// Draws a remote branch.
@@ -702,7 +705,7 @@ fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
     let mut found: BTreeMap<(bool, &str), Vec<&Item>> = BTreeMap::new();
     for item in &snap.items {
         if item.kind == ItemKind::RemoteBranch {
-            let (name, _) = remote_parts(snap, item);
+            let (name, _) = remote_parts(snap, &item.name);
             found.entry((name != ORIGIN, name)).or_default().push(item);
         }
     }
