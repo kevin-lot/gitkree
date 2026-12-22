@@ -11,9 +11,9 @@ A row of the sidebar shows, on its right, the distance of a local branch to its 
 
 | Case | Badge |
 |---|---|
-| The branch has commits that the upstream does not have | `↑2`: 2 commits to push |
-| The upstream has commits that the branch does not have | `↓5`: 5 commits to pull |
-| Both | `↑2 ↓5` |
+| The branch has commits that the upstream does not have | `↑ 2`: 2 commits to push |
+| The upstream has commits that the branch does not have | `↓ 5`: 5 commits to pull |
+| Both | `↑ 2 ↓ 5` |
 | Up to date | No badge |
 | No upstream, or the upstream branch is missing | No badge |
 
@@ -23,7 +23,7 @@ A row of the sidebar shows, on its right, the distance of a local branch to its 
 - The badge has the color of the weak text. A long name stops before it.
 
 ## Examples
-Good: `feature` has 2 new commits, and `origin/feature` has none of them. The row shows `↑2`.
+Good: `feature` has 2 new commits, and `origin/feature` has none of them. The row shows `↑ 2`.
 
-Bad: the remote has a new commit, but the user did not fetch. The row shows no `↓1`: the app
+Bad: the remote has a new commit, but the user did not fetch. The row shows no `↓ 1`: the app
 does not know the commit yet.

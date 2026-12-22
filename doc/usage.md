@@ -13,7 +13,7 @@ gitkree --version            # no UI: writes the version
 
 To start it from the sources without an install, use `cargo run --` in place of `gitkree`.
 
-To add a repository, click "Add repository…", or drag a folder into the window. If the
+To add a repository, click "Add repository…" at the bottom of the sidebar, or drag a folder into the window. If the
 folder is a linked worktree, gitkree finds its main repository.
 
 The app saves the projects every 30 seconds, and when it stops.
@@ -22,28 +22,30 @@ The app saves the projects every 30 seconds, and when it stops.
 
 ### Sidebar
 The sidebar is an accordion: click the title of a project to open it, and the others close. The active
-project is always open. A project has three parts:
+project is always open. A project shows cards:
 
-1. **Worktrees.** Each worktree is a card: the name of its folder, "clean" or the number of files
-   that are not committed, then its branch. The main worktree is first, with a colored border. A
-   worktree without a branch shows "detached at <id>" in orange.
-2. **Branches.** The local branches. A branch that is checked out in a worktree shows a tree and "in <worktree>":
-   a branch can be in one worktree only, and a worktree has one branch at a time.
-3. **Remote.** The remote branches, such as `origin/main`.
+1. **The main worktree.** The name of its folder, underlined, then its branch.
+2. **The linked worktrees.** One card for each of them, with a link icon before the name.
+3. **The local branches** that are in no worktree, with a laptop icon.
+4. **The remote branches**, with a cloud icon. A branch of `origin` shows without `origin/`.
+
+A branch can be in one worktree only, and a worktree has one branch at a time. A worktree without a
+branch shows "detached at <id>" in orange.
+
+On the right of a branch:
+
+- a pencil and a number: the files of the worktree that are not committed;
+- `↑ 2`: the commits to push;
+- `↓ 5`: the commits to pull.
+
+A count of zero does not show. The arrows compare the branch with its upstream, as it was at the last
+[fetch](#fetch). Hover the branch of a linked worktree to see its distance to the main worktree.
 
 An item has the color of its branch in the graph. Click an item to see its last commit: the graph
 scrolls to it, and the details show it. Hover the name of a worktree to see its folder.
 
-The branch of a linked worktree shows its distance to the main worktree: `↑1 ↓2 main` is one commit
-that the main worktree does not have, and two commits of the main worktree that it does not have.
-A local branch with an upstream shows on its right the commits to push (`↑2`) and to pull (`↓5`).
-These counts use the remote branches of the last [fetch](#fetch).
-
-The icons, in the sidebar and in the graph:
-
-- A tree is a worktree, or a branch that is checked out in a worktree.
-- A cloud is a remote branch.
-- A local branch that is not checked out has no icon.
+In the graph, a link is a branch that is checked out in a linked worktree, and a cloud is a remote
+branch.
 
 The sidebar becomes wider by itself to show the names of the active project, up to 520 px. Drag its
 border to make it wider.
@@ -53,7 +55,7 @@ Double-click a branch, in the sidebar or on its label in the graph, to switch th
 it. A remote branch such as `origin/feat-x` gives the local branch `feat-x`, and gitkree creates it
 when it does not exist. A notification gives the result.
 
-Drag a free branch of the sidebar (a local branch without a tree, or a remote branch) onto a
+Drag a local branch that is in no worktree, or a remote branch, from the sidebar onto a
 worktree card to switch this worktree to it. During the drag, a zone "Drop here: new worktree"
 shows under the cards: a drop there creates a worktree for the branch, as `git worktree add`. "New
 worktree" in the menu of a free local branch does the same. The folder of the new worktree is next
@@ -70,7 +72,7 @@ gitkree refuses the switch, and changes nothing, when:
 
 ### Remove a worktree
 Right-click the folder name of a linked worktree card, then "Remove worktree…", and confirm. gitkree
-deletes the folder of the worktree, as `git worktree remove`. Its branch stays, free on the shelf.
+deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
 The main worktree cannot be removed.
 
 The removal is refused, and changes nothing, when the worktree has changes that are not committed
@@ -117,7 +119,7 @@ gitkree refuses the deletion, and changes nothing, when a worktree has the branc
 or a bisect of the branch is in progress. A remote branch cannot be deleted: that is a push.
 
 ### Fetch
-Click "Fetch", on the right of the title "Remote", to get the new commits of `origin`. It runs
+Click "Fetch", on the right of the name of the project, to get the new commits of `origin`. It runs
 `git fetch --prune origin`: the remote branches that the server does not have any more go away. Your
 local branches, your tags and your files stay. A notification gives the result, and the graph changes.
 

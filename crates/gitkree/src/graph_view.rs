@@ -77,6 +77,8 @@ pub(crate) struct UncommittedRow<'view> {
     /// The number of the files.
     pub count: usize,
     pub folder: &'view Path,
+    /// True for a linked worktree: its name gets the icon.
+    pub is_linked: bool,
     /// The row where the line to the last commit ends.
     pub line_end: usize,
     /// The name of the worktree, as in the sidebar.
@@ -213,6 +215,8 @@ struct Scene<'view> {
     /// The rows of the last commits of the worktrees.
     heads: &'view [usize],
     hover_fill: Color32,
+    /// The branches of the linked worktrees: their labels get an icon.
+    linked_branches: HashSet<&'view str>,
     /// The line of a time mark.
     mark_stroke: Stroke,
     /// For each row below a time mark, the text of the mark.
@@ -228,8 +232,6 @@ struct Scene<'view> {
     /// The lane of the line that starts at each uncommitted row.
     uncommitted_lanes: Vec<Option<usize>>,
     weak_color: Color32,
-    /// The local branches that a worktree has: their labels get the worktree icon.
-    worktree_branches: HashSet<&'view str>,
 }
 
 impl<'view> Scene<'view> {
@@ -278,7 +280,7 @@ impl<'view> Scene<'view> {
             middle,
             width: label_w(first.kind),
         };
-        chip.draw(painter, &ref_text(first, &self.worktree_branches));
+        chip.draw(painter, &ref_text(first, &self.linked_branches));
         match count_text(refs) {
             None => {}
             Some(count) => {
@@ -363,7 +365,7 @@ impl<'view> Scene<'view> {
                 middle: middle + px(position) * (CHIP_H + CHIP_GAP),
                 width,
             };
-            chip.draw(&self.popup, &ref_text(label, &self.worktree_branches));
+            chip.draw(&self.popup, &ref_text(label, &self.linked_branches));
         }
     }
 
@@ -412,10 +414,7 @@ impl<'view> Scene<'view> {
             middle: view.rect.center().y,
             width: BRANCH_LABEL_W,
         };
-        name.draw(
-            &view.painter,
-            &format!("{} {}", icons::WORKTREE, uncommitted.name),
-        );
+        name.draw(&view.painter, &uncommitted_name(uncommitted));
         self.draw_lanes(view, graph);
         let node = self.node(view, graph);
         let painter = self.graph_painter(view);
@@ -497,6 +496,14 @@ impl<'view> Scene<'view> {
             graph_w: px(snap.graph.max_lanes.min(MAX_LANES)) * LANE_W + COL_GAP,
             heads,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
+            linked_branches: snap
+                .worktrees
+                .iter()
+                // The first one is the main worktree
+                .skip(1)
+                .filter(|worktree| return worktree.head.is_some())
+                .filter_map(|worktree| return worktree.branch.as_deref())
+                .collect(),
             mark_stroke: visuals.widgets.noninteractive.bg_stroke,
             marks: time_marks::marks(
                 snap.commits.iter().map(|commit| return commit.time),
@@ -523,12 +530,6 @@ impl<'view> Scene<'view> {
                 .map(|row| return row.outgoing.first().copied())
                 .collect(),
             weak_color: visuals.weak_text_color(),
-            worktree_branches: snap
-                .worktrees
-                .iter()
-                .filter(|worktree| return worktree.head.is_some())
-                .filter_map(|worktree| return worktree.branch.as_deref())
-                .collect(),
         };
     }
 
@@ -810,11 +811,13 @@ fn ref_colors(painter: &egui::Painter, kind: RefKind) -> (Color32, Color32) {
     return (color(fill), color(text));
 }
 
-/// The text of a label: its icon, then the name. A local branch has an icon only when it is checked
-/// out in a worktree. `worktree_branches` gives the names of these branches.
-fn ref_text(label: &RefLabel, worktree_branches: &HashSet<&str>) -> String {
+/// The text of a label: its icon, then the name. A local branch has an icon only when a linked worktree
+/// has it: `linked_branches` gives the names of these branches.
+fn ref_text(label: &RefLabel, linked_branches: &HashSet<&str>) -> String {
     let icon = match label.kind {
-        RefKind::LocalBranch if worktree_branches.contains(label.name.as_str()) => icons::WORKTREE,
+        RefKind::LocalBranch if linked_branches.contains(label.name.as_str()) => {
+            icons::LINKED_WORKTREE
+        }
         RefKind::LocalBranch => return label.name.clone(),
         RefKind::RemoteBranch => icons::REMOTE_BRANCH,
         RefKind::Tag => icons::TAG,
@@ -909,6 +912,14 @@ fn text_w(painter: &egui::Painter, text: &str) -> f32 {
     return galley.size().x + 2.0 * CHIP_PAD;
 }
 
+/// The label of a row of uncommitted changes: the name of its worktree, with the icon of a linked one.
+fn uncommitted_name(row: &UncommittedRow<'_>) -> String {
+    if row.is_linked {
+        return format!("{} {}", icons::LINKED_WORKTREE, row.name);
+    }
+    return row.name.to_owned();
+}
+
 fn uncommitted_text(count: usize) -> String {
     return format!("Uncommitted changes ({count})");
 }
@@ -988,11 +999,11 @@ mod tests {
         assert_eq!(
             text("main", RefKind::LocalBranch),
             "main",
-            "not checked out"
+            "not in a linked worktree"
         );
         assert_eq!(
             text("feature", RefKind::LocalBranch),
-            format!("{} feature", icons::WORKTREE)
+            format!("{} feature", icons::LINKED_WORKTREE)
         );
         assert_eq!(
             text("origin/main", RefKind::RemoteBranch),

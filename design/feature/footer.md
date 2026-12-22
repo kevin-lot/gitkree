@@ -13,14 +13,14 @@ A thin line at the bottom of the window, over its full width, shows the active p
 | Place | Content |
 |---|---|
 | Left | The name of the project. |
-| Left | The tree icon and the branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
+| Left | The branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
 | Left | The number of commits, and "(limited to N)" when the history is cut. |
 | Right | The folder of the project, as a link. A long path is cut with "…". |
 
 - The parts on the left have a "·" between them.
 - The text is gray, with the size of the other texts.
 - Without a project that is ready, the line is empty and keeps its height.
-- The toolbar keeps only the button "Add repository…".
+- The button "Add repository…" is not here: it is at the bottom of the [sidebar](sidebar-items.md).
 
 ### Folder
 The folder on the right is a link: when the pointer is on it, the pointer is a hand and a line is

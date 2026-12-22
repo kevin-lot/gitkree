@@ -21,20 +21,20 @@ slots: the rule of git becomes visible, and needs no text.
 ### Model
 | Thing | Shows as |
 |---|---|
-| Worktree | A slot: a card with the name of its folder, and its changes that are not committed. |
-| Main worktree | The first slot, with an accent border. The other slots compare to it. |
+| Worktree | A slot: a card with the name of its folder, then its branch. |
+| Main worktree | The first slot, without an icon. The linked worktrees have one. |
 | Branch of a worktree | The object in the slot, with the color of the branch. |
-| Worktree without a branch | A dashed object "detached at <short id>", in the warning color. |
+| Worktree without a branch | An object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
-| Local branch in a worktree | On the shelf too, with a tree and "in <worktree>". It cannot move. |
-| Remote branch | A row in a "Remote" group under the shelf, as today. |
+| Local branch in a worktree | Only in its slot, not on the shelf. |
+| Remote branch | A row in a card under the shelf. |
 
 ### Slot
-- The header gives the name of the folder, then "clean" or "<n> changes".
-- The object gives the branch, and its distance to the branch of the main worktree: "↑1 ↓2 vs
-  main". The main slot shows its distance to its upstream, as the sidebar does today
-  ([branch divergence](branch-divergence.md)).
-- A slot that is not the main one has two buttons: "Rebase on main" and "Land in main".
+- The header gives the name of the folder.
+- The object gives the branch, the number of the changes, and the distance of the branch to its
+  upstream ([sidebar items](sidebar-items.md)). The tooltip gives the distance to the branch of the
+  main worktree.
+- A linked worktree with a branch has two buttons: "Rebase on main" and "Land in main".
 - A click on a slot shows its last commit, as a click on a row does today.
 - A double-click on an object on the shelf switches the main worktree, as today
   ([branch switch](branch-switch.md)).
@@ -80,7 +80,7 @@ Each stage is a pull request. A write needs a decision record first.
 
 ## Examples
 Good: the user drags `fix/file-click` from the shelf to the empty space. A new slot
-`gitkree-fix-file-click` appears with this branch. On the shelf, `fix/file-click` now has a tree.
+`gitkree-fix-file-click` appears with this branch, and `fix/file-click` is not on the shelf any more.
 
 Good: the user drags a commit of `main` onto the slot of `feat/history-search`. The commit is
 applied on `feat/history-search`, and the files of this worktree follow.

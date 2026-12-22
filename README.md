@@ -2,8 +2,8 @@
 
 gitkree shows the git history of more than one project in one window, with their worktrees.
 
-- **Sidebar**: each project with a card for each worktree and its branch, then its local and
-  remote branches. A branch that is checked out in a worktree shows a tree.
+- **Sidebar**: each project with a card for each worktree and its branch, then a card for its other
+  local branches and a card for its remote branches.
 - **Graph**: the history with its lanes (the main branch on the left), merges, branches, tags and time marks ("1 day ago").
 - **Colors**: each branch that leaves the main branch has its color, in the graph and in the
   sidebar. The main branch is gray.
@@ -17,8 +17,8 @@ gitkree shows the git history of more than one project in one window, with their
 - **Diff**: a click on a changed file shows its diff in place of the graph, unified or split, with or
   without the whitespace changes, near the changes or for all the file.
 - **Keyboard**: ↑/↓ select a commit, ←/→ a file, Enter shows its diff.
-- **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑2 ↓5`.
-- **Fetch**: a button fetches `origin`, with the `git` program.
+- **Ahead/behind**: a local branch shows the commits to push and to pull, as `↑ 2 ↓ 5`.
+- **Fetch**: a button next to the name of the project fetches `origin`, with the `git` program.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
   worktree to switch this worktree, or under the worktrees to create one. A right-click removes a
   linked worktree.

@@ -7,7 +7,7 @@ The distance of a branch to its upstream uses the local copy of the remote branc
 `git fetch` in a terminal to get the true numbers.
 
 ## Feature
-The title "Remote" of the open project has a button "Fetch" on its right. It shows only when the
+The title of the open project has a button "Fetch" on its right. It shows only when the
 project has an `origin`, also before the first fetch.
 
 - A click runs `git fetch --prune origin` ([0014](../decision/0014-run-git-for-the-network.md)).
