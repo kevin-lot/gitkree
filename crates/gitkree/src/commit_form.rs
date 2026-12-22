@@ -161,12 +161,11 @@ impl Draft {
         });
     }
 
-    /// The box that replaces the last commit. A branch without a commit does not have it.
+    /// The box that replaces the last commit. A branch without a commit has it only to leave an amend.
     fn amend_choice(&mut self, ui: &mut egui::Ui, place: &Place<'_>) {
-        let last = match &place.last {
-            None => return,
-            Some(last) => last,
-        };
+        if place.last.is_none() && !self.is_amend() {
+            return;
+        }
         let mut is_amend = self.is_amend();
         let response = ui
             .add_enabled(
@@ -175,7 +174,7 @@ impl Draft {
             )
             .on_hover_text("Add the staged files to the last commit, in place of a new commit");
         if response.changed() {
-            self.set_amend(is_amend.then_some(last));
+            self.set_amend(place.last.as_ref().filter(|_| return is_amend));
         }
     }
 
@@ -300,6 +299,25 @@ mod tests {
         );
         draft.finish(None);
         assert!(!draft.is_amend() && draft.message == "feat: next");
+    }
+
+    #[test]
+    fn an_amend_keeps_its_box_on_a_branch_without_a_commit() {
+        let mut draft = Draft::default();
+        let width = |shown: &mut Draft| {
+            let ctx = theme::tests::context();
+            let mut found = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let block = ui.horizontal(|line| shown.amend_choice(line, &on(Some("docs"))));
+                found = block.response.rect.width();
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return found;
+        };
+        assert!(width(&mut draft) < 1.0, "nothing to amend");
+        draft.amended = Some(Oid::from_bytes(&[1; 20]).unwrap());
+        assert!(width(&mut draft) > 1.0, "the user can leave the amend");
     }
 
     fn enter() -> Vec<egui::Event> {

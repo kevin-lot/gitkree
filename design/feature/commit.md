@@ -25,7 +25,7 @@ The box "amend", next to the button, adds the staged files to the last commit, a
   of the new commit comes back.
 - A warning shows when a remote has the commit.
 - The notification has the button "undo": the old commit comes back, and the files are staged again.
-- A branch without a commit does not have the box.
+- A branch without a commit does not have the box, except to leave an amend that started before.
 
 ### Refusals
 | Case | Result |
