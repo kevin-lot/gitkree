@@ -1,8 +1,14 @@
 //! The model of a repository as a text, for `gitkree --dump`.
 
-use std::fmt::{self, Write as _};
+use std::fmt::{
+    self,
+    Write as _,
+};
 
-use gitkree_core::git::{CommitRow, RepoSnapshot};
+use gitkree_core::git::{
+    CommitRow,
+    RepoSnapshot,
+};
 use gitkree_core::graph::Row;
 use gitkree_exit::OrError as _;
 

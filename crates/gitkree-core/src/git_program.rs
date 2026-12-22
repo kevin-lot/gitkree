@@ -1,6 +1,11 @@
 //! Runs the `git` program, for what libgit2 does not do: the network, the hooks and the signature.
 
-use std::io::{self, BufReader, Read as _, Seek as _};
+use std::io::{
+    self,
+    BufReader,
+    Read as _,
+    Seek as _,
+};
 use std::process::Command;
 
 use git2::Repository;

@@ -1,11 +1,21 @@
 //! The dialog that rebases a branch: the user chooses the other branch, reads what the rebase does,
 //! then confirms it. The worker calculates the plan and does the rebase.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, RichText, TextEdit};
+use eframe::egui::{
+    self,
+    RichText,
+    TextEdit,
+};
 use gitkree_core::git::RepoSnapshot;
-use gitkree_core::rebase::{Plan, Refusal};
+use gitkree_core::rebase::{
+    Plan,
+    Refusal,
+};
 
 /// The height of the list of the branches.
 const CHOICES_H: f32 = 200.0;
@@ -231,7 +241,10 @@ mod tests {
     use std::collections::HashMap;
 
     use git2::Oid;
-    use gitkree_core::git::{Item, ItemKind};
+    use gitkree_core::git::{
+        Item,
+        ItemKind,
+    };
     use gitkree_core::graph::Layout;
     use gitkree_core::settings::Settings;
 

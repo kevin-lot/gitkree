@@ -5,11 +5,18 @@
 
 use std::path::Path;
 
-use git2::{Oid, Repository};
+use git2::{
+    Oid,
+    Repository,
+};
 use gitkree_exit::OrError as _;
 
 use crate::checkout;
-use crate::git::{self, LOCAL_PREFIX, OpenError};
+use crate::git::{
+    self,
+    LOCAL_PREFIX,
+    OpenError,
+};
 use crate::rebase;
 
 /// A reset that the user confirmed.
@@ -88,11 +95,17 @@ fn check_worktree(folder: &Path) -> Result<(), Refusal> {
 mod tests {
     use std::fs;
 
-    use git2::{Signature, WorktreeAddOptions};
+    use git2::{
+        Signature,
+        WorktreeAddOptions,
+    };
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::{self, ChangedFile};
+    use crate::changes::{
+        self,
+        ChangedFile,
+    };
 
     #[test]
     fn a_branch_in_no_worktree_only_moves() {

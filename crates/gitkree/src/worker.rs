@@ -2,32 +2,90 @@
 //! of one project again at a regular interval: nothing watches their files.
 //! The UI sends `Request` values, receives `Response` values, and never blocks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 use std::io;
 use std::mem;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::sync::mpsc::{
+    self,
+    Receiver,
+    RecvTimeoutError,
+    Sender,
+};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{
+    Duration,
+    Instant,
+};
 
 use eframe::egui;
-use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{
+    Config,
+    EventKindMask,
+    RecommendedWatcher,
+    RecursiveMode,
+    Watcher as _,
+};
 
 use git2::Oid;
-use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
-use gitkree_core::checkout::{self, SwitchError};
+use gitkree_core::changes::{
+    self,
+    ChangeSet,
+    ChangedFile,
+    FilesError,
+    WorktreeStatus,
+};
+use gitkree_core::checkout::{
+    self,
+    SwitchError,
+};
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::fetch;
-use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
-use gitkree_core::git::{self, LoadError, RepoSnapshot};
+use gitkree_core::file_diff::{
+    self,
+    DiffError,
+    FileDiff,
+    View,
+};
+use gitkree_core::git::{
+    self,
+    LoadError,
+    RepoSnapshot,
+};
 use gitkree_core::git_program::RunError;
-use gitkree_core::land::{self, Landed};
-use gitkree_core::pick::{self, Picked};
-use gitkree_core::rebase::{self, Plan, Refusal};
-use gitkree_core::reset::{self, Order};
-use gitkree_core::settings::{self, Change, WriteError};
-use gitkree_core::{stage, worktree};
+use gitkree_core::land::{
+    self,
+    Landed,
+};
+use gitkree_core::pick::{
+    self,
+    Picked,
+};
+use gitkree_core::rebase::{
+    self,
+    Plan,
+    Refusal,
+};
+use gitkree_core::reset::{
+    self,
+    Order,
+};
+use gitkree_core::settings::{
+    self,
+    Change,
+    WriteError,
+};
+use gitkree_core::{
+    stage,
+    worktree,
+};
 use gitkree_exit::OrError as _;
 
 use crate::console;
@@ -575,7 +633,10 @@ fn unwatch(watcher: &mut RecommendedWatcher, folder: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use git2::{Repository, Signature};
+    use git2::{
+        Repository,
+        Signature,
+    };
     use gitkree_core::changes::ChangeKind;
     use std::collections::HashSet;
     use std::fs;

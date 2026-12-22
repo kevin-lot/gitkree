@@ -3,11 +3,24 @@
 use std::path::Path;
 
 use git2::{
-    Delta, Diff, DiffDelta, DiffFindOptions, DiffLineType, DiffOptions, Oid, Patch, Repository,
+    Delta,
+    Diff,
+    DiffDelta,
+    DiffFindOptions,
+    DiffLineType,
+    DiffOptions,
+    Oid,
+    Patch,
+    Repository,
 };
 use gitkree_exit::OrError as _;
 
-use crate::changes::{self, ChangeSet, ChangedFile, FilesError};
+use crate::changes::{
+    self,
+    ChangeSet,
+    ChangedFile,
+    FilesError,
+};
 use crate::git;
 
 /// The lines of context that show all the file: more than the lines of a file of `MAX_BYTES`, and
@@ -401,7 +414,10 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use git2::{ResetType, Signature};
+    use git2::{
+        ResetType,
+        Signature,
+    };
     use tempfile::TempDir;
 
     use super::*;

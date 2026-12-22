@@ -4,7 +4,12 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{
+    Context,
+    Poll,
+    Wake,
+    Waker,
+};
 
 use eframe::egui;
 use gitkree_exit::OrNone as _;
@@ -71,7 +76,10 @@ impl Wake for Repaint {
 #[cfg(test)]
 mod tests {
     use std::future;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{
+        AtomicBool,
+        Ordering,
+    };
 
     use super::*;
 

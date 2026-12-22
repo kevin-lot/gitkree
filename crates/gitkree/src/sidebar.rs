@@ -2,17 +2,39 @@
 //! the local branches, then the remote branches. A worktree has one branch, and a branch is in one
 //! worktree: a branch in a slot has the worktree icon on the shelf.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use eframe::egui::{self, Color32, CursorIcon, Margin, RichText, Stroke};
+use eframe::egui::{
+    self,
+    Color32,
+    CursorIcon,
+    Margin,
+    RichText,
+    Stroke,
+};
 use git2::Oid;
 use gitkree_core::git::{
-    self, Divergence, Item, ItemKind, LOCAL_PREFIX, RepoSnapshot, WorktreeInfo,
+    self,
+    Divergence,
+    Item,
+    ItemKind,
+    LOCAL_PREFIX,
+    RepoSnapshot,
+    WorktreeInfo,
 };
 use gitkree_exit::OrNone as _;
 
-use crate::dialog::{self, Topic};
-use crate::graph_view::{branch_color, color_slot};
+use crate::dialog::{
+    self,
+    Topic,
+};
+use crate::graph_view::{
+    branch_color,
+    color_slot,
+};
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 
@@ -763,7 +785,11 @@ mod tests {
     use std::collections::HashMap;
 
     use eframe::epaint::ClippedShape;
-    use gitkree_core::changes::{ChangeKind, ChangedFile, WorktreeStatus};
+    use gitkree_core::changes::{
+        ChangeKind,
+        ChangedFile,
+        WorktreeStatus,
+    };
     use gitkree_core::graph;
     use gitkree_core::settings::Settings;
 
