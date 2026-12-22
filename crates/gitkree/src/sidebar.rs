@@ -539,9 +539,10 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let missing = missing_count(snap);
     let menu = ui
         .horizontal(|line| {
-            line.add_space(NAME_LEFT);
-            // A long name stops before the button that removes the worktree
+            // A long name stops before the button that removes the worktree. The width comes first:
+            // it puts the next widget at the start of the line.
             line.set_max_width(line.available_width() - REMOVE_W);
+            line.add_space(NAME_LEFT);
             match slot_icon(slot) {
                 None => {}
                 Some(icon) => {
@@ -1063,6 +1064,30 @@ mod tests {
             matches!(&action, Some(ItemAction::Open(Topic::RemoveWorktree(folder))) if folder == Path::new("/wt/spike")),
             "a click asks for the removal"
         );
+    }
+
+    #[test]
+    fn slot_content_aligns_the_name_with_its_branch() {
+        let mut snap = snapshot();
+        snap.items[1].name = "branch".to_owned();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            project_items(ui, &snap);
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let left = |wanted: &str| {
+            let found = output
+                .shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .unwrap();
+            return found.shape.visual_bounding_rect().left();
+        };
+        let gap = left("main") - left("branch");
+        assert!(gap.abs() < 3.0, "{gap}");
     }
 
     #[test]
