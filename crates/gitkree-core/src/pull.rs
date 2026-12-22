@@ -1,0 +1,352 @@
+//! Pulls a local branch: a fetch of `origin`, then the branch moves forward to its upstream. A branch with
+//! commits of its own needs a rebase, which the user confirms: see [`rebase`].
+
+use std::path::Path;
+
+use git2::{
+    Oid,
+    Repository,
+};
+use gitkree_exit::OrError as _;
+
+use crate::checkout;
+use crate::fetch;
+use crate::git::{
+    self,
+    OpenError,
+};
+use crate::rebase::{
+    self,
+    Plan,
+};
+use crate::settings;
+
+const LOCAL_PREFIX: &str = "refs/heads/";
+/// The name that git gives to the remote of an upstream that is a local branch.
+const LOCAL_REMOTE: &str = ".";
+const ORIGIN: &str = "origin";
+
+/// What a pull did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pulled {
+    /// The number of the commits that the branch got. 0 when it had them all.
+    pub commits: usize,
+    /// The last commit of the branch before the pull.
+    pub old: Oid,
+}
+
+/// Why a pull is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("{0}")]
+    Fetch(#[from] fetch::Refusal),
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    #[error("the branch has no upstream, or the server does not have it any more")]
+    NoUpstream,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error("its upstream is on {0}: gitkree fetches only origin")]
+    OtherRemote(String),
+    /// The history of the upstream changed during the fetch: only a rebase can bring its commits.
+    #[error("the branch has commits that its upstream does not have: pull again to rebase it")]
+    OwnCommits,
+    #[error("{0}")]
+    Rebase(#[from] rebase::Refusal),
+}
+
+/// Fetches the remote of the upstream of the local branch `branch`, a short name. An upstream that is a
+/// local branch needs no fetch. It blocks until the end of the fetch.
+///
+/// # Errors
+/// When the branch has no upstream, when its remote is not `origin`, or when the fetch fails.
+pub fn fetch(project: &Path, branch: &str) -> Result<(), Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    let remote = repo
+        .branch_upstream_remote(&format!("{LOCAL_PREFIX}{branch}"))
+        .map_err(|_none| return Refusal::NoUpstream)
+        .or_error()?;
+    match remote.as_str().unwrap_or_default() {
+        LOCAL_REMOTE => return Ok(()),
+        ORIGIN => {
+            fetch::origin(project).or_error()?;
+            return Ok(());
+        }
+        other => return Err(Refusal::OtherRemote(other.to_owned())),
+    }
+}
+
+/// Moves the local branch `branch`, a short name, forward to its upstream, as `git merge --ff-only` does.
+/// The files of its worktree change, and the changes that are not committed stay.
+///
+/// # Errors
+/// When the branch has commits of its own, when an operation of git is in progress, or when a change that
+/// is not committed would be lost. Nothing changes then.
+pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
+    let repo = git::open_main(project).or_error()?;
+    if settings::is_in_progress(&repo, branch) {
+        return Err(rebase::Refusal::InProgress("rebase or a bisect").into());
+    }
+    let upstream = upstream(&repo, branch).or_error()?;
+    let [old, new] = rebase::tips(&repo, branch, &upstream)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    let (ahead, behind) = repo
+        .graph_ahead_behind(old, new)
+        .map_err(Refusal::Git)
+        .or_error()?;
+    if behind == 0 {
+        return Ok(Pulled { commits: 0, old });
+    }
+    if ahead > 0 {
+        return Err(Refusal::OwnCommits);
+    }
+    match checkout::worktree_of(&repo, branch) {
+        None => {}
+        Some(folder) => rebase::check_state(&folder, new).or_error()?,
+    }
+    let message = format!("pull: fast-forward to {upstream}");
+    rebase::finish(&repo, branch, [old, new], &message).or_error()?;
+    return Ok(Pulled {
+        commits: behind,
+        old,
+    });
+}
+
+/// Fetches as [`fetch`], then tells what the rebase of the branch onto `onto`, the full name of its
+/// upstream, does.
+///
+/// # Errors
+/// When the fetch or the rebase is not possible.
+pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
+    fetch(project, branch).or_error()?;
+    return rebase::plan(project, branch, onto).map_err(Refusal::Rebase);
+}
+
+/// The full name of the upstream of a local branch.
+fn upstream(repo: &Repository, branch: &str) -> Result<String, Refusal> {
+    let name = repo
+        .branch_upstream_name(&format!("{LOCAL_PREFIX}{branch}"))
+        .map_err(|_none| return Refusal::NoUpstream)
+        .or_error()?;
+    let full = name
+        .as_str()
+        .map_err(|_not_utf8| return Refusal::NoUpstream)
+        .or_error()?;
+    // The fetch deletes a branch that the server does not have any more
+    repo.find_reference(full)
+        .map_err(|_gone| return Refusal::NoUpstream)
+        .or_error()?;
+    return Ok(full.to_owned());
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use git2::build::CheckoutBuilder;
+    use git2::{
+        BranchType,
+        Commit,
+        Signature,
+        Time,
+    };
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::checkout::SwitchError;
+
+    const MAIN: &str = "refs/heads/main";
+    const REMOTE: &str = "refs/remotes/origin/main";
+
+    #[test]
+    fn a_branch_without_a_worktree_moves_forward() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        let mut late = clone
+            .branch("late", &clone.find_commit(root).unwrap(), false)
+            .unwrap();
+        late.set_upstream(Some("origin/main")).unwrap();
+        let new = commit(&server, "two", &[("a", "2")], &[root]);
+        let pulled = pull(&dir, "late").unwrap();
+        assert_eq!(
+            pulled,
+            Pulled {
+                commits: 1,
+                old: root
+            }
+        );
+        assert_eq!(tip(&clone, "refs/heads/late"), new);
+        assert_eq!(tip(&clone, MAIN), root, "the other branch stays");
+    }
+
+    #[test]
+    fn a_change_that_is_not_committed_stays_or_stops_the_pull() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        let folder = dir.path().join("clone");
+        fs::write(folder.join("b"), "mine").unwrap();
+        let mut index = clone.index().unwrap();
+        index.add_path(Path::new("b")).unwrap();
+        index.write().unwrap();
+        let second = commit(&server, "two", &[("a", "2"), ("b", "1")], &[root]);
+        assert_eq!(pull(&dir, "main").unwrap().commits, 1);
+        let read = |name: &str| return fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!((read("a"), read("b")), ("2".to_owned(), "mine".to_owned()));
+        let staged = clone.status_file(Path::new("b")).unwrap();
+        assert!(staged.is_index_modified(), "{staged:?}");
+        commit(&server, "three", &[("a", "3"), ("b", "2")], &[second]);
+        let refused = pull(&dir, "main").unwrap_err();
+        assert!(
+            matches!(&refused, Refusal::Rebase(rebase::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            "{refused}"
+        );
+        assert_eq!(tip(&clone, MAIN), second);
+        assert_eq!((read("a"), read("b")), ("2".to_owned(), "mine".to_owned()));
+    }
+
+    #[test]
+    fn a_missing_upstream_or_an_other_remote_is_refused() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        clone
+            .branch("alone", &clone.find_commit(root).unwrap(), false)
+            .unwrap();
+        let alone = pull(&dir, "alone").unwrap_err();
+        assert!(matches!(alone, Refusal::NoUpstream), "{alone}");
+        clone.set_head_detached(root).unwrap();
+        server.set_head("refs/heads/none").unwrap();
+        server.find_reference(MAIN).unwrap().delete().unwrap();
+        let gone = pull(&dir, "main").unwrap_err();
+        assert!(matches!(gone, Refusal::NoUpstream), "{gone}");
+        let mut config = clone.config().unwrap();
+        config.set_str("branch.main.remote", "fork").unwrap();
+        let other = pull(&dir, "main").unwrap_err();
+        assert!(
+            matches!(&other, Refusal::OtherRemote(name) if name == "fork"),
+            "{other}"
+        );
+    }
+
+    #[test]
+    fn a_pull_moves_the_branch_and_its_files() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        let second = commit(&server, "two", &[("a", "2"), ("b", "1")], &[root]);
+        let third = commit(&server, "three", &[("a", "3"), ("b", "1")], &[second]);
+        let pulled = pull(&dir, "main").unwrap();
+        assert_eq!((pulled.commits, pulled.old), (2, root));
+        assert_eq!(tip(&clone, MAIN), third);
+        let text = fs::read_to_string(dir.path().join("clone/a")).unwrap();
+        assert_eq!(text, "3");
+        assert!(clone.statuses(None).unwrap().is_empty(), "a clean worktree");
+        assert_eq!(pull(&dir, "main").unwrap().commits, 0, "nothing new");
+    }
+
+    #[test]
+    fn a_rebase_is_planned_for_commits_of_its_own() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        let own = commit(
+            &clone,
+            "own",
+            &[("a", "1"), ("b", "1"), ("c", "1")],
+            &[root],
+        );
+        commit(&server, "two", &[("a", "2"), ("b", "1")], &[root]);
+        let refused = pull(&dir, "main").unwrap_err();
+        assert!(matches!(refused, Refusal::OwnCommits), "{refused}");
+        assert_eq!(tip(&clone, MAIN), own);
+        let third = commit(
+            &server,
+            "three",
+            &[("a", "3"), ("b", "1")],
+            &[tip(&server, MAIN)],
+        );
+        let found = plan(&dir.path().join("clone"), "main", REMOTE).unwrap();
+        assert_eq!((found.commits, found.onto_tip), (1, third), "after a fetch");
+    }
+
+    #[test]
+    fn a_staged_change_that_the_folder_does_not_have_stops_the_pull() {
+        let (dir, server, clone) = repositories();
+        let root = tip(&server, MAIN);
+        let folder = dir.path().join("clone");
+        let mut index = clone.index().unwrap();
+        fs::write(folder.join("b"), "mine").unwrap();
+        index.add_path(Path::new("b")).unwrap();
+        index.write().unwrap();
+        // The folder has the committed text again: only the index has the change
+        fs::write(folder.join("b"), "1").unwrap();
+        commit(&server, "two", &[("a", "1"), ("b", "2")], &[root]);
+        let staged = index.get_path(Path::new("b"), 0).unwrap().id;
+        let refused = pull(&dir, "main").unwrap_err();
+        assert!(
+            matches!(&refused, Refusal::Rebase(rebase::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            "{refused}"
+        );
+        assert_eq!(tip(&clone, MAIN), root);
+        index.read(true).unwrap();
+        assert_eq!(index.get_path(Path::new("b"), 0).unwrap().id, staged);
+    }
+
+    /// A commit on the branch `main`, with the files of a worktree when there is one.
+    fn commit(repo: &Repository, message: &str, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for (name, text) in files {
+            let blob = repo.blob(text.as_bytes()).unwrap();
+            builder.insert(name, blob, 0o100_644_i32).unwrap();
+        }
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let author = Signature::new("Ann", "ann@example.invalid", &Time::new(1000, 60)).unwrap();
+        let commits: Vec<Commit<'_>> = parents
+            .iter()
+            .map(|parent| return repo.find_commit(*parent).unwrap())
+            .collect();
+        let links: Vec<&Commit<'_>> = commits.iter().collect();
+        let oid = repo
+            .commit(Some(MAIN), &author, &author, message, &tree, &links)
+            .unwrap();
+        if !repo.is_bare() {
+            repo.checkout_head(Some(CheckoutBuilder::new().force()))
+                .unwrap();
+        }
+        return oid;
+    }
+
+    /// The two steps of a pull, as the worker does them.
+    fn pull(dir: &TempDir, branch: &str) -> Result<Pulled, Refusal> {
+        let project = dir.path().join("clone");
+        fetch(&project, branch).or_error()?;
+        return forward(&project, branch);
+    }
+
+    /// A bare server with one commit, and a clone whose `main` follows `origin/main`.
+    fn repositories() -> (TempDir, Repository, Repository) {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("server");
+        let server = Repository::init_bare(&folder).unwrap();
+        server.set_head(MAIN).unwrap();
+        let root = commit(&server, "one", &[("a", "1"), ("b", "1")], &[]);
+        let clone = Repository::init(dir.path().join("clone")).unwrap();
+        clone.set_head(MAIN).unwrap();
+        clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
+        let mut config = clone.config().unwrap();
+        config.set_bool("commit.gpgsign", false).unwrap();
+        fetch::origin(&dir.path().join("clone")).unwrap();
+        clone.reference(MAIN, root, false, "clone").unwrap();
+        clone
+            .checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+        clone
+            .find_branch("main", BranchType::Local)
+            .unwrap()
+            .set_upstream(Some("origin/main"))
+            .unwrap();
+        return (dir, server, clone);
+    }
+
+    fn tip(repo: &Repository, full: &str) -> Oid {
+        return repo.refname_to_id(full).unwrap();
+    }
+}

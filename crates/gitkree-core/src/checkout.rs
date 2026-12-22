@@ -1,6 +1,7 @@
 //! Switches a worktree to a branch, as `git switch` does, and creates a worktree for a branch, as
 //! `git worktree add` does. The checkout is safe: it refuses to lose a change that is not committed.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::iter;
@@ -14,6 +15,7 @@ use git2::{
     BranchType,
     CheckoutNotificationType,
     Commit,
+    Diff,
     ObjectType,
     Repository,
     RepositoryState,
@@ -41,7 +43,7 @@ pub enum SwitchError {
     /// The branch, and the folder of the worktree that has it.
     #[error("{0} is checked out in the worktree {folder}", folder = .1.display())]
     CheckedOut(String, PathBuf),
-    #[error("the switch would lose the changes of: {}", .0.join(", "))]
+    #[error("the changes that are not committed would be lost in: {}", .0.join(", "))]
     Conflicts(Vec<String>),
     /// The folder of a new worktree.
     #[error("cannot create the worktree {}: the folder exists, or it has no name", .0.display())]
@@ -142,6 +144,13 @@ pub(crate) fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<Pa
 
 /// Puts the files of the commit in the worktree of `repo`. It refuses to lose a change.
 pub(crate) fn checkout(repo: &Repository, commit: &Commit<'_>) -> Result<(), SwitchError> {
+    // libgit2 compares only the folder with HEAD: it would replace a change that is only in the index
+    let staged = staged_conflicts(repo, commit)
+        .map_err(SwitchError::Git)
+        .or_error()?;
+    if !staged.is_empty() {
+        return Err(SwitchError::Conflicts(staged));
+    }
     let mut conflicts: Vec<String> = Vec::new();
     let result = {
         let mut builder = CheckoutBuilder::new();
@@ -336,6 +345,16 @@ fn attributes_have(repo: &Repository, tree: &Tree<'_>, matches: &dyn Fn(&str) ->
     };
 }
 
+/// The paths of a diff.
+fn changed_paths(diff: &Diff<'_>) -> BTreeSet<PathBuf> {
+    return diff
+        .deltas()
+        .flat_map(|delta| return [delta.old_file().path(), delta.new_file().path()])
+        .flatten()
+        .map(Path::to_path_buf)
+        .collect();
+}
+
 /// Creates a local branch that follows a remote branch.
 fn create_branch(
     repo: &Repository,
@@ -448,6 +467,33 @@ fn source_commit<'repo>(
         .find_reference(&source)
         .and_then(|reference| return reference.peel_to_commit())
         .map_err(SwitchError::Git);
+}
+
+/// The files whose staged change the checkout of the commit would replace.
+fn staged_conflicts(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<String>, git2::Error> {
+    // A HEAD without a commit has an empty tree
+    let head = repo.head().and_then(|head| return head.peel_to_tree()).ok();
+    let staged = repo
+        .diff_tree_to_index(head.as_ref(), None, None)
+        .or_error()?;
+    let mut lost = changed_paths(&staged);
+    if lost.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tree = commit.tree().or_error()?;
+    let received = repo
+        .diff_tree_to_tree(head.as_ref(), Some(&tree), None)
+        .or_error()?;
+    let different = repo
+        .diff_tree_to_index(Some(&tree), None, None)
+        .or_error()?;
+    for paths in [changed_paths(&received), changed_paths(&different)] {
+        lost.retain(|path| return paths.contains(path));
+    }
+    return Ok(lost
+        .into_iter()
+        .map(|path| return path.display().to_string())
+        .collect());
 }
 
 fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {

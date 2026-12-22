@@ -23,4 +23,3 @@ These items change the role of the app.
 
 - **Amend** the last commit, when it is not pushed.
 - **Push**, with the `git` program ([0014](decision/0014-run-git-for-the-network.md)). To decide: the push after a rebase (`--force-with-lease`).
-- **Fast-forward** of a branch to its upstream, after a fetch.

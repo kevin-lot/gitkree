@@ -12,6 +12,7 @@ pub mod git_program;
 pub mod graph;
 pub mod people;
 pub mod pick;
+pub mod pull;
 pub mod rebase;
 pub mod reset;
 pub mod settings;
