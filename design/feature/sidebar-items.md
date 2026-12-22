@@ -53,9 +53,9 @@ A row shows the name of the branch, in the color of the branch in the graph: see
   tooltip of the branch of a linked worktree.
 - The tooltip also gives the kind of the item, the folder of a worktree, and the counts in words.
 - A click on the row shows the last commit of the item.
-- A right-click on a local branch gives ["Rebase onto…"](branch-rebase.md),
-  ["Rename…"](branch-rename.md) and ["Set upstream…"](branch-upstream.md). A remote branch has no menu.
-- The menu has no entry for an action that a drag and drop does, such as a new worktree.
+- A right-click on a local branch gives ["Rename…"](branch-rename.md) and
+  ["Set upstream…"](branch-upstream.md). A remote branch has no menu.
+- The menu has no entry for an action that a [drag and drop](worktree-slots.md#drag-and-drop) does.
 - The folder of the project opens from the [footer](footer.md).
 
 ### Labels of the graph

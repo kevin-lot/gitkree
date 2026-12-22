@@ -1,5 +1,5 @@
-//! The confirmation of the deletion of a branch whose commits no other place has. It writes nothing:
-//! the worker does it.
+//! The confirmation of the deletion of a branch: it tells the commits that no other place has. It writes
+//! nothing: the worker does it.
 
 use std::path::{
     Path,
@@ -93,6 +93,12 @@ impl DeleteDialog {
 
 /// What the deletion loses: the commits that only the branch has.
 fn loss_text(unmerged: &Unmerged) -> String {
+    if unmerged.count == 0 {
+        return format!(
+            "No commit is lost: all of them are in {} or in the upstream of the branch.",
+            unmerged.main
+        );
+    }
     return format!(
         "{} of the branch are not in {} or in its upstream. Only the reflog keeps them after the \
          deletion.",

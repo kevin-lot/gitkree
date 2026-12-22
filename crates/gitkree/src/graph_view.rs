@@ -46,7 +46,7 @@ use crate::dialog::{
     self,
     Topic,
 };
-use crate::sidebar::{
+use crate::drag::{
     self,
     DragKind,
 };
@@ -684,7 +684,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             // A commit dropped on a slot goes on its branch
             match &kind {
                 RowKind::Commit(commit) => {
-                    sidebar::drag(&response, DragKind::Commit(commit.oid), &snap.path);
+                    drag::start(&response, DragKind::Commit(commit.oid), &snap.path);
                 }
                 RowKind::Uncommitted(_) => {}
             }

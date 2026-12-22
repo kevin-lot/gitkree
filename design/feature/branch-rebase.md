@@ -6,13 +6,12 @@
 A branch that stays behind `main` needs a rebase before its merge. It needed a terminal.
 
 ## Feature
-"Rebase onto…", in the menu of a right-click on a local branch, opens a dialog: see
-[0005](../decision/0005-rebase-a-branch-in-memory.md).
+A local branch dropped on the name of a different branch opens a dialog: see
+[0005](../decision/0005-rebase-a-branch-in-memory.md) and
+[0017](../decision/0017-act-on-a-branch-with-a-drag.md).
 
 ### Dialog
-- A list gives the other local branches and the remote branches, `main` and `master` first. A text
-  field finds a branch in the list.
-- A click on a branch shows what the rebase does, or why it is refused.
+- The title gives the two branches. The text tells what the rebase does, or why it is refused.
 - The text gives the number of the commits that are written again. A warning gives the number of the
   ones that a remote branch already has.
 - "Rebase" starts the rebase. Enter does not start it. Esc or "Cancel" closes the dialog.

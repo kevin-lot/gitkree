@@ -92,13 +92,13 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) enum Request {
-    /// Create a worktree of this repository for a branch: its full name.
-    AddWorktree(PathBuf, String),
+    /// Create a worktree of this repository for a branch: its full name, and the folder.
+    AddWorktree(PathBuf, String, PathBuf),
     /// Commit the staged files of a worktree of this repository, with this message.
     Commit(PathBuf, PathBuf, String),
-    /// Delete a local branch of this repository: its short name, and its last commit when the user
-    /// confirmed the loss of its commits.
-    DeleteBranch(PathBuf, String, Option<Oid>),
+    /// Delete a local branch of this repository: its short name, and the last commit that the user
+    /// confirmed.
+    DeleteBranch(PathBuf, String, Oid),
     /// Read the diff of a file of a change set of this repository.
     Diff(PathBuf, ChangeSet, ChangedFile, View),
     /// Fetch `origin` of this repository.
@@ -114,6 +114,8 @@ pub(crate) enum Request {
     Load(PathBuf),
     /// Apply a commit of this repository on a local branch: its short name.
     Pick(PathBuf, Oid, String),
+    /// Tell what the deletion of a local branch of this repository loses: its short name.
+    PlanDelete(PathBuf, String),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
     PlanRebase(PathBuf, String, String),
@@ -141,6 +143,9 @@ pub(crate) enum Response {
     Checked(PathBuf),
     /// The commit of a worktree of this repository, or the refusal.
     Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
+    /// What the deletion of a local branch of this repository loses: its short name, and the commits or
+    /// the refusal.
+    DeletePlanned(PathBuf, String, Result<delete::Unmerged, delete::Refusal>),
     /// The deletion of a local branch of this repository: its short name, and its last commit or the
     /// refusal.
     Deleted(PathBuf, String, Result<Oid, delete::Refusal>),
@@ -355,8 +360,9 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
-            Msg::Ui(Request::AddWorktree(project, full)) => {
-                let result = checkout::add_worktree(&project, &full);
+            Msg::Ui(Request::AddWorktree(project, full, folder)) => {
+                let result = checkout::add_worktree(&project, &full, &folder)
+                    .map(|local| return (local, folder));
                 // Also without a watcher: the sidebar shows the new slot
                 self.request_load(project.clone());
                 self.reply(Response::Added(project, result));
@@ -385,6 +391,10 @@ impl State {
             }
             Msg::Ui(Request::Forget(project)) => self.forget(&project),
             Msg::Ui(Request::Load(project)) => self.request_load(project),
+            Msg::Ui(Request::PlanDelete(project, branch)) => {
+                let plan = delete::plan(&project, &branch);
+                self.reply(Response::DeletePlanned(project, branch, plan));
+            }
             Msg::Ui(Request::PlanRebase(project, branch, onto)) => {
                 let plan = rebase::plan(&project, &branch, &onto);
                 self.reply(Response::Planned(project, branch, onto, plan));
@@ -683,6 +693,7 @@ mod tests {
                         Response::Added(..)
                         | Response::Checked(_)
                         | Response::Committed(..)
+                        | Response::DeletePlanned(..)
                         | Response::Deleted(..)
                         | Response::Diff(..)
                         | Response::Fetched(..)
@@ -782,6 +793,7 @@ mod tests {
                 Response::Added(..)
                 | Response::Checked(_)
                 | Response::Committed(..)
+                | Response::DeletePlanned(..)
                 | Response::Deleted(..)
                 | Response::Diff(..)
                 | Response::Failed(..)
@@ -890,6 +902,7 @@ mod tests {
             Response::Added(..)
             | Response::Checked(_)
             | Response::Committed(..)
+            | Response::DeletePlanned(..)
             | Response::Deleted(..)
             | Response::Diff(..)
             | Response::Failed(..)
@@ -1041,6 +1054,7 @@ mod tests {
                     Response::Added(..)
                     | Response::Checked(_)
                     | Response::Committed(..)
+                    | Response::DeletePlanned(..)
                     | Response::Deleted(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)

@@ -10,9 +10,13 @@ terminal: see [0006](../decision/0006-create-a-branch.md).
 A right-click on a commit in the graph gives "Create branch…". On the label of a local branch, this
 item comes after the menu of the branch.
 
+A branch dropped on the zone "New branch" opens the same dialog, for the last commit of this branch: see
+[worktree slots](worktree-slots.md#drag-and-drop).
+
 ### Dialog
-- The title gives the short id of the commit: "Create a branch at 1a2b3c4d".
-- One text field for the name. Enter or "Save" creates the branch. An empty name gives no change.
+- The title gives the short id of the commit: "Create a branch at 1a2b3c4d". After a drop, it
+  gives the branch: "New branch from fix/typo".
+- One text field for the name. Enter or "Create" creates the branch. An empty name gives no change.
 - Esc or "Cancel" closes the dialog.
 
 ### Result

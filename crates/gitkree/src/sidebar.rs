@@ -6,6 +6,7 @@ use std::path::{
     PathBuf,
 };
 
+use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
     self,
     Color32,
@@ -28,6 +29,11 @@ use gitkree_exit::OrNone as _;
 use crate::dialog::{
     self,
     Topic,
+};
+use crate::drag::{
+    self,
+    DragKind,
+    Offer,
 };
 use crate::graph_view::{
     branch_color,
@@ -58,28 +64,12 @@ const NAME_LEFT: f32 = 8.0;
 const ORIGIN_PREFIX: &str = "origin/";
 /// The size of the button that removes a worktree.
 const REMOVE_W: f32 = 24.0;
-
-/// What the user drags to a slot.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DragKind {
-    /// A free branch: its full name.
-    Branch(String),
-    /// A commit of the graph.
-    Commit(Oid),
-    /// The branch of a slot: its short name.
-    Slot(String),
-}
-
-/// A thing that the user drags, and its project: it goes only into a slot of its project.
-pub(crate) struct Dragged {
-    pub kind: DragKind,
-    pub project: PathBuf,
-}
+/// How strong the background of a drop target is under the pointer.
+const TARGET_STRENGTH: f32 = 0.3;
 
 /// What the user asks for with a branch or a worktree of the sidebar.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ItemAction {
-    /// Create a worktree for the branch: its full name.
-    AddWorktree(String),
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
     /// Apply a commit on a local branch: its short name.
@@ -102,6 +92,16 @@ struct Parts<'snap> {
     shelf: Vec<&'snap Item>,
     /// The worktrees whose folder exists, the main one first.
     slots: Vec<Slot<'snap>>,
+}
+
+/// What a row does during a drag.
+enum RowDrag {
+    /// No drag, or nothing to do with it.
+    Idle,
+    /// The user drags this row.
+    Moved,
+    /// A drop is possible: its name and its color.
+    Target(&'static str, Color32),
 }
 
 /// How a row looks.
@@ -144,17 +144,12 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
     return widest + card_frame(ui.visuals()).total_margin().sum().x;
 }
 
-/// Starts the drag of a thing of a project.
-pub(crate) fn drag(response: &egui::Response, kind: DragKind, project: &Path) {
-    if response.drag_started() {
-        response.dnd_set_drag_payload(Dragged {
-            kind,
-            project: project.to_path_buf(),
-        });
-    }
-    if response.dragged() {
-        response.ctx.set_cursor_icon(CursorIcon::Grabbing);
-    }
+/// The name of the folder of a path, or the full path when it has none.
+pub(crate) fn folder_name(path: &Path) -> String {
+    return path.file_name().map_or_else(
+        || return path.display().to_string(),
+        |name| return name.to_string_lossy().into_owned(),
+    );
 }
 
 /// The color of an item: the color of the branch of its last commit. An item on the main branch
@@ -185,7 +180,6 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
         action = found.or(action);
         ui.add_space(CARD_GAP);
     }
-    action = new_slot_zone(ui, snap).or(action);
     action = rows_card(ui, snap, &parts.shelf, shelf_row).or(action);
     return rows_card(ui, snap, &parts.remote, remote_row).or(action);
 }
@@ -200,6 +194,28 @@ fn branch_badges(slot: &Slot<'_>) -> Vec<String> {
         .into_iter()
         .chain(distance)
         .collect();
+}
+
+/// Draws the row of a branch, or of a detached HEAD, and gives what the user asks for with it. The user can
+/// drag a branch, and drop a thing on it.
+fn branch_row(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    item: &Item,
+    look: &RowLook,
+    hint: &str,
+) -> Option<ItemAction> {
+    let dragged = drag::current(ui.ctx(), snap);
+    let offer = dragged
+        .as_ref()
+        .and_then(|kind| return drag::branch_offer(item, kind));
+    let state = row_drag(item, dragged.as_ref(), offer.as_ref());
+    let response = item_row(ui, look, &state).on_hover_text(hint);
+    // A detached HEAD has no branch to drag
+    if item.key.starts_with("refs/") {
+        drag::start(&response, DragKind::Branch(item.key.clone()), &snap.path);
+    }
+    return drag::accept(&response, offer).or_else(|| return item_action(&response, item));
 }
 
 /// The frame of a card.
@@ -264,44 +280,6 @@ fn divergence_hint(divergence: Divergence) -> String {
     );
 }
 
-/// What is dragged now, when it is of this project.
-fn dragged_here(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<DragKind> {
-    let dragged = egui::DragAndDrop::payload::<Dragged>(ctx).or_none()?;
-    return (dragged.project == snap.path).then(|| return dragged.kind.clone());
-}
-
-/// What a drop on a slot asks for: a branch goes in the slot, a commit goes on its branch, and the
-/// branch of a different slot is rebased on its branch.
-fn drop_action(slot: &Slot<'_>, kind: &DragKind) -> Option<ItemAction> {
-    let branch = slot_branch(slot);
-    match kind {
-        DragKind::Branch(full) => {
-            return Some(ItemAction::SwitchIn(
-                slot.worktree.path.clone(),
-                full.clone(),
-            ));
-        }
-        DragKind::Commit(oid) => {
-            return branch.map(|branch| return ItemAction::Pick(*oid, branch.to_owned()));
-        }
-        DragKind::Slot(dragged) => {
-            let onto = branch.filter(|onto| return onto != dragged).or_none()?;
-            return Some(ItemAction::Open(Topic::Rebase {
-                branch: dragged.clone(),
-                onto: Some(format!("{LOCAL_PREFIX}{onto}")),
-            }));
-        }
-    }
-}
-
-/// The name of the folder of a path, or the full path when it has none.
-fn folder_name(path: &Path) -> String {
-    return path.file_name().map_or_else(
-        || return path.display().to_string(),
-        |name| return name.to_string_lossy().into_owned(),
-    );
-}
-
 /// What a click, a double-click or the menu of a row asks for. The menu wins, then the double-click.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let is_switch =
@@ -313,19 +291,18 @@ fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     return menu_action(response, item).or(switch).or(show);
 }
 
-/// Draws one row: the icon, the name, and the badges on the right. The name stops before the badges.
-fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
+/// Draws one row: the icon, the name, and the badges on the right. The name stops before the badges. During
+/// a drag, the name of the drop takes the place of the badges.
+fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> egui::Response {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
-    // A drag of a free branch puts it in a slot
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    if response.hovered() {
-        painter.rect_filled(
-            rect,
-            egui::CornerRadius::same(6),
-            visuals.widgets.hovered.weak_bg_fill,
-        );
+    match row_fill(visuals, state, &response) {
+        None => {}
+        Some(fill) => {
+            painter.rect_filled(rect, egui::CornerRadius::same(6), fill);
+        }
     }
     let (icon_color, text_color) = look.color.map_or_else(
         || return (visuals.weak_text_color(), visuals.text_color()),
@@ -340,13 +317,14 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook) -> egui::Response {
         icon_color,
     );
     let mut right = rect.right() - END_GAP;
-    for text in look.badges.iter().rev() {
+    let (badges, badge_color) = row_badges(visuals, look, state);
+    for text in badges.iter().rev() {
         let badge = painter.text(
             egui::pos2(right, middle),
             egui::Align2::RIGHT_CENTER,
             text,
             egui::FontId::proportional(BADGE_FONT),
-            visuals.weak_text_color(),
+            badge_color,
         );
         right = badge.left() - BADGE_GAP;
     }
@@ -386,27 +364,6 @@ const fn name_left(look: &RowLook) -> f32 {
         return ICON_NAME_LEFT;
     }
     return NAME_LEFT;
-}
-
-/// The space under the slots, during the drag of a branch: a drop there creates a worktree for it.
-fn new_slot_zone(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
-    // Only a free branch can make a worktree
-    if !matches!(dragged_here(ui.ctx(), snap), Some(DragKind::Branch(_))) {
-        return None;
-    }
-    let frame = egui::Frame::new()
-        .corner_radius(8)
-        .inner_margin(Margin::same(10));
-    let (_, dropped) = ui.dnd_drop_zone::<Dragged, _>(frame, |zone| {
-        zone.set_width(zone.available_width());
-        zone.label(RichText::new("Drop here: new worktree").weak());
-    });
-    ui.add_space(CARD_GAP);
-    let dropped = dropped.or_none()?;
-    match &dropped.kind {
-        DragKind::Branch(full) => return Some(ItemAction::AddWorktree(full.clone())),
-        DragKind::Commit(_) | DragKind::Slot(_) => return None,
-    }
 }
 
 /// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
@@ -454,9 +411,7 @@ fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
 /// Draws a remote branch.
 fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ItemAction> {
     let hint = format!("{}: {}", icons::item_hint(item.kind), item.name);
-    let response = item_row(ui, &remote_look(snap, item)).on_hover_text(hint);
-    drag(&response, DragKind::Branch(item.key.clone()), &snap.path);
-    return item_action(&response, item);
+    return branch_row(ui, snap, item, &remote_look(snap, item), &hint);
 }
 
 /// Draws the button that removes a linked worktree, on the right of its name. It shows only when the
@@ -485,6 +440,44 @@ fn remove_button(ui: &mut egui::Ui, slot: &Slot<'_>, card: &egui::Response) -> O
         .then(|| {
             return ItemAction::Open(Topic::RemoveWorktree(slot.worktree.path.clone()));
         });
+}
+
+/// The texts on the right of a row, and their color.
+fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> (Vec<String>, Color32) {
+    match state {
+        RowDrag::Idle => return (look.badges.clone(), visuals.weak_text_color()),
+        RowDrag::Moved => return (vec!["dragged".to_owned()], visuals.weak_text_color()),
+        RowDrag::Target(label, color) => return (vec![(*label).to_owned()], *color),
+    }
+}
+
+/// What the row of an item does during the drag of a thing.
+fn row_drag(item: &Item, dragged: Option<&DragKind>, offer: Option<&Offer>) -> RowDrag {
+    let is_moved = matches!(dragged, Some(DragKind::Branch(full)) if *full == item.key);
+    if is_moved {
+        return RowDrag::Moved;
+    }
+    return offer.map_or(RowDrag::Idle, |found| {
+        return RowDrag::Target(found.label, found.color);
+    });
+}
+
+/// The background of a row: under the pointer, or during its drag.
+fn row_fill(
+    visuals: &egui::Visuals,
+    state: &RowDrag,
+    response: &egui::Response,
+) -> Option<Color32> {
+    let hovered = visuals.widgets.hovered.weak_bg_fill;
+    match state {
+        RowDrag::Idle => return response.hovered().then_some(hovered),
+        RowDrag::Moved => return Some(hovered),
+        RowDrag::Target(_, color) => {
+            return response
+                .contains_pointer()
+                .then(|| return color.gamma_multiply(TARGET_STRENGTH));
+        }
+    }
 }
 
 /// The width that a row needs for its name and its badges.
@@ -534,9 +527,7 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Item
         || return kind.to_owned(),
         |divergence| return format!("{kind}\n{}", divergence_hint(divergence)),
     );
-    let response = item_row(ui, &shelf_look(snap, item)).on_hover_text(hint);
-    drag(&response, DragKind::Branch(item.key.clone()), &snap.path);
-    return item_action(&response, item);
+    return branch_row(ui, snap, item, &shelf_look(snap, item), &hint);
 }
 
 /// The branch of a slot: its short name. A worktree with a detached HEAD has none.
@@ -547,61 +538,41 @@ fn slot_branch<'snap>(slot: &Slot<'snap>) -> Option<&'snap str> {
 
 /// Draws the card of a worktree, and the button that removes it.
 fn slot_card(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
-    let card = slot_frame(ui, snap, slot);
+    let card = card_frame(ui.visuals()).show(ui, |card| return slot_content(card, snap, slot));
     return remove_button(ui, slot, &card.response).or(card.inner);
 }
 
-/// The inside of the card of a worktree: its folder, then its branch.
+/// The inside of the card of a worktree: its folder, then its branch. A drop on the folder switches the
+/// worktree.
 fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
     let worktree = slot.worktree;
     let missing = missing_count(snap);
-    let menu = ui
-        .horizontal(|line| {
-            // A long name stops before the button that removes the worktree. The width comes first:
-            // it puts the next widget at the start of the line.
-            line.set_max_width(line.available_width() - REMOVE_W);
-            line.add_space(NAME_LEFT);
-            match slot_icon(slot) {
-                None => {}
-                Some(icon) => {
-                    line.label(RichText::new(icon).weak());
-                }
+    // Under the name: the background of a drop
+    let back = ui.painter().add(egui::Shape::Noop);
+    let title = ui.horizontal(|line| {
+        // A long name stops before the button that removes the worktree. The width comes first:
+        // it puts the next widget at the start of the line.
+        line.set_max_width(line.available_width() - REMOVE_W);
+        line.add_space(NAME_LEFT);
+        match slot_icon(slot) {
+            None => {}
+            Some(icon) => {
+                line.label(RichText::new(icon).weak());
             }
-            let name = RichText::new(folder_name(&worktree.path))
-                .strong()
-                .underline();
-            let label = egui::Label::new(name)
-                .sense(egui::Sense::click())
-                .truncate();
-            let header = line
-                .add(label)
-                .on_hover_text(title_hint(&worktree.path, missing));
-            return slot_menu(&header, missing);
-        })
-        .inner;
-    return slot_item(ui, snap, slot).or(menu);
-}
-
-/// Draws the frame of a worktree and its content: its folder, then its branch. A branch dropped on it
-/// asks to switch this worktree to it.
-fn slot_frame(
-    ui: &mut egui::Ui,
-    snap: &RepoSnapshot,
-    slot: &Slot<'_>,
-) -> egui::InnerResponse<Option<ItemAction>> {
-    let frame = card_frame(ui.visuals());
-    // A slot that refuses the thing is no drop zone: it does not light up
-    let accepts =
-        dragged_here(ui.ctx(), snap).is_some_and(|kind| return drop_action(slot, &kind).is_some());
-    if !accepts {
-        return frame.show(ui, |card| return slot_content(card, snap, slot));
-    }
-    let (mut card, dropped) = ui.dnd_drop_zone::<Dragged, _>(frame, |card| {
-        return slot_content(card, snap, slot);
+        }
+        let name = RichText::new(folder_name(&worktree.path))
+            .strong()
+            .underline();
+        let label = egui::Label::new(name)
+            .sense(egui::Sense::click())
+            .truncate();
+        let header = line
+            .add(label)
+            .on_hover_text(title_hint(&worktree.path, missing));
+        return slot_menu(&header, missing);
     });
-    let asked = dropped.and_then(|dragged| return drop_action(slot, &dragged.kind));
-    card.inner = asked.or(card.inner);
-    return card;
+    let dropped = title_drop(ui, snap, slot, title.response.rect, back);
+    return slot_item(ui, snap, slot).or(title.inner).or(dropped);
 }
 
 /// The tooltip of the item of a slot: the folder, the changes, the distance to the upstream, then the
@@ -631,13 +602,14 @@ fn slot_icon(slot: &Slot<'_>) -> Option<&'static str> {
 /// Draws the item of a slot, and gives what the user asks for with it.
 fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
     let look = slot_look(ui.visuals(), snap, slot);
-    let response = item_row(ui, &look).on_hover_text(slot_hint(slot));
-    let item = slot.item.or_none()?;
-    match slot_branch(slot) {
-        None => {}
-        Some(branch) => drag(&response, DragKind::Slot(branch.to_owned()), &snap.path),
+    let hint = slot_hint(slot);
+    match slot.item {
+        None => {
+            item_row(ui, &look, &RowDrag::Idle).on_hover_text(hint);
+            return None;
+        }
+        Some(item) => return branch_row(ui, snap, item, &look, &hint),
     }
-    return item_action(&response, item);
 }
 
 /// How the item of a slot looks: its branch, "detached at <id>" in the warning color, or "no commit".
@@ -710,6 +682,40 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
     return galley.size().x;
 }
 
+/// Shows what a drop on the title of a slot does, and gives its action after the drop. `back` is the shape
+/// of its background.
+fn title_drop(
+    ui: &egui::Ui,
+    snap: &RepoSnapshot,
+    slot: &Slot<'_>,
+    title: egui::Rect,
+    back: ShapeIdx,
+) -> Option<ItemAction> {
+    let dragged = drag::current(ui.ctx(), snap).or_none()?;
+    let folder = &slot.worktree.path;
+    let offer = drag::worktree_offer(snap, folder, slot_branch(slot), &dragged).or_none()?;
+    // The full width of the card, as the rows
+    let rect = title.with_max_x(ui.max_rect().right());
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("title", folder)),
+        egui::Sense::hover(),
+    );
+    if response.contains_pointer() {
+        let fill = offer.color.gamma_multiply(TARGET_STRENGTH);
+        let shape = egui::Shape::rect_filled(rect, egui::CornerRadius::same(6), fill);
+        ui.painter().set(back, shape);
+    }
+    ui.painter().text(
+        egui::pos2(rect.right() - END_GAP, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        offer.label,
+        egui::FontId::proportional(BADGE_FONT),
+        offer.color,
+    );
+    return drag::accept(&response, Some(offer));
+}
+
 /// The tooltip of the title of a slot: its folder, and the missing worktrees that its menu prunes.
 fn title_hint(folder: &Path, missing: usize) -> String {
     let place = folder.display().to_string();
@@ -747,7 +753,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_free_branch_dropped_on_a_slot_or_under_the_slots() {
+    fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
         let snap = snapshot();
         let ctx = egui::Context::default();
         let frame = |events: Vec<egui::Event>| {
@@ -762,14 +768,15 @@ mod tests {
             let shapes = output.shapes.clone();
             return (action, shapes);
         };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            let found = shapes
+        // From the top, "main" is a worktree, its branch, then the branch of origin
+        let places = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
                 .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().ends_with(wanted));
+                .filter(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
                 })
-                .unwrap();
-            return found.shape.visual_bounding_rect().center();
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
+                .collect::<Vec<_>>();
         };
         let button = |pos: egui::Pos2, pressed| {
             return egui::Event::PointerButton {
@@ -779,47 +786,50 @@ mod tests {
                 pressed,
             };
         };
-        let drop_on = |target: &str| {
-            let (_, places) = frame(Vec::new());
-            let start = place(&places, "fix");
+        let (_, rest) = frame(Vec::new());
+        let (fix, spike) = (places(&rest, "fix")[0], places(&rest, "spike")[0]);
+        let mains = places(&rest, "main");
+        let (folder, main, remote) = (mains[0], mains[1], mains[2]);
+        let drag_to = |start: egui::Pos2, end: egui::Pos2| {
             frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
             let moved = start + egui::vec2(0.0, 20.0);
             frame(vec![egui::Event::PointerMoved(moved)]);
-            // The zone of a new worktree shows from the frame after the start of the drag
-            let (_, dragging) = frame(Vec::new());
-            let end = place(&dragging, target);
             frame(vec![egui::Event::PointerMoved(end)]);
+            let (_, shown) = frame(Vec::new());
+            let labels = ["Switch", "Rebase onto", "dragged"]
+                .map(|label| return places(&shown, label).len());
             let (action, _) = frame(vec![button(end, false)]);
-            return action;
+            return (action, labels);
         };
-        let switch = drop_on("spike");
-        assert!(
-            matches!(&switch, Some(ItemAction::SwitchIn(folder, full)) if folder == Path::new("/wt/spike") && full == "refs/heads/fix"),
-            "a drop on the slot spike"
+        let rebase = |branch: &str, onto: &str| {
+            return Some(ItemAction::Open(Topic::Rebase {
+                branch: branch.to_owned(),
+                onto: onto.to_owned(),
+            }));
+        };
+        let switch = |to: &str| {
+            let full = "refs/heads/fix".to_owned();
+            return Some(ItemAction::SwitchIn(PathBuf::from(to), full));
+        };
+        let of_fix = [2, 2, 1];
+        assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
+        assert_eq!(drag_to(fix, folder), (switch("/wt/main"), of_fix));
+        assert_eq!(
+            drag_to(fix, main),
+            (rebase("fix", "refs/heads/main"), of_fix)
         );
-        let added = drop_on("new worktree");
-        assert!(
-            matches!(&added, Some(ItemAction::AddWorktree(full)) if full == "refs/heads/fix"),
-            "a drop under the slots"
+        assert_eq!(
+            drag_to(fix, remote),
+            (rebase("fix", "refs/remotes/origin/main"), of_fix)
         );
-        let (_, places) = frame(Vec::new());
-        let slot = place(&places, "spike");
-        egui::DragAndDrop::set_payload(
-            &ctx,
-            Dragged {
-                kind: DragKind::Branch("refs/heads/fix".to_owned()),
-                project: PathBuf::from("/other"),
-            },
+        // A worktree has main: no switch, and a branch of origin cannot be rebased
+        assert_eq!(
+            drag_to(main, fix),
+            (rebase("main", "refs/heads/fix"), [0, 2, 1])
         );
-        let (_, foreign) = frame(vec![egui::Event::PointerMoved(slot), button(slot, true)]);
-        assert!(
-            !foreign.iter().any(|clipped| {
-                return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().ends_with("new worktree"));
-            }),
-            "no zone for a branch of an other project"
-        );
-        let (refused, _) = frame(vec![button(slot, false)]);
-        assert!(refused.is_none(), "no drop from an other project");
+        assert_eq!(drag_to(main, spike), (None, [0, 2, 1]));
+        assert_eq!(drag_to(remote, fix), (None, [0, 0, 1]));
+        assert_eq!(drag_to(fix, fix).0, None, "on itself");
     }
 
     #[test]
@@ -920,47 +930,6 @@ mod tests {
             versus_main_hint(of(1, 2)),
             "1 commit that the main worktree does not have, 2 commits of the main worktree that it \
              does not have"
-        );
-    }
-
-    #[test]
-    fn drop_action_switches_picks_or_rebases_on_the_branch_of_the_slot() {
-        let spike = worktree("spike", false);
-        let head = item("refs/heads/spike", ItemKind::Worktree, Some(1));
-        let slot = Slot {
-            item: Some(&head),
-            position: 1,
-            worktree: &spike,
-        };
-        let fix = DragKind::Branch("refs/heads/fix".to_owned());
-        assert!(matches!(
-            drop_action(&slot, &fix),
-            Some(ItemAction::SwitchIn(folder, full)) if folder == Path::new("/wt/spike") && full == "refs/heads/fix"
-        ));
-        let oid = Oid::from_bytes(&[1; 20]).unwrap();
-        assert!(matches!(
-            drop_action(&slot, &DragKind::Commit(oid)),
-            Some(ItemAction::Pick(picked, branch)) if picked == oid && branch == "spike"
-        ));
-        let other = DragKind::Slot("feature".to_owned());
-        assert!(matches!(
-            drop_action(&slot, &other),
-            Some(ItemAction::Open(Topic::Rebase { branch, onto: Some(onto) }))
-                if branch == "feature" && onto == "refs/heads/spike"
-        ));
-        let itself = DragKind::Slot("spike".to_owned());
-        assert!(drop_action(&slot, &itself).is_none(), "a slot on itself");
-        let mut detached = worktree("detached", false);
-        detached.branch = Some("detached HEAD".to_owned());
-        let no_ref = item("worktree:/wt/detached", ItemKind::Worktree, Some(2));
-        let no_branch = Slot {
-            item: Some(&no_ref),
-            position: 2,
-            worktree: &detached,
-        };
-        assert!(
-            drop_action(&no_branch, &DragKind::Commit(oid)).is_none(),
-            "a commit needs a branch"
         );
     }
 

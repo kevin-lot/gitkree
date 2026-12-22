@@ -28,13 +28,15 @@ pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 pub(crate) const LINKED_WORKTREE: &str = regular::LINK;
 /// A local branch that no worktree has.
 pub(crate) const LOCAL_BRANCH: &str = regular::LAPTOP;
+/// The options of the app.
+pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
 /// The split mode of a diff: the old text on the left, the new text on the right.
 pub(crate) const SPLIT: &str = regular::COLUMNS;
 pub(crate) const TAG: &str = regular::TAG;
-/// The removal of a worktree.
+/// The removal of a worktree, and the deletion of a branch.
 pub(crate) const TRASH: &str = regular::TRASH;
 /// The unified mode of a diff: the old and the new lines in one column.
 pub(crate) const UNIFIED: &str = regular::ROWS;

@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::iter;
 use std::path::{
     Path,
     PathBuf,
@@ -42,7 +43,7 @@ pub enum SwitchError {
     CheckedOut(String, PathBuf),
     #[error("the switch would lose the changes of: {}", .0.join(", "))]
     Conflicts(Vec<String>),
-    /// The folder of a new worktree, or the project whose folder gives it.
+    /// The folder of a new worktree.
     #[error("cannot create the worktree {}: the folder exists, or it has no name", .0.display())]
     Folder(PathBuf),
     #[error("git refuses: {}", .0.message())]
@@ -68,15 +69,15 @@ struct Target {
     local: String,
 }
 
-/// Creates a linked worktree for a branch, and gives the local branch and the folder. The folder is
-/// next to the project: `<parent>/.worktrees/<project>-<branch>`, a `/` of the branch becomes `-`.
+/// Creates a linked worktree for a branch in `folder`, and gives the local branch. The parent of the
+/// folder is created when it is missing.
 ///
 /// `full` is the full name of a local or of a remote branch, as for [`switch`].
 ///
 /// # Errors
 /// When `full` is not a branch, when a worktree has the branch, when the folder exists, or when the
 /// repository uses a sparse checkout or a filter of files. Nothing changes then.
-pub fn add_worktree(project: &Path, full: &str) -> Result<(String, PathBuf), SwitchError> {
+pub fn add_worktree(project: &Path, full: &str, folder: &Path) -> Result<String, SwitchError> {
     let repo = git::open_main(project).or_error()?;
     if is_sparse(&repo) {
         return Err(SwitchError::Unsupported("a sparse checkout"));
@@ -86,9 +87,14 @@ pub fn add_worktree(project: &Path, full: &str) -> Result<(String, PathBuf), Swi
         None => {}
         Some(worktree) => return Err(SwitchError::CheckedOut(target.local, worktree)),
     }
-    let (name, folder) = new_folder(project, &target.local).or_error()?;
+    let refused = || return SwitchError::Folder(folder.to_path_buf());
+    let folder_name = folder
+        .file_name()
+        .and_then(|name| return name.to_str())
+        .ok_or_else(refused)
+        .or_error()?;
     if folder.symlink_metadata().is_ok() {
-        return Err(SwitchError::Folder(folder));
+        return Err(refused());
     }
     let commit = source_commit(&repo, &target, full).or_error()?;
     if uses_filter(&repo, &commit) {
@@ -97,7 +103,7 @@ pub fn add_worktree(project: &Path, full: &str) -> Result<(String, PathBuf), Swi
         ));
     }
     // libgit2 makes the folder of the worktree, but not its parent
-    let parent = folder.parent().unwrap_or(&folder);
+    let parent = folder.parent().unwrap_or(folder);
     fs::create_dir_all(parent)
         .map_err(|source| {
             return SwitchError::MakeFolder {
@@ -107,14 +113,14 @@ pub fn add_worktree(project: &Path, full: &str) -> Result<(String, PathBuf), Swi
         })
         .or_error()?;
     let is_created = create_target(&repo, &target, &commit).or_error()?;
-    match add_linked(&repo, &target.local, &name, &folder) {
+    match add_linked(&repo, &target.local, &free_name(&repo, folder_name), folder) {
         Err(error) => {
             if is_created {
                 delete_branch(&repo, &target.local);
             }
             return Err(SwitchError::Git(error));
         }
-        Ok(()) => return Ok((target.local, folder)),
+        Ok(()) => return Ok(target.local),
     }
 }
 
@@ -383,6 +389,16 @@ fn filter_drivers(repo: &Repository) -> Vec<String> {
     return read_filter_drivers(repo).unwrap_or_default();
 }
 
+/// A name that no worktree of the repository has: `name`, or `name` with a number, as git does. Two
+/// worktrees in different places can have folders with the same name.
+fn free_name(repo: &Repository, name: &str) -> String {
+    let known = repo.commondir().join("worktrees");
+    return iter::once(name.to_owned())
+        .chain((1_u32..1000).map(|number| return format!("{name}{number}")))
+        .find(|free| return known.join(free).symlink_metadata().is_err())
+        .unwrap_or_else(|| return name.to_owned());
+}
+
 /// The global attributes file: `core.attributesFile`, or `git/attributes` in the XDG config folder.
 fn global_attributes(repo: &Repository) -> Option<PathBuf> {
     let configured = repo
@@ -394,20 +410,6 @@ fn global_attributes(repo: &Repository) -> Option<PathBuf> {
     }
     let xdg = git2::Config::find_xdg().ok().or_none()?;
     return xdg.parent().map(|folder| return folder.join("attributes"));
-}
-
-/// The name and the folder of a new worktree: `<parent>/.worktrees/<project>-<branch>`.
-fn new_folder(project: &Path, local: &str) -> Result<(String, PathBuf), SwitchError> {
-    let refused = || return SwitchError::Folder(project.to_path_buf());
-    let project_name = project
-        .file_name()
-        .and_then(|name| return name.to_str())
-        .ok_or_else(refused)
-        .or_error()?;
-    let parent = project.parent().ok_or_else(refused).or_error()?;
-    let name = format!("{project_name}-{}", local.replace('/', "-"));
-    let folder = parent.join(".worktrees").join(&name);
-    return Ok((name, folder));
 }
 
 fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
@@ -497,27 +499,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_branch_gets_a_new_worktree_next_to_the_project() {
+    fn a_branch_gets_a_new_worktree_in_the_folder() {
         let dir = TempDir::new().unwrap();
         let project = dir.path().join("project");
         let repo = Repository::init(&project).unwrap();
         repo.set_head("refs/heads/main").unwrap();
         let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
         commit(&repo, "refs/heads/feat/x", &[("a", "feature")], &[root]);
-        let (local, folder) = add_worktree(&project, "refs/heads/feat/x").unwrap();
+        let folder = dir.path().join("trees/project/feat-x");
+        let local = add_worktree(&project, "refs/heads/feat/x", &folder).unwrap();
         assert_eq!(local, "feat/x");
-        assert_eq!(folder, dir.path().join(".worktrees/project-feat-x"));
         assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "feature");
-        assert_eq!(worktree_of(&repo, "feat/x"), Some(folder));
-        let again = add_worktree(&project, "refs/heads/feat/x").unwrap_err();
+        assert_eq!(worktree_of(&repo, "feat/x"), Some(folder.clone()));
+        let free = dir.path().join("free");
+        let again = add_worktree(&project, "refs/heads/feat/x", &free).unwrap_err();
         assert!(matches!(again, SwitchError::CheckedOut(..)), "{again}");
-        let main = add_worktree(&project, "refs/heads/main").unwrap_err();
+        let main = add_worktree(&project, "refs/heads/main", &free).unwrap_err();
         assert!(matches!(main, SwitchError::CheckedOut(..)), "{main}");
-        repo.branch("taken", &repo.find_commit(root).unwrap(), false)
+        repo.branch("other", &repo.find_commit(root).unwrap(), false)
             .unwrap();
-        fs::create_dir_all(dir.path().join(".worktrees/project-taken")).unwrap();
-        let exists = add_worktree(&project, "refs/heads/taken").unwrap_err();
+        let exists = add_worktree(&project, "refs/heads/other", &folder).unwrap_err();
         assert!(matches!(exists, SwitchError::Folder(_)), "{exists}");
+        let same_name = dir.path().join("elsewhere/feat-x");
+        add_worktree(&project, "refs/heads/other", &same_name).unwrap();
+        assert_eq!(worktree_of(&repo, "other"), Some(same_name));
     }
 
     #[test]

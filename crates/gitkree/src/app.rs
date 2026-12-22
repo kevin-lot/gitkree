@@ -42,6 +42,8 @@ use crate::diff_view::{
     DiffMode,
     DiffText,
 };
+use crate::drag;
+use crate::drop_zones;
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{
     self,
@@ -52,6 +54,10 @@ use crate::notifications::{
     Kind,
     Notification,
     Notifications,
+};
+use crate::options_dialog::{
+    Options,
+    OptionsDialog,
 };
 use crate::rebase_dialog::{
     commits_text,
@@ -449,7 +455,7 @@ impl GitkreeApp {
         match (topic, &self.saved.active) {
             (None, _) | (_, None) => {}
             (Some(chosen), Some(project)) => {
-                let opened = Dialog::open(project, snap, chosen);
+                let opened = Dialog::open(project, snap, &self.saved.options, chosen);
                 place(&mut self.dialog, &self.worker, opened);
             }
         }
@@ -564,9 +570,16 @@ impl GitkreeApp {
         match self.repos.get(project) {
             None | Some(RepoState::Error(_) | RepoState::Loading) => {}
             Some(RepoState::Ready(snap)) => {
-                let opened = Dialog::open(project, snap, topic);
+                let opened = Dialog::open(project, snap, &self.saved.options, topic);
                 place(&mut self.dialog, &self.worker, opened);
             }
+        }
+    }
+    /// Opens the dialog of a drop on a zone of the graph.
+    fn open_dropped(&mut self, project: &Path, dropped: Option<Topic>) {
+        match dropped {
+            None => {}
+            Some(topic) => self.open_dialog(project, topic),
         }
     }
 
@@ -609,8 +622,11 @@ impl GitkreeApp {
             Response::Committed(project, worktree, result) => {
                 self.receive_committed(&project, worktree, &result);
             }
+            Response::DeletePlanned(project, branch, plan) => {
+                self.receive_delete_plan(&project, branch, plan);
+            }
             Response::Deleted(project, branch, result) => {
-                self.receive_deleted(&project, &branch, result);
+                self.receive_deleted(&project, &branch, &result);
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, (&file, shown_view), result);
@@ -674,31 +690,34 @@ impl GitkreeApp {
         self.notify(project, kind, committed_text(result));
     }
 
-    /// Shows the result of the deletion of a branch. A branch with commits of its own asks for a
-    /// confirmation.
+    /// Asks the user to confirm the deletion of a branch, or tells why it is refused.
+    fn receive_delete_plan(
+        &mut self,
+        project: &Path,
+        branch: String,
+        plan: Result<delete::Unmerged, delete::Refusal>,
+    ) {
+        match plan {
+            Err(refusal) => {
+                let text = deleted_text(&branch, &Err(refusal));
+                self.notify(project, Kind::Error, text);
+            }
+            Ok(unmerged) => self.open_dialog(project, Topic::ConfirmDelete { branch, unmerged }),
+        }
+    }
+
+    /// Shows the result of the deletion of a branch.
     fn receive_deleted(
         &mut self,
         project: &Path,
         branch: &str,
-        result: Result<Oid, delete::Refusal>,
+        result: &Result<Oid, delete::Refusal>,
     ) {
-        match result {
-            Err(delete::Refusal::NotMerged(unmerged)) => {
-                let topic = Topic::ConfirmDelete {
-                    branch: branch.to_owned(),
-                    unmerged,
-                };
-                self.open_dialog(project, topic);
-            }
-            Err(refusal) => {
-                self.notify(
-                    project,
-                    Kind::Error,
-                    format!("No deletion of {branch}: {refusal}"),
-                );
-            }
-            Ok(tip) => self.notify(project, Kind::Info, deleted_text(branch, tip)),
-        }
+        let kind = match result {
+            Err(_) => Kind::Error,
+            Ok(_) => Kind::Info,
+        };
+        self.notify(project, kind, deleted_text(branch, result));
     }
 
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
@@ -778,8 +797,14 @@ impl GitkreeApp {
     ) {
         match &mut self.dialog {
             None
-            | Some(Dialog::Delete(_) | Dialog::Remove(_) | Dialog::Reset(_) | Dialog::Setting(_)) =>
-                {}
+            | Some(
+                Dialog::Delete(_)
+                | Dialog::Options(_)
+                | Dialog::Remove(_)
+                | Dialog::Reset(_)
+                | Dialog::Setting(_)
+                | Dialog::Worktree(_),
+            ) => {}
             Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
         }
     }
@@ -1046,6 +1071,10 @@ impl GitkreeApp {
             None => {}
             Some(request) => self.worker.send(request),
         }
+        match outcome.options {
+            None => {}
+            Some(options) => self.saved.options = options,
+        }
         if outcome.closes {
             self.dialog = None;
         }
@@ -1102,9 +1131,6 @@ impl GitkreeApp {
                 }
                 self.saved.active = Some(project);
             }
-            Some(ProjectAction::AddWorktree(project, full)) => {
-                self.worker.send(Request::AddWorktree(project, full));
-            }
             Some(ProjectAction::Fetch(project)) => {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::Fetch(project));
@@ -1124,13 +1150,21 @@ impl GitkreeApp {
         }
     }
 
-    /// The bottom of the sidebar: the button that adds a repository.
+    /// The bottom of the sidebar: the button that adds a repository, and the options.
     fn sidebar_bottom(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|line| {
             let add = egui::Button::new(format!("{} Add repository…", icons::ADD));
             if line.add_enabled(!self.picker.is_open(), add).clicked() {
                 self.picker.open();
             }
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            line.with_layout(right, |end| {
+                let gear = egui::Button::new(icons::OPTIONS).frame_when_inactive(false);
+                if end.add(gear).on_hover_text("Options").clicked() {
+                    let dialog = OptionsDialog::new(&self.saved.options);
+                    self.dialog = Some(Dialog::Options(dialog));
+                }
+            });
         });
     }
 
@@ -1410,7 +1444,7 @@ impl eframe::App for GitkreeApp {
         }
         self.close_old_diff(taken.as_deref());
 
-        egui::CentralPanel::default()
+        let middle = egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
             .show(ui, |panel| {
                 match &self.diff {
@@ -1434,12 +1468,20 @@ impl eframe::App for GitkreeApp {
                     .as_ref()
                     .and_then(|project| return self.repos.get(project));
                 empty_view(panel, state);
-            });
+            })
+            .response
+            .rect;
+        let dropped = taken
+            .as_deref()
+            .and_then(|snap| return drop_zones::show(ui.ctx(), middle, snap));
+        drag::ghost(ui.ctx());
 
         match (active, taken) {
             (None, _) | (_, None) => {}
             (Some(project), Some(snap)) => {
-                self.repos.insert(project, RepoState::Ready(snap));
+                self.repos.insert(project.clone(), RepoState::Ready(snap));
+                // The dialog reads the snapshot: it opens after its return
+                self.open_dropped(&project, dropped);
             }
         }
         self.show_dialog(ui.ctx());
@@ -1553,6 +1595,7 @@ struct Persisted {
     diff_mode: DiffMode,
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
+    options: Options,
     /// The diffs show all the lines of the file.
     shows_file: bool,
     projects: Vec<PathBuf>,
@@ -1561,8 +1604,6 @@ struct Persisted {
 /// What the user asks for with the title of a project.
 enum ProjectAction {
     Activate(PathBuf),
-    /// Create a worktree of a project for a branch: its full name.
-    AddWorktree(PathBuf, String),
     /// Fetch `origin` of a project.
     Fetch(PathBuf),
     /// Open a dialog for a project.
@@ -1757,9 +1798,16 @@ fn date_text(seconds: i64) -> String {
 }
 
 /// The text of a deletion. It gives the command that brings the branch back.
-fn deleted_text(branch: &str, tip: Oid) -> String {
-    let id = git::short_id(tip);
-    return format!("Deleted {branch}. It was at {id}: git branch {branch} {id} brings it back");
+fn deleted_text(branch: &str, result: &Result<Oid, delete::Refusal>) -> String {
+    match result {
+        Err(refusal) => return format!("No deletion of {branch}: {refusal}"),
+        Ok(tip) => {
+            let id = git::short_id(*tip);
+            return format!(
+                "Deleted {branch}. It was at {id}: git branch {branch} {id} brings it back"
+            );
+        }
+    }
 }
 
 /// The description of a commit. The user changes its height with the line below it. A small space
@@ -2268,7 +2316,6 @@ fn place(dialog: &mut Option<Dialog>, worker: &Worker, opened: Opened) {
 /// Adds the project to what the user asks for with one of its items.
 fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
     match asked {
-        ItemAction::AddWorktree(full) => return ProjectAction::AddWorktree(project, full),
         ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
         ItemAction::Pick(oid, branch) => return ProjectAction::Pick(project, oid, branch),
         ItemAction::Prune => return ProjectAction::Prune(project),
@@ -2957,8 +3004,12 @@ mod tests {
     fn deleted_text_gives_the_command_that_brings_the_branch_back() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         assert_eq!(
-            deleted_text("feature", tip),
+            deleted_text("feature", &Ok(tip)),
             "Deleted feature. It was at 01010101: git branch feature 01010101 brings it back"
+        );
+        assert_eq!(
+            deleted_text("feature", &Err(delete::Refusal::Head)),
+            "No deletion of feature: it is the HEAD of the repository"
         );
     }
 

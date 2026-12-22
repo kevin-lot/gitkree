@@ -34,8 +34,9 @@ pub(crate) enum Answer {
 /// The setting that the dialog changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
-    /// The name of a new branch at a commit.
-    Create(Oid),
+    /// The name of a new branch at a commit, and the name of the branch that it starts from when the user
+    /// dragged one.
+    Create(Oid, Option<String>),
     Origin,
     /// The name of a local branch.
     Rename(String),
@@ -59,7 +60,7 @@ pub(crate) struct SettingsDialog {
 impl SettingsDialog {
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, field: Field) -> Self {
         let initial = match &field {
-            Field::Create(_) => String::new(),
+            Field::Create(..) => String::new(),
             Field::Origin => snap.settings.origin.clone().unwrap_or_default(),
             Field::Rename(branch) => branch.clone(),
             Field::Upstream(branch) => snap
@@ -70,7 +71,7 @@ impl SettingsDialog {
                 .unwrap_or_default(),
         };
         let (choices, text) = match &field {
-            Field::Create(_) | Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
+            Field::Create(..) | Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
             Field::Upstream(branch) => {
                 let same = format!("origin/{branch}");
                 let text = match initial.as_str() {
@@ -113,7 +114,7 @@ impl SettingsDialog {
         }
         let filled = (!text.is_empty()).then(|| return text.to_owned());
         match &self.field {
-            Field::Create(at) => {
+            Field::Create(at, _) => {
                 return filled.map(|name| return Change::Create { at: *at, name });
             }
             Field::Origin => return filled.map(Change::Origin),
@@ -156,8 +157,8 @@ impl SettingsDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         let (title, hint) = match &self.field {
-            Field::Create(at) => (
-                format!("Create a branch at {}", git::short_id(*at)),
+            Field::Create(at, from) => (
+                create_title(*at, from.as_deref()),
                 "No worktree changes: double-click the branch to switch to it.",
             ),
             Field::Origin => (
@@ -191,7 +192,8 @@ impl SettingsDialog {
         }
         let mut answer = None;
         ui.horizontal(|line| {
-            let save = line.add_enabled(change.is_some(), egui::Button::new("Save"));
+            let save =
+                line.add_enabled(change.is_some(), egui::Button::new(save_label(&self.field)));
             if save.clicked() || is_entered {
                 answer = change.map(Answer::Write);
             }
@@ -201,6 +203,13 @@ impl SettingsDialog {
         });
         return answer;
     }
+}
+
+fn create_title(at: Oid, from: Option<&str>) -> String {
+    return from.map_or_else(
+        || return format!("Create a branch at {}", git::short_id(at)),
+        |branch| return format!("New branch from {branch}"),
+    );
 }
 
 /// The names of the remote branches, `first` before the others.
@@ -213,6 +222,14 @@ fn remote_branches(snap: &RepoSnapshot, first: &str) -> Vec<String> {
         .collect();
     names.sort_by_key(|name| return name != first);
     return names;
+}
+
+/// The text of the button that writes the value.
+const fn save_label(field: &Field) -> &'static str {
+    match field {
+        Field::Create(..) => return "Create",
+        Field::Origin | Field::Rename(_) | Field::Upstream(_) => return "Save",
+    }
 }
 
 #[cfg(test)]
@@ -309,12 +326,12 @@ mod tests {
         assert_eq!(written(rename, " "), None);
         assert_eq!(written(Field::Origin, URL), None);
         let at = Oid::from_bytes(&[2; 20]).unwrap();
-        assert_eq!(written(Field::Create(at), " "), None);
+        assert_eq!(written(Field::Create(at, None), " "), None);
         let created = Change::Create {
             at,
             name: "fix".to_owned(),
         };
-        assert_eq!(written(Field::Create(at), " fix "), Some(created));
+        assert_eq!(written(Field::Create(at, None), " fix "), Some(created));
         assert_eq!(written(Field::Origin, ""), None);
         assert_eq!(written(upstream.clone(), "origin/main"), None);
         let removed = Change::Upstream {
