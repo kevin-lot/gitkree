@@ -25,7 +25,10 @@ use gitkree_exit::OrNone as _;
 use crate::rebase_dialog::pushed_warning;
 use crate::theme;
 
+const MESSAGE_MIN_H: f32 = 60.0;
 const MESSAGE_ROWS: usize = 8;
+/// The height of the window that the message leaves to the rest of the dialog.
+const REST_H: f32 = 260.0;
 const WIDTH: f32 = 520.0;
 
 /// What the user does with the dialog.
@@ -75,11 +78,18 @@ impl RewriteDialog {
         let is_ready = match text_mut(&mut self.order.edit) {
             None => true,
             Some(text) => {
-                let field = ui.add(
-                    TextEdit::multiline(text)
-                        .desired_rows(MESSAGE_ROWS)
-                        .desired_width(f32::INFINITY),
-                );
+                // A long message must not push the buttons out of the window
+                let height = (ui.ctx().content_rect().height() - REST_H).max(MESSAGE_MIN_H);
+                let field = egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .show(ui, |area| {
+                        return area.add(
+                            TextEdit::multiline(text)
+                                .desired_rows(MESSAGE_ROWS)
+                                .desired_width(f32::INFINITY),
+                        );
+                    })
+                    .inner;
                 if self.is_new {
                     field.request_focus();
                 }
@@ -202,7 +212,9 @@ mod tests {
     #[test]
     fn the_button_needs_a_message() {
         let snap = snapshot();
-        for (text, expected) in [(" ", false), ("better", true)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let long = "line\n".repeat(200);
+        for (text, expected) in [(" ", false), ("better", true), (long.as_str(), true)] {
             let edit = Edit::Message {
                 commit: oid(3),
                 text: text.to_owned(),
@@ -212,6 +224,7 @@ mod tests {
             let mut frame = |events: Vec<egui::Event>| {
                 let input = egui::RawInput {
                     events,
+                    screen_rect: Some(screen),
                     ..egui::RawInput::default()
                 };
                 let mut answer = None;
@@ -230,6 +243,7 @@ mod tests {
             frame(Vec::new());
             frame(Vec::new());
             let pos = frame(Vec::new()).1.unwrap();
+            assert!(screen.contains(pos), "{pos}");
             let button = |pressed| {
                 return egui::Event::PointerButton {
                     button: egui::PointerButton::Primary,
