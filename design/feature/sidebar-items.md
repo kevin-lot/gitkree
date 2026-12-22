@@ -14,9 +14,9 @@ it active, and closes the others. A click on the title of the open project does 
 
 - The open project is in one frame, from its title to its last remote
   ([0023](../decision/0023-one-frame-for-the-open-project.md)). A closed project is one line.
-- A mark before the name shows the state: Phosphor `caret-right` when closed, `caret-down` when open.
+- The name has the same look when the project is open or closed. No mark is before it: the frame shows the state.
 - The title takes the width of the sidebar. The one of the open project has a soft blue background, and the
-  button ["Fetch"](remote-fetch.md) is on its right.
+  button ["fetch"](remote-fetch.md) is on its right.
 - The title of a project with an error has the error color: the error shows when the project is open.
 - The first width of the sidebar is 380 px. Its lowest width shows the names of the active project
   without a cut, between 320 px and 520 px. The user can make it wider.
@@ -60,7 +60,7 @@ name of the branch in gray. On its right, it shows these counts. A count of zero
 - The tooltip also gives the kind of the item, the folder of a worktree, and the counts in words.
 - A click on the row shows the last commit of the item.
 - The sidebar has no menu: a [drag and drop](worktree-slots.md#drag-and-drop) does the actions of a branch.
-- The word "remove" shows on the line of a project under the pointer. It takes the project out of the list, and its
+- The word "remove" shows on the line of the open project under the pointer. It takes the project out of the list, and its
   folder stays.
 - The folder of the project opens from the [footer](footer.md).
 
@@ -69,7 +69,7 @@ name of the branch in gray. On its right, it shows these counts. A count of zero
 |---|---|
 | Branch of a worktree | A text and a frame, in the color of the branch. |
 | Other local branch, branch of a remote | A text in the color of the branch. |
-| Tag | A gray text on the right of the row, before the age. |
+| Tag | An underlined text on the right of the row, before the age. |
 
 When a commit has more than one branch, the row shows the branch of a worktree first, then a local one.
 A label has no icon and no background. It is as wide as its text, up to a limit.

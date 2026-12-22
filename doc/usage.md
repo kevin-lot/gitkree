@@ -52,9 +52,9 @@ The sidebar becomes wider by itself to show the names of the active project, up 
 border to make it wider.
 
 ### Theme
-Click the gear at the bottom of the sidebar, then choose `Auto`, `Light` or `Dark`. `Auto` follows the theme of the
-system. A click shows the theme at once: click `Save` to keep it. On Linux, `Auto` needs the XDG desktop portal, which
-GNOME and KDE have. Without it, `Auto` is dark.
+Click the gear at the bottom of the sidebar, then choose `Auto`, `Light` or `Dark`, or the same three with more
+contrast. `Auto` and `Auto contrast` follow the theme of the system. A click shows the theme at once: click `Save` to
+keep it. On Linux, they need the XDG desktop portal, which GNOME and KDE have. Without it, they are dark.
 
 ### Drag a branch
 Drag a branch of the sidebar. Each place that accepts it shows what the drop does:
@@ -155,7 +155,7 @@ Hover the title of `origin`, then click "edit url", to change its URL. A project
 "add origin" on its line. gitkree does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 then, to get the branches of the new repository.
 
-To take a project out of the list, hover its line, then click "remove". Its folder stays.
+To take a project out of the list, open it, hover its name, then click "remove". Its folder stays.
 
 ### Delete a branch
 Drag a local branch onto "delete branch" and confirm. It deletes the branch and its
@@ -176,7 +176,7 @@ brings the branch back. gitkree refuses the deletion, and changes nothing, for t
 fetch.
 
 ### Fetch
-Click "Fetch", on the right of the name of the project, to get the new commits of all the remotes, as
+Click "fetch", on the right of the name of the project, to get the new commits of all the remotes, as
 `git fetch --all --prune`. The remote branches that the server does not have any more go away. Your
 local branches, your tags and your files stay. A notification gives the result, and the graph changes.
 
@@ -241,6 +241,7 @@ commit is a merge or the first commit, when one has a conflict, or for a reason 
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
+The first line gives the titles of the columns, and it stays when you scroll.
 
 The main branch is always in the first lane on the left: the default branch of `origin`, else
 `main`, else `master`. Its first parents stay in this lane, and the other branches join it.
@@ -250,7 +251,7 @@ is active: its label has a frame, and its line is thick. A long name ends with "
 branch, the row shows one (the active one, else a local one), then `+N` with the number of the other ones. Put the
 mouse on the row to see all the branches in a column.
 
-The tags are in gray on the right of the row, in the same way: the first tag, then `+N`.
+The tags are underlined on the right of the row, in the same way: the first tag, then `+N`.
 
 The main branch is gray. The other commits have the color of their closest branch: the first branch
 above them in their lane. So the commits that two branches share have the color of the branch that

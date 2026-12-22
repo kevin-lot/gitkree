@@ -14,8 +14,6 @@ pub(crate) const BEHIND: &str = regular::ARROW_DOWN;
 /// The files of a worktree that are not committed.
 pub(crate) const CHANGES: &str = regular::PENCIL_SIMPLE;
 pub(crate) const CLOSE: &str = regular::X;
-/// A closed project in the sidebar.
-pub(crate) const CLOSED: &str = regular::CARET_RIGHT;
 pub(crate) const COPY: &str = regular::COPY;
 /// A worktree without a branch.
 pub(crate) const DETACHED: &str = regular::WARNING;
@@ -26,8 +24,6 @@ pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 pub(crate) const LINKED_WORKTREE: &str = regular::LINK;
 /// A local branch that no worktree has.
 pub(crate) const LOCAL_BRANCH: &str = regular::LAPTOP;
-/// The open project in the sidebar.
-pub(crate) const OPEN: &str = regular::CARET_DOWN;
 /// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.

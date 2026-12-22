@@ -7,7 +7,7 @@ The distance of a branch to its upstream uses the local copy of the remote branc
 `git fetch` in a terminal to get the true numbers.
 
 ## Feature
-The title of the open project has a button "Fetch" on its right. It shows only when the
+The title of the open project has a button "fetch" on its right. It shows only when the
 project has a remote, also before the first fetch.
 
 - A click fetches each remote, as `git fetch --all --prune` ([0022](../decision/0022-act-on-each-remote.md)).
@@ -18,7 +18,7 @@ project has a remote, also before the first fetch.
 - The app never fetches by itself.
 
 ## Examples
-Good: a colleague pushed a commit on `main`. The user clicks "Fetch": the notification tells "Fetched: 1
+Good: a colleague pushed a commit on `main`. The user clicks "fetch": the notification tells "Fetched: 1
 branch changed", and `main` shows `↓1`.
 
 Bad: the key has a passphrase and no agent has it. The app must not wait for an answer that the user

@@ -42,9 +42,6 @@ use crate::rebase_dialog::{
 use crate::settings_dialog::Field;
 use crate::theme;
 
-/// The radius of the corners of the open project.
-pub(crate) const PROJECT_RADIUS: u8 = 12;
-
 /// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
 /// The size of the text of a badge.
@@ -255,8 +252,7 @@ pub(crate) fn item_color(
 pub(crate) fn project_frame(visuals: &egui::Visuals) -> egui::Frame {
     return egui::Frame::new()
         .fill(visuals.window_fill)
-        .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(PROJECT_RADIUS);
+        .stroke(visuals.widgets.noninteractive.bg_stroke);
 }
 
 /// Shows the worktrees, the local branches and the remote branches of a project, each item in the color

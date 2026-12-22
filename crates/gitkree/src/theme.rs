@@ -20,6 +20,10 @@ use eframe::egui::{
     ThemePreference,
 };
 use egui_phosphor::Variant;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 pub(crate) const AMBER: Color32 = Color32::from_rgb(239, 159, 39);
 pub(crate) const BLUE: Color32 = Color32::from_rgb(55, 138, 221);
@@ -31,30 +35,101 @@ const DARK: Grays = Grays {
     field: Color32::from_rgb(0x0a, 0x0a, 0x0a),
     hover: Color32::from_rgb(0x30, 0x30, 0x36),
     line: Color32::from_rgb(0x2c, 0x2c, 0x30),
+    outline: Stroke::NONE,
     page: Color32::from_rgb(0x16, 0x16, 0x18),
     surface: Color32::from_rgb(0x1f, 0x1f, 0x22),
     text: Color32::from_rgb(0xed, 0xed, 0xee),
     weak: Color32::from_rgb(0xa0, 0xa0, 0xa8),
+};
+const DARK_CONTRAST: Grays = Grays {
+    button: Color32::from_rgb(0x2a, 0x2a, 0x30),
+    field: Color32::from_rgb(0x00, 0x00, 0x00),
+    hover: Color32::from_rgb(0x3a, 0x3a, 0x42),
+    line: Color32::from_rgb(0x5a, 0x5a, 0x63),
+    outline: Stroke {
+        color: Color32::from_rgb(0x5a, 0x5a, 0x63),
+        width: 1.0,
+    },
+    page: Color32::from_rgb(0x0e, 0x0e, 0x10),
+    surface: Color32::from_rgb(0x17, 0x17, 0x1a),
+    text: Color32::from_rgb(0xf6, 0xf6, 0xf7),
+    weak: Color32::from_rgb(0xbc, 0xbc, 0xc4),
 };
 /// The name that `egui_phosphor` gives to the font of the icons.
 const ICONS: &str = "phosphor";
 /// How near a text is to white, or to black in the light mode.
 const INK: f32 = 0.5;
 const LIGHT: Grays = Grays {
-    button: Color32::from_rgb(0xec, 0xec, 0xef),
-    field: Color32::from_rgb(0xec, 0xec, 0xef),
-    hover: Color32::from_rgb(0xe4, 0xe4, 0xe8),
-    line: Color32::from_rgb(0xdf, 0xdf, 0xe3),
-    page: Color32::from_rgb(0xf6, 0xf6, 0xf8),
+    button: Color32::from_rgb(0xd8, 0xd8, 0xde),
+    field: Color32::from_rgb(0xdd, 0xdd, 0xe3),
+    hover: Color32::from_rgb(0xcb, 0xcb, 0xd3),
+    line: Color32::from_rgb(0xb4, 0xb4, 0xbd),
+    outline: Stroke::NONE,
+    page: Color32::from_rgb(0xe9, 0xe9, 0xed),
+    surface: Color32::from_rgb(0xf7, 0xf7, 0xf9),
+    text: Color32::from_rgb(0x16, 0x16, 0x1a),
+    weak: Color32::from_rgb(0x4a, 0x4a, 0x52),
+};
+const LIGHT_CONTRAST: Grays = Grays {
+    button: Color32::from_rgb(0xde, 0xde, 0xe4),
+    field: Color32::from_rgb(0xe6, 0xe6, 0xeb),
+    hover: Color32::from_rgb(0xcf, 0xcf, 0xd8),
+    line: Color32::from_rgb(0x8a, 0x8a, 0x95),
+    outline: Stroke {
+        color: Color32::from_rgb(0x8a, 0x8a, 0x95),
+        width: 1.0,
+    },
+    page: Color32::from_rgb(0xf1, 0xf1, 0xf4),
     surface: Color32::WHITE,
-    text: Color32::from_rgb(0x1c, 0x1c, 0x1f),
-    weak: Color32::from_rgb(0x66, 0x66, 0x6e),
+    text: Color32::from_rgb(0x0c, 0x0c, 0x0f),
+    weak: Color32::from_rgb(0x3a, 0x3a, 0x42),
 };
 const MODAL_MARGIN: i8 = 20;
 const REGULAR: &str = "inter";
 const STRONG: &str = "inter-strong";
 /// How near a background is to its color.
 const TINT: f32 = 0.25;
+
+/// The theme that the user chooses. The names are in the saved options.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Choice {
+    Dark,
+    DarkContrast,
+    Light,
+    LightContrast,
+    #[default]
+    System,
+    SystemContrast,
+}
+
+impl Choice {
+    pub(crate) const fn follows_system(self) -> bool {
+        return matches!(self, Self::System | Self::SystemContrast);
+    }
+
+    pub(crate) const fn has_contrast(self) -> bool {
+        return matches!(
+            self,
+            Self::DarkContrast | Self::LightContrast | Self::SystemContrast
+        );
+    }
+
+    /// The colors of the dark mode, then the ones of the light mode.
+    const fn grays(self) -> [&'static Grays; 2] {
+        if self.has_contrast() {
+            return [&DARK_CONTRAST, &LIGHT_CONTRAST];
+        }
+        return [&DARK, &LIGHT];
+    }
+
+    const fn preference(self) -> ThemePreference {
+        match self {
+            Self::Dark | Self::DarkContrast => return ThemePreference::Dark,
+            Self::Light | Self::LightContrast => return ThemePreference::Light,
+            Self::System | Self::SystemContrast => return ThemePreference::System,
+        }
+    }
+}
 
 /// The colors of a mode that are not the color of a thing.
 struct Grays {
@@ -63,6 +138,8 @@ struct Grays {
     field: Color32,
     hover: Color32,
     line: Color32,
+    /// The line around a button and a text field.
+    outline: Stroke,
     page: Color32,
     /// The cards, the dialogs and the menus.
     surface: Color32,
@@ -71,12 +148,27 @@ struct Grays {
 }
 
 /// Changes the theme. The next frame shows it.
-pub(crate) fn choose(ctx: &egui::Context, wanted: ThemePreference) {
-    if ctx.options(|options| return options.theme_preference) == wanted {
+pub(crate) fn choose(ctx: &egui::Context, wanted: Choice) {
+    let id = egui::Id::unique("theme");
+    if ctx.data(|data| return data.get_temp(id)) == Some(wanted) {
         return;
     }
-    ctx.set_theme(wanted);
+    ctx.data_mut(|data| return data.insert_temp(id, wanted));
+    let [dark, light] = wanted.grays();
+    ctx.style_mut_of(Theme::Dark, |style| set_visuals(&mut style.visuals, dark));
+    ctx.style_mut_of(Theme::Light, |style| {
+        set_visuals(&mut style.visuals, light);
+    });
+    ctx.set_theme(wanted.preference());
     ctx.request_repaint();
+}
+
+/// The color, nearer to the color of the texts in a theme with more contrast.
+pub(crate) fn contrasted(visuals: &egui::Visuals, color: Color32) -> Color32 {
+    if !has_contrast(visuals) {
+        return color;
+    }
+    return color.lerp_to_gamma(visuals.text_color(), 0.25);
 }
 
 /// The color of a text or of an icon on a [`tint`], or on the page.
@@ -98,9 +190,9 @@ pub(crate) fn modal(ctx: &egui::Context, name: &str) -> egui::Modal {
 /// The color of a small text or of an icon on the page: the light page needs a darker one.
 pub(crate) fn readable(visuals: &egui::Visuals, color: Color32) -> Color32 {
     if visuals.dark_mode {
-        return color;
+        return contrasted(visuals, color);
     }
-    return color.lerp_to_gamma(Color32::BLACK, 0.4);
+    return contrasted(visuals, color.lerp_to_gamma(Color32::BLACK, 0.5));
 }
 
 /// Sets the fonts, the colors and the spaces of the app.
@@ -148,6 +240,11 @@ fn fonts() -> FontDefinitions {
     return fonts;
 }
 
+/// The visuals of egui have no place for the choice: the color of the page tells it.
+fn has_contrast(visuals: &egui::Visuals) -> bool {
+    return [DARK_CONTRAST.page, LIGHT_CONTRAST.page].contains(&visuals.panel_fill);
+}
+
 /// Gives more space to the widgets than the egui defaults, and the colors of the app.
 fn set_style(style: &mut egui::Style, grays: &Grays) {
     set_visuals(&mut style.visuals, grays);
@@ -189,7 +286,7 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
-        widget.bg_stroke = Stroke::NONE;
+        widget.bg_stroke = grays.outline;
         widget.fg_stroke = Stroke::new(1.0, grays.text);
         widget.corner_radius = CornerRadius::same(8);
         widget.expansion = 0.0;
@@ -217,6 +314,47 @@ pub(crate) mod tests {
         };
         let (one, other) = (light(first), light(second));
         return one.max(other) / one.min(other);
+    }
+
+    /// Each theme, the least contrast of its small texts, and its colors.
+    pub(crate) fn each_theme() -> Vec<(Choice, f32, egui::Visuals)> {
+        return [
+            (Choice::Dark, 4.5, Theme::Dark),
+            (Choice::DarkContrast, 7.0, Theme::Dark),
+            (Choice::Light, 5.0, Theme::Light),
+            (Choice::LightContrast, 7.0, Theme::Light),
+        ]
+        .map(|(wanted, least, mode)| {
+            let ctx = context();
+            choose(&ctx, wanted);
+            return (wanted, least, ctx.style_of(mode).visuals.clone());
+        })
+        .to_vec();
+    }
+
+    #[test]
+    fn choose_changes_the_colors_and_back() {
+        let ctx = context();
+        let page = |wanted| {
+            choose(&ctx, wanted);
+            return ctx.style_of(Theme::Light).visuals.panel_fill;
+        };
+        assert_eq!(page(Choice::SystemContrast), LIGHT_CONTRAST.page);
+        assert_eq!(page(Choice::System), LIGHT.page);
+    }
+
+    #[test]
+    fn contrast_themes_have_more_contrast() {
+        for (soft, strong) in [(&DARK, &DARK_CONTRAST), (&LIGHT, &LIGHT_CONTRAST)] {
+            for part in [
+                |grays: &Grays| return grays.line,
+                |grays: &Grays| return grays.text,
+                |grays: &Grays| return grays.weak,
+            ] {
+                let less = contrast(part(soft), soft.page);
+                assert!(contrast(part(strong), strong.page) > less + 1.0, "{less}");
+            }
+        }
     }
 
     #[test]
@@ -275,18 +413,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_texts_are_readable_in_the_two_modes() {
-        let ctx = context();
-        for mode in [Theme::Dark, Theme::Light] {
-            let style = ctx.style_of(mode);
-            let visuals = &style.visuals;
+    fn the_texts_are_readable_in_each_theme() {
+        for (theme, least, visuals) in each_theme() {
             for color in [AMBER, BLUE, GREEN, RED] {
-                let found = contrast(ink(visuals, color), tint(visuals, color));
-                assert!(found >= 4.5, "{mode:?} {color:?} {found}");
+                let found = contrast(ink(&visuals, color), tint(&visuals, color));
+                assert!(found >= 4.5, "{theme:?} {color:?} {found}");
             }
             for back in [visuals.panel_fill, visuals.window_fill] {
                 let found = contrast(visuals.weak_text_color(), back);
-                assert!(found >= 4.5, "{mode:?} {back:?} {found}");
+                assert!(found >= least, "{theme:?} {back:?} {found}");
             }
         }
     }
