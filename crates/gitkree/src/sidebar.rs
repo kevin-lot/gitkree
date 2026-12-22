@@ -344,11 +344,6 @@ fn menu_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let mut action = None;
     response.context_menu(|menu| {
         action = dialog::branch_menu(menu, branch).map(ItemAction::Open);
-        // A branch of a worktree cannot be in a second one
-        if item.worktree.is_none() && menu.button("New worktree").clicked() {
-            menu.close();
-            action = Some(ItemAction::AddWorktree(item.key.clone()));
-        }
     });
     return action;
 }

@@ -57,10 +57,9 @@ when it does not exist. A notification gives the result.
 
 Drag a local branch that is in no worktree, or a remote branch, from the sidebar onto a
 worktree card to switch this worktree to it. During the drag, a zone "Drop here: new worktree"
-shows under the cards: a drop there creates a worktree for the branch, as `git worktree add`. "New
-worktree" in the menu of a free local branch does the same. The folder of the new worktree is next
-to the project: `<parent>/.worktrees/<project>-<branch>`, with `-` in place of each `/`. It is
-refused when the folder exists.
+shows under the cards: a drop there creates a worktree for the branch, as `git worktree add`. The
+folder of the new worktree is next to the project: `<parent>/.worktrees/<project>-<branch>`, with `-` in
+place of each `/`. It is refused when the folder exists.
 
 gitkree refuses the switch, and changes nothing, when:
 
