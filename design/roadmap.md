@@ -21,7 +21,7 @@ The next steps, in this order. A write of the repository needs a decision record
 ## To discuss first
 These items change the role of the app.
 
-- **Fetch and push.** libgit2 has no https and no ssh here, and the app runs no `git` process: it
-  needs an architecture decision.
-- **Commit.** The app writes the index ([0008](decision/0008-stage-and-unstage.md)), but it makes
-  no commit.
+- **Commit**, with the `git` program ([0014](decision/0014-run-git-for-the-network.md)): a message
+  field under the list "Staged".
+- **Push**, with the `git` program too. To decide: the push after a rebase (`--force-with-lease`).
+- **Fast-forward** of a branch to its upstream, after a fetch.

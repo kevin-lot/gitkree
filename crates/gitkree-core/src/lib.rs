@@ -4,6 +4,7 @@
 pub mod changes;
 pub mod checkout;
 pub mod delete;
+pub mod fetch;
 pub mod file_diff;
 pub mod git;
 pub mod graph;

@@ -17,6 +17,7 @@ use git2::Oid;
 use gitkree_core::changes::{self, ChangeSet, ChangedFile, FilesError, WorktreeStatus};
 use gitkree_core::checkout::{self, SwitchError};
 use gitkree_core::delete;
+use gitkree_core::fetch;
 use gitkree_core::file_diff::{self, DiffError, FileDiff, View};
 use gitkree_core::git::{self, LoadError, RepoSnapshot};
 use gitkree_core::land::{self, Landed};
@@ -42,6 +43,8 @@ pub(crate) enum Request {
     DeleteBranch(PathBuf, String, Option<Oid>),
     /// Read the diff of a file of a change set of this repository.
     Diff(PathBuf, ChangeSet, ChangedFile, View),
+    /// Fetch `origin` of this repository.
+    Fetch(PathBuf),
     /// Read the files that a commit of this repository changes.
     Files(PathBuf, Oid),
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
@@ -92,6 +95,9 @@ pub(crate) enum Response {
         Result<FileDiff, DiffError>,
     ),
     Failed(PathBuf, LoadError),
+    /// The fetch of `origin` of this repository: the number of its branches that changed, or the
+    /// refusal.
+    Fetched(PathBuf, Result<usize, fetch::Refusal>),
     /// The files that a commit of this repository changes, or the error.
     Files(PathBuf, Oid, Result<Vec<ChangedFile>, FilesError>),
     /// The landing of a branch of this repository: its short name, and the result.
@@ -153,6 +159,7 @@ impl Worker {
             followed: None,
             load_by: None,
             max_commits,
+            messages: tx.clone(),
             pending: BTreeSet::new(),
             tx: response_tx,
             watched: BTreeMap::new(),
@@ -169,6 +176,8 @@ impl Worker {
 
 enum Msg {
     EventsLost,
+    /// A fetch is at its end: the project and the result.
+    Fetched(PathBuf, Result<usize, fetch::Refusal>),
     FsChanged(PathBuf),
     Ui(Request),
 }
@@ -184,6 +193,8 @@ struct State {
     /// The end of the wait for a request of the UI: continuous events must not delay it.
     load_by: Option<Instant>,
     max_commits: usize,
+    /// The channel of the worker, for the threads that it starts.
+    messages: Sender<Msg>,
     /// The projects to load at the end of the debounce window.
     pending: BTreeSet<PathBuf>,
     tx: Sender<Response>,
@@ -219,6 +230,27 @@ impl State {
         });
     }
 
+    /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
+    fn fetch(&self, project: PathBuf) {
+        let (messages, folder) = (self.messages.clone(), project.clone());
+        let started = thread::Builder::new()
+            .name("gitkree-fetch".into())
+            .spawn(move || {
+                let result = fetch::origin(&folder);
+                // An error is possible only when the worker is stopped
+                drop(messages.send(Msg::Fetched(folder, result)));
+            });
+        match started {
+            Err(error) => {
+                self.reply(Response::Fetched(
+                    project,
+                    Err(fetch::Refusal::Start(error)),
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+
     fn forget(&mut self, project: &Path) {
         self.changes.remove(project);
         self.pending.remove(project);
@@ -240,6 +272,13 @@ impl State {
     fn handle(&mut self, message: Msg) {
         match message {
             Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
+            Msg::Fetched(project, result) => {
+                // The user can remove the project during the fetch: a load would watch it again
+                if self.changes.contains_key(&project) {
+                    self.request_load(project.clone());
+                }
+                self.reply(Response::Fetched(project, result));
+            }
             Msg::FsChanged(path) => {
                 // The .git folder of a submodule is in the one of its parent: both can match
                 let changed = self
@@ -265,6 +304,7 @@ impl State {
                 let diff = file_diff::read(&project, &change_set, &file, view);
                 self.reply(Response::Diff(project, change_set, file, view, diff));
             }
+            Msg::Ui(Request::Fetch(project)) => self.fetch(project),
             Msg::Ui(Request::Files(project, oid)) => {
                 let changed = changes::changed_files(&project, oid);
                 self.reply(Response::Files(project, oid, changed));
@@ -494,6 +534,7 @@ mod tests {
     use gitkree_core::changes::ChangeKind;
     use std::collections::HashSet;
     use std::fs;
+    use std::iter;
     use tempfile::TempDir;
 
     use super::*;
@@ -551,6 +592,7 @@ mod tests {
                         | Response::Checked(_)
                         | Response::Deleted(..)
                         | Response::Diff(..)
+                        | Response::Fetched(..)
                         | Response::Files(..)
                         | Response::Landed(..)
                         | Response::Loaded(..)
@@ -622,6 +664,7 @@ mod tests {
                 | Response::Deleted(..)
                 | Response::Diff(..)
                 | Response::Failed(..)
+                | Response::Fetched(..)
                 | Response::Files(..)
                 | Response::Landed(..)
                 | Response::Picked(..)
@@ -647,6 +690,30 @@ mod tests {
         let head = project.repo.head().unwrap().target().unwrap();
         commit(&project.repo, &[head]);
         project.wait_for(|snap| return snap.commits.len() == 2);
+    }
+
+    #[test]
+    fn a_fetch_gives_its_result_then_loads_again() {
+        let project = Project::loaded();
+        // The project fetches its own branch
+        let url = project.path();
+        project
+            .repo
+            .remote("origin", url.to_str().unwrap())
+            .unwrap();
+        project.wait_until_quiet();
+        project.worker.send(Request::Fetch(project.path()));
+        let fetched = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::Fetched(..)));
+        assert!(matches!(fetched, Some(Response::Fetched(_, Ok(1)))));
+        project.wait_for(|snap| {
+            return snap
+                .items
+                .iter()
+                .any(|item| return item.key.starts_with("refs/remotes/origin/"));
+        });
     }
 
     #[test]
@@ -705,6 +772,7 @@ mod tests {
             | Response::Deleted(..)
             | Response::Diff(..)
             | Response::Failed(..)
+            | Response::Fetched(..)
             | Response::Files(..)
             | Response::Landed(..)
             | Response::Loaded(..)
@@ -854,6 +922,7 @@ mod tests {
                     | Response::Checked(_)
                     | Response::Deleted(..)
                     | Response::Failed(..)
+                    | Response::Fetched(..)
                     | Response::Files(..)
                     | Response::Landed(..)
                     | Response::Loaded(..)

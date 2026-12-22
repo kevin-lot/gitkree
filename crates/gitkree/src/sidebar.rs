@@ -50,6 +50,8 @@ pub(crate) struct Dragged {
 pub(crate) enum ItemAction {
     /// Create a worktree for the branch: its full name.
     AddWorktree(String),
+    /// Fetch `origin`.
+    Fetch,
     /// Move the branch of the main worktree forward to a branch: its short name.
     Land(String),
     /// Open a dialog for the branch or the worktree.
@@ -145,7 +147,11 @@ pub(crate) fn item_color(snap: &RepoSnapshot, item: &Item) -> Option<Color32> {
 /// Shows the slots, the shelf and the remote branches of a project, each item in the color of its
 /// branch in the graph. A click asks to show the last commit of the item. A double-click on a branch
 /// asks for a switch: the branch of the main worktree and a worktree without a branch give none.
-pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
+pub(crate) fn project_items(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    is_fetching: bool,
+) -> Option<ItemAction> {
     let parts = parts(snap);
     let mut action = None;
     // The rows almost touch: their backgrounds make the space between them
@@ -163,8 +169,9 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
         let found = shelf_row(ui, snap, item);
         action = found.or(action);
     }
-    if !parts.remote.is_empty() {
-        section_title(ui, "Remote");
+    // Also without a remote branch: the first fetch brings them
+    if !parts.remote.is_empty() || snap.settings.origin.is_some() {
+        action = remote_title(ui, snap, is_fetching).or(action);
     }
     for item in &parts.remote {
         let response =
@@ -427,6 +434,32 @@ fn remote_look(snap: &RepoSnapshot, item: &Item) -> RowLook {
         icon: Some(icons::REMOTE_BRANCH),
         name: item.name.clone(),
     };
+}
+
+/// The title of the remote branches, with the button that fetches `origin`. A spinner replaces the
+/// button during a fetch.
+fn remote_title(ui: &mut egui::Ui, snap: &RepoSnapshot, is_fetching: bool) -> Option<ItemAction> {
+    ui.add_space(6.0);
+    let mut action = None;
+    ui.horizontal(|line| {
+        line.label(RichText::new("Remote").small().weak());
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        line.with_layout(right, |end| {
+            if is_fetching {
+                end.spinner().on_hover_text("git fetch is in progress");
+                return;
+            }
+            if snap.settings.origin.is_some()
+                && end
+                    .small_button("Fetch")
+                    .on_hover_text("git fetch --prune origin")
+                    .clicked()
+            {
+                action = Some(ItemAction::Fetch);
+            }
+        });
+    });
+    return action;
 }
 
 /// The width that a row needs for its name and its badge.
@@ -746,7 +779,7 @@ mod tests {
                 ..Default::default()
             };
             let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
+            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap, false));
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
             let shapes = output.shapes.clone();
@@ -985,7 +1018,7 @@ mod tests {
         snap.worktrees.push(worktree("third", false));
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            project_items(ui, &snap);
+            project_items(ui, &snap, false);
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
@@ -1004,6 +1037,51 @@ mod tests {
         ] {
             assert!(is_drawn(&wanted), "{wanted}");
         }
+    }
+
+    #[test]
+    fn remote_title_has_a_fetch_button_only_with_an_origin_and_no_fetch() {
+        let mut snap = snapshot();
+        let ctx = egui::Context::default();
+        let frame = |shown: &RepoSnapshot, is_fetching: bool, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                action = remote_title(ui, shown, is_fetching);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let button = output
+                .shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "Fetch");
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+            return (action, button);
+        };
+        assert!(frame(&snap, false, Vec::new()).1.is_none(), "no origin");
+        snap.settings.origin = Some("git@example.invalid:a.git".to_owned());
+        assert!(frame(&snap, true, Vec::new()).1.is_none(), "in progress");
+        let pos = frame(&snap, false, Vec::new()).1.unwrap();
+        let click = |pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(
+            &snap,
+            false,
+            vec![egui::Event::PointerMoved(pos), click(true)],
+        );
+        let (action, _) = frame(&snap, false, vec![click(false)]);
+        assert!(matches!(action, Some(ItemAction::Fetch)), "a click fetches");
     }
 
     fn snapshot() -> RepoSnapshot {
