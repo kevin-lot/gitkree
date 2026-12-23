@@ -236,11 +236,11 @@ fn branch_choice(
     }
     // The name stays near its dot
     ui.spacing_mut().button_padding.x = theme::SMALL / 2.0;
-    let text = format!("{name} {}", icons::CHOICES);
-    let button = egui::Button::new(text)
+    // Only the first text of a button gets shorter: the arrow stays
+    let button = egui::Button::new((name, icons::CHOICES))
         .frame_when_inactive(false)
         .truncate();
-    let (_, list) = MenuButton::from_button(button).ui(ui, |menu| {
+    let (shown, list) = MenuButton::from_button(button).ui(ui, |menu| {
         theme::menu_rows(menu);
         menu.spacing_mut().button_padding.x = theme::SMALL;
         let mut chosen = None;
@@ -253,11 +253,18 @@ fn branch_choice(
         }
         return chosen;
     });
+    let is_cut = shown
+        .intrinsic_size()
+        .is_some_and(|full| return full.x > shown.rect.width() + 0.5);
+    if is_cut {
+        shown.on_hover_text(name);
+    }
     return list.or_none()?.inner;
 }
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::epaint::ClippedShape;
     use eframe::egui::{
         Key,
         Modifiers,
@@ -270,6 +277,61 @@ mod tests {
         oid,
         snapshot,
     };
+
+    #[test]
+    fn a_long_name_keeps_the_arrow_and_shows_in_a_tooltip() {
+        let snap = snapshot();
+        let long = "feat/a-very-long-name-of-a-branch-for-the-cart-of-the-shop";
+        let all: Vec<Target> = [long, "feat/login"]
+            .into_iter()
+            .map(|name| {
+                return Target {
+                    branch: branch_name(name),
+                    depth: 0,
+                    pushed: 0,
+                    tip: oid(4),
+                };
+            })
+            .collect();
+        let ctx = theme::tests::context();
+        ctx.all_styles_mut(|style| {
+            style.interaction.show_tooltips_only_when_still = false;
+            style.interaction.tooltip_delay = 0.0;
+        });
+        let mut shown = MessageEdit::new(&commit(4, &[3]));
+        let mut run = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_max_width(360.0);
+                shown.show(ui, &snap, &all, "message 4");
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output.shapes.clone();
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted && !text.galley.elided);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect());
+        };
+        run(Vec::new());
+        let shapes = run(Vec::new());
+        let arrow = place(&shapes, icons::CHOICES).unwrap();
+        let cancel = place(&shapes, "Cancel").unwrap();
+        assert!(arrow.right() < cancel.left(), "{arrow} {cancel}");
+        assert_eq!(place(&shapes, long), None, "the line has no space for it");
+        // The first frame of a tooltip only measures it
+        run(vec![egui::Event::PointerMoved(arrow.center())]);
+        run(Vec::new());
+        let hovered = run(Vec::new());
+        assert!(place(&hovered, long).is_some(), "the tooltip");
+    }
 
     #[test]
     fn a_save_needs_a_new_text_and_a_branch() {
@@ -397,10 +459,7 @@ mod tests {
             return (answer, output.shapes.clone());
         };
         run(Vec::new());
-        for wanted in [
-            format!("shop-cart {}", icons::CHOICES),
-            "feat/login".to_owned(),
-        ] {
+        for wanted in ["shop-cart", "feat/login"] {
             // The first frame of a menu only measures it
             run(Vec::new());
             let (_, shapes) = run(Vec::new());
