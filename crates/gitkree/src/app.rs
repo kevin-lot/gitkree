@@ -612,11 +612,25 @@ impl GitkreeApp {
         let mut action = None;
         let mut is_copied = false;
         ui.horizontal(|line| {
-            line.label(RichText::new(footer_text(snap)).weak());
-            is_copied = last_command(line, commands);
-            let right = egui::Layout::right_to_left(egui::Align::Center);
-            line.with_layout(right, |folder| {
+            // The text has its own spaces around each "·"
+            line.spacing_mut().item_spacing.x = 0.0;
+            line.label(RichText::new(format!("{}   ·   ", footer_text(snap))).weak());
+            let mut folder_w = line.available_width();
+            // The last command keeps the other half
+            if !commands.is_empty() {
+                folder_w /= 2.0;
+            }
+            line.scope(|folder| {
+                folder.set_max_width(folder_w);
                 action = folder_link(folder, &snap.path);
+            });
+            // A long command takes all the space after the folder
+            line.add_space(theme::MEDIUM);
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            line.with_layout(right, |command| {
+                command.spacing_mut().item_spacing.x = theme::SMALL;
+                command.spacing_mut().button_padding.x = theme::TINY;
+                is_copied = last_command(command, commands);
             });
         });
         if is_copied {
@@ -2877,8 +2891,8 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     }
 }
 
-/// Draws the last `git` command of the project, and tells if the user copies it. The full command is in the
-/// tooltip.
+/// Draws the last `git` command of the project from the right, and tells if the user copies it. The full command is
+/// in the tooltip.
 fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
     let last = match commands.last() {
         None => return false,
@@ -2889,22 +2903,17 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
     if others > 0 {
         text = format!("{text}  +{others}");
     }
-    ui.label(RichText::new("·").weak());
-    // The folder of the project keeps the other half
-    let limit = ui.available_width() / 2.0;
-    ui.scope(|part| {
-        part.set_max_width(limit);
-        let label = egui::Label::new(RichText::new(text).monospace())
-            .selectable(false)
-            .show_tooltip_when_elided(false)
-            .truncate();
-        part.add(label)
-            .on_hover_ui(|hint| command_hint(hint, commands));
-    });
-    return ui
+    let is_copied = ui
         .add(egui::Button::new(icons::COPY).frame_when_inactive(false))
         .on_hover_text("Copy the full command")
         .clicked();
+    let label = egui::Label::new(RichText::new(text).monospace())
+        .selectable(false)
+        .show_tooltip_when_elided(false)
+        .truncate();
+    ui.add(label)
+        .on_hover_ui(|hint| command_hint(hint, commands));
+    return is_copied;
 }
 
 /// The most height of a list of a worktree, from the space that is left. The commit form is under the staged
@@ -4355,6 +4364,48 @@ mod tests {
     }
 
     #[test]
+    fn footer_cuts_a_long_folder_before_the_last_command() {
+        let project = PathBuf::from(format!("/{}", "folder/".repeat(60)));
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.repos
+            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+        let name = "a-long-name-".repeat(20);
+        app.receive(Response::Ran(
+            project.clone(),
+            git_command::delete_branch(&project, &name),
+        ));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 100.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = theme::tests::context().run_ui(input, |ui| app.footer(ui));
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let mut rects: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter(|clipped| return text_place(&clipped.shape).is_some())
+            .map(|clipped| return clipped.shape.visual_bounding_rect())
+            .collect();
+        rects.sort_by(|one, other| return one.left().total_cmp(&other.left()));
+        assert_eq!(
+            rects.len(),
+            4,
+            "the text, the folder, the command, the icon"
+        );
+        for (one, next) in rects.iter().zip(rects.iter().skip(1)) {
+            assert!(one.right() <= next.left(), "{rects:?}");
+        }
+        assert!(rects[3].right() <= screen.right(), "{rects:?}");
+        assert!(rects[2].width() > 200.0, "{rects:?}");
+        let gap = rects[2].left() - rects[1].right();
+        assert!(gap >= theme::MEDIUM, "{gap}");
+    }
+
+    #[test]
     fn footer_shows_the_last_command_and_copies_all_of_them() {
         let project = PathBuf::from("/project");
         let mut app = empty_app();
@@ -4386,6 +4437,9 @@ mod tests {
             places.contains_key("git branch -D fix  +1"),
             "the last one: {places:?}"
         );
+        let [folder, command, copy] =
+            ["/project", "git branch -D fix  +1", icons::COPY].map(|text| return places[text].x);
+        assert!(folder < command && command < copy, "{places:?}");
         let pos = places[icons::COPY];
         let click = |pressed| {
             return egui::Event::PointerButton {

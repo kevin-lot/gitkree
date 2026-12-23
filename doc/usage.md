@@ -336,10 +336,10 @@ The keys do nothing when a menu or a dialog is open.
 
 ### Footer
 The line at the bottom of the window shows the active project, the branch of its main worktree
-("detached HEAD" without a branch) and the number of its commits. Its folder is on the right: click
-it to open it in the file manager, or right-click it, then "Copy path".
+("detached HEAD" without a branch), the number of its commits and its folder. Click the folder to open
+it in the file manager, or right-click it, then "Copy path".
 
-After an action, the line also shows its `git` command, such as `git push origin feat/cart`. Put the mouse on it to
+After an action, the right of the line shows its `git` command, such as `git push origin feat/cart`. Put the mouse on it to
 see the full command, and click the copy icon to copy it. gitkree does some actions without the `git` program,
 such as a switch or a rebase: the command is then the equivalent one, and the tooltip tells it.
 
