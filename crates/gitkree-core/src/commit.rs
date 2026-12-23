@@ -31,24 +31,6 @@ use crate::git_program::{
     RunError,
 };
 
-/// The commit that a worktree got.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Created {
-    /// The commit that an amend replaces.
-    pub amended: Option<Oid>,
-    /// The short name of the branch.
-    pub branch: String,
-    pub oid: Oid,
-}
-
-/// The commit that the user asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    /// The last commit of the branch, when the new commit replaces it.
-    pub amended: Option<Oid>,
-    pub message: String,
-}
-
 /// Why there is no commit.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -80,6 +62,24 @@ pub enum Refusal {
     /// The list of the staged files does not have it: the user would commit it without a sign.
     #[error("the submodule {} is staged, and gitkree does not show it: commit with git", .0.display())]
     Submodule(PathBuf),
+}
+
+/// The commit that a worktree got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Created {
+    /// The commit that an amend replaces.
+    pub amended: Option<Oid>,
+    /// The short name of the branch.
+    pub branch: String,
+    pub oid: Oid,
+}
+
+/// The commit that the user asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The last commit of the branch, when the new commit replaces it.
+    pub amended: Option<Oid>,
+    pub message: String,
 }
 
 /// Commits the staged files of the worktree in this folder, as `git commit`, or as `git commit --amend`. The

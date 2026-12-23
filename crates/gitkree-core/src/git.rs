@@ -55,6 +55,37 @@ pub const MAX_WORKTREES: usize = 64;
 /// The prefix of the branches of `origin`.
 const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
 
+/// What a selectable item of the sidebar is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    LocalBranch,
+    RemoteBranch,
+    /// A worktree: a local branch that a worktree has, or a worktree without a branch.
+    Worktree,
+}
+
+/// Why a repository cannot load.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("the repository has no main worktree")]
+    NoMainWorktree,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error("cannot read the history: {}", .0.message())]
+    ReadHistory(#[source] git2::Error),
+    #[error("cannot read the branches and the tags: {}", .0.message())]
+    ReadRefs(#[source] git2::Error),
+    #[error("cannot read the worktrees: {}", .0.message())]
+    ReadWorktrees(#[source] git2::Error),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    LocalBranch,
+    RemoteBranch,
+    Tag,
+}
+
 #[derive(Clone, Debug)]
 pub struct CommitRow {
     pub author: Person,
@@ -108,41 +139,10 @@ pub struct Item {
     pub worktree: Option<usize>,
 }
 
-/// What a selectable item of the sidebar is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ItemKind {
-    LocalBranch,
-    RemoteBranch,
-    /// A worktree: a local branch that a worktree has, or a worktree without a branch.
-    Worktree,
-}
-
-/// Why a repository cannot load.
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    #[error("the repository has no main worktree")]
-    NoMainWorktree,
-    #[error(transparent)]
-    Open(#[from] OpenError),
-    #[error("cannot read the history: {}", .0.message())]
-    ReadHistory(#[source] git2::Error),
-    #[error("cannot read the branches and the tags: {}", .0.message())]
-    ReadRefs(#[source] git2::Error),
-    #[error("cannot read the worktrees: {}", .0.message())]
-    ReadWorktrees(#[source] git2::Error),
-}
-
 /// Why a repository cannot open.
 #[derive(Debug, thiserror::Error)]
 #[error("cannot open the repository: {}", .0.message())]
 pub struct OpenError(#[source] git2::Error);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RefKind {
-    LocalBranch,
-    RemoteBranch,
-    Tag,
-}
 
 #[derive(Clone, Debug)]
 pub struct RefLabel {

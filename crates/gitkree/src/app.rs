@@ -2045,36 +2045,10 @@ impl eframe::App for GitkreeApp {
     }
 }
 
-/// The colors of the rows of a project: bit k of a mask is the color k of the branches.
-struct Colors {
-    /// For each row, the masks of the lanes at its top.
-    lane_masks: Vec<Vec<u64>>,
-    masks: Vec<u64>,
-}
-
-/// The files that commits change together.
-struct CommitFiles {
-    project: PathBuf,
-    range: CommitRange,
-    state: FilesState,
-}
-
 enum DiffState {
     Error(DiffError),
     Loading,
     Ready(DiffText),
-}
-
-/// A list of files of a change set, with its title and the most height that it takes.
-struct FileList<'files> {
-    /// The button of each row and of the title: none for the files of a commit.
-    action: Option<Action>,
-    change_set: &'files ChangeSet,
-    files: &'files [ChangedFile],
-    max_height: f32,
-    /// The list brings the open file into the view.
-    reveals_open: bool,
-    title: &'static str,
 }
 
 enum FilesState {
@@ -2107,6 +2081,72 @@ enum Navigation {
     Row(Step),
     /// Enter: shows the diff of the selected file, or hides it.
     Toggle,
+}
+
+/// What the user asks for with the title of a project.
+enum ProjectAction {
+    Activate(PathBuf),
+    /// Fetch the remotes of a project.
+    Fetch(PathBuf),
+    /// Open a dialog for a project.
+    Open(PathBuf, Topic),
+    /// Apply commits of a project on a local branch, the oldest first: its short name.
+    Pick(PathBuf, Vec<Oid>, String),
+    /// Forget the worktrees of a project whose folder is missing.
+    Prune(PathBuf),
+    /// Pull a branch of a project.
+    Pull(PathBuf, PullOrder),
+    /// Push a branch of a project: its short name.
+    Push(PathBuf, String),
+    Remove(PathBuf),
+    /// Load a project again after an error.
+    Retry(PathBuf),
+    /// Show the last commit of a branch or of a worktree of a project.
+    Show(PathBuf, Oid),
+    /// Switch the main worktree of a project to a branch: its full name.
+    Switch(PathBuf, String),
+    /// Switch a worktree of a project to a branch: the folder of the worktree, and the full name of
+    /// the branch.
+    SwitchIn(PathBuf, PathBuf, String),
+}
+
+enum RepoState {
+    Error(LoadError),
+    Loading,
+    Ready(Box<RepoSnapshot>),
+}
+
+/// A move to the item before or after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Back,
+    Forward,
+}
+
+/// The colors of the rows of a project: bit k of a mask is the color k of the branches.
+struct Colors {
+    /// For each row, the masks of the lanes at its top.
+    lane_masks: Vec<Vec<u64>>,
+    masks: Vec<u64>,
+}
+
+/// The files that commits change together.
+struct CommitFiles {
+    project: PathBuf,
+    range: CommitRange,
+    state: FilesState,
+}
+
+/// A list of files of a change set, with its title and the most height that it takes.
+struct FileList<'files> {
+    /// The button of each row and of the title: none for the files of a commit.
+    action: Option<Action>,
+    change_set: &'files ChangeSet,
+    files: &'files [ChangedFile],
+    max_height: f32,
+    /// The list brings the open file into the view.
+    reveals_open: bool,
+    title: &'static str,
 }
 
 /// The selected file, and its diff.
@@ -2161,50 +2201,10 @@ struct Persisted {
     sidebar_w: Option<f32>,
 }
 
-/// What the user asks for with the title of a project.
-enum ProjectAction {
-    Activate(PathBuf),
-    /// Fetch the remotes of a project.
-    Fetch(PathBuf),
-    /// Open a dialog for a project.
-    Open(PathBuf, Topic),
-    /// Apply commits of a project on a local branch, the oldest first: its short name.
-    Pick(PathBuf, Vec<Oid>, String),
-    /// Forget the worktrees of a project whose folder is missing.
-    Prune(PathBuf),
-    /// Pull a branch of a project.
-    Pull(PathBuf, PullOrder),
-    /// Push a branch of a project: its short name.
-    Push(PathBuf, String),
-    Remove(PathBuf),
-    /// Load a project again after an error.
-    Retry(PathBuf),
-    /// Show the last commit of a branch or of a worktree of a project.
-    Show(PathBuf, Oid),
-    /// Switch the main worktree of a project to a branch: its full name.
-    Switch(PathBuf, String),
-    /// Switch a worktree of a project to a branch: the folder of the worktree, and the full name of
-    /// the branch.
-    SwitchIn(PathBuf, PathBuf, String),
-}
-
-enum RepoState {
-    Error(LoadError),
-    Loading,
-    Ready(Box<RepoSnapshot>),
-}
-
 /// The row of a file, and a click on its button.
 struct RowResponse {
     acted: bool,
     row: egui::Response,
-}
-
-/// A move to the item before or after.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Back,
-    Forward,
 }
 
 /// The branches that can get a new message for a commit.

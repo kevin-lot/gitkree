@@ -173,48 +173,6 @@ pub(crate) struct ViewState<'view> {
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
 
-/// A label: a text, with a frame for a branch that a worktree has, and a line below a tag.
-struct Chip {
-    color: Color32,
-    is_framed: bool,
-    is_underlined: bool,
-    left: f32,
-    /// The height of the middle of the label.
-    middle: f32,
-    width: f32,
-}
-
-impl Chip {
-    /// Draws the label. A text that is too long ends with "…".
-    fn draw(&self, painter: &egui::Painter, text: &str) {
-        let mut format = TextFormat::simple(FontId::proportional(CHIP_FONT), self.color);
-        if self.is_underlined {
-            format.underline = Stroke::new(1.0, self.color);
-        }
-        let mut job = LayoutJob::single_section(text.to_owned(), format);
-        job.break_on_newline = false;
-        job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
-        let galley = painter.layout_job(job);
-        let rect = Rect::from_min_size(
-            Pos2::new(self.left, self.middle - CHIP_H / 2.0),
-            Vec2::new(self.width, CHIP_H),
-        );
-        if self.is_framed {
-            painter.rect_stroke(
-                rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0, self.color),
-                StrokeKind::Inside,
-            );
-        }
-        painter.galley(
-            Pos2::new(self.left + CHIP_PAD, self.middle - galley.size().y / 2.0),
-            galley,
-            self.color,
-        );
-    }
-}
-
 /// What a row of the graph shows.
 #[derive(Clone, Copy)]
 enum RowKind<'view> {
@@ -272,6 +230,48 @@ impl RowKind<'_> {
             Self::Commit(commit) => return commit.oid.to_string(),
             Self::Uncommitted(changes) => return changes.folder.display().to_string(),
         }
+    }
+}
+
+/// A label: a text, with a frame for a branch that a worktree has, and a line below a tag.
+struct Chip {
+    color: Color32,
+    is_framed: bool,
+    is_underlined: bool,
+    left: f32,
+    /// The height of the middle of the label.
+    middle: f32,
+    width: f32,
+}
+
+impl Chip {
+    /// Draws the label. A text that is too long ends with "…".
+    fn draw(&self, painter: &egui::Painter, text: &str) {
+        let mut format = TextFormat::simple(FontId::proportional(CHIP_FONT), self.color);
+        if self.is_underlined {
+            format.underline = Stroke::new(1.0, self.color);
+        }
+        let mut job = LayoutJob::single_section(text.to_owned(), format);
+        job.break_on_newline = false;
+        job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
+        let galley = painter.layout_job(job);
+        let rect = Rect::from_min_size(
+            Pos2::new(self.left, self.middle - CHIP_H / 2.0),
+            Vec2::new(self.width, CHIP_H),
+        );
+        if self.is_framed {
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, self.color),
+                StrokeKind::Inside,
+            );
+        }
+        painter.galley(
+            Pos2::new(self.left + CHIP_PAD, self.middle - galley.size().y / 2.0),
+            galley,
+            self.color,
+        );
     }
 }
 

@@ -152,16 +152,6 @@ impl Dialog {
     }
 }
 
-/// What the app does after a frame of the dialog.
-#[derive(Default)]
-pub(crate) struct Outcome {
-    pub closes: bool,
-    /// The new options of the app.
-    pub options: Option<Options>,
-    /// A request for the worker.
-    pub request: Option<Request>,
-}
-
 /// What a dialog is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
@@ -193,6 +183,16 @@ pub(crate) enum Topic {
     Setting(Field),
     /// A new tag at a commit.
     Tag(Oid),
+}
+
+/// What the app does after a frame of the dialog.
+#[derive(Default)]
+pub(crate) struct Outcome {
+    pub closes: bool,
+    /// The new options of the app.
+    pub options: Option<Options>,
+    /// A request for the worker.
+    pub request: Option<Request>,
 }
 
 fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {

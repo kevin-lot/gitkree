@@ -58,17 +58,6 @@ pub enum Change {
     },
 }
 
-/// The settings that the UI shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Settings {
-    /// The URL of `origin`, as it is in the config.
-    pub origin: Option<String>,
-    /// The names of the remotes, such as `origin`. A name can have a `/`.
-    pub remotes: Vec<String>,
-    /// local branch -> its upstream, such as `origin/main`. The upstream can be missing.
-    pub upstreams: HashMap<String, String>,
-}
-
 /// Why a setting is not written.
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
@@ -85,6 +74,17 @@ pub enum WriteError {
     Open(#[from] OpenError),
     #[error("no remote has the branch {0}: write it as origin/<branch>, and add the remote first")]
     UnknownRemote(String),
+}
+
+/// The settings that the UI shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// The URL of `origin`, as it is in the config.
+    pub origin: Option<String>,
+    /// The names of the remotes, such as `origin`. A name can have a `/`.
+    pub remotes: Vec<String>,
+    /// local branch -> its upstream, such as `origin/main`. The upstream can be missing.
+    pub upstreams: HashMap<String, String>,
 }
 
 /// Writes a setting of the repository of `project`.

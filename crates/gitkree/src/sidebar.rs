@@ -101,6 +101,16 @@ pub(crate) struct PullOrder {
     pub rebase_onto: Option<String>,
 }
 
+/// What a row does during a drag.
+enum RowDrag {
+    /// No drag, or nothing to do with it.
+    Idle,
+    /// The user drags this row.
+    Moved,
+    /// A drop is possible: its name and its color.
+    Target(&'static str, Color32),
+}
+
 /// A text on the right of a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Badge {
@@ -158,16 +168,6 @@ struct Remote<'snap> {
     branches: Vec<&'snap Item>,
     /// Such as `origin`.
     name: &'snap str,
-}
-
-/// What a row does during a drag.
-enum RowDrag {
-    /// No drag, or nothing to do with it.
-    Idle,
-    /// The user drags this row.
-    Moved,
-    /// A drop is possible: its name and its color.
-    Target(&'static str, Color32),
 }
 
 /// How a row looks.

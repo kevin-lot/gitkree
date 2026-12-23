@@ -30,18 +30,6 @@ use crate::settings;
 
 const REMOTES_PREFIX: &str = "refs/remotes/";
 
-/// What the deletion of a branch of a remote loses. The user confirms it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Plan {
-    /// A local branch that has all the commits of the branch.
-    pub keeper: Option<String>,
-    /// The number of the commits that no other branch of the remote has.
-    pub lost: usize,
-    pub target: Target,
-    /// The last commit of the branch: a confirmation is for this commit only.
-    pub tip: Oid,
-}
-
 /// Why a branch of a remote stays.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -59,6 +47,18 @@ pub enum Refusal {
     Open(#[from] OpenError),
     #[error(transparent)]
     Push(#[from] push::Refusal),
+}
+
+/// What the deletion of a branch of a remote loses. The user confirms it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// A local branch that has all the commits of the branch.
+    pub keeper: Option<String>,
+    /// The number of the commits that no other branch of the remote has.
+    pub lost: usize,
+    pub target: Target,
+    /// The last commit of the branch: a confirmation is for this commit only.
+    pub tip: Oid,
 }
 
 /// A branch of a remote. It shows as `origin/feat/x`.

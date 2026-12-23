@@ -70,6 +70,25 @@ impl ChangeSet {
     }
 }
 
+/// Why the changed files cannot be read.
+#[derive(Debug, thiserror::Error)]
+pub enum FilesError {
+    #[error("cannot compare the commit with its parent: {}", .0.message())]
+    Compare(#[source] git2::Error),
+    #[error("cannot compare the files of the worktree with the last commit: {}", .0.message())]
+    CompareWorktree(#[source] git2::Error),
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error("cannot read the commit: {}", .0.message())]
+    ReadCommit(#[source] git2::Error),
+    #[error("cannot read the last commit of the worktree: {}", .0.message())]
+    ReadHead(#[source] git2::Error),
+    #[error("cannot read the index of the worktree: {}", .0.message())]
+    ReadIndex(#[source] git2::Error),
+    #[error("cannot read the parent of the commit: {}", .0.message())]
+    ReadParent(#[source] git2::Error),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
     pub kind: ChangeKind,
@@ -102,25 +121,6 @@ impl CommitRange {
             oldest: oid,
         };
     }
-}
-
-/// Why the changed files cannot be read.
-#[derive(Debug, thiserror::Error)]
-pub enum FilesError {
-    #[error("cannot compare the commit with its parent: {}", .0.message())]
-    Compare(#[source] git2::Error),
-    #[error("cannot compare the files of the worktree with the last commit: {}", .0.message())]
-    CompareWorktree(#[source] git2::Error),
-    #[error(transparent)]
-    Open(#[from] OpenError),
-    #[error("cannot read the commit: {}", .0.message())]
-    ReadCommit(#[source] git2::Error),
-    #[error("cannot read the last commit of the worktree: {}", .0.message())]
-    ReadHead(#[source] git2::Error),
-    #[error("cannot read the index of the worktree: {}", .0.message())]
-    ReadIndex(#[source] git2::Error),
-    #[error("cannot read the parent of the commit: {}", .0.message())]
-    ReadParent(#[source] git2::Error),
 }
 
 /// The files of a worktree that are not committed, as `git status` gives them. A file that is

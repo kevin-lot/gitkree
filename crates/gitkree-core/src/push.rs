@@ -25,24 +25,6 @@ use crate::git_program::{
 };
 use crate::settings;
 
-/// What a force push replaces on the remote. The user confirms it, then [`force`] refuses to do something
-/// different.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForcePlan {
-    /// The short name of the branch.
-    pub branch: String,
-    /// The number of the commits that the remote gets.
-    pub commits: usize,
-    /// The number of the commits that the branch of the remote loses.
-    pub lost: usize,
-    /// The last commit of the branch of the remote, before the push.
-    pub old: Oid,
-    /// The remote of the upstream, such as `origin`.
-    pub remote: String,
-    /// The last commit of the branch.
-    pub tip: Oid,
-}
-
 /// Why a push is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -72,6 +54,24 @@ pub enum Refusal {
     Rejected,
     #[error(transparent)]
     Run(#[from] RunError),
+}
+
+/// What a force push replaces on the remote. The user confirms it, then [`force`] refuses to do something
+/// different.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForcePlan {
+    /// The short name of the branch.
+    pub branch: String,
+    /// The number of the commits that the remote gets.
+    pub commits: usize,
+    /// The number of the commits that the branch of the remote loses.
+    pub lost: usize,
+    /// The last commit of the branch of the remote, before the push.
+    pub old: Oid,
+    /// The remote of the upstream, such as `origin`.
+    pub remote: String,
+    /// The last commit of the branch.
+    pub tip: Oid,
 }
 
 /// A local branch and its upstream.

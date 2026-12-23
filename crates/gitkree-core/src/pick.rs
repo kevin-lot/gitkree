@@ -21,13 +21,6 @@ use crate::rebase::{
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
-/// What a cherry-pick did: the old commit of the branch and its new one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Picked {
-    pub new_tip: Oid,
-    pub old_tip: Oid,
-}
-
 /// Why a cherry-pick is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -44,6 +37,13 @@ pub enum Refusal {
     Rebase(#[from] RebaseRefusal),
     #[error("the commit has no parent: cherry-pick it with git")]
     Root,
+}
+
+/// What a cherry-pick did: the old commit of the branch and its new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub new_tip: Oid,
+    pub old_tip: Oid,
 }
 
 /// Applies commits on the local branch `branch`, a short name: the first one of `commits` first. The new

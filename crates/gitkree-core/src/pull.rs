@@ -23,15 +23,6 @@ use crate::settings;
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
-/// What a pull did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pulled {
-    /// The number of the commits that the branch got. 0 when it had them all.
-    pub commits: usize,
-    /// The last commit of the branch before the pull.
-    pub old: Oid,
-}
-
 /// Why a pull is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -48,6 +39,15 @@ pub enum Refusal {
     OwnCommits,
     #[error("{0}")]
     Rebase(#[from] rebase::Refusal),
+}
+
+/// What a pull did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pulled {
+    /// The number of the commits that the branch got. 0 when it had them all.
+    pub commits: usize,
+    /// The last commit of the branch before the pull.
+    pub old: Oid,
 }
 
 /// Fetches the remote of the upstream of the local branch `branch`, a short name. An upstream that is a

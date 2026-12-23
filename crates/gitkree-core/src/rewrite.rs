@@ -44,16 +44,6 @@ pub enum Edit {
     },
 }
 
-/// A change that the user asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    /// The short name of the local branch.
-    pub branch: String,
-    pub edit: Edit,
-    /// The last commit of the branch when the user asked.
-    pub tip: Oid,
-}
-
 /// Why a change is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -76,6 +66,16 @@ pub enum Refusal {
     /// The files of the branch would not be the same after the move.
     #[error("the two commits change the same lines")]
     SameLines,
+}
+
+/// A change that the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The short name of the local branch.
+    pub branch: String,
+    pub edit: Edit,
+    /// The last commit of the branch when the user asked.
+    pub tip: Oid,
 }
 
 /// The commits of a branch from one commit to the last one.

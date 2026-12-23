@@ -41,33 +41,6 @@ use crate::squash::{
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
-/// What a rebase does. The user confirms it, then [`apply`] refuses to do something different.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Plan {
-    /// The short name of the branch.
-    pub branch: String,
-    /// The full name of the branch that gets the commits.
-    pub onto: String,
-    pub onto_tip: Oid,
-    /// The number of the commits of the branch that a remote branch has.
-    pub pushed: usize,
-    /// The first commits of the branch, when `onto` already has their changes: the rebase leaves them out.
-    pub skipped: Vec<Skipped>,
-    /// The last commit of the branch before the rebase.
-    pub tip: Oid,
-    /// The summaries of the commits to write again, the oldest first. Empty when the branch only moves forward.
-    pub written: Vec<String>,
-}
-
-/// What a rebase did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rebased {
-    /// The number of the new commits.
-    pub commits: usize,
-    /// The last commit of the branch after the rebase.
-    pub new_tip: Oid,
-}
-
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -100,6 +73,33 @@ pub enum Refusal {
     Unsupported(&'static str),
     #[error("the branch already has all the commits of the other one")]
     UpToDate,
+}
+
+/// What a rebase does. The user confirms it, then [`apply`] refuses to do something different.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The short name of the branch.
+    pub branch: String,
+    /// The full name of the branch that gets the commits.
+    pub onto: String,
+    pub onto_tip: Oid,
+    /// The number of the commits of the branch that a remote branch has.
+    pub pushed: usize,
+    /// The first commits of the branch, when `onto` already has their changes: the rebase leaves them out.
+    pub skipped: Vec<Skipped>,
+    /// The last commit of the branch before the rebase.
+    pub tip: Oid,
+    /// The summaries of the commits to write again, the oldest first. Empty when the branch only moves forward.
+    pub written: Vec<String>,
+}
+
+/// What a rebase did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rebased {
+    /// The number of the new commits.
+    pub commits: usize,
+    /// The last commit of the branch after the rebase.
+    pub new_tip: Oid,
 }
 
 /// Does the rebase that the user confirmed. A commit whose changes are already there is dropped.

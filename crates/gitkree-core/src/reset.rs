@@ -19,17 +19,6 @@ use crate::git::{
 };
 use crate::rebase;
 
-/// A reset that the user confirmed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    /// The short name of the local branch.
-    pub branch: String,
-    /// The commit that the branch moves to.
-    pub target: Oid,
-    /// The last commit of the branch when the user confirmed.
-    pub tip: Oid,
-}
-
 /// Why a reset is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -44,6 +33,17 @@ pub enum Refusal {
     Open(#[from] OpenError),
     #[error("the branch is already at this commit")]
     UpToDate,
+}
+
+/// A reset that the user confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The short name of the local branch.
+    pub branch: String,
+    /// The commit that the branch moves to.
+    pub target: Oid,
+    /// The last commit of the branch when the user confirmed.
+    pub tip: Oid,
 }
 
 /// Moves the branch of the order from its tip to its target. The worktree that has the branch keeps

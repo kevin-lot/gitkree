@@ -41,15 +41,6 @@ pub enum Files {
     One(ChangedFile),
 }
 
-/// A change of the index of a worktree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    pub action: Action,
-    pub files: Files,
-    /// The folder of the worktree.
-    pub worktree: PathBuf,
-}
-
 /// Why the index does not change.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -62,6 +53,15 @@ pub enum Refusal {
     Git(#[source] git2::Error),
     #[error(transparent)]
     Open(#[from] OpenError),
+}
+
+/// A change of the index of a worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub action: Action,
+    pub files: Files,
+    /// The folder of the worktree.
+    pub worktree: PathBuf,
 }
 
 /// Changes the index of the worktree of the order, and gives the number of the paths that change.

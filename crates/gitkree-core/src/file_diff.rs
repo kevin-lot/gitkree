@@ -23,6 +23,11 @@ use crate::changes::{
 };
 use crate::git;
 
+/// A comparison of the files of a worktree: [`changes::staged_diff`], [`changes::unstaged_diff`] or
+/// [`changes::worktree_diff`].
+type WorktreeCompare =
+    for<'repo> fn(&'repo Repository, &mut DiffOptions) -> Result<Diff<'repo>, FilesError>;
+
 /// The lines of context that show all the file: more than the lines of a file of `MAX_BYTES`, and
 /// small enough for the sums of xdiff in a 32-bit `long`.
 const FILE_CONTEXT: u32 = 0x0040_0000;
@@ -31,11 +36,6 @@ const MAX_BYTES: usize = 2_000_000;
 const MAX_LINES: usize = 50_000;
 /// The most characters of a line: a generated file can have all its text on one line.
 const MAX_LINE_CHARS: usize = 2000;
-
-/// A comparison of the files of a worktree: [`changes::staged_diff`], [`changes::unstaged_diff`] or
-/// [`changes::worktree_diff`].
-type WorktreeCompare =
-    for<'repo> fn(&'repo Repository, &mut DiffOptions) -> Result<Diff<'repo>, FilesError>;
 
 /// The lines around the changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -74,6 +74,27 @@ pub enum FileDiff {
     Whitespace,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Added,
+    Context,
+    Deleted,
+    /// The title of a group of lines: `@@ -1,4 +1,5 @@`.
+    Hunk,
+    /// A remark of git: the file has no newline at its end.
+    Note,
+}
+
+/// What the diff does with the whitespace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Whitespace {
+    /// A change of the whitespace only, and the blank lines that are added or removed, are not in
+    /// the diff.
+    Hidden,
+    #[default]
+    Shown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     /// The line ends with CRLF, and a different changed line does not.
@@ -84,17 +105,6 @@ pub struct Line {
     /// The line number before the change.
     pub old_number: Option<u32>,
     pub text: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineKind {
-    Added,
-    Context,
-    Deleted,
-    /// The title of a group of lines: `@@ -1,4 +1,5 @@`.
-    Hunk,
-    /// A remark of git: the file has no newline at its end.
-    Note,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,16 +119,6 @@ pub struct TextDiff {
 pub struct View {
     pub context: Context,
     pub whitespace: Whitespace,
-}
-
-/// What the diff does with the whitespace.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Whitespace {
-    /// A change of the whitespace only, and the blank lines that are added or removed, are not in
-    /// the diff.
-    Hidden,
-    #[default]
-    Shown,
 }
 
 /// Gives the diff of a file of a change set. `path` is a folder of the repository. `file` comes from
