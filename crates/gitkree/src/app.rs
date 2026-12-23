@@ -186,8 +186,10 @@ const COUNTER_W: f32 = 40.0;
 const DESCRIPTION_H: f32 = 180.0;
 /// The lowest height of the description of a commit.
 const DESCRIPTION_MIN_H: f32 = 40.0;
-/// The height that a high description leaves to the people and to the files.
-const DESCRIPTION_REST_H: f32 = 260.0;
+/// The height that a high description leaves: its line, 3 lines of people and worktrees, a separator, the title of
+/// the files and 5 files.
+const DESCRIPTION_REST_H: f32 =
+    9.0 * theme::ROW_H + 2.0 * (theme::MEDIUM + 2.0 * theme::SMALL) + theme::SMALL;
 /// The height of a line of the description.
 const DESCRIPTION_ROW_H: f32 = 20.0;
 /// The name of the panel of the details.
@@ -4065,6 +4067,43 @@ mod tests {
             deleted_text("feature", &Err(delete::Refusal::Head)),
             "No deletion of feature: it is the HEAD of the repository"
         );
+    }
+
+    #[test]
+    fn description_leaves_space_for_five_files() {
+        let mut app = empty_app();
+        app.saved.description_h = Some(5000.0);
+        let mut snap = commit_menu::tests::snapshot();
+        let commit = snap.commits.first_mut().unwrap();
+        commit.description = "a line\n".repeat(200);
+        let oid = commit.oid;
+        app.files = Some(CommitFiles {
+            project: snap.path.clone(),
+            range: CommitRange::one(oid),
+            state: FilesState::Ready(vec![changed_file("cart.rs"); 50]),
+        });
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(380.0, 900.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = theme::tests::context().run_ui(input, |ui| {
+            app.commit_details(ui, &snap, oid);
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let files = output
+            .shapes
+            .iter()
+            .filter(|shown| match &shown.shape {
+                egui::Shape::Text(text) => {
+                    return text.galley.text() == "cart.rs"
+                        && shown.clip_rect.contains_rect(text.visual_bounding_rect());
+                }
+                _ => return false,
+            })
+            .count();
+        assert_eq!(files, 5);
     }
 
     #[test]

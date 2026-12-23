@@ -120,6 +120,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_drag_near_the_bottom_scrolls_a_long_list() {
+        let ctx = theme::tests::context();
+        let projects: Vec<PathBuf> = (0..40_u8)
+            .map(|name| return PathBuf::from(name.to_string()))
+            .collect();
+        let mut offset = 0.0;
+        for time in 0..40_u8 {
+            let input = egui::RawInput {
+                events: vec![egui::Event::PointerMoved(egui::pos2(20.0, 290.0))],
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(200.0, 300.0),
+                )),
+                time: Some(f64::from(time) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::DragAndDrop::set_payload(
+                    ui.ctx(),
+                    Dragged {
+                        name: "0".to_owned(),
+                        project: PathBuf::from("0"),
+                    },
+                );
+                let side = ui.max_rect();
+                let area = egui::ScrollArea::vertical().show(ui, |list| {
+                    let rows: Vec<Rangef> = projects
+                        .iter()
+                        .map(|_| {
+                            let size = egui::vec2(100.0, theme::TITLE_H);
+                            return list.allocate_space(size).1.y_range();
+                        })
+                        .collect();
+                    show(list, &projects, &rows, side);
+                });
+                offset = area.state.offset().y;
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+        }
+        assert!(offset > 100.0, "{offset}");
+    }
+
+    #[test]
     fn move_to_puts_the_project_at_the_line() {
         let moved = |name: &str, place| {
             let mut projects = ["a", "b", "c"].map(PathBuf::from).to_vec();
