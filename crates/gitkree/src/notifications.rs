@@ -195,6 +195,7 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
         .show(ctx, |ui| {
             let mut is_clicked = false;
             Frame::popup(ui.style())
+                .corner_radius(theme::RADIUS_DIALOG)
                 .inner_margin(theme::PANEL_MARGIN)
                 .show(ui, |inside| {
                     inside.set_width(WIDTH);

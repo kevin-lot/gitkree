@@ -2904,6 +2904,7 @@ fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
     }
     let mut action = response.clicked().then_some(FolderAction::Open);
     response.context_menu(|menu| {
+        theme::menu_rows(menu);
         if menu.button("Copy path").clicked() {
             action = Some(FolderAction::Copy);
             menu.close();

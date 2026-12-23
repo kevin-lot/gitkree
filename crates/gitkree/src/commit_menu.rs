@@ -1,5 +1,5 @@
-//! The selection of more than one commit in the graph, and the menu of the selected commits. The menu has a
-//! block for each checked out branch that has the commits.
+//! The selection of more than one commit in the graph, and the menu of the selected commits. The menu has the
+//! actions of `main`, then a submenu for each other checked out branch that has the commits.
 
 use eframe::egui::{
     self,
@@ -25,6 +25,10 @@ use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
 use crate::rewrite_dialog;
+use crate::theme;
+
+/// The branch whose actions show without a submenu.
+const MAIN: &str = "main";
 
 /// What the user chooses in the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +58,15 @@ struct Block {
 struct MenuButton {
     action: CommitAction,
     text: String,
+}
+
+/// The parts of the menu.
+#[derive(Debug, PartialEq, Eq)]
+struct MenuParts {
+    /// The branch whose actions show at once.
+    first: Option<Block>,
+    /// The branches with a submenu.
+    others: Vec<Block>,
 }
 
 /// The branch of the item, when a worktree with a folder has it.
@@ -143,19 +156,32 @@ pub(crate) fn show(
     snap: &RepoSnapshot,
     commits: &[Oid],
 ) -> Option<CommitAction> {
+    theme::menu_rows(ui);
     let mut chosen = None;
-    let blocks = blocks(snap, commits);
-    let is_empty = blocks.is_empty();
-    for (position, block) in blocks.into_iter().enumerate() {
-        if position > 0 {
-            ui.separator();
-        }
-        ui.label(RichText::new(block.branch.as_str()).small().weak());
-        for button in block.buttons {
-            if ui.button(button.text).clicked() {
-                chosen = Some(button.action);
+    let MenuParts { first, others } = menu_parts(blocks(snap, commits));
+    let is_empty = first.is_none() && others.is_empty();
+    match first {
+        None => {}
+        Some(block) => {
+            ui.label(RichText::new(block.branch.as_str()).small().weak());
+            chosen = buttons(ui, block.buttons);
+            if !others.is_empty() {
+                ui.separator();
             }
         }
+    }
+    for block in others {
+        let name = block.branch.as_str();
+        // After a refresh, an open submenu must not show the actions of a different branch. `push_id` is not enough:
+        // its id changes with the number of the widgets above
+        let own_id = egui::UiBuilder::new().scope_id(ui.scope_id().with(name));
+        let submenu = ui.scope_builder(own_id, |row| {
+            return row.menu_button(name, |inside| {
+                theme::menu_rows(inside);
+                return buttons(inside, block.buttons);
+            });
+        });
+        chosen = submenu.inner.inner.flatten().or(chosen);
     }
     let has_reason = commits.len() > 1;
     if is_empty && has_reason {
@@ -207,6 +233,17 @@ fn blocks(snap: &RepoSnapshot, commits: &[Oid]) -> Vec<Block> {
         .collect();
 }
 
+/// Shows the actions of a branch, and gives the one that the user clicks.
+fn buttons(ui: &mut egui::Ui, buttons: Vec<MenuButton>) -> Option<CommitAction> {
+    let mut chosen = None;
+    for button in buttons {
+        if ui.button(button.text).clicked() {
+            chosen = Some(button.action);
+        }
+    }
+    return chosen;
+}
+
 /// The possible actions on one commit of a branch whose last commit is `tip`.
 fn commit_actions(snap: &RepoSnapshot, branch: &BranchName, tip: Oid, at: Oid) -> Vec<MenuButton> {
     let commit = match snap.commit(at) {
@@ -254,6 +291,22 @@ fn commit_actions(snap: &RepoSnapshot, branch: &BranchName, tip: Oid, at: Oid) -
     .into_iter()
     .flatten()
     .collect();
+}
+
+/// Puts `main` first. A branch alone has no submenu.
+fn menu_parts(mut blocks: Vec<Block>) -> MenuParts {
+    let main = blocks
+        .iter()
+        .position(|block| return block.branch.as_str() == MAIN);
+    let first = match (main, blocks.len()) {
+        (Some(position), _) => Some(blocks.remove(position)),
+        (None, 1) => blocks.pop(),
+        (None, _) => None,
+    };
+    return MenuParts {
+        first,
+        others: blocks,
+    };
 }
 
 /// The button of a move. A dialog asks first when a remote has the commits.
@@ -525,6 +578,43 @@ pub(crate) mod tests {
         assert_eq!(valid(marked.clone(), [4, 3]), [], "the keyboard moved");
         assert_eq!(valid(marked, [2, 2]), []);
         assert_eq!(valid(vec![oid(4), oid(9)], [4, 4]), [], "one is gone");
+    }
+
+    #[test]
+    fn menu_shows_main_first_and_the_other_branches_in_submenus() {
+        let of = |names: &[&str]| {
+            let blocks = names
+                .iter()
+                .map(|name| {
+                    return Block {
+                        branch: branch_name(name),
+                        buttons: Vec::new(),
+                    };
+                })
+                .collect();
+            let MenuParts { first, others } = menu_parts(blocks);
+            return (
+                first.map(|block| return block.branch.to_string()),
+                others
+                    .iter()
+                    .map(|block| return block.branch.to_string())
+                    .collect::<Vec<_>>(),
+            );
+        };
+        let texts = |names: &[&str]| -> Vec<String> {
+            return names.iter().map(|name| return (*name).to_owned()).collect();
+        };
+        assert_eq!(
+            of(&["shop", "main", "shop-cart"]),
+            (Some("main".to_owned()), texts(&["shop", "shop-cart"]))
+        );
+        assert_eq!(of(&["shop"]), (Some("shop".to_owned()), Vec::new()));
+        assert_eq!(
+            of(&["shop", "shop-cart"]),
+            (None, texts(&["shop", "shop-cart"])),
+            "main does not have the commit"
+        );
+        assert_eq!(of(&[]), (None, Vec::new()));
     }
 
     #[test]

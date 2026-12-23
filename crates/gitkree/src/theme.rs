@@ -42,6 +42,10 @@ pub(crate) const MEDIUM: f32 = 16.0;
 pub(crate) const PANEL_MARGIN: Margin = Margin::same(16);
 /// The corners of a button, of a field and of a row.
 pub(crate) const RADIUS: CornerRadius = CornerRadius::same(8);
+/// The corners of a dialog and of a notification.
+pub(crate) const RADIUS_DIALOG: CornerRadius = CornerRadius::same(12);
+/// The corners of a menu, of its rows and of a tooltip.
+pub(crate) const RADIUS_MENU: CornerRadius = CornerRadius::same(4);
 pub(crate) const RED: Color32 = Color32::from_rgb(226, 75, 74);
 /// The height of a row, of a button and of a field.
 pub(crate) const ROW_H: f32 = 28.0;
@@ -109,8 +113,6 @@ const LIGHT_CONTRAST: Grays = Grays {
     weak: Color32::from_rgb(0x3a, 0x3a, 0x42),
 };
 const MODAL_MARGIN: Margin = Margin::same(24);
-/// The corners of a dialog, of a menu and of a notification.
-const RADIUS_DIALOG: CornerRadius = CornerRadius::same(12);
 const REGULAR: &str = "inter";
 const STRONG: &str = "inter-strong";
 /// How near a background is to its color.
@@ -225,6 +227,19 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(Color32::BLACK, INK);
 }
 
+/// Gives the rows of a menu the same corners as the menu. Each submenu needs it.
+pub(crate) fn menu_rows(ui: &mut egui::Ui) {
+    let widgets = &mut ui.visuals_mut().widgets;
+    for widget in [
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        widget.corner_radius = RADIUS_MENU;
+    }
+}
+
 /// A dialog over the window, with space around its content.
 pub(crate) fn modal(ctx: &egui::Context, name: &str) -> egui::Modal {
     let frame = egui::Frame::popup(&ctx.global_style())
@@ -327,7 +342,7 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
     visuals.window_fill = grays.surface;
     visuals.window_stroke = Stroke::new(1.0, grays.line);
     visuals.window_corner_radius = RADIUS_DIALOG;
-    visuals.menu_corner_radius = RADIUS_DIALOG;
+    visuals.menu_corner_radius = RADIUS_MENU;
     visuals.weak_text_color = Some(grays.weak);
     visuals.error_fg_color = ink(visuals, RED);
     visuals.warn_fg_color = ink(visuals, AMBER);

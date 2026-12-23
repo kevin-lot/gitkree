@@ -18,8 +18,13 @@ The user prepares a branch before its pull request: the order of the commits, th
 | Right-click on a different commit | Selects this commit only, then opens the menu. |
 
 ### Menu of one commit
-The menu has a block for each checked out branch that has the commit, with the name of the branch. An action that is
-not possible does not show.
+The menu has the actions of each checked out branch that has the commit. An action that is not possible does not show.
+The reason of the order is in [0040](../decision/0040-main-first-in-the-menu-of-a-commit.md).
+
+- `main` is first: its name, then its actions.
+- Each other branch has one row with an arrow. The pointer on the row opens its actions on the right.
+- A branch that is alone in the menu shows its actions at once, without a submenu.
+- When `main` does not have the commit, or when no worktree has `main`, the menu has only the rows of the other branches.
 
 | Action | Shows when | Result |
 |---|---|---|
@@ -41,7 +46,8 @@ The commits must follow each other. If not, the panel tells it in place of the f
 
 ### Menu of several commits
 "Squash N commits…" makes one commit of them. The dialog has their messages, the oldest first. The commits must follow
-each other in a checked out branch. If not, the menu tells it.
+each other in a checked out branch. If not, the menu tells it. The branches have the same order and the same submenus
+as in the menu of one commit.
 
 ### Dialog
 - A message has a text field. The button is off when the text is empty.

@@ -130,7 +130,8 @@ branch starts at this commit. You can also drag a branch: the new one starts at 
 changes: double-click the branch to switch to it. A name that a branch already has is refused.
 
 ### Change the commits of a branch
-Right-click a commit in the graph. The menu has a part for each branch of a worktree that has the commit:
+Right-click a commit in the graph. The menu shows the actions of `main` first. Each other branch of a worktree that has
+the commit has one row: put the pointer on it to open its actions. A branch alone shows its actions at once.
 
 - **Move up**, **Move down**: the commit changes its place with the next one or with the one before.
 - **Reset to here…**: the branch goes back to this commit, as `git reset --soft`. The files stay, and the
