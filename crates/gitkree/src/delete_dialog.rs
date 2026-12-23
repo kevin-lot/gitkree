@@ -145,8 +145,15 @@ fn loss_text(unmerged: &Unmerged) -> String {
                 "No commit is lost: all of them are in {main} or in the upstream of the branch."
             );
         }
-        (0, _) => {
+        (0, _) if unmerged.is_in_main => {
             return format!("No change is lost: {main} has the ones of the branch, in {places}.");
+        }
+        (0, skipped) => {
+            return format!(
+                "No change is lost: {main} has the ones of {}, in {places}. Only the upstream of the \
+                 branch has the others.",
+                commits_text(skipped)
+            );
         }
         (_, 0) => return lost,
         (_, skipped) => {
@@ -229,6 +236,12 @@ mod tests {
         squashed.count = 0;
         assert_eq!(
             loss_text(&squashed),
+            "No change is lost: main has the ones of 1 commit, in 02020202. Only the upstream of the \
+             branch has the others."
+        );
+        squashed.is_in_main = true;
+        assert_eq!(
+            loss_text(&squashed),
             "No change is lost: main has the ones of the branch, in 02020202."
         );
     }
@@ -236,6 +249,7 @@ mod tests {
     fn unmerged() -> Unmerged {
         return Unmerged {
             count: 2,
+            is_in_main: false,
             main: "main".to_owned(),
             skipped: Vec::new(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),

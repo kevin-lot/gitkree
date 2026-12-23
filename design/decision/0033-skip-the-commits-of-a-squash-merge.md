@@ -16,7 +16,8 @@ In the history of gitkree, `git rebase` fails on 46 of the 70 branches after the
 - It does the squash merge again in memory, on the parent of this commit: first with all the commits of the branch, then
   with one less each time. The same files as in the commit prove that the commits are in it.
 - After a match, it continues with the other commits of the branch: a pile of branches has more than one squash merge.
-- A commit that changes a file that the branch does not change is not tested: this makes the search fast.
+- A commit that changes a file that the branch does not change is not tested. The branch must also have no file that
+  nobody else changed. This makes the search fast.
 
 The rebase leaves these commits out, and the dialog shows them before the click. The deletion does not count them as
 lost.
@@ -33,5 +34,8 @@ lost.
   rebase is then as before: a conflict changes nothing.
 - A branch with a merge commit is found only when all of it is there. It then moves forward: gitkree does not write a merge
   commit again.
-- When the other branch reverted the squash merge, the commits are still skipped, because its history has them.
+- When the other branch reverted the squash merge, the commits are not skipped: their changes are not there any more. A new
+  squash merge of the same commits counts.
+- The search writes nothing in the repository: its merges are in memory.
+- In a partial clone, a file that is not on the computer stops the search. The deletion then counts all the commits.
 - The deletion of a branch of a remote does not use it.
