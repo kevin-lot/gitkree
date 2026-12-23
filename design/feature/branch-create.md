@@ -7,7 +7,7 @@ A fix starts at an old commit, or the user wants to keep a commit that no branch
 terminal: see [0006](../decision/0006-create-a-branch.md).
 
 ## Feature
-A commit of the graph dropped on the button "new branch" of the sidebar opens the dialog. A branch dropped on this
+A commit of the graph dropped on the button "new branch" over the graph opens the dialog. A branch dropped on this
 button opens the same dialog, for the last commit of this branch: see
 [worktree slots](worktree-slots.md#drag-and-drop).
 

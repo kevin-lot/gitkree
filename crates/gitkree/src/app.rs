@@ -668,12 +668,13 @@ impl GitkreeApp {
             };
         });
         let uncommitted = uncommitted_rows(snap, ui.visuals());
-        let (mut switch, mut action) = (None, None);
+        let (mut switch, mut action, mut dropped) = (None, None, None);
         graph_view::show(
             ui,
             snap,
             graph_view::ViewState {
                 action: &mut action,
+                dropped: &mut dropped,
                 lane_masks: &colors.lane_masks,
                 marked: &mut self.marked,
                 masks: &colors.masks,
@@ -685,6 +686,10 @@ impl GitkreeApp {
             },
         );
         self.marked_shown = self.selected.as_ref().and_then(graph_view::selected_commit);
+        // Not `open_dialog`: the snapshot is not in `repos` during the drawing of the graph
+        self.dialog = dropped
+            .map(|topic| return Dialog::open(&snap.path, snap, &self.saved.options, topic))
+            .or_else(|| return self.dialog.take());
         match switch {
             None => {}
             Some(full) => self.switch_branch(snap, full),
@@ -4134,6 +4139,57 @@ mod tests {
             .filter(|shown| return is_shown(shown))
             .count();
         assert_eq!(files, 5);
+    }
+
+    #[test]
+    fn drop_of_a_commit_on_a_button_of_the_graph_opens_its_dialog() {
+        let mut app = empty_app();
+        let mut snap = commit_menu::tests::snapshot();
+        snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
+        let ctx = theme::tests::context();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 500.0),
+                )),
+                ..Default::default()
+            };
+            // As in the window: `repos` does not have the snapshot
+            let mut output = ctx.run_ui(input, |ui| app.graph(ui, &snap));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output.shapes.clone();
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
+                .unwrap();
+        };
+        let button = |pos: egui::Pos2, pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        let title = place(&frame(Vec::new()), "message");
+        let row = title + egui::vec2(0.0, theme::TITLE_H + theme::MEDIUM);
+        frame(vec![egui::Event::PointerMoved(row)]);
+        frame(vec![button(row, true)]);
+        frame(vec![egui::Event::PointerMoved(
+            row + egui::vec2(20.0, 20.0),
+        )]);
+        let target = place(&frame(Vec::new()), "new branch");
+        frame(vec![egui::Event::PointerMoved(target)]);
+        frame(vec![button(target, false)]);
+        assert!(matches!(app.dialog, Some(Dialog::Setting(_))));
     }
 
     fn empty_app() -> GitkreeApp {

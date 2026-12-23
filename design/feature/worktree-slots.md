@@ -50,8 +50,9 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
   counts: "switch" in green, "rebase onto" in purple, "cherry-pick" in blue.
 - The place under the pointer has a background in this color. No place has a dashed line.
 - The row that the user drags shows "dragged", and its name follows the pointer.
-- Buttons show under the remote branches during the drag of a branch or of one commit
-  ([0021](../decision/0021-the-look-of-the-app.md)). A button that is off is gray, and gives the reason under
+- Buttons show under the remote branches during the drag of a branch
+  ([0021](../decision/0021-the-look-of-the-app.md)), and over the graph during the drag of one commit
+  ([0034](../decision/0034-put-the-buttons-of-a-commit-over-the-graph.md)). A button that is off is gray, and gives the reason under
   the pointer. "rename" and "set upstream" are always gray: they only open a dialog.
 
 | Drag | Drop on | Result | Git |
@@ -65,8 +66,8 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 | A local branch | "rename" | The [rename](branch-rename.md) dialog. | `git branch --move` |
 | A local branch | "set upstream" | The [upstream](branch-upstream.md) dialog. | `git branch --set-upstream-to` |
 | Commits of the graph | A local branch that does not have them | They are applied on the branch, the oldest first. | `git cherry-pick` |
-| One commit of the graph | "new branch" | A dialog for the name, empty. | `git branch` |
-| One commit of the graph | "new worktree" | A dialog for the name of a new branch, empty. The folder gets this name. | `git worktree add -b` |
+| One commit of the graph | "new branch", over the graph | A dialog for the name, empty. | `git branch` |
+| One commit of the graph | "new worktree", over the graph | A dialog for the name of a new branch, empty. The folder gets this name. | `git worktree add -b` |
 
 A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go
 into a worktree.

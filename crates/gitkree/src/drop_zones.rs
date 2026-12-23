@@ -1,5 +1,6 @@
-//! The buttons under the items of the sidebar during a drag. A branch or a commit gives a new branch or a new
-//! worktree. A branch can also go away, and a local branch gets a new name or a new upstream.
+//! The buttons of a drag. A branch or a commit gives a new branch or a new worktree. A branch can also go away, and
+//! a local branch gets a new name or a new upstream. The buttons of a branch are under the items of the sidebar, and
+//! the ones of a commit are in place of the titles of the graph.
 
 use eframe::egui::{
     self,
@@ -31,6 +32,8 @@ use crate::theme;
 /// The space between two buttons.
 const GAP: f32 = theme::SMALL;
 const LABEL_FONT: f32 = 12.0;
+/// The space on each side of the text of a button that has the width of its text.
+const LABEL_PAD: f32 = theme::MEDIUM;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
 /// The line below the buttons that tells why one is off.
@@ -38,14 +41,30 @@ const REASON_H: f32 = theme::ROW_H;
 const ZONE_H: f32 = theme::ROW_H;
 
 /// A button that accepts the dragged thing, or tells why it does not.
-struct Zone {
+pub(crate) struct Zone {
     color: Color32,
     label: &'static str,
     /// What a drop opens, or why the button is off.
     state: Result<Topic, String>,
 }
 
-/// The height of the buttons for the dragged thing, and of the line below them. None without a button.
+/// The buttons for a dragged commit. More than one commit has none: only a branch gets them.
+pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[Zone; 2]> {
+    let dragged = drag::current(ctx, snap).or_none()?;
+    match &dragged.kind {
+        DragKind::Commits(commits) if commits.len() == 1 => {
+            let at = commits.first().copied().or_none()?;
+            let start = Start::Commit {
+                at,
+                name: String::new(),
+            };
+            return Some(new_zones(Field::Create(at, None), Ok(start)));
+        }
+        DragKind::Branch(_) | DragKind::Commits(_) => return None,
+    }
+}
+
+/// The height of the buttons for the dragged branch, and of the line below them. None without a button.
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -62,7 +81,7 @@ pub(crate) fn pinned(place: egui::Rect, list: egui::Rect) -> egui::Rect {
     return place.translate(egui::vec2(0.0, top - place.top()));
 }
 
-/// Shows the buttons in `place` during a drag, and gives the dialog that a drop opens.
+/// Shows the buttons in `place` during the drag of a branch, and gives the dialog that a drop opens.
 pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) -> Option<Topic> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -82,6 +101,28 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
                 .inner;
         })
         .inner;
+}
+
+/// Shows the buttons of a commit from the left of `place`, each one as wide as its text, and gives the dialog that a
+/// drop opens.
+pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 2]) -> Option<Topic> {
+    let mut found = None;
+    let mut left = place.left();
+    for shown in zones {
+        let font = egui::FontId::proportional(LABEL_FONT);
+        let text = shown.label.to_owned();
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, font, Color32::PLACEHOLDER);
+        let size = egui::vec2(galley.size().x + 2.0 * LABEL_PAD, ZONE_H);
+        let rect = egui::Rect::from_min_size(egui::pos2(left, place.top()), size);
+        left = rect.right() + GAP;
+        let response = ui.allocate_rect(rect, egui::Sense::hover());
+        found = zone(ui, shown, &response)
+            .and_then(Result::ok)
+            .or_else(|| return found.take());
+    }
+    return found;
 }
 
 /// The buttons for a branch: its full name. None when the snapshot does not have it any more.
@@ -170,8 +211,8 @@ fn new_zones(branch: Field, start: Result<Start, String>) -> [Zone; 2] {
 
 /// Draws one button, and gives its dialog when the user drops the thing on it, or why it is off when the
 /// pointer is on it.
-fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic, String>> {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Result<Topic, String>> {
+    let rect = response.rect;
     let is_pointed = response.contains_pointer();
     let (fill, text) = zone_colors(ui.visuals(), &shown, is_pointed);
     ui.painter().rect_filled(rect, theme::RADIUS, fill);
@@ -212,7 +253,8 @@ fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String
     let mut found = None;
     ui.horizontal(|line| {
         for shown in zones {
-            found = zone(line, shown, size).or_else(|| return found.take());
+            let response = line.allocate_exact_size(size, egui::Sense::hover()).1;
+            found = zone(line, shown, &response).or_else(|| return found.take());
         }
     });
     return found;
@@ -235,19 +277,11 @@ fn zone_lines(ui: &mut egui::Ui, lines: Vec<Vec<Zone>>) -> Option<Topic> {
     }
 }
 
-/// The lines of buttons for the dragged thing. More than one commit has none: only a branch gets them.
+/// The lines of buttons of the sidebar for the dragged thing. Only a branch has some.
 fn zones(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Zone>>> {
     match kind {
         DragKind::Branch(full) => return branch_zones(snap, full),
-        DragKind::Commits(commits) => {
-            let at = commits.first().copied().or_none()?;
-            let start = Start::Commit {
-                at,
-                name: String::new(),
-            };
-            return (commits.len() == 1)
-                .then(|| return vec![new_zones(Field::Create(at, None), Ok(start)).into()]);
-        }
+        DragKind::Commits(_) => return None,
     }
 }
 
@@ -287,7 +321,12 @@ mod tests {
                 ..Default::default()
             };
             let mut topic = None;
-            let mut output = ctx.run_ui(input, |ui| topic = show(ui.ctx(), place, &snap));
+            let mut output = ctx.run_ui(input, |ui| {
+                topic = match commit_zones(ui.ctx(), &snap) {
+                    None => show(ui.ctx(), place, &snap),
+                    Some(zones) => show_line(ui, place, zones),
+                };
+            });
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
             return (topic, output.shapes.clone());
@@ -300,8 +339,14 @@ mod tests {
                 pressed,
             };
         };
-        let labels = zones(&snap, kind).unwrap().into_iter().flatten();
-        return labels.map(|zone| return zone.label).map(|label| {
+        let labels: Vec<&str> = match kind {
+            DragKind::Branch(_) => {
+                let shown = zones(&snap, kind).unwrap().into_iter().flatten();
+                shown.map(|zone| return zone.label).collect()
+            }
+            DragKind::Commits(_) => vec!["new branch", "new worktree"],
+        };
+        return labels.into_iter().map(|label| {
             let start = egui::pos2(10.0, 10.0);
             frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
             egui::DragAndDrop::set_payload(
@@ -465,7 +510,17 @@ mod tests {
                 Some(Topic::NewWorktree(start)),
             ]
         );
-        assert!(zones(&snapshot(), &DragKind::Commits(vec![at, at])).is_none());
+        assert!(zones(&snapshot(), &DragKind::Commits(vec![at])).is_none());
+        let ctx = theme::tests::context();
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Commits(vec![at, at]),
+                project: snapshot().path,
+            },
+        );
+        assert!(commit_zones(&ctx, &snapshot()).is_none());
     }
 
     #[test]
