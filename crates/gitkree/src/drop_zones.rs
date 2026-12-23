@@ -4,7 +4,6 @@
 use eframe::egui::{
     self,
     Color32,
-    RichText,
 };
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::RepoSnapshot;
@@ -34,8 +33,6 @@ use crate::worktree_dialog::Place;
 const GAP: f32 = theme::SMALL;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
-/// The line below the buttons that tells why one is off.
-const REASON_H: f32 = theme::ROW_H;
 
 /// A button that accepts the dragged thing, or tells why it does not.
 pub(crate) struct Zone {
@@ -65,12 +62,13 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
     }
 }
 
-/// The height of the buttons for the dragged thing, and of the line below them. None without a button.
+/// The height of the buttons for the dragged thing. None without a button.
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
     let buttons: f32 = lines.iter().map(|_| return button::HEIGHT + GAP).sum();
-    return Some(buttons + REASON_H);
+    // The margin of the section is after the last line
+    return Some(buttons - GAP);
 }
 
 /// The place of the buttons on the screen: `place`, or the bottom of the list when `place` is below it.
@@ -117,9 +115,7 @@ pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) 
         let rect = egui::Rect::from_min_size(start, size);
         start.x = rect.right() + GAP;
         let response = ui.allocate_rect(rect, egui::Sense::hover());
-        found = zone(ui, shown, &response)
-            .and_then(Result::ok)
-            .or_else(|| return found.take());
+        found = zone(ui, shown, &response).or_else(|| return found.take());
     }
     return found;
 }
@@ -210,22 +206,27 @@ fn new_zones(branch: Field, start: Result<Place, String>) -> [Zone; 2] {
     ];
 }
 
-/// Draws one button, and gives its dialog when the user drops the thing on it, or why it is off when the
-/// pointer is on it.
-fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Result<Topic, String>> {
+/// Draws one button, and gives its dialog when the user drops the thing on it. With the pointer on a button that is off,
+/// the name that follows the pointer tells why.
+fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Topic> {
     let color = shown.state.is_ok().then_some(shown.color);
     button::drop(ui, response, shown.label, color);
     match shown.state {
-        Err(reason) => return response.contains_pointer().then_some(Err(reason)),
+        Err(reason) => {
+            if response.contains_pointer() {
+                drag::explain(ui.ctx(), reason);
+            }
+            return None;
+        }
         Ok(topic) => {
             response.dnd_release_payload::<Dragged>().or_none()?;
-            return Some(Ok(topic));
+            return Some(topic);
         }
     }
 }
 
 /// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
-fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String>> {
+fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Topic> {
     let count: f32 = zones.iter().map(|_| return 1.0).sum();
     let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
     let width = match zones.as_slice() {
@@ -245,21 +246,14 @@ fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String
     return found;
 }
 
-/// Draws the lines of buttons, and the reason of the one under the pointer below them.
+/// Draws the lines of buttons.
 fn zone_lines(ui: &mut egui::Ui, lines: Vec<Vec<Zone>>) -> Option<Topic> {
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
     let mut found = None;
     for zones in lines {
         found = zone_line(ui, zones).or_else(|| return found.take());
     }
-    match found.or_none()? {
-        Err(reason) => {
-            let text = RichText::new(reason).size(button::FONT).weak();
-            ui.add(egui::Label::new(text).truncate());
-            return None;
-        }
-        Ok(topic) => return Some(topic),
-    }
+    return found;
 }
 
 /// The lines of buttons of the sidebar for the dragged thing. A commit has none.
@@ -485,6 +479,54 @@ mod tests {
                 versus_main: None,
             }],
         };
+    }
+
+    #[test]
+    fn the_name_under_the_pointer_tells_why_a_button_is_off() {
+        let snap = snapshot();
+        let ctx = theme::tests::context();
+        let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(700.0, 100.0));
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            Dragged {
+                holders: Vec::new(),
+                kind: branch("refs/heads/feat/cart"),
+                project: snap.path.clone(),
+            },
+        );
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                show(ui.ctx(), place, &snap);
+                drag::ghost(ui.ctx());
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output
+                .shapes
+                .iter()
+                .filter_map(|clipped| {
+                    #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
+                    match &clipped.shape {
+                        egui::Shape::Text(text) => {
+                            let center = clipped.shape.visual_bounding_rect().center();
+                            return Some((text.galley.text().to_owned(), center));
+                        }
+                        _ => return None,
+                    }
+                })
+                .collect::<HashMap<_, _>>();
+        };
+        frame(Vec::new());
+        let places = frame(Vec::new());
+        let reason = "feat/cart\nfeat/cart is in cart";
+        for (label, expected) in [("new worktree", reason), ("new branch", "feat/cart")] {
+            frame(vec![egui::Event::PointerMoved(places[label])]);
+            assert!(frame(Vec::new()).contains_key(expected), "{label}");
+        }
     }
 
     #[test]

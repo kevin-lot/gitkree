@@ -1,6 +1,7 @@
 //! The confirmation of a force push: it tells the commits that the remote loses. It writes nothing: the worker
 //! does it.
 
+use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -17,7 +18,10 @@ use gitkree_core::push::{
     Refusal,
 };
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 
@@ -90,18 +94,13 @@ impl PushDialog {
             .plan
             .as_ref()
             .and_then(|plan| return plan.as_ref().ok());
-        let mut answer = self.is_new.then_some(Answer::Plan);
-        self.is_new = false;
-        theme::end_buttons(ui, |line| {
-            let push = line.add_enabled(plan.is_some(), button::normal("Force push"));
-            if push.clicked() {
-                answer = plan.cloned().map(Answer::Run);
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let asked = mem::take(&mut self.is_new).then_some(Answer::Plan);
+        let choice = EndButtons::new("Force push", plan.is_some()).show(ui);
+        match choice {
+            None => return asked,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return plan.cloned().map(Answer::Run),
+        }
     }
 
     /// Tells what the push replaces, or why it is refused.

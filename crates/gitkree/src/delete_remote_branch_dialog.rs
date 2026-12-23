@@ -17,7 +17,10 @@ use gitkree_core::delete_remote_branch::{
     Target,
 };
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 
@@ -104,24 +107,19 @@ impl DeleteRemoteBranchDialog {
                 .id_salt("typed")
                 .desired_width(f32::INFINITY),
         );
-        let mut answer = self.is_new.then_some(Answer::Plan);
+        let asked = self.is_new.then_some(Answer::Plan);
         if self.is_new {
             field.request_focus();
             self.is_new = false;
         }
         let confirmed = self.confirmed();
-        theme::end_buttons(ui, |line| {
-            let text = RichText::new(format!("Delete on {}", self.target.remote))
-                .color(line.visuals().error_fg_color);
-            let delete = line.add_enabled(confirmed.is_some(), button::normal(text));
-            if delete.clicked() {
-                answer = confirmed.cloned().map(Answer::Run);
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let label = format!("Delete on {}", self.target.remote);
+        let choice = EndButtons::new(&label, confirmed.is_some()).show(ui);
+        match choice {
+            None => return asked,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return confirmed.cloned().map(Answer::Run),
+        }
     }
 
     /// Tells what the deletion loses, or why it is refused.

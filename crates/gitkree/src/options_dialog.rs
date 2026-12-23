@@ -27,7 +27,10 @@ use serde::{
     Serialize,
 };
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::theme::{
     self,
     Choice,
@@ -203,17 +206,14 @@ impl OptionsDialog {
         if is_entered && options.is_none() {
             field.request_focus();
         }
-        let mut answer = None;
-        theme::end_buttons(ui, |line| {
-            let save = line.add_enabled(options.is_some(), button::main("Save"));
-            if save.clicked() || is_entered {
-                answer = options.map(Answer::Save);
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let choice = EndButtons::new("Save", options.is_some())
+            .show(ui)
+            .or_else(|| return is_entered.then_some(EndChoice::Main));
+        match choice {
+            None => return None,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return options.map(Answer::Save),
+        }
     }
 
     /// The folder of the example, or why the pattern gives none.

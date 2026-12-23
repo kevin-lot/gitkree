@@ -7,6 +7,10 @@ use std::path::{
 };
 use std::sync::Arc;
 
+use eframe::egui::text::{
+    LayoutJob,
+    TextFormat,
+};
 use eframe::egui::{
     self,
     Color32,
@@ -124,16 +128,22 @@ pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Arc<Dr
         .filter(|dragged| return dragged.project == snap.path);
 }
 
-/// Draws the name of the dragged thing next to the pointer.
+/// Tells why a place under the pointer does not accept the dragged thing. [`ghost`] shows it in the same frame.
+pub(crate) fn explain(ctx: &egui::Context, reason: String) {
+    ctx.data_mut(|data| return data.insert_temp(reason_id(), reason));
+}
+
+/// Draws the name of the dragged thing next to the pointer, and the text of [`explain`] under it.
 pub(crate) fn ghost(ctx: &egui::Context) {
     let thing =
         egui::DragAndDrop::payload::<Dragged>(ctx).map(|dragged| return ghost_name(&dragged.kind));
     let project = egui::DragAndDrop::payload::<project_order::Dragged>(ctx)
         .map(|dragged| return dragged.name.clone());
     let pointer = ctx.pointer_interact_pos();
+    let reason = ctx.data_mut(|data| return data.remove_temp::<String>(reason_id()));
     match (thing.or(project), pointer) {
         (None, _) | (_, None) => {}
-        (Some(name), Some(pos)) => ghost_at(ctx, name, pos),
+        (Some(name), Some(pos)) => ghost_at(ctx, &name, reason.as_deref(), pos),
     }
 }
 
@@ -191,16 +201,26 @@ pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind
     }
 }
 
-fn ghost_at(ctx: &egui::Context, name: String, pos: egui::Pos2) {
+fn ghost_at(ctx: &egui::Context, name: &str, reason: Option<&str>, pos: egui::Pos2) {
     let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drag_ghost"));
     let painter = ctx.layer_painter(layer);
     let visuals = ctx.global_style().visuals.clone();
-    let galley = painter.layout_no_wrap(
-        name,
-        egui::FontId::proportional(13.0),
-        visuals.strong_text_color(),
-    );
-    let text = egui::Rect::from_min_size(pos, galley.size()).translate(GHOST_OFFSET);
+    let font = egui::FontId::proportional(13.0);
+    let mut job =
+        LayoutJob::simple_singleline(name.to_owned(), font.clone(), visuals.strong_text_color());
+    match reason {
+        None => {}
+        Some(text) => {
+            let format = TextFormat::simple(font, visuals.weak_text_color());
+            job.break_on_newline = true;
+            job.append(&format!("\n{text}"), 0.0, format);
+        }
+    }
+    let galley = painter.layout_job(job);
+    let mut text = egui::Rect::from_min_size(pos, galley.size()).translate(GHOST_OFFSET);
+    // At the bottom of the window, the reason must stay visible
+    let below = (text.bottom() + GHOST_PADDING.y - ctx.content_rect().bottom()).max(0.0);
+    text = text.translate(egui::vec2(0.0, -below));
     painter.rect(
         text.expand2(GHOST_PADDING),
         theme::RADIUS,
@@ -234,6 +254,11 @@ fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<RefName> {
                 .collect();
         }
     }
+}
+
+/// Where [`explain`] keeps its text for [`ghost`].
+fn reason_id() -> egui::Id {
+    return egui::Id::unique("drag_reason");
 }
 
 #[cfg(test)]

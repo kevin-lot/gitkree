@@ -11,7 +11,8 @@ on it opens a dialog with the URL of `origin` ([0035](../decision/0035-edit-the-
 `origin`, the line of the open project has the word "add origin": a click opens the same dialog. See
 [0004](../decision/0004-write-the-settings-of-the-branches.md).
 
-- The title has a background under the pointer, as a branch. The other remotes cannot be dragged.
+- The title has no background under the pointer: only the shape of the pointer tells that a drag is possible. The other
+  remotes cannot be dragged.
 - The field is empty when `origin` does not exist. "Save" then creates it.
 - A separate push URL (`remote.origin.pushurl`) stays the same, as with `git remote set-url`.
 - The app does not test the URL: it does not use the network.

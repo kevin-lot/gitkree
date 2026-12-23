@@ -36,7 +36,7 @@ not count). The [worktree slots](worktree-slots.md) give the reason of this layo
 
 | Section | Content | Icon |
 |---|---|---|
-| Main worktree | The name of its folder, which stands out, then its branch. | none |
+| Main worktree | The name of its folder, which stands out, then its branch. | Phosphor `house` before the name of the folder |
 | Each linked worktree | The same. | Phosphor `link` before the name of the folder |
 | Local branches | The title "local branches", then the local branches that no worktree has. | Phosphor `laptop` before the title |
 | Each remote | The name of the remote, which stands out, then its branches without this name. | Phosphor `cloud` before the name of the remote |
@@ -49,6 +49,9 @@ not count). The [worktree slots](worktree-slots.md) give the reason of this layo
 - A worktree without a branch shows "detached at <short id>", with the Phosphor `warning` icon in the
   warning color. A worktree without a commit shows "no commit".
 - The tags are not items.
+- The icons and the dots have one column, with the same center, and the names have the next one.
+- The title of a linked worktree and the one of `origin` have no background under the pointer: a click on them does
+  nothing. The shape of the pointer tells that a drag is possible.
 
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 

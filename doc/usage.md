@@ -308,7 +308,7 @@ the last commit). Click a file to see its diff. A file that is staged, then chan
 the two lists.
 
 The ⊕ button of a file in "Not staged" stages it, and the ⊖ button of a file in "Staged" unstages it.
-"Stage all" and "Unstage all", next to the title of a list, move all its files. Only the index
+"stage all" and "unstage all", on the right of the title of a list, move all its files. Only the index
 changes: the files on the disk stay. A file with a filter driver, such as Git LFS, is refused: stage
 it with git.
 
@@ -318,8 +318,8 @@ the files that they change together. Click a file to see one diff for all of the
 <last>`.
 
 ### Commit
-Write the message under the list "Staged", then click "Commit" or press Ctrl+Enter. The commit has only
-the staged files. It needs the `git` program: your hooks run, and git signs if your config asks for it.
+Write the message above the lists, then click "Commit" or press Ctrl+Enter. The commit has only
+the staged files, and the button is off without one. It needs the `git` program: your hooks run, and git signs if your config asks for it.
 
 - To add the staged files to the last commit, check "amend": the field gets its message. The notification has the
   button "undo". When a remote has the commit, the next push is a [force push](#push).

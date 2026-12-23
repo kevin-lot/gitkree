@@ -25,7 +25,10 @@ use gitkree_core::names::{
     RefName,
 };
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::drag::local_name;
 use crate::theme;
 use crate::worktree_pattern;
@@ -138,17 +141,14 @@ impl WorktreeDialog {
         if is_entered && folder.is_none() {
             field.request_focus();
         }
-        let mut answer = None;
-        theme::end_buttons(ui, |line| {
-            let create = line.add_enabled(folder.is_some(), button::main("Create"));
-            if create.clicked() || is_entered {
-                answer = folder.map(|path| return self.answer(path));
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let choice = EndButtons::new("Create", folder.is_some())
+            .show(ui)
+            .or_else(|| return is_entered.then_some(EndChoice::Main));
+        match choice {
+            None => return None,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return folder.map(|path| return self.answer(path)),
+        }
     }
 
     /// The folder of the worktree. A name that is empty, or that is a path, gives none.

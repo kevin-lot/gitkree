@@ -26,8 +26,7 @@ the icons of [Commit files](commit-files.md). A click on a file shows its [diff]
 | Not staged (n) | The files on the disk and the index. | The index to the disk. |
 | Staged (n) | The index and the last commit. | The last commit to the index. |
 
-- The lists have the order of the work: the user stages the files, then commits them. The
-  [commit form](commit.md) is under "Staged".
+- The [commit form](commit.md) is above the lists.
 - A list without a file is not shown. When the two lists have files, the first one takes half of the
   height at most.
 - A file that is staged, then changed again, is in the two lists, with a different diff in each one.

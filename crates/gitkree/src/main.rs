@@ -16,6 +16,7 @@ mod folder_picker;
 mod graph_view;
 mod icons;
 mod message_edit;
+mod message_field;
 mod notifications;
 mod options_dialog;
 mod project_order;

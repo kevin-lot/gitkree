@@ -18,7 +18,10 @@ use gitkree_core::git::{
 use gitkree_core::names::BranchName;
 use gitkree_core::reset::Order;
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::rebase_dialog::pushed_warning;
 use crate::theme;
 
@@ -85,16 +88,14 @@ impl ResetDialog {
         ui.label(RichText::new("The reflog of the branch keeps its old commit.").weak());
         let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
         self.is_new = false;
-        let mut answer = None;
-        theme::end_buttons(ui, |line| {
-            if line.add(button::normal("Reset")).clicked() || is_entered {
-                answer = Some(Answer::Run(order.clone()));
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let choice = EndButtons::new("Reset", true)
+            .show(ui)
+            .or_else(|| return is_entered.then_some(EndChoice::Main));
+        match choice {
+            None => return None,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return Some(Answer::Run(order.clone())),
+        }
     }
 }
 

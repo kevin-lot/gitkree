@@ -38,6 +38,80 @@ pub(crate) struct CopyText<'text> {
     pub shown: &'text str,
 }
 
+/// The end of a dialog or of a form: the blue button that confirms on the right, and "Cancel" before it.
+#[derive(Clone, Copy)]
+pub(crate) struct EndButtons<'text> {
+    /// False for a form that nothing closes.
+    pub has_cancel: bool,
+    /// The tooltip of the button that confirms, also when it is off.
+    pub hint: Option<&'text str>,
+    /// The work is in progress: the buttons are off.
+    pub is_busy: bool,
+    /// False when there is nothing to confirm yet.
+    pub is_ready: bool,
+    /// The text of the button that confirms.
+    pub main: &'text str,
+}
+
+impl<'text> EndButtons<'text> {
+    /// The buttons of a dialog.
+    pub(crate) const fn new(main: &'text str, is_ready: bool) -> Self {
+        return Self {
+            has_cancel: true,
+            hint: None,
+            is_busy: false,
+            is_ready,
+            main,
+        };
+    }
+
+    pub(crate) fn show(self, ui: &mut egui::Ui) -> Option<EndChoice> {
+        return self.show_after(ui, |_| {});
+    }
+
+    /// Shows the buttons with `left` on the same line, in the space that they leave.
+    pub(crate) fn show_after(
+        self,
+        ui: &mut egui::Ui,
+        left: impl FnOnce(&mut egui::Ui),
+    ) -> Option<EndChoice> {
+        let mut choice = None;
+        ui.add_space(theme::SMALL);
+        let size = egui::vec2(ui.available_width(), HEIGHT);
+        let from_right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, from_right, |line| {
+            let mut confirm = line.add_enabled(
+                self.is_ready && !self.is_busy,
+                normal(self.main).selected(true),
+            );
+            match self.hint {
+                None => {}
+                Some(hint) => {
+                    confirm = confirm.on_hover_text(hint).on_disabled_hover_text(hint);
+                }
+            }
+            if confirm.clicked() {
+                choice = Some(EndChoice::Main);
+            }
+            if self.has_cancel && line.add_enabled(!self.is_busy, normal("Cancel")).clicked() {
+                choice = Some(EndChoice::Cancel);
+            }
+            if self.is_busy {
+                line.spinner();
+            }
+            line.with_layout(egui::Layout::left_to_right(egui::Align::Center), left);
+        });
+        return choice;
+    }
+}
+
+/// What the user chooses at the end of a dialog or of a form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EndChoice {
+    Cancel,
+    Main,
+}
+
 /// A full text in the tooltip of a text to copy.
 pub(crate) struct Hint<'text> {
     /// More information, under the text.
@@ -100,11 +174,6 @@ pub(crate) fn icon(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response
     let response = ui.add(button);
     ui.spacing_mut().button_padding = padding;
     return response;
-}
-
-/// The button of the main action of a dialog or of a form. An action that deletes something has a normal one.
-pub(crate) fn main(text: &str) -> egui::Button<'static> {
-    return normal(text).selected(true);
 }
 
 /// A button with a background. The text can have its own color.
@@ -214,6 +283,44 @@ mod tests {
     }
 
     #[test]
+    fn end_buttons_put_the_blue_one_on_the_right() {
+        let shown = |buttons: EndButtons<'_>| {
+            let mut output = theme::tests::context().run_ui(egui::RawInput::default(), |ui| {
+                buttons.show_after(ui, |left| {
+                    left.label("on main");
+                });
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let mut texts: Vec<(f32, String)> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| {
+                    #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
+                    match &clipped.shape {
+                        egui::Shape::Text(text) => {
+                            return Some((text.pos.x, text.galley.text().to_owned()));
+                        }
+                        _ => return None,
+                    }
+                })
+                .collect();
+            texts.sort_by(|one, other| return one.0.total_cmp(&other.0));
+            return texts
+                .into_iter()
+                .map(|(_, text)| return text)
+                .collect::<Vec<_>>();
+        };
+        let dialog = EndButtons::new("Delete", true);
+        assert_eq!(shown(dialog), ["on main", "Cancel", "Delete"]);
+        let form = EndButtons {
+            has_cancel: false,
+            ..EndButtons::new("Commit", false)
+        };
+        assert_eq!(shown(form), ["on main", "Commit"]);
+    }
+
+    #[test]
     fn the_buttons_have_one_height_and_one_width_for_a_text() {
         let mut sizes = Vec::new();
         let mut wanted = 0.0;
@@ -221,10 +328,14 @@ mod tests {
             let color = ui.visuals().weak_text_color();
             let text = "new branch";
             wanted = width(ui, text);
-            sizes = [main(text), normal(text), quiet(text, color)]
-                .into_iter()
-                .map(|button| return ui.add(button).rect.size())
-                .collect();
+            sizes = [
+                normal(text).selected(true),
+                normal(text),
+                quiet(text, color),
+            ]
+            .into_iter()
+            .map(|button| return ui.add(button).rect.size())
+            .collect();
             sizes.push(icon(ui, icons::OPTIONS, false).rect.size());
         });
         // egui stops the test when nothing draws the textures

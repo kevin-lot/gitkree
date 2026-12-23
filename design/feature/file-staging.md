@@ -14,7 +14,7 @@ The uncommitted changes of a worktree have two lists: "Not staged", then "Staged
 | Place | "Not staged" | "Staged" |
 |---|---|---|
 | The row of a file | ⊕ "Stage": the file goes to "Staged". | ⊖ "Unstage": the file goes to "Not staged". |
-| The title of the list | "Stage all" | "Unstage all" |
+| The title of the list, on the right | "stage all" | "unstage all" |
 
 - A click on the row, after its button, shows the diff of the file, as before.
 - The files on the disk do not change.
@@ -30,7 +30,7 @@ The uncommitted changes of a worktree have two lists: "Not staged", then "Staged
 A refusal shows in a notification. A change that works only moves the files in the lists.
 
 ## Examples
-Good: after a soft reset of two commits, the user clicks "Unstage all", then stages the files of the
+Good: after a soft reset of two commits, the user clicks "unstage all", then stages the files of the
 first new commit one by one.
 
 Bad: the user stages a file of Git LFS, and the index gets the large file in place of its pointer.
