@@ -1,5 +1,5 @@
 //! The buttons of a drag. A branch or a commit gives a new branch or a new worktree. A branch can also go away, and
-//! a local branch gets a new name or a new upstream. `origin` gets a new URL. The buttons of a commit are in place of
+//! a local branch gets a new name or a new upstream. `origin` gets a new URL, and a worktree goes away. The buttons of a commit are in place of
 //! the titles of the graph, and the others are under the items of the sidebar.
 
 use eframe::egui::{
@@ -60,11 +60,13 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
             };
             return Some(new_zones(Field::Create(at, None), Ok(start)));
         }
-        DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin => return None,
+        DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => {
+            return None;
+        }
     }
 }
 
-/// The height of the buttons for the dragged branch or `origin`, and of the line below them. None without a button.
+/// The height of the buttons for the dragged thing, and of the line below them. None without a button.
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -81,7 +83,7 @@ pub(crate) fn pinned(place: egui::Rect, list: egui::Rect) -> egui::Rect {
     return place.translate(egui::vec2(0.0, top - place.top()));
 }
 
-/// Shows the buttons in `place` during the drag of a branch or of `origin`, and gives the dialog that a drop opens.
+/// Shows the buttons in `place` during a drag, and gives the dialog that a drop opens.
 pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) -> Option<Topic> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -298,6 +300,13 @@ fn zones(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Zone>>> {
                 state: Ok(Topic::Setting(Field::Origin)),
             }]]);
         }
+        DragKind::Worktree(folder) => {
+            return Some(vec![vec![Zone {
+                color: theme::RED,
+                label: "remove worktree",
+                state: Ok(Topic::RemoveWorktree(folder.clone())),
+            }]]);
+        }
     }
 }
 
@@ -356,7 +365,7 @@ mod tests {
             };
         };
         let labels: Vec<&str> = match kind {
-            DragKind::Branch(_) | DragKind::Origin => {
+            DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => {
                 let shown = zones(&snap, kind).unwrap().into_iter().flatten();
                 shown.map(|zone| return zone.label).collect()
             }
@@ -464,6 +473,15 @@ mod tests {
                 versus_main: None,
             }],
         };
+    }
+
+    #[test]
+    fn zone_of_a_worktree_asks_for_its_removal() {
+        let folder = PathBuf::from("/wt/cart");
+        assert_eq!(
+            drops(&DragKind::Worktree(folder.clone())),
+            [Some(Topic::RemoveWorktree(folder))]
+        );
     }
 
     #[test]

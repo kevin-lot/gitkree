@@ -47,8 +47,8 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/commit_menu.rs` | The selection of several commits, and the menu of the graph. |
 | `gitkree/src/delete_remote_branch_dialog.rs` | The confirmation of the deletion of a branch of a remote: its name. |
 | `gitkree/src/dialog.rs` | The dialog that is open. |
-| `gitkree/src/drag.rs` | The drag of a branch, of commits or of `origin`: what a drop does in each place of the sidebar. |
-| `gitkree/src/drop_zones.rs` | The buttons of a drag: under the sidebar for a branch or `origin`, over the graph for a commit. |
+| `gitkree/src/drag.rs` | The drag of a branch, of commits, of `origin` or of a worktree: what a drop does in each place of the sidebar. |
+| `gitkree/src/drop_zones.rs` | The buttons of a drag: over the graph for a commit, under the sidebar for the others. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
 | `gitkree/src/project_order.rs` | The drag of a project to another place of the sidebar. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
