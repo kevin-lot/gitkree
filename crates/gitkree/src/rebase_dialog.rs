@@ -1,12 +1,12 @@
 //! The dialog that rebases a branch onto the one of a drop: the user reads what the rebase does, then
 //! confirms it. The worker calculates the plan and does the rebase.
 
-use std::mem;
 use std::path::{
     Path,
     PathBuf,
 };
 
+use crate::planned::Planned;
 use crate::window::{
     self,
     Answer,
@@ -34,14 +34,12 @@ const LIST_H: f32 = 160.0;
 
 pub(crate) struct RebaseDialog {
     branch: BranchName,
-    /// The first frame asks for the plan.
-    is_new: bool,
     /// The dialog is for a pull: the plan comes after a fetch.
     is_pull: bool,
     /// The full name of the other branch.
     onto: RefName,
     /// The plan, or why the rebase is refused.
-    plan: Option<Result<Plan, Refusal>>,
+    plan: Planned<Plan, Refusal>,
     /// The project, as the app knows it.
     project: PathBuf,
 }
@@ -50,10 +48,9 @@ impl RebaseDialog {
     pub(crate) fn new(project: &Path, branch: BranchName, onto: RefName) -> Self {
         return Self {
             branch,
-            is_new: true,
             is_pull: false,
             onto,
-            plan: None,
+            plan: Planned::new(),
             project: project.to_path_buf(),
         };
     }
@@ -74,31 +71,14 @@ impl RebaseDialog {
         plan: Result<Plan, Refusal>,
     ) {
         if self.project == project && self.branch == *branch && self.onto == *onto {
-            self.plan = Some(plan);
+            self.plan.receive(plan);
         }
-    }
-
-    /// Tells what the rebase does, or why it is refused.
-    fn summary(&self, ui: &mut egui::Ui) {
-        match &self.plan {
-            None => ui.label(RichText::new(waiting_text(self.is_pull)).weak()),
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color))
-            }
-            Some(Ok(plan)) => {
-                let text = ui.label(plan_text(plan));
-                commit_list(ui, plan);
-                text
-            }
-        };
     }
 }
 
 impl Content for RebaseDialog {
     fn ask(&mut self) -> Option<Request> {
-        let is_asked = !mem::take(&mut self.is_new);
-        if is_asked {
+        if !self.plan.starts() {
             return None;
         }
         let (project, branch, onto) =
@@ -119,11 +99,14 @@ impl Content for RebaseDialog {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.summary(ui);
+        self.plan
+            .show(ui, waiting_text(self.is_pull), |inside, plan| {
+                inside.label(plan_text(plan));
+                commit_list(inside, plan);
+            });
         let answer = self
             .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok())
+            .ready()
             .map(|plan| return Answer::Run(Request::Rebase(self.project.clone(), plan.clone())));
         return Body {
             answer,
@@ -244,14 +227,14 @@ mod tests {
             &ref_name(MAIN),
             Ok(plan(1, 0)),
         );
-        assert!(shown.plan.is_none());
+        assert_eq!(shown.plan.ready(), None);
         shown.receive(
             project,
             &branch_name("feature"),
             &ref_name(MAIN),
             Ok(plan(1, 0)),
         );
-        assert!(matches!(shown.plan, Some(Ok(_))));
+        assert!(shown.plan.ready().is_some());
     }
 
     fn dialog() -> RebaseDialog {

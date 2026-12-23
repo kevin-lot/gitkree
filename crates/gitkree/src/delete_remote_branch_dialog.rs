@@ -1,7 +1,6 @@
 //! The confirmation of the deletion of a branch of a remote: the user types its name. It writes nothing: the
 //! worker does it.
 
-use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -9,7 +8,6 @@ use std::path::{
 
 use eframe::egui::{
     self,
-    RichText,
     TextEdit,
 };
 use gitkree_core::delete_remote_branch::{
@@ -18,6 +16,7 @@ use gitkree_core::delete_remote_branch::{
     Target,
 };
 
+use crate::planned::Planned;
 use crate::rebase_dialog::commits_text;
 use crate::window::{
     self,
@@ -30,10 +29,10 @@ use crate::window::{
 use crate::worker::Request;
 
 pub(crate) struct DeleteRemoteBranchDialog {
-    /// The first frame asks for the plan, and gives the focus to the text field.
+    /// The text field takes the focus on the first frame.
     is_new: bool,
     /// What the deletion loses, or why it is refused.
-    plan: Option<Result<Plan, Refusal>>,
+    plan: Planned<Plan, Refusal>,
     project: PathBuf,
     target: Target,
     /// The name that the user types to confirm.
@@ -44,7 +43,7 @@ impl DeleteRemoteBranchDialog {
     pub(crate) fn new(project: &Path, target: Target) -> Self {
         return Self {
             is_new: true,
-            plan: None,
+            plan: Planned::new(),
             project: project.to_path_buf(),
             target,
             typed: String::new(),
@@ -54,7 +53,7 @@ impl DeleteRemoteBranchDialog {
     /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(&mut self, project: &Path, target: &Target, plan: Result<Plan, Refusal>) {
         if self.project == project && self.target == *target {
-            self.plan = Some(plan);
+            self.plan.receive(plan);
         }
     }
 
@@ -62,32 +61,14 @@ impl DeleteRemoteBranchDialog {
     fn confirmed(&self) -> Option<&Plan> {
         return self
             .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok())
+            .ready()
             .filter(|_| return self.typed.trim() == self.target.branch.as_str());
-    }
-
-    /// Tells what the deletion loses, or why it is refused.
-    fn summary(&self, ui: &mut egui::Ui) {
-        match &self.plan {
-            None => {
-                ui.label(RichText::new(format!("Fetching {}…", self.target.remote)).weak());
-            }
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color));
-            }
-            Some(Ok(plan)) => {
-                ui.label("The branch goes away for the whole team. Its open pull request closes.");
-                ui.label(loss_text(plan));
-            }
-        }
     }
 }
 
 impl Content for DeleteRemoteBranchDialog {
     fn ask(&mut self) -> Option<Request> {
-        return mem::take(&mut self.is_new).then(|| {
+        return self.plan.starts().then(|| {
             return Request::PlanDeleteOnRemote(self.project.clone(), self.target.clone());
         });
     }
@@ -102,7 +83,11 @@ impl Content for DeleteRemoteBranchDialog {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.summary(ui);
+        let waiting = format!("Fetching {}…", self.target.remote);
+        self.plan.show(ui, &waiting, |inside, plan| {
+            inside.label("The branch goes away for the whole team. Its open pull request closes.");
+            inside.label(loss_text(plan));
+        });
         let label = ui.label(format!("Type {} to confirm", self.target.branch));
         // Its own id: the lines above change with the plan, and the field must keep the focus
         let field = ui
@@ -114,6 +99,7 @@ impl Content for DeleteRemoteBranchDialog {
             .labelled_by(label.id);
         if self.is_new {
             field.request_focus();
+            self.is_new = false;
         }
         let answer = self.confirmed().map(|plan| {
             return Answer::Run(Request::DeleteOnRemote(self.project.clone(), plan.clone()));

@@ -19,6 +19,7 @@ mod message_edit;
 mod message_field;
 mod notifications;
 mod options_dialog;
+mod planned;
 mod project_order;
 mod push_dialog;
 mod rebase_dialog;

@@ -1,7 +1,6 @@
 //! The confirmation of a force push: it tells the commits that the remote loses. It writes nothing: the worker
 //! does it.
 
-use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -18,6 +17,7 @@ use gitkree_core::push::{
     Refusal,
 };
 
+use crate::planned::Planned;
 use crate::rebase_dialog::commits_text;
 use crate::window::{
     self,
@@ -31,10 +31,8 @@ use crate::worker::Request;
 
 pub(crate) struct PushDialog {
     branch: BranchName,
-    /// The first frame asks for the plan.
-    is_new: bool,
     /// What the push replaces, or why it is refused.
-    plan: Option<Result<ForcePlan, Refusal>>,
+    plan: Planned<ForcePlan, Refusal>,
     project: PathBuf,
 }
 
@@ -42,8 +40,7 @@ impl PushDialog {
     pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
         return Self {
             branch,
-            is_new: true,
-            plan: None,
+            plan: Planned::new(),
             project: project.to_path_buf(),
         };
     }
@@ -56,31 +53,16 @@ impl PushDialog {
         plan: Result<ForcePlan, Refusal>,
     ) {
         if self.project == project && self.branch == *branch {
-            self.plan = Some(plan);
-        }
-    }
-
-    /// Tells what the push replaces, or why it is refused.
-    fn summary(&self, ui: &mut egui::Ui) {
-        match &self.plan {
-            None => {
-                ui.label(RichText::new("Reading the commits…").weak());
-            }
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color));
-            }
-            Some(Ok(plan)) => {
-                ui.label(plan_text(plan));
-                ui.label(RichText::new(safety_text(plan)).weak());
-            }
+            self.plan.receive(plan);
         }
     }
 }
 
 impl Content for PushDialog {
     fn ask(&mut self) -> Option<Request> {
-        return mem::take(&mut self.is_new)
+        return self
+            .plan
+            .starts()
             .then(|| return Request::PlanForce(self.project.clone(), self.branch.clone()));
     }
 
@@ -94,14 +76,13 @@ impl Content for PushDialog {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.summary(ui);
-        let answer = self
-            .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok())
-            .map(|plan| {
-                return Answer::Run(Request::ForcePush(self.project.clone(), plan.clone()));
-            });
+        self.plan.show(ui, "Reading the commits…", |inside, plan| {
+            inside.label(plan_text(plan));
+            inside.label(RichText::new(safety_text(plan)).weak());
+        });
+        let answer = self.plan.ready().map(|plan| {
+            return Answer::Run(Request::ForcePush(self.project.clone(), plan.clone()));
+        });
         return Body {
             answer,
             enter: Enter::Click,
@@ -163,8 +144,8 @@ mod tests {
         let project = Path::new("/project");
         let mut shown = PushDialog::new(project, branch_name("feature"));
         shown.receive(project, &branch_name("other"), Ok(plan()));
-        assert!(shown.plan.is_none());
+        assert_eq!(shown.plan.ready(), None);
         shown.receive(project, &branch_name("feature"), Ok(plan()));
-        assert!(matches!(shown.plan, Some(Ok(_))));
+        assert!(shown.plan.ready().is_some());
     }
 }

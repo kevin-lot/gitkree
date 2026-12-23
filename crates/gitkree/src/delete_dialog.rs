@@ -1,7 +1,6 @@
 //! The confirmation of the deletion of a branch: it tells the commits that no other place has. It writes
 //! nothing: the worker does it.
 
-use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -19,6 +18,7 @@ use gitkree_core::delete::{
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
 
+use crate::planned::Planned;
 use crate::rebase_dialog::{
     changes_places,
     commits_text,
@@ -35,10 +35,8 @@ use crate::worker::Request;
 
 pub(crate) struct DeleteDialog {
     branch: BranchName,
-    /// The first frame asks for the plan.
-    is_new: bool,
     /// The commits that the deletion loses, or why it is refused.
-    plan: Option<Result<Unmerged, Refusal>>,
+    plan: Planned<Unmerged, Refusal>,
     project: PathBuf,
 }
 
@@ -46,8 +44,7 @@ impl DeleteDialog {
     pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
         return Self {
             branch,
-            is_new: true,
-            plan: None,
+            plan: Planned::new(),
             project: project.to_path_buf(),
         };
     }
@@ -60,31 +57,16 @@ impl DeleteDialog {
         plan: Result<Unmerged, Refusal>,
     ) {
         if self.project == project && self.branch == *branch {
-            self.plan = Some(plan);
-        }
-    }
-
-    /// Tells what the deletion loses, or why it is refused.
-    fn summary(&self, ui: &mut egui::Ui) {
-        match &self.plan {
-            None => {
-                ui.label(RichText::new("Reading the commits…").weak());
-            }
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color));
-            }
-            Some(Ok(unmerged)) => {
-                ui.label(loss_text(unmerged));
-                ui.label(RichText::new(undo_text(&self.branch, unmerged.tip)).weak());
-            }
+            self.plan.receive(plan);
         }
     }
 }
 
 impl Content for DeleteDialog {
     fn ask(&mut self) -> Option<Request> {
-        return mem::take(&mut self.is_new)
+        return self
+            .plan
+            .starts()
             .then(|| return Request::PlanDelete(self.project.clone(), self.branch.clone()));
     }
 
@@ -98,18 +80,18 @@ impl Content for DeleteDialog {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.summary(ui);
-        let answer = self
-            .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok())
-            .map(|unmerged| {
-                return Answer::Run(Request::DeleteBranch(
-                    self.project.clone(),
-                    self.branch.clone(),
-                    unmerged.tip,
-                ));
+        self.plan
+            .show(ui, "Reading the commits…", |inside, unmerged| {
+                inside.label(loss_text(unmerged));
+                inside.label(RichText::new(undo_text(&self.branch, unmerged.tip)).weak());
             });
+        let answer = self.plan.ready().map(|unmerged| {
+            return Answer::Run(Request::DeleteBranch(
+                self.project.clone(),
+                self.branch.clone(),
+                unmerged.tip,
+            ));
+        });
         return Body {
             answer,
             enter: Enter::Read,
