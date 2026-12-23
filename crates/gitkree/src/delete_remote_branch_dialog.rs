@@ -85,7 +85,7 @@ impl DeleteRemoteBranchDialog {
             .plan
             .as_ref()
             .and_then(|plan| return plan.as_ref().ok())
-            .filter(|_| return self.typed.trim() == self.target.branch);
+            .filter(|_| return self.typed.trim() == self.target.branch.as_str());
     }
 
     /// The deletion needs a click: Enter does not start it.
@@ -162,6 +162,7 @@ mod tests {
     use git2::Oid;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn loss_text_tells_who_keeps_the_commits() {
@@ -170,7 +171,7 @@ mod tests {
             loss_text(&shown),
             "fork loses 2 commits that no other branch of fork has. No local branch keeps them."
         );
-        shown.keeper = Some("feature".to_owned());
+        shown.keeper = Some(branch_name("feature"));
         assert_eq!(
             loss_text(&shown),
             "fork loses 2 commits that no other branch of fork has. Your local branch feature \
@@ -194,7 +195,7 @@ mod tests {
 
     fn target(branch: &str) -> Target {
         return Target {
-            branch: branch.to_owned(),
+            branch: branch_name(branch),
             remote: "fork".to_owned(),
         };
     }

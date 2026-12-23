@@ -16,13 +16,13 @@ use gitkree_exit::{
 use crate::checkout;
 use crate::git::{
     self,
-    LOCAL_PREFIX,
     OpenError,
 };
 use crate::git_program::{
     self,
     RunError,
 };
+use crate::names::BranchName;
 use crate::settings;
 
 /// Why a push is refused.
@@ -60,8 +60,7 @@ pub enum Refusal {
 /// different.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForcePlan {
-    /// The short name of the branch.
-    pub branch: String,
+    pub branch: BranchName,
     /// The number of the commits that the remote gets.
     pub commits: usize,
     /// The number of the commits that the branch of the remote loses.
@@ -89,7 +88,7 @@ struct Target {
 ///
 /// # Errors
 /// When the upstream has commits that the branch does not have, or when the server refuses.
-pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
+pub fn branch(project: &Path, branch: &BranchName) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = target(&repo, branch).or_error()?;
     if target.behind > 0 {
@@ -99,13 +98,7 @@ pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
         return Ok(0);
     }
     // The commit and not the branch: the branch can get an other one during the push
-    run(
-        &repo,
-        [&target.remote, branch],
-        &[],
-        &target.tip.to_string(),
-    )
-    .or_error()?;
+    run(&repo, &target.remote, branch, &[], &target.tip.to_string()).or_error()?;
     return Ok(target.ahead);
 }
 
@@ -123,35 +116,36 @@ pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
     let lease = lease(branch, confirmed.old);
     return run(
         &repo,
-        [&confirmed.remote, branch],
+        &confirmed.remote,
+        branch,
         &[&lease],
         &confirmed.tip.to_string(),
     );
 }
 
 /// True for the default branch of any remote, and for the usual names of a main branch.
-pub(crate) fn is_main(repo: &Repository, branch: &str) -> bool {
-    return git::MAIN_NAMES.contains(&branch) || is_default(repo, branch);
+pub(crate) fn is_main(repo: &Repository, branch: &BranchName) -> bool {
+    return git::MAIN_NAMES.contains(&branch.as_str()) || is_default(repo, branch);
 }
 
 /// True when the branch had the last commit of its upstream, and lost it: a rebase or a reset wrote its
 /// pushed commits again. False for the main branch, which never gets a force push.
-pub(crate) fn is_rewritten(repo: &Repository, branch: &str) -> bool {
+pub(crate) fn is_rewritten(repo: &Repository, branch: &BranchName) -> bool {
     return target(repo, branch).is_ok_and(|found| {
         return found.ahead > 0 && found.behind > 0 && had_commit(repo, branch, found.old);
     }) && !is_main(repo, branch);
 }
 
 /// The option that makes the server refuse the push when its branch is not at the commit `old` any more.
-pub(crate) fn lease(branch: &str, old: Oid) -> String {
-    return format!("--force-with-lease={LOCAL_PREFIX}{branch}:{old}");
+pub(crate) fn lease(branch: &BranchName, old: Oid) -> String {
+    return format!("--force-with-lease={}:{old}", branch.full());
 }
 
 /// Tells what the force push of a local branch replaces.
 ///
 /// # Errors
 /// When it is the main branch, or when its upstream has a commit that the branch never had.
-pub fn plan(project: &Path, branch: &str) -> Result<ForcePlan, Refusal> {
+pub fn plan(project: &Path, branch: &BranchName) -> Result<ForcePlan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch);
 }
@@ -160,12 +154,13 @@ pub fn plan(project: &Path, branch: &str) -> Result<ForcePlan, Refusal> {
 /// It runs in the worktree of the branch: the hook `pre-push` can test its files.
 pub(crate) fn run(
     repo: &Repository,
-    [remote, branch]: [&str; 2],
+    remote: &str,
+    branch: &BranchName,
     options: &[&str],
     source: &str,
 ) -> Result<(), Refusal> {
     let linked = linked_worktree(repo, branch);
-    let spec = format!("{source}:{LOCAL_PREFIX}{branch}");
+    let spec = format!("{source}:{}", branch.full());
     return send(linked.as_ref().unwrap_or(repo), remote, options, &spec);
 }
 
@@ -197,33 +192,31 @@ pub(crate) fn send(
 }
 
 /// True when the reflog of the branch has the commit.
-fn had_commit(repo: &Repository, branch: &str, commit: Oid) -> bool {
-    return repo
-        .reflog(&format!("{LOCAL_PREFIX}{branch}"))
-        .is_ok_and(|log| {
-            return log
-                .iter()
-                .any(|entry| return entry.id_new() == commit || entry.id_old() == commit);
-        });
+fn had_commit(repo: &Repository, branch: &BranchName, commit: Oid) -> bool {
+    return repo.reflog(&branch.full()).is_ok_and(|log| {
+        return log
+            .iter()
+            .any(|entry| return entry.id_new() == commit || entry.id_old() == commit);
+    });
 }
 
 /// True for the default branch of a remote. A remote that was added later does not tell its default branch: the
 /// one of `origin` also protects the branch of a fork.
-fn is_default(repo: &Repository, branch: &str) -> bool {
+fn is_default(repo: &Repository, branch: &BranchName) -> bool {
     return repo.remotes().is_ok_and(|names| {
         return names.iter().flatten().any(|remote| {
-            return remote_default(repo, remote).is_some_and(|name| return name == branch);
+            return remote_default(repo, remote).is_some_and(|name| return name == *branch);
         });
     });
 }
 
 /// The linked worktree of the branch. None for the main worktree, or when its folder is missing.
-fn linked_worktree(repo: &Repository, branch: &str) -> Option<Repository> {
+fn linked_worktree(repo: &Repository, branch: &BranchName) -> Option<Repository> {
     let folder = checkout::checked_out_elsewhere(repo, branch).or_none()?;
     return git::open(&folder).ok();
 }
 
-fn make_plan(repo: &Repository, branch: &str) -> Result<ForcePlan, Refusal> {
+fn make_plan(repo: &Repository, branch: &BranchName) -> Result<ForcePlan, Refusal> {
     if is_main(repo, branch) {
         return Err(Refusal::MainBranch);
     }
@@ -235,7 +228,7 @@ fn make_plan(repo: &Repository, branch: &str) -> Result<ForcePlan, Refusal> {
         return Err(Refusal::PullFirst);
     }
     return Ok(ForcePlan {
-        branch: branch.to_owned(),
+        branch: branch.clone(),
         commits: target.ahead,
         lost: target.behind,
         old: target.old,
@@ -244,8 +237,8 @@ fn make_plan(repo: &Repository, branch: &str) -> Result<ForcePlan, Refusal> {
     });
 }
 
-/// The short name of the default branch of a remote.
-fn remote_default(repo: &Repository, remote: &str) -> Option<String> {
+/// The default branch of a remote.
+fn remote_default(repo: &Repository, remote: &str) -> Option<BranchName> {
     let head = repo
         .find_reference(&format!("refs/remotes/{remote}/HEAD"))
         .ok()
@@ -253,11 +246,11 @@ fn remote_default(repo: &Repository, remote: &str) -> Option<String> {
     let full = head.symbolic_target().ok().flatten().or_none()?;
     return full
         .strip_prefix(&format!("refs/remotes/{remote}/"))
-        .map(str::to_owned);
+        .and_then(|name| return BranchName::new(name).ok());
 }
 
-fn target(repo: &Repository, branch: &str) -> Result<Target, Refusal> {
-    let full = format!("{LOCAL_PREFIX}{branch}");
+fn target(repo: &Repository, branch: &BranchName) -> Result<Target, Refusal> {
+    let full = branch.full();
     let remote = settings::upstream_remote(repo, branch)
         .ok_or(Refusal::NoUpstream)
         .or_error()?;
@@ -270,7 +263,9 @@ fn target(repo: &Repository, branch: &str) -> Result<Target, Refusal> {
         .or_error()?;
     let on_server = merge.as_str().unwrap_or_default();
     if on_server != full {
-        let name = on_server.strip_prefix(LOCAL_PREFIX).unwrap_or(on_server);
+        let name = on_server
+            .strip_prefix(git::LOCAL_PREFIX)
+            .unwrap_or(on_server);
         return Err(Refusal::OtherName(name.to_owned()));
     }
     let tip = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
@@ -318,7 +313,10 @@ mod tests {
 
     use super::*;
     use crate::fetch;
-    use crate::fixture::TestRemote;
+    use crate::fixture::{
+        TestRemote,
+        branch_name,
+    };
 
     const FEATURE: &str = "refs/heads/feature";
     const ORIGIN: &str = "origin";
@@ -338,7 +336,7 @@ mod tests {
         config
             .set_bool("receive.denyNonFastForwards", true)
             .unwrap();
-        let confirmed = plan(&project(&dir), "feature").unwrap();
+        let confirmed = plan(&project(&dir), &branch_name("feature")).unwrap();
         let refused = force(&project(&dir), &confirmed).unwrap_err();
         assert!(
             matches!(&refused, Refusal::Failed(text) if text.contains("remote rejected")),
@@ -354,10 +352,10 @@ mod tests {
         let theirs = commit(&server, FEATURE, "theirs", &[root]);
         commit(&clone, FEATURE, "mine", &[root]);
         fetch::remote(&project(&dir), ORIGIN).unwrap();
-        assert!(!is_rewritten(&clone, "feature"));
-        let first = plan(&project(&dir), "feature").unwrap_err();
+        assert!(!is_rewritten(&clone, &branch_name("feature")));
+        let first = plan(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(first, Refusal::PullFirst), "{first}");
-        let pushed = branch(&project(&dir), "feature").unwrap_err();
+        let pushed = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(pushed, Refusal::PullFirst), "{pushed}");
         assert_eq!(tip(&server, FEATURE), theirs);
     }
@@ -366,14 +364,14 @@ mod tests {
     fn a_force_push_replaces_the_commits_of_a_rebase() {
         let TestRemote { clone, dir, server } = repositories();
         let Rewritten { new, old } = rewrite(&dir, &clone);
-        assert!(is_rewritten(&clone, "feature"));
-        let refused = branch(&project(&dir), "feature").unwrap_err();
+        assert!(is_rewritten(&clone, &branch_name("feature")));
+        let refused = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(refused, Refusal::PullFirst), "{refused}");
-        let confirmed = plan(&project(&dir), "feature").unwrap();
+        let confirmed = plan(&project(&dir), &branch_name("feature")).unwrap();
         assert_eq!(
             confirmed,
             ForcePlan {
-                branch: "feature".to_owned(),
+                branch: branch_name("feature"),
                 commits: 1,
                 lost: 1,
                 old,
@@ -392,7 +390,7 @@ mod tests {
     fn a_force_push_stops_when_the_server_has_an_unknown_commit() {
         let TestRemote { clone, dir, server } = repositories();
         let Rewritten { old, .. } = rewrite(&dir, &clone);
-        let confirmed = plan(&project(&dir), "feature").unwrap();
+        let confirmed = plan(&project(&dir), &branch_name("feature")).unwrap();
         let theirs = commit(&server, FEATURE, "theirs", &[old]);
         let refused = force(&project(&dir), &confirmed).unwrap_err();
         assert!(matches!(refused, Refusal::Rejected), "{refused}");
@@ -404,7 +402,7 @@ mod tests {
         let TestRemote { clone, dir, .. } = repositories();
         commit(&clone, FEATURE, "mine", &[tip(&clone, FEATURE)]);
         clone.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
-        let failed = branch(&project(&dir), "feature").unwrap_err();
+        let failed = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(
             matches!(&failed, Refusal::Failed(text) if text.contains("/no/such/repository")),
             "{failed}"
@@ -418,8 +416,8 @@ mod tests {
         // The push does not need it
         clone.remote(ORIGIN, "/no/such/repository").unwrap();
         let Rewritten { new, .. } = rewrite(&dir, &clone);
-        assert!(is_rewritten(&clone, "feature"));
-        let confirmed = plan(&project(&dir), "feature").unwrap();
+        assert!(is_rewritten(&clone, &branch_name("feature")));
+        let confirmed = plan(&project(&dir), &branch_name("feature")).unwrap();
         assert_eq!(confirmed.remote, "fork");
         force(&project(&dir), &confirmed).unwrap();
         assert_eq!(tip(&server, FEATURE), new);
@@ -428,7 +426,7 @@ mod tests {
         clone
             .reference_symbolic("refs/remotes/origin/HEAD", target, true, "test")
             .unwrap();
-        let refused = plan(&project(&dir), "feature").unwrap_err();
+        let refused = plan(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(
             matches!(refused, Refusal::MainBranch),
             "the default of origin protects the fork: {refused}"
@@ -466,7 +464,7 @@ mod tests {
         config
             .set_str("core.hooksPath", hooks.to_str().unwrap())
             .unwrap();
-        assert_eq!(branch(&project(&dir), "feature").unwrap(), 1);
+        assert_eq!(branch(&project(&dir), &branch_name("feature")).unwrap(), 1);
         let place = fs::canonicalize(&folder).unwrap();
         let language = env::var("LC_ALL").unwrap_or_default();
         assert_eq!(
@@ -478,10 +476,10 @@ mod tests {
     #[test]
     fn a_push_sends_the_new_commits_only() {
         let TestRemote { clone, dir, server } = repositories();
-        assert_eq!(branch(&project(&dir), "feature").unwrap(), 0);
+        assert_eq!(branch(&project(&dir), &branch_name("feature")).unwrap(), 0);
         let one = commit(&clone, FEATURE, "one", &[tip(&clone, FEATURE)]);
         let two = commit(&clone, FEATURE, "two", &[one]);
-        assert_eq!(branch(&project(&dir), "feature").unwrap(), 2);
+        assert_eq!(branch(&project(&dir), &branch_name("feature")).unwrap(), 2);
         assert_eq!(tip(&server, FEATURE), two);
         assert_eq!(tip(&clone, REMOTE), two, "also the local copy");
     }
@@ -492,7 +490,7 @@ mod tests {
         let root = tip(&server, FEATURE);
         commit(&clone, FEATURE, "mine", &[root]);
         let theirs = commit(&server, FEATURE, "theirs", &[root]);
-        let refused = branch(&project(&dir), "feature").unwrap_err();
+        let refused = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(refused, Refusal::Rejected), "{refused}");
         assert_eq!(tip(&server, FEATURE), theirs);
     }
@@ -541,7 +539,7 @@ mod tests {
     fn rewrite(dir: &TempDir, clone: &Repository) -> Rewritten {
         let root = tip(clone, FEATURE);
         let old = commit(clone, FEATURE, "old", &[root]);
-        assert_eq!(branch(&project(dir), "feature").unwrap(), 1);
+        assert_eq!(branch(&project(dir), &branch_name("feature")).unwrap(), 1);
         return Rewritten {
             new: commit(clone, FEATURE, "new", &[root]),
             old,
@@ -555,9 +553,12 @@ mod tests {
         clone
             .reference_symbolic("refs/remotes/origin/HEAD", REMOTE, true, "test")
             .unwrap();
-        assert!(!is_rewritten(&clone, "feature"), "the default of origin");
+        assert!(
+            !is_rewritten(&clone, &branch_name("feature")),
+            "the default of origin"
+        );
         for name in ["feature", "main", "master"] {
-            let refused = plan(&project(&dir), name).unwrap_err();
+            let refused = plan(&project(&dir), &branch_name(name)).unwrap_err();
             assert!(matches!(refused, Refusal::MainBranch), "{refused}");
         }
     }
@@ -569,16 +570,16 @@ mod tests {
         config
             .set_str("branch.feature.merge", "refs/heads/shop")
             .unwrap();
-        let name = branch(&project(&dir), "feature").unwrap_err();
+        let name = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(
             matches!(&name, Refusal::OtherName(found) if found == "shop"),
             "{name}"
         );
         config.set_str("branch.feature.remote", ".").unwrap();
-        let remote = branch(&project(&dir), "feature").unwrap_err();
+        let remote = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(remote, Refusal::LocalUpstream), "{remote}");
         config.remove("branch.feature.remote").unwrap();
-        let none = branch(&project(&dir), "feature").unwrap_err();
+        let none = branch(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(none, Refusal::NoUpstream), "{none}");
     }
 

@@ -24,6 +24,7 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
+use gitkree_core::names::BranchName;
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
@@ -76,14 +77,14 @@ const TARGET_STRENGTH: f32 = 0.3;
 pub(crate) enum ItemAction {
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
-    /// Apply commits on a local branch, the oldest first: its short name.
-    Pick(Vec<Oid>, String),
+    /// Apply commits on a local branch, the oldest first.
+    Pick(Vec<Oid>, BranchName),
     /// Forget the worktrees whose folder is missing.
     Prune,
     /// Bring the new commits of the upstream of a branch.
     Pull(PullOrder),
-    /// Send the new commits of a branch to its upstream: its short name.
-    Push(String),
+    /// Send the new commits of a branch to its upstream.
+    Push(BranchName),
     /// Show its last commit.
     Show(Oid),
     /// Switch the main worktree to the branch: its full name.
@@ -95,8 +96,7 @@ pub(crate) enum ItemAction {
 /// The pull of a local branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PullOrder {
-    /// The short name of the branch.
-    pub branch: String,
+    pub branch: BranchName,
     /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
     pub rebase_onto: Option<String>,
 }
@@ -661,25 +661,25 @@ fn pull_hint(order: &PullOrder) -> String {
 
 /// The pull of a local branch, when its upstream has commits that it does not have.
 fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
-    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let branch = item.local_branch().or_none()?;
     let divergence = item
         .divergence
         .filter(|distance| return distance.behind > 0)
         .or_none()?;
     if divergence.ahead == 0 {
         return Some(PullOrder {
-            branch: branch.to_owned(),
+            branch,
             rebase_onto: None,
         });
     }
-    let upstream = snap.settings.upstreams.get(branch).or_none()?;
+    let upstream = snap.settings.upstreams.get(&branch).or_none()?;
     let onto = snap
         .items
         .iter()
         .find(|other| return other.key.starts_with("refs/") && other.name == *upstream)
         .or_none()?;
     return Some(PullOrder {
-        branch: branch.to_owned(),
+        branch,
         rebase_onto: Some(onto.key.clone()),
     });
 }
@@ -687,14 +687,14 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
 /// The button of the commits to push. With commits to pull too, it pulls first, or replaces the commits
 /// that a rebase wrote again.
 fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
-    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let branch = item.local_branch().or_none()?;
     let distance = item
         .divergence
         .filter(|found| return found.ahead > 0)
         .or_none()?;
     if item.is_rewritten {
         return Some(BadgeButton {
-            action: ItemAction::Open(Topic::ForcePush(branch.to_owned())),
+            action: ItemAction::Open(Topic::ForcePush(branch)),
             color: FORCE_COLOR,
             hint: "The pushed commits were written again: replace them, after a confirmation"
                 .to_owned(),
@@ -703,7 +703,7 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     }
     if distance.behind == 0 {
         return Some(BadgeButton {
-            action: ItemAction::Push(branch.to_owned()),
+            action: ItemAction::Push(branch),
             color: ACTION_COLOR,
             hint: "Push the commits to the upstream of the branch".to_owned(),
             word: "push",
@@ -1222,6 +1222,7 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
@@ -1274,7 +1275,7 @@ mod tests {
         };
         let rebase = |branch: &str, onto: &str| {
             return Some(ItemAction::Open(Topic::Rebase {
-                branch: branch.to_owned(),
+                branch: branch_name(branch),
                 onto: onto.to_owned(),
             }));
         };
@@ -1405,7 +1406,7 @@ mod tests {
         let mut snap = snapshot();
         snap.settings
             .upstreams
-            .insert("fix".to_owned(), "origin/main".to_owned());
+            .insert(branch_name("fix"), "origin/main".to_owned());
         let mut badges = |ahead: usize, behind: usize, is_rewritten: bool| {
             snap.items[0].divergence = Some(Divergence { ahead, behind });
             snap.items[0].is_rewritten = is_rewritten;
@@ -1420,13 +1421,13 @@ mod tests {
         let (up, down) = (icons::AHEAD, icons::BEHIND);
         let pull = |rebase_onto: Option<&str>| {
             return ItemAction::Pull(PullOrder {
-                branch: "fix".to_owned(),
+                branch: branch_name("fix"),
                 rebase_onto: rebase_onto.map(str::to_owned),
             });
         };
         let rebase = pull(Some("refs/remotes/origin/main"));
         assert_eq!(badges(0, 0, false), [], "up to date");
-        let push = ItemAction::Push("fix".to_owned());
+        let push = ItemAction::Push(branch_name("fix"));
         assert_eq!(badges(2, 0, false), [(format!("push {up} 2"), push)]);
         assert_eq!(
             badges(0, 5, false),
@@ -1439,7 +1440,7 @@ mod tests {
                 (format!("pull {down} 5"), rebase.clone()),
             ]
         );
-        let force = ItemAction::Open(Topic::ForcePush("fix".to_owned()));
+        let force = ItemAction::Open(Topic::ForcePush(branch_name("fix")));
         assert_eq!(
             badges(2, 5, true),
             [
@@ -1515,7 +1516,7 @@ mod tests {
             ahead: 1,
             behind: 2,
         });
-        snap.worktrees[1].branch = Some("detached HEAD".to_owned());
+        snap.worktrees[1].branch = None;
         snap.worktrees[1].changes.unstaged = vec![ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
@@ -1559,7 +1560,7 @@ mod tests {
         let mut snap = snapshot();
         let main = Some("origin/main".to_owned());
         snap.settings.upstreams = main
-            .map(|upstream| return ("fix".to_owned(), upstream))
+            .map(|upstream| return (branch_name("fix"), upstream))
             .into_iter()
             .collect();
         let mut order = |ahead: usize, behind: usize| {
@@ -1618,7 +1619,7 @@ mod tests {
         assert!(place(&hovered, &word).is_some());
         assert_eq!(place(&hovered, &badge), None, "one time");
         let pull = ItemAction::Pull(PullOrder {
-            branch: "fix".to_owned(),
+            branch: branch_name("fix"),
             rebase_onto: None,
         });
         // The second click must not switch the main worktree

@@ -25,6 +25,7 @@ use crate::git::{
     LOCAL_PREFIX,
 };
 use crate::git_program::without_password;
+use crate::names::BranchName;
 use crate::rebase::Plan;
 use crate::reset;
 use crate::rewrite::{
@@ -114,18 +115,18 @@ pub fn add_worktree(project: &Path, start: &Start, folder: &Path) -> Vec<GitComm
             return equivalent(
                 project,
                 &["worktree", "add", "-b"],
-                &[name, &path, &at.to_string()],
+                &[name.as_str(), &path, &at.to_string()],
             );
         }
     };
     return target(project, full).map_or_default(|found| {
         let Target { create, local } = found;
         return match create {
-            None => equivalent(project, &["worktree", "add", &path], &[&local]),
+            None => equivalent(project, &["worktree", "add", &path], &[local.as_str()]),
             Some(remote) => equivalent(
                 project,
                 &["worktree", "add", "--track", "-b"],
-                &[&local, &path, &remote],
+                &[local.as_str(), &path, &remote],
             ),
         };
     });
@@ -133,14 +134,14 @@ pub fn add_worktree(project: &Path, start: &Start, folder: &Path) -> Vec<GitComm
 
 /// The equivalent of [`crate::delete::branch`].
 #[must_use]
-pub fn delete_branch(project: &Path, branch: &str) -> Vec<GitCommand> {
-    return equivalent(project, &["branch", "-D"], &[branch]);
+pub fn delete_branch(project: &Path, branch: &BranchName) -> Vec<GitCommand> {
+    return equivalent(project, &["branch", "-D"], &[branch.as_str()]);
 }
 
 /// The equivalent of [`crate::pull::forward`].
 #[must_use]
-pub fn forward(project: &Path, branch: &str) -> Vec<GitCommand> {
-    let full = format!("{LOCAL_PREFIX}{branch}");
+pub fn forward(project: &Path, branch: &BranchName) -> Vec<GitCommand> {
+    let full = branch.full();
     return upstream(project, &full).map_or_default(|onto| {
         return match holder(project, branch) {
             None => equivalent(project, &["fetch", "."], &[&format!("{onto}:{full}")]),
@@ -157,7 +158,7 @@ pub fn keep(commands: Vec<GitCommand>) {
 /// The equivalent of [`crate::pick::apply`]. `git` needs a worktree on the branch: without one, it switches
 /// the main worktree first.
 #[must_use]
-pub fn pick(project: &Path, commits: &[Oid], branch: &str) -> Vec<GitCommand> {
+pub fn pick(project: &Path, commits: &[Oid], branch: &BranchName) -> Vec<GitCommand> {
     let ids: Vec<String> = commits.iter().map(ToString::to_string).collect();
     let mut words = vec!["cherry-pick"];
     words.extend(ids.iter().map(String::as_str));
@@ -176,14 +177,14 @@ pub fn rebase(project: &Path, plan: &Plan) -> Vec<GitCommand> {
     let folder = holder(project, &plan.branch).unwrap_or_else(|| return project.to_path_buf());
     let onto = short_ref(&plan.onto);
     match plan.skipped.last() {
-        None => return equivalent(&folder, &["rebase"], &[onto, &plan.branch]),
+        None => return equivalent(&folder, &["rebase"], &[onto, plan.branch.as_str()]),
         // git does not see a squash merge: the command leaves out the commits up to the last skipped one
         Some(last) => {
             let start = last.oid.to_string();
             return equivalent(
                 &folder,
                 &["rebase", "--onto", onto],
-                &[&start, &plan.branch],
+                &[&start, plan.branch.as_str()],
             );
         }
     }
@@ -218,7 +219,13 @@ pub fn remove_worktree(project: &Path, folder: &Path) -> Vec<GitCommand> {
 pub fn reset(project: &Path, order: &reset::Order) -> Vec<GitCommand> {
     let id = order.target.to_string();
     match holder(project, &order.branch) {
-        None => return equivalent(project, &["branch", "--force"], &[&order.branch, &id]),
+        None => {
+            return equivalent(
+                project,
+                &["branch", "--force"],
+                &[order.branch.as_str(), &id],
+            );
+        }
         Some(folder) => return equivalent(&folder, &["reset", "--soft"], &[&id]),
     }
 }
@@ -247,7 +254,7 @@ pub fn rewrite(project: &Path, order: &rewrite::Order) -> Vec<GitCommand> {
 pub fn set(project: &Path, change: &Change) -> Vec<GitCommand> {
     match change {
         Change::Create { at, name } => {
-            return equivalent(project, &["branch"], &[name, &at.to_string()]);
+            return equivalent(project, &["branch"], &[name.as_str(), &at.to_string()]);
         }
         Change::Origin(url) => {
             let action = origin_action(project);
@@ -258,11 +265,15 @@ pub fn set(project: &Path, change: &Change) -> Vec<GitCommand> {
             );
         }
         Change::Rename { from, to } => {
-            return equivalent(project, &["branch", "--move"], &[from, to]);
+            return equivalent(
+                project,
+                &["branch", "--move"],
+                &[from.as_str(), to.as_str()],
+            );
         }
         Change::Upstream { branch, upstream } => {
             return upstream.as_ref().map_or_else(
-                || return equivalent(project, &["branch", "--unset-upstream"], &[branch]),
+                || return equivalent(project, &["branch", "--unset-upstream"], &[branch.as_str()]),
                 |name| return set_upstream(project, branch, name),
             );
         }
@@ -300,8 +311,12 @@ pub fn switch(project: &Path, worktree: &Path, full: &str) -> Vec<GitCommand> {
     return target(project, full).map_or_default(|found| {
         let Target { create, local } = found;
         return match create {
-            None => equivalent(worktree, &["switch"], &[&local]),
-            Some(remote) => equivalent(worktree, &["switch", "--track", "-c"], &[&local, &remote]),
+            None => equivalent(worktree, &["switch"], &[local.as_str()]),
+            Some(remote) => equivalent(
+                worktree,
+                &["switch", "--track", "-c"],
+                &[local.as_str(), &remote],
+            ),
         };
     });
 }
@@ -324,7 +339,13 @@ pub fn undo(project: &Path, order: &undo::Order) -> Vec<GitCommand> {
     let id = order.to.to_string();
     let mode = undo_mode(order.is_soft);
     match holder(project, &order.branch) {
-        None => return equivalent(project, &["branch", "--force"], &[&order.branch, &id]),
+        None => {
+            return equivalent(
+                project,
+                &["branch", "--force"],
+                &[order.branch.as_str(), &id],
+            );
+        }
         Some(folder) => return equivalent(&folder, &["reset", mode], &[&id]),
     }
 }
@@ -346,7 +367,7 @@ fn equivalent(folder: &Path, words: &[&str], names: &[&str]) -> Vec<GitCommand> 
 }
 
 /// The folder of the worktree that has the local branch.
-fn holder(project: &Path, branch: &str) -> Option<PathBuf> {
+fn holder(project: &Path, branch: &BranchName) -> Option<PathBuf> {
     let repo = git::open_main(project).ok().or_none()?;
     return checkout::worktree_of(&repo, branch);
 }
@@ -385,16 +406,16 @@ fn missing_upstream(project: &Path, name: &str) -> Option<MissingUpstream> {
     }
     let UpstreamName { branch, remote } = settings::parse_upstream(&repo, name).or_none()?;
     return Some(MissingUpstream {
-        merge: format!("{LOCAL_PREFIX}{branch}"),
+        merge: BranchName::new(branch).ok().or_none()?.full(),
         remote,
     });
 }
 
 /// A command in the worktree of the branch. Without one, the main worktree switches to the branch first.
-fn on_branch(project: &Path, branch: &str, words: &[&str]) -> Vec<GitCommand> {
+fn on_branch(project: &Path, branch: &BranchName, words: &[&str]) -> Vec<GitCommand> {
     match holder(project, branch) {
         None => {
-            let mut commands = equivalent(project, &["switch"], &[branch]);
+            let mut commands = equivalent(project, &["switch"], &[branch.as_str()]);
             commands.extend(equivalent(project, words, &[]));
             return commands;
         }
@@ -421,11 +442,11 @@ fn quoted(word: &str) -> String {
 }
 
 /// The equivalent of a new upstream. `git branch` refuses one that does not exist yet: the config accepts it.
-fn set_upstream(project: &Path, branch: &str, name: &str) -> Vec<GitCommand> {
+fn set_upstream(project: &Path, branch: &BranchName, name: &str) -> Vec<GitCommand> {
     return missing_upstream(project, name).map_or_else(
         || {
             let option = format!("--set-upstream-to={name}");
-            return equivalent(project, &["branch", &option], &[branch]);
+            return equivalent(project, &["branch", &option], &[branch.as_str()]);
         },
         |MissingUpstream { merge, remote }| {
             let [remote_key, merge_key] =
@@ -520,6 +541,7 @@ mod tests {
         ChangeKind,
         ChangedFile,
     };
+    use crate::fixture::branch_name;
     use crate::squash::Skipped;
 
     const ID: &str = "0101010101010101010101010101010101010101";
@@ -591,14 +613,17 @@ mod tests {
 
     #[test]
     fn a_name_that_looks_like_an_option_gives_no_command() {
-        assert_eq!(delete_branch(Path::new("/shop"), "--all"), Vec::new());
+        assert_eq!(
+            delete_branch(Path::new("/shop"), &branch_name("--all")),
+            Vec::new()
+        );
     }
 
     #[test]
     fn a_rebase_leaves_out_the_skipped_commits() {
         let id = Oid::from_bytes(&[1; 20]).unwrap();
         let mut plan = Plan {
-            branch: "feat/cart".to_owned(),
+            branch: branch_name("feat/cart"),
             onto: "refs/heads/shop".to_owned(),
             onto_tip: id,
             pushed: 0,
@@ -681,16 +706,16 @@ mod tests {
             folder: shop,
         } = shop();
         assert_eq!(
-            shorts(&pick(&shop, &[id()], "feat/cart")),
+            shorts(&pick(&shop, &[id()], &branch_name("feat/cart"))),
             ["git cherry-pick 01010101"]
         );
         assert_eq!(
-            shorts(&pick(&shop, &[id(), id()], "fix")),
+            shorts(&pick(&shop, &[id(), id()], &branch_name("fix"))),
             ["git switch fix", "git cherry-pick 01010101 01010101"]
         );
         let order = |branch: &str| {
             return reset::Order {
-                branch: branch.to_owned(),
+                branch: branch_name(branch),
                 target: id(),
                 tip: id(),
             };
@@ -704,10 +729,14 @@ mod tests {
             ["git branch --force fix 01010101"]
         );
         assert_eq!(
-            shorts(&forward(&shop, "fix")),
+            shorts(&forward(&shop, &branch_name("fix"))),
             ["git fetch . origin/fix:fix"]
         );
-        assert_eq!(forward(&shop, "feat/cart"), Vec::new(), "no upstream");
+        assert_eq!(
+            forward(&shop, &branch_name("feat/cart")),
+            Vec::new(),
+            "no upstream"
+        );
     }
 
     #[test]
@@ -754,7 +783,7 @@ mod tests {
             return shorts(&rewrite(
                 &shop,
                 &rewrite::Order {
-                    branch: branch.to_owned(),
+                    branch: branch_name(branch),
                     edit,
                     tip: id(),
                 },
@@ -780,7 +809,7 @@ mod tests {
             return shorts(&undo(
                 &shop,
                 &undo::Order {
-                    branch: branch.to_owned(),
+                    branch: branch_name(branch),
                     from: id(),
                     is_soft,
                     to: id(),
@@ -792,7 +821,7 @@ mod tests {
         assert_eq!(back("fix", false), ["git branch --force fix 01010101"]);
         let start = Start::Commit {
             at: id(),
-            name: "new".to_owned(),
+            name: branch_name("new"),
         };
         assert_eq!(
             shorts(&add_worktree(&shop, &start, Path::new("/new"))),
@@ -810,7 +839,7 @@ mod tests {
         assert_eq!(
             one(&Change::Create {
                 at: id(),
-                name: "new".to_owned()
+                name: branch_name("new")
             }),
             "git branch new 01010101"
         );
@@ -822,7 +851,7 @@ mod tests {
         );
         let upstream = |name: Option<&str>| {
             return Change::Upstream {
-                branch: "fix".to_owned(),
+                branch: branch_name("fix"),
                 upstream: name.map(str::to_owned),
             };
         };

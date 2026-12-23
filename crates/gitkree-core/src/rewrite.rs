@@ -15,9 +15,9 @@ use gitkree_exit::OrError as _;
 use crate::checkout;
 use crate::git::{
     self,
-    LOCAL_PREFIX,
     OpenError,
 };
+use crate::names::BranchName;
 use crate::rebase::{
     self,
     Refusal as RebaseRefusal,
@@ -69,8 +69,7 @@ pub enum Refusal {
 /// A change that the user asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
-    /// The short name of the local branch.
-    pub branch: String,
+    pub branch: BranchName,
     pub edit: Edit,
     /// The last commit of the branch when the user asked.
     pub tip: Oid,
@@ -99,7 +98,7 @@ struct Written {
 pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = repo
-        .refname_to_id(&format!("{LOCAL_PREFIX}{}", order.branch))
+        .refname_to_id(&order.branch.full())
         .map_err(Refusal::Git)
         .or_error()?;
     if tip != order.tip {
@@ -341,6 +340,7 @@ mod tests {
     use super::*;
     use crate::fixture::{
         TestFile,
+        branch_name,
         text_file,
     };
     use crate::undo;
@@ -613,7 +613,7 @@ mod tests {
 
     fn put_back(dir: &TempDir, [from, to]: [Oid; 2]) {
         let order = undo::Order {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             from,
             is_soft: false,
             to,
@@ -623,7 +623,7 @@ mod tests {
 
     fn run(dir: &TempDir, tip: Oid, edit: Edit) -> Result<Oid, Refusal> {
         let order = Order {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             edit,
             tip,
         };

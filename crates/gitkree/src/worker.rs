@@ -66,6 +66,7 @@ use gitkree_core::git_command::{
     GitCommand,
 };
 use gitkree_core::git_program::RunError;
+use gitkree_core::names::BranchName;
 use gitkree_core::pick::{
     self,
     Picked,
@@ -113,7 +114,7 @@ pub(crate) enum Request {
     Commit(PathBuf, PathBuf, commit::Order),
     /// Delete a local branch of this repository: its short name, and the last commit that the user
     /// confirmed.
-    DeleteBranch(PathBuf, String, Oid),
+    DeleteBranch(PathBuf, BranchName, Oid),
     /// Do the deletion of a branch of a remote that the user confirmed.
     DeleteOnRemote(PathBuf, delete_remote_branch::Plan),
     /// Read the diff of a file of a change set of this repository.
@@ -131,27 +132,27 @@ pub(crate) enum Request {
     Forget(PathBuf),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
-    /// Apply commits of this repository on a local branch, the oldest first: its short name.
-    Pick(PathBuf, Vec<Oid>, String),
-    /// Tell what the deletion of a local branch of this repository loses: its short name.
-    PlanDelete(PathBuf, String),
+    /// Apply commits of this repository on a local branch, the oldest first.
+    Pick(PathBuf, Vec<Oid>, BranchName),
+    /// Tell what the deletion of a local branch of this repository loses.
+    PlanDelete(PathBuf, BranchName),
     /// Fetch the remote of the branch, then tell what its deletion loses.
     PlanDeleteOnRemote(PathBuf, delete_remote_branch::Target),
-    /// Tell what the force push of a local branch of this repository replaces: its short name.
-    PlanForce(PathBuf, String),
+    /// Tell what the force push of a local branch of this repository replaces.
+    PlanForce(PathBuf, BranchName),
     /// Fetch the remote of the upstream, then tell what the rebase of a local branch onto its upstream
     /// does: the short name of the branch, and the full name of the upstream.
-    PlanPull(PathBuf, String, String),
+    PlanPull(PathBuf, BranchName, String),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
-    PlanRebase(PathBuf, String, String),
+    PlanRebase(PathBuf, BranchName, String),
     /// Forget the linked worktrees of this repository whose folder is missing.
     Prune(PathBuf),
     /// Fetch the remote of the upstream, then move a local branch of this repository forward to it: its short
     /// name.
-    Pull(PathBuf, String),
-    /// Push a local branch of this repository to its upstream: its short name.
-    Push(PathBuf, String),
+    Pull(PathBuf, BranchName),
+    /// Push a local branch of this repository to its upstream.
+    Push(PathBuf, BranchName),
     /// Do the rebase that the user confirmed.
     Rebase(PathBuf, Plan),
     /// Remove a linked worktree of this repository: its folder.
@@ -182,7 +183,11 @@ pub(crate) enum Response {
     Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
     /// What the deletion of a local branch of this repository loses: its short name, and the commits or
     /// the refusal.
-    DeletePlanned(PathBuf, String, Result<delete::Unmerged, delete::Refusal>),
+    DeletePlanned(
+        PathBuf,
+        BranchName,
+        Result<delete::Unmerged, delete::Refusal>,
+    ),
     /// What the deletion of a branch of a remote loses, or why it is refused.
     DeletePlannedOnRemote(
         PathBuf,
@@ -191,7 +196,7 @@ pub(crate) enum Response {
     ),
     /// The deletion of a local branch of this repository: its short name, and its last commit or the
     /// refusal.
-    Deleted(PathBuf, String, Result<Oid, delete::Refusal>),
+    Deleted(PathBuf, BranchName, Result<Oid, delete::Refusal>),
     /// The deletion of a branch of a remote is done, or is refused.
     DeletedOnRemote(
         PathBuf,
@@ -213,25 +218,25 @@ pub(crate) enum Response {
     /// The files that commits of this repository change together, or the error.
     Files(PathBuf, CommitRange, Result<Vec<ChangedFile>, FilesError>),
     /// What the force push of a local branch replaces, or why it is refused.
-    ForcePlanned(PathBuf, String, Result<ForcePlan, push::Refusal>),
+    ForcePlanned(PathBuf, BranchName, Result<ForcePlan, push::Refusal>),
     /// The force push of the plan is done, or is refused.
     Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
     /// The requested path, and the result.
     Loaded(PathBuf, Box<RepoSnapshot>),
     /// The cherry-pick of commits of this repository on a branch: its short name, and the result.
-    Picked(PathBuf, Vec<Oid>, String, Result<Picked, pick::Refusal>),
+    Picked(PathBuf, Vec<Oid>, BranchName, Result<Picked, pick::Refusal>),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
-    Planned(PathBuf, String, String, Result<Plan, Refusal>),
+    Planned(PathBuf, BranchName, String, Result<Plan, Refusal>),
     /// The prune of the worktrees of this repository: their number, or the refusal.
     Pruned(PathBuf, Result<usize, worktree::Refusal>),
     /// The plan of a pull with a rebase: the project, the branch, its upstream, and the plan or the
     /// refusal.
-    PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
+    PullPlanned(PathBuf, BranchName, String, Result<Plan, pull::Refusal>),
     /// The pull of a local branch of this repository: its short name, and what it did or the refusal.
-    Pulled(PathBuf, String, Result<pull::Pulled, pull::Refusal>),
+    Pulled(PathBuf, BranchName, Result<pull::Pulled, pull::Refusal>),
     /// The push of a local branch of this repository: its short name, and the number of the pushed commits
     /// or the refusal.
-    Pushed(PathBuf, String, Result<usize, push::Refusal>),
+    Pushed(PathBuf, BranchName, Result<usize, push::Refusal>),
     /// The last `git` commands of this repository, or the equivalent of what libgit2 did.
     Ran(PathBuf, Vec<GitCommand>),
     /// The rebase of a plan, and what it did.
@@ -249,7 +254,7 @@ pub(crate) enum Response {
     Staged(PathBuf, Result<usize, stage::Refusal>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
-    Switched(PathBuf, Result<String, SwitchError>),
+    Switched(PathBuf, Result<BranchName, SwitchError>),
     /// The creation of a tag, and its push, or the refusal.
     Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
     /// A local branch is back where it was, or the refusal.
@@ -258,8 +263,7 @@ pub(crate) enum Response {
 
 /// The new worktree of a branch.
 pub(crate) struct AddedWorktree {
-    /// The short name of the local branch.
-    pub branch: String,
+    pub branch: BranchName,
     pub folder: PathBuf,
 }
 
@@ -334,12 +338,17 @@ enum Msg {
     Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
     FsChanged(PathBuf),
     /// The fetch of a pull is at its end: the project, the branch, its commands and the result.
-    PullFetched(PathBuf, String, Vec<GitCommand>, Result<(), pull::Refusal>),
+    PullFetched(
+        PathBuf,
+        BranchName,
+        Vec<GitCommand>,
+        Result<(), pull::Refusal>,
+    ),
     /// The fetch and the plan of a pull with a rebase are at their end: the project, the branch, its
     /// upstream and the plan.
-    PullPlanned(PathBuf, String, String, Result<Plan, pull::Refusal>),
+    PullPlanned(PathBuf, BranchName, String, Result<Plan, pull::Refusal>),
     /// A push is at its end: the project, the branch and the result.
-    Pushed(PathBuf, String, Result<usize, push::Refusal>),
+    Pushed(PathBuf, BranchName, Result<usize, push::Refusal>),
     /// The `git` commands that a thread ran for this project.
     Ran(PathBuf, Vec<GitCommand>),
     /// The push of a tag is at its end: the project, the tag and the result.
@@ -545,7 +554,7 @@ impl State {
     }
 
     /// Reads the plan of a pull in the thread of its fetch: it writes only the remote branches.
-    fn fetch_and_plan(&self, project: PathBuf, branch: String, onto: String) {
+    fn fetch_and_plan(&self, project: PathBuf, branch: BranchName, onto: String) {
         let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
         self.start(
             project.clone(),
@@ -563,7 +572,7 @@ impl State {
 
     /// Does the fetch of a pull in a thread of its own. The worker then moves the branch: it does all the
     /// writes, one after the other.
-    fn fetch_for_pull(&self, project: PathBuf, branch: String) {
+    fn fetch_for_pull(&self, project: PathBuf, branch: BranchName) {
         let (folder, name) = (project.clone(), branch.clone());
         self.start(
             project.clone(),
@@ -725,7 +734,7 @@ impl State {
     }
 
     /// Pushes in a thread of its own: the network and the hooks can take minutes.
-    fn push(&self, project: PathBuf, branch: String) {
+    fn push(&self, project: PathBuf, branch: BranchName) {
         let (folder, name) = (project.clone(), branch.clone());
         self.start(
             project.clone(),
@@ -1015,6 +1024,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     /// Long enough for a reload: the debounce, then the load.
     const QUIET: Duration = Duration::from_secs(2);
@@ -1179,7 +1189,7 @@ mod tests {
         let head = project.repo.head().unwrap().peel_to_commit().unwrap();
         project.repo.branch("other", &head, false).unwrap();
         project.repo.set_head("refs/heads/other").unwrap();
-        project.wait_for(|snap| return snap.worktrees[0].branch.as_deref() == Some("other"));
+        project.wait_for(|snap| return snap.worktrees[0].branch == Some(branch_name("other")));
     }
 
     #[test]
@@ -1287,7 +1297,7 @@ mod tests {
         project.repo.reference(remote, root, true, "test").unwrap();
         project.wait_for(|snap| return snap.items.iter().any(|item| return item.key == remote));
         let target = delete_remote_branch::Target {
-            branch: "fix".to_owned(),
+            branch: branch_name("fix"),
             remote: "origin".to_owned(),
         };
         let plan = delete_remote_branch::plan(&project.path(), &target).unwrap();
@@ -1382,7 +1392,7 @@ mod tests {
         project.wait_until_quiet();
         project
             .worker
-            .send(Request::Pull(project.path(), "late".to_owned()));
+            .send(Request::Pull(project.path(), branch_name("late")));
         let pulled = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         })
@@ -1418,7 +1428,7 @@ mod tests {
             .unwrap();
         project
             .worker
-            .send(Request::Pull(project.path(), "dev".to_owned()));
+            .send(Request::Pull(project.path(), branch_name("dev")));
         let commands = project.wait_for_commands();
         let shown: Vec<_> = commands
             .iter()
@@ -1464,7 +1474,7 @@ mod tests {
         project.wait_until_quiet();
         project
             .worker
-            .send(Request::Push(project.path(), main.clone()));
+            .send(Request::Push(project.path(), branch_name(&main)));
         let pushed = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         })
@@ -1490,7 +1500,7 @@ mod tests {
         commit(&project.repo, &[root.id()]);
         let main = project.repo.head().unwrap().name().unwrap().to_owned();
         project.wait_until_quiet();
-        let request = Request::PlanRebase(project.path(), "late".to_owned(), main.clone());
+        let request = Request::PlanRebase(project.path(), branch_name("late"), main.clone());
         project.worker.send(request);
         let plan = match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
             Response::Planned(_, branch, onto, Ok(plan)) => {
@@ -1579,7 +1589,7 @@ mod tests {
         let branch = project.repo.head().unwrap().shorthand().unwrap().to_owned();
         project.wait_until_quiet();
         let order = rewrite::Order {
-            branch: branch.clone(),
+            branch: branch_name(&branch),
             edit: rewrite::Edit::Message {
                 commit: old,
                 text: "better".to_owned(),
@@ -1591,7 +1601,7 @@ mod tests {
         let new = project.repo.head().unwrap().target().unwrap();
         project.wait_until_quiet();
         let back = undo::Order {
-            branch,
+            branch: branch_name(&branch),
             from: new,
             is_soft: false,
             to: old,
@@ -1606,8 +1616,8 @@ mod tests {
         let head = project.repo.head().unwrap().peel_to_commit().unwrap();
         project.repo.branch("old", &head, false).unwrap();
         let change = Change::Rename {
-            from: "old".to_owned(),
-            to: "new".to_owned(),
+            from: branch_name("old"),
+            to: branch_name("new"),
         };
         project
             .worker
@@ -1648,8 +1658,10 @@ mod tests {
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].short(), "git switch other");
         let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
-        assert!(matches!(response, Response::Switched(_, Ok(local)) if local == "other"));
-        project.wait_for(|snap| return snap.worktrees[0].branch.as_deref() == Some("other"));
+        assert!(
+            matches!(response, Response::Switched(_, Ok(local)) if local == branch_name("other"))
+        );
+        project.wait_for(|snap| return snap.worktrees[0].branch == Some(branch_name("other")));
     }
 
     #[test]

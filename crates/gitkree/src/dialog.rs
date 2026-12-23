@@ -7,9 +7,9 @@ use std::path::{
 
 use eframe::egui;
 use git2::Oid;
-use gitkree_core::checkout::Start;
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::RepoSnapshot;
+use gitkree_core::names::BranchName;
 use gitkree_core::{
     reset,
     rewrite,
@@ -61,6 +61,7 @@ use crate::theme;
 use crate::worker::Request;
 use crate::worktree_dialog::{
     self,
+    Place,
     WorktreeDialog,
 };
 
@@ -94,9 +95,9 @@ impl Dialog {
                 return Self::DeleteOnRemote(DeleteRemoteBranchDialog::new(project, target));
             }
             Topic::ForcePush(branch) => return Self::Push(PushDialog::new(project, branch)),
-            Topic::NewWorktree(start) => {
+            Topic::NewWorktree(place) => {
                 let pattern = options.worktrees_pattern();
-                return Self::Worktree(WorktreeDialog::new(project, start, pattern));
+                return Self::Worktree(WorktreeDialog::new(project, place, pattern));
             }
             Topic::Pull { branch, onto } => {
                 return Self::Rebase(RebaseDialog::of_pull(project, branch, onto));
@@ -155,23 +156,22 @@ impl Dialog {
 /// What a dialog is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
-    /// The deletion of a local branch: its short name.
-    DeleteBranch(String),
+    /// The deletion of a local branch.
+    DeleteBranch(BranchName),
     /// The deletion of a branch of a remote.
     DeleteOnRemote(Target),
-    /// The force push of a local branch: its short name.
-    ForcePush(String),
+    /// The force push of a local branch.
+    ForcePush(BranchName),
     /// A new worktree for a branch, or for a new branch at a commit.
-    NewWorktree(Start),
-    /// The pull of a local branch that has commits of its own: its short name, and the full name of its
-    /// upstream.
+    NewWorktree(Place),
+    /// The pull of a local branch that has commits of its own, and the full name of its upstream.
     Pull {
-        branch: String,
+        branch: BranchName,
         onto: String,
     },
-    /// The rebase of a local branch: its short name, and the full name of the other branch.
+    /// The rebase of a local branch, and the full name of the other branch.
     Rebase {
-        branch: String,
+        branch: BranchName,
         onto: String,
     },
     /// The removal of a linked worktree: its folder.
@@ -189,10 +189,32 @@ pub(crate) enum Topic {
 #[derive(Default)]
 pub(crate) struct Outcome {
     pub closes: bool,
+    /// Why the app refuses what the user wrote.
+    pub error: Option<Refused>,
     /// The new options of the app.
     pub options: Option<Options>,
     /// A request for the worker.
     pub request: Option<Request>,
+}
+
+/// A text of a dialog that the app refuses.
+pub(crate) struct Refused {
+    pub project: PathBuf,
+    /// The text of the notification.
+    pub text: String,
+}
+
+/// Closes the dialog, and tells why the app refuses its text.
+fn refused(project: &Path, text: String) -> Outcome {
+    return Outcome {
+        closes: true,
+        error: Some(Refused {
+            project: project.to_path_buf(),
+            text,
+        }),
+        options: None,
+        request: None,
+    };
 }
 
 fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
@@ -201,7 +223,7 @@ fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
         Some(answer) => answer,
     };
     let project = dialog.project().to_path_buf();
-    let branch = dialog.branch().to_owned();
+    let branch = dialog.branch().clone();
     let (closes, request) = match answer {
         delete_dialog::Answer::Close => (true, None),
         delete_dialog::Answer::Plan => (false, Some(Request::PlanDelete(project, branch))),
@@ -211,6 +233,7 @@ fn show_delete(dialog: &mut DeleteDialog, ctx: &egui::Context) -> Outcome {
     };
     return Outcome {
         closes,
+        error: None,
         options: None,
         request,
     };
@@ -234,6 +257,7 @@ fn show_delete_on_remote(dialog: &mut DeleteRemoteBranchDialog, ctx: &egui::Cont
     };
     return Outcome {
         closes,
+        error: None,
         options: None,
         request,
     };
@@ -250,6 +274,7 @@ fn show_options(dialog: &mut OptionsDialog, ctx: &egui::Context) -> Outcome {
     };
     return Outcome {
         closes: true,
+        error: None,
         options,
         request: None,
     };
@@ -264,13 +289,14 @@ fn show_push(dialog: &mut PushDialog, ctx: &egui::Context) -> Outcome {
     let (closes, request) = match answer {
         push_dialog::Answer::Close => (true, None),
         push_dialog::Answer::Plan => {
-            let branch = dialog.branch().to_owned();
+            let branch = dialog.branch().clone();
             (false, Some(Request::PlanForce(project, branch)))
         }
         push_dialog::Answer::Run(plan) => (true, Some(Request::ForcePush(project, plan))),
     };
     return Outcome {
         closes,
+        error: None,
         options: None,
         request,
     };
@@ -286,22 +312,25 @@ fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
         rebase_dialog::Answer::Close => {
             return Outcome {
                 closes: true,
+                error: None,
                 options: None,
                 request: None,
             };
         }
         rebase_dialog::Answer::Plan(onto) => {
-            let branch = dialog.branch().to_owned();
+            let branch = dialog.branch().clone();
             return Outcome {
                 closes: false,
+                error: None,
                 options: None,
                 request: Some(Request::PlanRebase(project, branch, onto)),
             };
         }
         rebase_dialog::Answer::PlanPull(onto) => {
-            let branch = dialog.branch().to_owned();
+            let branch = dialog.branch().clone();
             return Outcome {
                 closes: false,
+                error: None,
                 options: None,
                 request: Some(Request::PlanPull(project, branch, onto)),
             };
@@ -309,6 +338,7 @@ fn show_rebase(dialog: &mut RebaseDialog, ctx: &egui::Context) -> Outcome {
         rebase_dialog::Answer::Run(plan) => {
             return Outcome {
                 closes: true,
+                error: None,
                 options: None,
                 request: Some(Request::Rebase(project, plan)),
             };
@@ -330,6 +360,7 @@ fn show_remove(dialog: &mut RemoveDialog, ctx: &egui::Context) -> Outcome {
     };
     return Outcome {
         closes: true,
+        error: None,
         options: None,
         request,
     };
@@ -348,6 +379,7 @@ fn show_reset(dialog: &mut ResetDialog, ctx: &egui::Context) -> Outcome {
     };
     return Outcome {
         closes: true,
+        error: None,
         options: None,
         request,
     };
@@ -366,6 +398,7 @@ fn show_rewrite(dialog: &mut RewriteDialog, ctx: &egui::Context) -> Outcome {
     };
     return Outcome {
         closes: true,
+        error: None,
         options: None,
         request,
     };
@@ -379,10 +412,12 @@ fn show_setting(dialog: &mut SettingsDialog, ctx: &egui::Context) -> Outcome {
     let project = dialog.project().to_path_buf();
     let request = match answer {
         settings_dialog::Answer::Close => None,
+        settings_dialog::Answer::Refuse(text) => return refused(dialog.project(), text),
         settings_dialog::Answer::Write(change) => Some(Request::Set(project, change)),
     };
     return Outcome {
         closes: true,
+        error: None,
         options: None,
         request,
     };
@@ -401,6 +436,7 @@ fn show_tag(dialog: &mut TagDialog, ctx: &egui::Context) -> Outcome {
     };
     return Outcome {
         closes: true,
+        error: None,
         options: None,
         request,
     };
@@ -418,9 +454,11 @@ fn show_worktree(dialog: &mut WorktreeDialog, ctx: &egui::Context) -> Outcome {
             start,
             folder,
         )),
+        worktree_dialog::Answer::Refuse(text) => return refused(dialog.project(), text),
     };
     return Outcome {
         closes: true,
+        error: None,
         options: None,
         request,
     };

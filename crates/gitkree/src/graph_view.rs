@@ -44,6 +44,7 @@ use gitkree_core::graph::{
     Row,
     edge_mask,
 };
+use gitkree_core::names::BranchName;
 
 use gitkree_exit::OrNone as _;
 
@@ -635,7 +636,8 @@ impl<'view> Scene<'view> {
             .worktrees
             .iter()
             .filter(|worktree| return worktree.head.is_some())
-            .filter_map(|worktree| return worktree.branch.as_deref())
+            .filter_map(|worktree| return worktree.branch.as_ref())
+            .map(BranchName::as_str)
             .collect();
         // As wide as the widest group: the graph does not move when the user scrolls
         let (widest, tags_w) = snap
@@ -1141,6 +1143,7 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::{
+        branch_name,
         commit,
         oid,
         snapshot,
@@ -1261,7 +1264,7 @@ mod tests {
         frame(&after, vec![press]);
         let (action, _) = frame(&after, vec![release]);
         let expected = rewrite::Order {
-            branch: "shop-cart".to_owned(),
+            branch: branch_name("shop-cart"),
             edit: Edit::MoveUp(oid(3)),
             tip: oid(7),
         };

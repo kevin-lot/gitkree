@@ -35,6 +35,7 @@ use crate::graph::{
     Layout,
     Node,
 };
+use crate::names::BranchName;
 use crate::people::{
     self,
     Person,
@@ -137,6 +138,15 @@ pub struct Item {
     pub tip: Oid,
     /// The worktree that has this item, if one has it.
     pub worktree: Option<usize>,
+}
+
+impl Item {
+    /// The local branch of the item, also when a worktree has it.
+    #[must_use]
+    pub fn local_branch(&self) -> Option<BranchName> {
+        let name = self.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+        return BranchName::new(name).ok();
+    }
 }
 
 /// Why a repository cannot open.
@@ -300,7 +310,8 @@ pub struct Uncommitted {
 
 #[derive(Clone, Debug)]
 pub struct WorktreeInfo {
-    pub branch: Option<String>,
+    /// None for a detached HEAD, and in a repository without a commit.
+    pub branch: Option<BranchName>,
     /// The files that are not committed. Empty when the worktree cannot be read.
     pub changes: WorktreeStatus,
     pub head: Option<Oid>,
@@ -312,6 +323,18 @@ pub struct WorktreeInfo {
     /// The distance of the HEAD of this worktree to the HEAD of the main worktree. None for the main
     /// worktree, and when a HEAD is missing.
     pub versus_main: Option<Divergence>,
+}
+
+impl WorktreeInfo {
+    /// The branch of the worktree, or "detached HEAD". None in a repository without a commit.
+    #[must_use]
+    pub fn head_text(&self) -> Option<&str> {
+        return self
+            .branch
+            .as_ref()
+            .map(BranchName::as_str)
+            .or_else(|| return self.head.map(|_| return "detached HEAD"));
+    }
 }
 
 /// A local or a remote branch.
@@ -331,11 +354,10 @@ struct ChangedWorktree {
     position: usize,
 }
 
-/// Where HEAD is. A repository without a commit has none of the two.
+/// Where HEAD is. A repository without a commit has none of the two, and a detached HEAD has no branch.
 #[derive(Default)]
 struct HeadInfo {
-    /// The name of the branch, or a text when HEAD has no branch.
-    branch: Option<String>,
+    branch: Option<BranchName>,
     oid: Option<Oid>,
 }
 
@@ -589,7 +611,8 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             let worktree = match branch.kind {
                 RefKind::LocalBranch => worktrees.iter().position(|worktree| {
                     return worktree.head.is_some()
-                        && worktree.branch.as_deref() == Some(branch.name.as_str());
+                        && worktree.branch.as_ref().map(BranchName::as_str)
+                            == Some(branch.name.as_str());
                 }),
                 RefKind::RemoteBranch | RefKind::Tag => None,
             };
@@ -701,8 +724,11 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
 }
 
 /// The distance of a local branch to its upstream, when the upstream branch exists.
-fn divergence(repo: &Repository, name: &str, tip: Oid) -> Option<Divergence> {
-    let branch = repo.find_branch(name, BranchType::Local).ok().or_none()?;
+fn divergence(repo: &Repository, name: &BranchName, tip: Oid) -> Option<Divergence> {
+    let branch = repo
+        .find_branch(name.as_str(), BranchType::Local)
+        .ok()
+        .or_none()?;
     let upstream = branch.upstream().ok().or_none()?;
     let target = upstream.get().target().or_none()?;
     let (ahead, behind) = repo.graph_ahead_behind(tip, target).ok().or_none()?;
@@ -732,6 +758,14 @@ where
     return chain;
 }
 
+/// The branch of HEAD. A detached HEAD has none.
+fn head_branch(head: &Reference<'_>) -> Option<BranchName> {
+    if !head.is_branch() {
+        return None;
+    }
+    return BranchName::new(head.shorthand().ok().or_none()?).ok();
+}
+
 fn head_info(repo: &Repository) -> HeadInfo {
     match repo.head() {
         // Empty repository or branch with no commit
@@ -739,19 +773,11 @@ fn head_info(repo: &Repository) -> HeadInfo {
         Ok(head) => {
             let oid = head.peel_to_commit().ok().map(|commit| return commit.id());
             return HeadInfo {
-                branch: head_name(&head),
+                branch: head_branch(&head),
                 oid,
             };
         }
     }
-}
-
-/// The name of the branch of HEAD, or a text when HEAD has no branch.
-fn head_name(head: &Reference<'_>) -> Option<String> {
-    if head.is_branch() {
-        return head.shorthand().ok().map(str::to_owned);
-    }
-    return Some("detached HEAD".to_owned());
 }
 
 /// The tip of the main branch: the default branch of `origin` (`origin_head` is its full name), else
@@ -819,18 +845,15 @@ where
 /// Gives each local branch its distance to its upstream.
 fn set_divergences(repo: &Repository, items: &mut [Item]) {
     for item in items {
-        item.divergence = item
-            .key
-            .strip_prefix(LOCAL_PREFIX)
-            .and_then(|branch| return divergence(repo, branch, item.tip));
+        let branch = match item.local_branch() {
+            None => continue,
+            Some(branch) => branch,
+        };
+        item.divergence = divergence(repo, &branch, item.tip);
         let is_split = item
             .divergence
             .is_some_and(|distance| return distance.ahead > 0 && distance.behind > 0);
-        item.is_rewritten = is_split
-            && item
-                .key
-                .strip_prefix(LOCAL_PREFIX)
-                .is_some_and(|branch| return push::is_rewritten(repo, branch));
+        item.is_rewritten = is_split && push::is_rewritten(repo, &branch);
     }
 }
 
@@ -968,6 +991,7 @@ mod tests {
         ChangeKind,
         ChangedFile,
     };
+    use crate::fixture::branch_name;
 
     fn branch(full: &str, tip: u8) -> Branch {
         let RefName { kind, name } = classify_ref(full).expect("the test gives a branch");
@@ -1145,7 +1169,7 @@ mod tests {
         ];
         let worktrees = [
             worktree("main", Some("main"), Some(1)),
-            worktree("spike", Some("detached HEAD"), Some(3)),
+            worktree("spike", None, Some(3)),
         ];
         let items = collect_items(branches, &worktrees);
         let got: Vec<_> = items
@@ -1465,7 +1489,7 @@ mod tests {
         return WorktreeInfo {
             name: name.to_owned(),
             path: PathBuf::from(format!("/wt/{name}")),
-            branch: branch.map(str::to_owned),
+            branch: branch.map(branch_name),
             changes: WorktreeStatus::default(),
             head: head.map(oid),
             locked: false,

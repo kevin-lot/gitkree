@@ -80,7 +80,6 @@ pub(crate) enum Answer {
 /// The branch that shows where a new worktree goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Example {
-    /// The short name of the branch.
     pub branch: String,
     pub project: PathBuf,
 }

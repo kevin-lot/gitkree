@@ -17,6 +17,7 @@ use gitkree_core::delete::{
     Unmerged,
 };
 use gitkree_core::git;
+use gitkree_core::names::BranchName;
 
 use crate::rebase_dialog::{
     changes_places,
@@ -37,7 +38,7 @@ pub(crate) enum Answer {
 }
 
 pub(crate) struct DeleteDialog {
-    branch: String,
+    branch: BranchName,
     /// The first frame asks for the plan.
     is_new: bool,
     /// A frame showed the plan: Enter confirms only what the user can read.
@@ -48,11 +49,11 @@ pub(crate) struct DeleteDialog {
 }
 
 impl DeleteDialog {
-    pub(crate) fn branch(&self) -> &str {
+    pub(crate) const fn branch(&self) -> &BranchName {
         return &self.branch;
     }
 
-    pub(crate) fn new(project: &Path, branch: String) -> Self {
+    pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
         return Self {
             branch,
             is_new: true,
@@ -70,10 +71,10 @@ impl DeleteDialog {
     pub(crate) fn receive(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         plan: Result<Unmerged, Refusal>,
     ) {
-        if self.project == project && self.branch == branch {
+        if self.project == project && self.branch == *branch {
             self.plan = Some(plan);
         }
     }
@@ -166,7 +167,7 @@ fn loss_text(unmerged: &Unmerged) -> String {
 }
 
 /// How the user brings the branch back.
-fn undo_text(branch: &str, tip: Oid) -> String {
+fn undo_text(branch: &BranchName, tip: Oid) -> String {
     let id = git::short_id(tip);
     return format!(
         "The notification gives its last commit, {id}: git branch {branch} {id} brings it back."
@@ -178,11 +179,12 @@ mod tests {
     use gitkree_core::squash::Skipped;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
-        let mut shown = DeleteDialog::new(Path::new("/project"), "feature".to_owned());
+        let mut shown = DeleteDialog::new(Path::new("/project"), branch_name("feature"));
         let ctx = theme::tests::context();
         let frame = |dialog: &mut DeleteDialog| {
             let input = egui::RawInput {
@@ -204,13 +206,13 @@ mod tests {
         let project = Path::new("/project");
         assert_eq!(frame(&mut shown), Some(Answer::Plan), "the first frame");
         assert_eq!(frame(&mut shown), None, "one request only, and no plan");
-        shown.receive(project, "other", Ok(unmerged()));
+        shown.receive(project, &branch_name("other"), Ok(unmerged()));
         assert_eq!(frame(&mut shown), None, "the plan of an other branch");
         assert_eq!(frame(&mut shown), None);
-        shown.receive(project, "feature", Err(Refusal::Head));
+        shown.receive(project, &branch_name("feature"), Err(Refusal::Head));
         assert_eq!(frame(&mut shown), None, "a refusal");
         assert_eq!(frame(&mut shown), None);
-        shown.receive(project, "feature", Ok(unmerged()));
+        shown.receive(project, &branch_name("feature"), Ok(unmerged()));
         assert_eq!(frame(&mut shown), None, "the first frame with the plan");
         assert_eq!(frame(&mut shown), Some(Answer::Run(tip)));
     }

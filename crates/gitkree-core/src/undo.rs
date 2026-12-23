@@ -8,6 +8,7 @@ use gitkree_exit::OrError as _;
 use crate::checkout;
 use crate::git;
 use crate::git::OpenError;
+use crate::names::BranchName;
 use crate::rebase;
 use crate::reset;
 use crate::settings;
@@ -26,8 +27,7 @@ pub enum Refusal {
 /// An action to undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
-    /// The short name of the local branch.
-    pub branch: String,
+    pub branch: BranchName,
     /// The last commit of the branch after the action.
     pub from: Oid,
     /// The undo of a soft reset: the index and the files stay.
@@ -75,6 +75,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::branch_name;
 
     #[test]
     fn a_soft_undo_keeps_the_files() {
@@ -83,14 +84,14 @@ mod tests {
         repo.set_head("refs/heads/main").unwrap();
         let [first, second] = ["first", "second"].map(|text| return commit(&repo, text));
         let reset = reset::Order {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             target: first,
             tip: second,
         };
         reset::soft(dir.path(), &reset).unwrap();
         fs::write(dir.path().join("f"), "mine").unwrap();
         let order = Order {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             from: first,
             is_soft: true,
             to: second,
@@ -127,7 +128,7 @@ mod tests {
         repo.set_head("refs/heads/main").unwrap();
         let [first, second] = ["first", "second"].map(|text| return commit(&repo, text));
         let order = Order {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             from: second,
             is_soft: false,
             to: first,

@@ -15,13 +15,12 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::names::BranchName;
 use crate::rebase::{
     self,
     Plan,
 };
 use crate::settings;
-
-const LOCAL_PREFIX: &str = "refs/heads/";
 
 /// Why a pull is refused.
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +53,7 @@ pub struct Pulled {
 ///
 /// # Errors
 /// When the branch has no upstream, or when the fetch fails.
-pub fn fetch(project: &Path, branch: &str) -> Result<(), Refusal> {
+pub fn fetch(project: &Path, branch: &BranchName) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let remote = settings::upstream_remote(&repo, branch)
         .ok_or(Refusal::NoUpstream)
@@ -70,7 +69,7 @@ pub fn fetch(project: &Path, branch: &str) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When the branch has commits of its own, or when a change would be lost. Nothing changes then.
-pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
+pub fn forward(project: &Path, branch: &BranchName) -> Result<Pulled, Refusal> {
     let repo = git::open_main(project).or_error()?;
     if settings::is_in_progress(&repo, branch) {
         return Err(rebase::Refusal::InProgress("rebase or a bisect").into());
@@ -105,15 +104,15 @@ pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
 ///
 /// # Errors
 /// When the fetch or the rebase is not possible.
-pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
+pub fn plan(project: &Path, branch: &BranchName, onto: &str) -> Result<Plan, Refusal> {
     fetch(project, branch).or_error()?;
     return rebase::plan(project, branch, onto).map_err(Refusal::Rebase);
 }
 
 /// The full name of the upstream of a local branch.
-fn upstream(repo: &Repository, branch: &str) -> Result<String, Refusal> {
+fn upstream(repo: &Repository, branch: &BranchName) -> Result<String, Refusal> {
     let name = repo
-        .branch_upstream_name(&format!("{LOCAL_PREFIX}{branch}"))
+        .branch_upstream_name(&branch.full())
         .map_err(|_none| return Refusal::NoUpstream)
         .or_error()?;
     let full = name
@@ -145,6 +144,7 @@ mod tests {
     use crate::fixture::{
         TestFile,
         TestRemote,
+        branch_name,
         text_file,
     };
 
@@ -298,7 +298,7 @@ mod tests {
             &[text_file("a", "3"), text_file("b", "1")],
             &[tip(&server, MAIN)],
         );
-        let found = plan(&dir.path().join("clone"), "main", REMOTE).unwrap();
+        let found = plan(&dir.path().join("clone"), &branch_name("main"), REMOTE).unwrap();
         assert_eq!(
             (found.written.len(), found.onto_tip),
             (1, third),
@@ -361,8 +361,8 @@ mod tests {
     /// The two steps of a pull, as the worker does them.
     fn pull(dir: &TempDir, branch: &str) -> Result<Pulled, Refusal> {
         let project = dir.path().join("clone");
-        fetch(&project, branch).or_error()?;
-        return forward(&project, branch);
+        fetch(&project, &branch_name(branch)).or_error()?;
+        return forward(&project, &branch_name(branch));
     }
 
     /// A bare server with one commit, and a clone whose `main` follows `origin/main`.

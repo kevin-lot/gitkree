@@ -30,6 +30,7 @@ use crate::git_program::{
     self,
     RunError,
 };
+use crate::names::BranchName;
 
 /// Why there is no commit.
 #[derive(Debug, thiserror::Error)]
@@ -69,8 +70,7 @@ pub enum Refusal {
 pub struct Created {
     /// The commit that an amend replaces.
     pub amended: Option<Oid>,
-    /// The short name of the branch.
-    pub branch: String,
+    pub branch: BranchName,
     pub oid: Oid,
 }
 
@@ -120,8 +120,8 @@ pub fn create(worktree: &Path, order: &Order) -> Result<Created, Refusal> {
     });
 }
 
-/// The short name of the branch of the worktree, also before its first commit.
-fn head_branch(repo: &Repository) -> Result<String, Refusal> {
+/// The branch of the worktree, also before its first commit.
+fn head_branch(repo: &Repository) -> Result<BranchName, Refusal> {
     let head = repo
         .find_reference("HEAD")
         .map_err(Refusal::Git)
@@ -132,9 +132,10 @@ fn head_branch(repo: &Repository) -> Result<String, Refusal> {
     match target
         .as_deref()
         .and_then(|name| return name.strip_prefix(git::LOCAL_PREFIX))
+        .and_then(|name| return BranchName::new(name).ok())
     {
         None => return Err(Refusal::NoBranch),
-        Some(name) => return Ok(name.to_owned()),
+        Some(name) => return Ok(name),
     }
 }
 
@@ -190,7 +191,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::TestRepository;
+    use crate::fixture::{
+        TestRepository,
+        branch_name,
+    };
     use crate::reset;
 
     const MESSAGE: &str = "feat: add a\n\n#12 is \"done\"\n";
@@ -231,7 +235,7 @@ mod tests {
         fs::write(dir.path().join("b"), "not staged").unwrap();
         let created = create(dir.path(), &order(MESSAGE)).unwrap();
         let head = repo.head().unwrap();
-        assert_eq!(created.branch, head.shorthand().unwrap());
+        assert_eq!(created.branch, branch_name(head.shorthand().unwrap()));
         let commit = head.peel_to_commit().unwrap();
         assert_eq!(commit.id(), created.oid);
         assert_eq!(commit.message().unwrap(), MESSAGE);

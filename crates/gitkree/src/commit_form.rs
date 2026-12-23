@@ -12,6 +12,7 @@ use eframe::egui::{
 };
 use git2::Oid;
 use gitkree_core::commit::Order;
+use gitkree_core::names::BranchName;
 
 use crate::rebase_dialog::pushed_warning;
 
@@ -212,7 +213,7 @@ pub(crate) struct Last<'snap> {
 /// Where the commit goes.
 #[derive(Default)]
 pub(crate) struct Place<'snap> {
-    pub branch: Option<&'snap str>,
+    pub branch: Option<&'snap BranchName>,
     /// None before the first commit.
     pub last: Option<Last<'snap>>,
 }
@@ -237,7 +238,7 @@ const fn button_texts(is_amend: bool) -> ButtonTexts {
 }
 
 /// Why the button does nothing.
-const fn disabled_hint(branch: Option<&str>, is_running: bool) -> &'static str {
+const fn disabled_hint(branch: Option<&BranchName>, is_running: bool) -> &'static str {
     if is_running {
         return "The commit is in progress";
     }
@@ -250,6 +251,7 @@ const fn disabled_hint(branch: Option<&str>, is_running: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commit_menu::tests::branch_name;
     use crate::theme;
 
     #[test]
@@ -260,7 +262,11 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_max_width(300.0);
                 let block = ui.scope(|form| {
-                    return Draft::default().show(form, Path::new("/a"), &on(Some(&branch)));
+                    return Draft::default().show(
+                        form,
+                        Path::new("/a"),
+                        &on(Some(&branch_name(&branch))),
+                    );
                 });
                 widths.push(block.response.rect.width());
             });
@@ -277,7 +283,7 @@ mod tests {
     fn an_amend_has_the_last_message_and_gives_the_new_one_back() {
         let oid = Oid::from_bytes(&[1; 20]).unwrap();
         let place = Place {
-            branch: Some("main"),
+            branch: Some(&branch_name("main")),
             last: Some(Last {
                 is_pushed: true,
                 message: "feat: old\n",
@@ -316,7 +322,8 @@ mod tests {
             let ctx = theme::tests::context();
             let mut found = 0.0;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let block = ui.horizontal(|line| shown.amend_choice(line, &on(Some("docs"))));
+                let block =
+                    ui.horizontal(|line| shown.amend_choice(line, &on(Some(&branch_name("docs")))));
                 found = block.response.rect.width();
             });
             // egui stops the test when nothing draws the textures
@@ -376,7 +383,7 @@ mod tests {
         return order;
     }
 
-    fn on(branch: Option<&str>) -> Place<'_> {
+    fn on(branch: Option<&BranchName>) -> Place<'_> {
         return Place { branch, last: None };
     }
 
@@ -398,14 +405,14 @@ mod tests {
             "no branch"
         );
         let message = draft.message.clone();
-        let given = frame(&ctx, &mut draft, &on(Some("main")), enter());
+        let given = frame(&ctx, &mut draft, &on(Some(&branch_name("main"))), enter());
         let expected = Order {
             amended: None,
             message,
         };
         assert_eq!(given, Some(expected), "no line is added");
         assert!(draft.is_running && draft.error.is_none());
-        let again = frame(&ctx, &mut draft, &on(Some("main")), enter());
+        let again = frame(&ctx, &mut draft, &on(Some(&branch_name("main"))), enter());
         assert_eq!(again, None, "in progress");
     }
 }

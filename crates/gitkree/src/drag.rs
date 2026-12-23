@@ -20,6 +20,7 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
+use gitkree_core::names::BranchName;
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
@@ -85,12 +86,14 @@ pub(crate) fn accept(response: &egui::Response, offer: Option<Offer>) -> Option<
 pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
     match &dragged.kind {
         DragKind::Branch(full) => {
-            let branch = full.strip_prefix(LOCAL_PREFIX).or_none()?;
+            let branch = BranchName::new(full.strip_prefix(LOCAL_PREFIX).or_none()?)
+                .ok()
+                .or_none()?;
             let is_other = item.key.starts_with("refs/") && item.key != *full;
             return is_other.then(|| {
                 return Offer {
                     action: ItemAction::Open(Topic::Rebase {
-                        branch: branch.to_owned(),
+                        branch,
                         onto: item.key.clone(),
                     }),
                     color: REBASE_COLOR,
@@ -99,10 +102,10 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
             });
         }
         DragKind::Commits(commits) => {
-            let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+            let branch = item.local_branch().or_none()?;
             return (!dragged.holders.contains(&item.key)).then(|| {
                 return Offer {
-                    action: ItemAction::Pick(commits.clone(), branch.to_owned()),
+                    action: ItemAction::Pick(commits.clone(), branch),
                     color: PICK_COLOR,
                     label: "cherry-pick",
                 };
@@ -244,6 +247,7 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn a_commit_goes_on_a_local_branch_that_does_not_have_it() {
@@ -258,7 +262,7 @@ mod tests {
             return branch_offer(item, thing).map(|found| return found.action);
         };
         for (item, name) in snap.items.iter().zip(["feat/cart", "fix"]) {
-            let picked = Some(ItemAction::Pick(vec![oid], name.to_owned()));
+            let picked = Some(ItemAction::Pick(vec![oid], branch_name(name)));
             assert_eq!(on(item, &dragged), picked);
         }
         let mut remote = snap.items[1].clone();
@@ -330,7 +334,7 @@ mod tests {
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {
-                branch: Some("feat/cart".to_owned()),
+                branch: Some(branch_name("feat/cart")),
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,

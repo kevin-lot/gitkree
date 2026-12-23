@@ -15,6 +15,7 @@ use gitkree_core::git::{
     self,
     RepoSnapshot,
 };
+use gitkree_core::names::BranchName;
 use gitkree_core::reset::Order;
 
 use crate::rebase_dialog::pushed_warning;
@@ -97,11 +98,11 @@ impl ResetDialog {
 }
 
 /// What happens to the files: the worktree that has the branch keeps them, and stages the difference.
-fn files_text(snap: &RepoSnapshot, branch: &str) -> String {
+fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
     return snap
         .worktrees
         .iter()
-        .find(|worktree| return worktree.branch.as_deref() == Some(branch))
+        .find(|worktree| return worktree.branch.as_ref() == Some(branch))
         .map_or_else(
             || return "No worktree has this branch: no file changes.".to_owned(),
             |worktree| {
@@ -125,11 +126,12 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn enter_confirms_only_after_the_first_frame() {
         let order = Order {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             target: Oid::from_bytes(&[2; 20]).unwrap(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
@@ -160,11 +162,11 @@ mod tests {
     fn files_text_names_the_worktree_of_the_branch() {
         let snap = snapshot();
         assert_eq!(
-            files_text(&snap, "main"),
+            files_text(&snap, &branch_name("main")),
             "The files of /project stay. Their difference with the new commit shows as staged changes."
         );
         assert_eq!(
-            files_text(&snap, "free"),
+            files_text(&snap, &branch_name("free")),
             "No worktree has this branch: no file changes."
         );
     }
@@ -183,7 +185,7 @@ mod tests {
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {
-                branch: Some("main".to_owned()),
+                branch: Some(branch_name("main")),
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,

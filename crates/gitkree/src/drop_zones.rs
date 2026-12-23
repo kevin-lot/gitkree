@@ -6,12 +6,12 @@ use eframe::egui::{
     Color32,
     RichText,
 };
-use gitkree_core::checkout::Start;
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::{
     LOCAL_PREFIX,
     RepoSnapshot,
 };
+use gitkree_core::names::BranchName;
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
@@ -28,6 +28,7 @@ use crate::sidebar::{
     remote_parts,
 };
 use crate::theme;
+use crate::worktree_dialog::Place;
 
 /// The space between two buttons.
 const GAP: f32 = theme::SMALL;
@@ -59,11 +60,7 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
     match &dragged.kind {
         DragKind::Commits(commits) if commits.len() == 1 => {
             let at = commits.first().copied().or_none()?;
-            let start = Start::Commit {
-                at,
-                name: String::new(),
-            };
-            let [branch, worktree] = new_zones(Field::Create(at, None), Ok(start));
+            let [branch, worktree] = new_zones(Field::Create(at, None), Ok(Place::Commit(at)));
             let tag = Zone {
                 color: NEUTRAL,
                 label: "new tag",
@@ -154,19 +151,19 @@ fn branch_zones(snap: &RepoSnapshot, full: &str) -> Option<Vec<Vec<Zone>>> {
         Field::Create(item.tip, Some(short_name(full).to_owned())),
         taken
             .clone()
-            .map_or_else(|| return Ok(Start::Branch(full.to_owned())), Err),
+            .map_or_else(|| return Ok(Place::Branch(full.to_owned())), Err),
     );
     let delete = Zone {
         color: theme::RED,
         label: "delete branch",
         state: deletion(snap, full, taken),
     };
-    match full.strip_prefix(LOCAL_PREFIX) {
+    match item.local_branch() {
         None => return Some(vec![new.into_iter().chain([delete]).collect()]),
         Some(branch) => {
             let [rename, upstream] = [
-                ("rename", Field::Rename(branch.to_owned())),
-                ("set upstream", Field::Upstream(branch.to_owned())),
+                ("rename", Field::Rename(branch.clone())),
+                ("set upstream", Field::Upstream(branch)),
             ]
             .map(|(label, field)| {
                 return Zone {
@@ -183,25 +180,30 @@ fn branch_zones(snap: &RepoSnapshot, full: &str) -> Option<Vec<Vec<Zone>>> {
 /// What deletes the branch, or why nothing can. `taken` tells which worktree has a local branch: a branch of a
 /// remote can go away also then.
 fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<Topic, String> {
-    match full.strip_prefix(LOCAL_PREFIX) {
+    match full
+        .strip_prefix(LOCAL_PREFIX)
+        .and_then(|name| return BranchName::new(name).ok())
+    {
         None => {}
         Some(branch) => {
-            return taken.map_or_else(|| return Ok(Topic::DeleteBranch(branch.to_owned())), Err);
+            return taken.map_or(Ok(Topic::DeleteBranch(branch)), Err);
         }
     }
     let RemoteParts { branch, remote } = remote_parts(snap, short_name(full));
-    if snap
+    let is_known = snap
         .settings
         .remotes
         .iter()
-        .any(|name| return name == remote)
-    {
-        return Ok(Topic::DeleteOnRemote(Target {
-            branch: branch.to_owned(),
-            remote: remote.to_owned(),
-        }));
+        .any(|name| return name == remote);
+    match BranchName::new(branch) {
+        Ok(found) if is_known => {
+            return Ok(Topic::DeleteOnRemote(Target {
+                branch: found,
+                remote: remote.to_owned(),
+            }));
+        }
+        Err(_) | Ok(_) => return Err(format!("The project has no remote {remote}")),
     }
-    return Err(format!("The project has no remote {remote}"));
 }
 
 /// The width of a button that is as wide as its text.
@@ -214,7 +216,7 @@ fn label_width(ui: &egui::Ui, label: &str) -> f32 {
 }
 
 /// The buttons that create a branch or a worktree. `start` is where the worktree starts, or why it cannot.
-fn new_zones(branch: Field, start: Result<Start, String>) -> [Zone; 2] {
+fn new_zones(branch: Field, start: Result<Place, String>) -> [Zone; 2] {
     return [
         Zone {
             color: theme::BLUE,
@@ -351,6 +353,7 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn a_button_alone_is_in_the_middle() {
@@ -466,7 +469,7 @@ mod tests {
 
     fn on_remote(remote: &str, branch: &str) -> Topic {
         return Topic::DeleteOnRemote(Target {
-            branch: branch.to_owned(),
+            branch: branch_name(branch),
             remote: remote.to_owned(),
         });
     }
@@ -520,7 +523,7 @@ mod tests {
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {
-                branch: Some("feat/cart".to_owned()),
+                branch: Some(branch_name("feat/cart")),
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,
@@ -556,10 +559,10 @@ mod tests {
             drops(&branch(free)),
             [
                 Some(new_branch("fix")),
-                Some(Topic::NewWorktree(Start::Branch(free.to_owned()))),
-                Some(Topic::Setting(Field::Rename("fix".to_owned()))),
-                Some(Topic::Setting(Field::Upstream("fix".to_owned()))),
-                Some(Topic::DeleteBranch("fix".to_owned())),
+                Some(Topic::NewWorktree(Place::Branch(free.to_owned()))),
+                Some(Topic::Setting(Field::Rename(branch_name("fix")))),
+                Some(Topic::Setting(Field::Upstream(branch_name("fix")))),
+                Some(Topic::DeleteBranch(branch_name("fix"))),
             ]
         );
         assert_eq!(
@@ -567,8 +570,8 @@ mod tests {
             [
                 Some(new_branch("feat/cart")),
                 None,
-                Some(Topic::Setting(Field::Rename("feat/cart".to_owned()))),
-                Some(Topic::Setting(Field::Upstream("feat/cart".to_owned()))),
+                Some(Topic::Setting(Field::Rename(branch_name("feat/cart")))),
+                Some(Topic::Setting(Field::Upstream(branch_name("feat/cart")))),
                 None,
             ],
             "a worktree has it"
@@ -578,7 +581,7 @@ mod tests {
             drops(&branch(remote)),
             [
                 Some(new_branch("origin/new")),
-                Some(Topic::NewWorktree(Start::Branch(remote.to_owned()))),
+                Some(Topic::NewWorktree(Place::Branch(remote.to_owned()))),
                 Some(on_remote("origin", "new")),
             ]
         );
@@ -598,15 +601,11 @@ mod tests {
     #[test]
     fn zones_of_a_commit_create_and_the_ones_of_a_selection_are_missing() {
         let at = Oid::from_bytes(&[2; 20]).unwrap();
-        let start = Start::Commit {
-            at,
-            name: String::new(),
-        };
         assert_eq!(
             drops(&DragKind::Commits(vec![at])),
             [
                 Some(Topic::Setting(Field::Create(at, None))),
-                Some(Topic::NewWorktree(start)),
+                Some(Topic::NewWorktree(Place::Commit(at))),
                 Some(Topic::Tag(at)),
             ]
         );

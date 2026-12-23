@@ -99,6 +99,7 @@ mod tests {
     use git2::Oid;
 
     use super::*;
+    use crate::fixture::branch_name;
     use crate::git::ItemKind;
 
     #[test]
@@ -113,7 +114,7 @@ mod tests {
         .map(item);
         let settings = Settings {
             remotes: vec!["my/fork".to_owned(), "origin".to_owned()],
-            upstreams: HashMap::from([("mine".to_owned(), "origin/theirs".to_owned())]),
+            upstreams: HashMap::from([(branch_name("mine"), "origin/theirs".to_owned())]),
             ..Settings::default()
         };
         let found = assign(&items, &HashSet::from([0, 1, 2, 3, 4]), &settings);

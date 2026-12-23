@@ -131,12 +131,12 @@ use gitkree_core::git::{
     CommitRow,
     Item,
     ItemKind,
-    LOCAL_PREFIX,
     LoadError,
     RepoSnapshot,
 };
 use gitkree_core::git_command::GitCommand;
 use gitkree_core::graph;
+use gitkree_core::names::BranchName;
 use gitkree_core::people::Person;
 use gitkree_core::pick::{
     self,
@@ -913,7 +913,7 @@ impl GitkreeApp {
     }
 
     /// Pushes a branch, when no fetch and no push of the project is in progress.
-    fn push(&mut self, project: PathBuf, branch: String) {
+    fn push(&mut self, project: PathBuf, branch: BranchName) {
         if self.fetching.insert(project.clone()) {
             self.worker.send(Request::Push(project, branch));
         }
@@ -1048,7 +1048,7 @@ impl GitkreeApp {
     fn receive_delete_plan(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         plan: Result<delete::Unmerged, delete::Refusal>,
     ) {
         match &mut self.dialog {
@@ -1073,7 +1073,7 @@ impl GitkreeApp {
     fn receive_deleted(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         result: &Result<Oid, delete::Refusal>,
     ) {
         let kind = match result {
@@ -1140,7 +1140,7 @@ impl GitkreeApp {
     fn receive_force_plan(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         plan: Result<ForcePlan, push::Refusal>,
     ) {
         match &mut self.dialog {
@@ -1166,7 +1166,7 @@ impl GitkreeApp {
         &mut self,
         project: &Path,
         commits: &[Oid],
-        branch: &str,
+        branch: &BranchName,
         result: &Result<Picked, pick::Refusal>,
     ) {
         let kind = match result {
@@ -1184,7 +1184,7 @@ impl GitkreeApp {
     fn receive_plan(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         onto: &str,
         plan: Result<Plan, pull::Refusal>,
     ) {
@@ -1219,7 +1219,7 @@ impl GitkreeApp {
     fn receive_pulled(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         result: &Result<pull::Pulled, pull::Refusal>,
     ) {
         self.fetching.remove(project);
@@ -1385,7 +1385,7 @@ impl GitkreeApp {
 
     /// Shows the result of a switch. A branch of another worktree shows the last commit of this
     /// worktree.
-    fn receive_switch(&mut self, project: &Path, result: &Result<String, SwitchError>) {
+    fn receive_switch(&mut self, project: &Path, result: &Result<BranchName, SwitchError>) {
         let kind = match result {
             Err(SwitchError::CheckedOut(_, worktree)) => {
                 let found = match self.repos.get(project) {
@@ -1613,6 +1613,10 @@ impl GitkreeApp {
             None => return,
             Some(shown) => shown.show(ctx),
         };
+        match outcome.error {
+            None => {}
+            Some(refused) => self.notify(&refused.project, Kind::Error, refused.text),
+        }
         let is_sent = self.send_answer(outcome.request);
         match outcome.options {
             None => {}
@@ -1778,9 +1782,8 @@ impl GitkreeApp {
         let main_branch = snap
             .worktrees
             .first()
-            .and_then(|main| return main.branch.as_deref());
-        if main_branch.is_some_and(|branch| return full.strip_prefix(LOCAL_PREFIX) == Some(branch))
-        {
+            .and_then(|main| return main.branch.as_ref());
+        if main_branch.is_some_and(|branch| return full == branch.full()) {
             return;
         }
         let main = snap
@@ -2097,14 +2100,14 @@ enum ProjectAction {
     Fetch(PathBuf),
     /// Open a dialog for a project.
     Open(PathBuf, Topic),
-    /// Apply commits of a project on a local branch, the oldest first: its short name.
-    Pick(PathBuf, Vec<Oid>, String),
+    /// Apply commits of a project on a local branch, the oldest first.
+    Pick(PathBuf, Vec<Oid>, BranchName),
     /// Forget the worktrees of a project whose folder is missing.
     Prune(PathBuf),
     /// Pull a branch of a project.
     Pull(PathBuf, PullOrder),
-    /// Push a branch of a project: its short name.
-    Push(PathBuf, String),
+    /// Push a branch of a project.
+    Push(PathBuf, BranchName),
     Remove(PathBuf),
     /// Load a project again after an error.
     Retry(PathBuf),
@@ -2462,7 +2465,7 @@ fn commit_place<'snap>(snap: &'snap RepoSnapshot, folder: &Path, is_amend: bool)
             };
         });
     return Place {
-        branch: worktree.branch.as_deref(),
+        branch: worktree.branch.as_ref(),
         last,
     };
 }
@@ -2538,7 +2541,7 @@ fn deleted_on_remote_text(
 }
 
 /// The text of a deletion. It gives the command that brings the branch back.
-fn deleted_text(branch: &str, result: &Result<Oid, delete::Refusal>) -> String {
+fn deleted_text(branch: &BranchName, result: &Result<Oid, delete::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No deletion of {branch}: {refusal}"),
         Ok(tip) => {
@@ -2901,11 +2904,10 @@ fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
 /// The text on the left of the footer: the name of the project, the branch of its main worktree
 /// and the number of its commits.
 fn footer_text(snap: &RepoSnapshot) -> String {
-    // The branch is "detached HEAD" without a branch, and none in a repository without a commit
     let branch = snap
         .worktrees
         .first()
-        .and_then(|main| return main.branch.as_deref())
+        .and_then(git::WorktreeInfo::head_text)
         .unwrap_or("no commit");
     let count = snap.commits.len();
     let limit = commit_limit(snap.truncated);
@@ -3162,7 +3164,11 @@ fn person_text(person: &Person) -> String {
 }
 
 /// The text of the result of a cherry-pick. It gives the old commit of the branch, to undo it.
-fn picked_text(commits: &[Oid], branch: &str, result: &Result<Picked, pick::Refusal>) -> String {
+fn picked_text(
+    commits: &[Oid],
+    branch: &BranchName,
+    result: &Result<Picked, pick::Refusal>,
+) -> String {
     match result {
         Err(refusal) => return format!("No cherry-pick on {branch}: {refusal}"),
         Ok(picked) => {
@@ -3338,7 +3344,7 @@ fn pruned_text(result: &Result<usize, worktree::Refusal>) -> String {
 }
 
 /// The text of the result of a pull. It gives the old commit, to undo it.
-fn pulled_text(branch: &str, result: &Result<pull::Pulled, pull::Refusal>) -> String {
+fn pulled_text(branch: &BranchName, result: &Result<pull::Pulled, pull::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No pull of {branch}: {refusal}"),
         Ok(pulled) if pulled.commits == 0 => return format!("Pulled {branch}: nothing new"),
@@ -3353,7 +3359,7 @@ fn pulled_text(branch: &str, result: &Result<pull::Pulled, pull::Refusal>) -> St
 }
 
 /// The text of the result of a push.
-fn pushed_text(branch: &str, result: &Result<usize, push::Refusal>) -> String {
+fn pushed_text(branch: &BranchName, result: &Result<usize, push::Refusal>) -> String {
     match result {
         Err(refusal) => return format!("No push of {branch}: {refusal}"),
         Ok(0) => return format!("Pushed {branch}: nothing new"),
@@ -3407,7 +3413,7 @@ fn reset_text(order: &Order, result: &Result<(), reset::Refusal>) -> String {
 }
 
 /// The text of the result of a switch.
-fn result_text(result: &Result<String, SwitchError>) -> String {
+fn result_text(result: &Result<BranchName, SwitchError>) -> String {
     match result {
         Err(error) => return format!("No switch: {error}"),
         Ok(local) => return format!("Switched to {local}"),
@@ -3577,9 +3583,9 @@ fn uncommitted_rows<'snap>(
 }
 
 /// The request that moves a branch back, with its files.
-fn undo_to(project: &Path, branch: &str, [from, to]: [Oid; 2]) -> Request {
+fn undo_to(project: &Path, branch: &BranchName, [from, to]: [Oid; 2]) -> Request {
     let order = undo::Order {
-        branch: branch.to_owned(),
+        branch: branch.clone(),
         from,
         is_soft: false,
         to,
@@ -3687,6 +3693,7 @@ mod tests {
     use std::slice;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     /// A frame of the title of a project, and the center of its fetch button.
     struct ButtonFrame {
@@ -3711,7 +3718,7 @@ mod tests {
         let snap = commit_menu::tests::snapshot();
         let [old, new_tip] = [3, 4].map(commit_menu::tests::oid);
         let order = rewrite::Order {
-            branch: "shop-cart".to_owned(),
+            branch: branch_name("shop-cart"),
             edit: Edit::Message {
                 commit: old,
                 text: "better".to_owned(),
@@ -3977,13 +3984,13 @@ mod tests {
         let project = Path::new("/repo");
         let [target, tip] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let order = Order {
-            branch: "shop".to_owned(),
+            branch: branch_name("shop"),
             target,
             tip,
         };
         app.receive_reset(project, &order, &Ok(()));
         let back = undo::Order {
-            branch: "shop".to_owned(),
+            branch: branch_name("shop"),
             from: target,
             is_soft: true,
             to: tip,
@@ -4110,7 +4117,7 @@ mod tests {
         assert_eq!(committed_text(&Err(failed)), "No commit: failed");
         let mut created = commit::Created {
             amended: None,
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             oid: Oid::from_bytes(&[0xab; 20]).unwrap(),
         };
         assert!(amend_undo(Path::new("/a"), &created).is_none());
@@ -4157,11 +4164,11 @@ mod tests {
     fn deleted_text_gives_the_command_that_brings_the_branch_back() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         assert_eq!(
-            deleted_text("feature", &Ok(tip)),
+            deleted_text(&branch_name("feature"), &Ok(tip)),
             "Deleted feature. It was at 01010101: git branch feature 01010101 brings it back"
         );
         assert_eq!(
-            deleted_text("feature", &Err(delete::Refusal::Head)),
+            deleted_text(&branch_name("feature"), &Err(delete::Refusal::Head)),
             "No deletion of feature: it is the HEAD of the repository"
         );
     }
@@ -4511,7 +4518,7 @@ mod tests {
         let name = "a-long-name-".repeat(20);
         app.receive(Response::Ran(
             project.clone(),
-            git_command::delete_branch(&project, &name),
+            git_command::delete_branch(&project, &branch_name(&name)),
         ));
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 100.0));
         let input = egui::RawInput {
@@ -4551,7 +4558,7 @@ mod tests {
         app.repos
             .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
         let mut commands = git_command::prune(&project);
-        commands.extend(git_command::delete_branch(&project, "fix"));
+        commands.extend(git_command::delete_branch(&project, &branch_name("fix")));
         app.receive(Response::Ran(project, commands));
         let ctx = theme::tests::context();
         let mut frame = |events: Vec<egui::Event>| {
@@ -4599,7 +4606,7 @@ mod tests {
         let mut snap = empty_snapshot(&project);
         snap.name = "gitkree".to_owned();
         let main = WorktreeInfo {
-            branch: Some("main".to_owned()),
+            branch: Some(branch_name("main")),
             changes: WorktreeStatus::default(),
             head: None,
             locked: false,
@@ -4612,6 +4619,9 @@ mod tests {
         let text = footer_text(&snap);
         assert!(text.contains("gitkree"), "{text}");
         assert!(text.contains("main   ·   0 commits"), "{text}");
+        snap.worktrees[0].branch = None;
+        snap.worktrees[0].head = Some(Oid::from_bytes(&[1; 20]).unwrap());
+        assert!(footer_text(&snap).contains("detached HEAD"));
         snap.truncated = true;
         assert!(footer_text(&snap).ends_with(&format!("(limited to {MAX_COMMITS})")));
         snap.worktrees.clear();
@@ -4838,11 +4848,11 @@ mod tests {
             old_tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
         assert_eq!(
-            picked_text(&[oid], "feature", &Ok(picked)),
+            picked_text(&[oid], &branch_name("feature"), &Ok(picked)),
             "Applied 03030303 on feature. It was at 01010101"
         );
         assert_eq!(
-            picked_text(&[oid], "feature", &Err(pick::Refusal::Merge)),
+            picked_text(&[oid], &branch_name("feature"), &Err(pick::Refusal::Merge)),
             "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
         );
     }
@@ -4969,7 +4979,7 @@ mod tests {
         app.repos.insert(project.clone(), ready);
         let order = |rebase_onto: Option<&str>| {
             return PullOrder {
-                branch: "feature".to_owned(),
+                branch: branch_name("feature"),
                 rebase_onto: rebase_onto.map(str::to_owned),
             };
         };
@@ -4981,7 +4991,7 @@ mod tests {
         assert!(app.dialog.is_none(), "a fetch is in progress");
         app.receive(Response::Pulled(
             project.clone(),
-            "feature".to_owned(),
+            branch_name("feature"),
             Err(pull::Refusal::OwnCommits),
         ));
         assert!(app.fetching.is_empty());
@@ -4990,7 +5000,7 @@ mod tests {
         assert!(app.fetching.contains(&project));
         app.receive(Response::PullPlanned(
             project,
-            "feature".to_owned(),
+            branch_name("feature"),
             upstream.to_owned(),
             Err(pull::Refusal::NoUpstream),
         ));
@@ -5001,12 +5011,12 @@ mod tests {
     fn pulled_text_gives_the_count_and_the_old_commit() {
         let old = Oid::from_bytes(&[1; 20]).unwrap();
         let text = |commits: usize| {
-            return pulled_text("feature", &Ok(pull::Pulled { commits, old }));
+            return pulled_text(&branch_name("feature"), &Ok(pull::Pulled { commits, old }));
         };
         assert_eq!(text(0), "Pulled feature: nothing new");
         assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
         let refused = pulled_text(
-            "feature",
+            &branch_name("feature"),
             &Err(fetch::Refusal::Unknown("fork".to_owned()).into()),
         );
         assert_eq!(
@@ -5019,17 +5029,17 @@ mod tests {
     fn push_waits_for_the_end_of_the_fetch() {
         let mut app = empty_app();
         let project = PathBuf::from("/repo");
-        app.push(project.clone(), "feature".to_owned());
+        app.push(project.clone(), branch_name("feature"));
         assert!(app.fetching.contains(&project));
         app.receive(Response::Pushed(
             project.clone(),
-            "feature".to_owned(),
+            branch_name("feature"),
             Err(push::Refusal::Rejected),
         ));
         assert!(app.fetching.is_empty(), "also after a refusal");
         let oid = Oid::from_bytes(&[1; 20]).unwrap();
         let plan = ForcePlan {
-            branch: "feature".to_owned(),
+            branch: branch_name("feature"),
             commits: 2,
             lost: 1,
             old: oid,
@@ -5044,12 +5054,18 @@ mod tests {
     #[test]
     fn pushed_text_gives_the_count_or_the_refusal() {
         assert_eq!(
-            pushed_text("feature", &Ok(0)),
+            pushed_text(&branch_name("feature"), &Ok(0)),
             "Pushed feature: nothing new"
         );
-        assert_eq!(pushed_text("feature", &Ok(1)), "Pushed feature: 1 commit");
         assert_eq!(
-            pushed_text("feature", &Err(push::Refusal::OtherName("shop".to_owned()))),
+            pushed_text(&branch_name("feature"), &Ok(1)),
+            "Pushed feature: 1 commit"
+        );
+        assert_eq!(
+            pushed_text(
+                &branch_name("feature"),
+                &Err(push::Refusal::OtherName("shop".to_owned()))
+            ),
             "No push of feature: its upstream has an other name, shop: push it with git"
         );
     }
@@ -5058,7 +5074,7 @@ mod tests {
     fn rebase_text_gives_the_old_commit() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let plan = Plan {
-            branch: "feature".to_owned(),
+            branch: branch_name("feature"),
             onto: "refs/remotes/origin/main".to_owned(),
             onto_tip: tip,
             pushed: 0,
@@ -5086,9 +5102,9 @@ mod tests {
         let project = Path::new("/repo");
         let ready = RepoState::Ready(empty_snapshot(project));
         app.repos.insert(project.to_path_buf(), ready);
-        app.receive_delete_plan(project, "fix", Err(delete::Refusal::Head));
+        app.receive_delete_plan(project, &branch_name("fix"), Err(delete::Refusal::Head));
         assert!(app.dialog.is_none(), "the user closed it");
-        app.open_dialog(project, Topic::DeleteBranch("fix".to_owned()));
+        app.open_dialog(project, Topic::DeleteBranch(branch_name("fix")));
         assert!(matches!(app.dialog, Some(Dialog::Delete(_))), "at once");
     }
 
@@ -5115,9 +5131,9 @@ mod tests {
         snap.items = vec![linked];
         let mut app = empty_app();
         app.repos.insert(project.clone(), RepoState::Ready(snap));
-        app.receive_switch(&project, &Ok("feature".to_owned()));
+        app.receive_switch(&project, &Ok(branch_name("feature")));
         assert_eq!(app.notifications.texts(), ["Switched to feature"]);
-        let refused = SwitchError::CheckedOut("feat-w".to_owned(), PathBuf::from("/linked"));
+        let refused = SwitchError::CheckedOut(branch_name("feat-w"), PathBuf::from("/linked"));
         app.receive_switch(&project, &Err(refused));
         assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
         assert_eq!(
@@ -5129,7 +5145,7 @@ mod tests {
 
     fn remote_branch(branch: &str) -> delete_remote_branch::Target {
         return delete_remote_branch::Target {
-            branch: branch.to_owned(),
+            branch: branch_name(branch),
             remote: "fork".to_owned(),
         };
     }
@@ -5153,7 +5169,7 @@ mod tests {
     #[test]
     fn reset_text_gives_the_old_commit() {
         let order = Order {
-            branch: "feature".to_owned(),
+            branch: branch_name("feature"),
             target: Oid::from_bytes(&[2; 20]).unwrap(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
@@ -5169,7 +5185,7 @@ mod tests {
     fn rewritten_text_gives_the_old_commit() {
         let at = Oid::from_bytes(&[1; 20]).unwrap();
         let order = rewrite::Order {
-            branch: "shop".to_owned(),
+            branch: branch_name("shop"),
             edit: Edit::MoveUp(at),
             tip: at,
         };

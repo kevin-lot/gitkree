@@ -11,6 +11,7 @@ use eframe::egui::{
     RichText,
 };
 use gitkree_core::git;
+use gitkree_core::names::BranchName;
 use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 use gitkree_core::squash::Skipped;
@@ -34,7 +35,7 @@ pub(crate) enum Answer {
 }
 
 pub(crate) struct RebaseDialog {
-    branch: String,
+    branch: BranchName,
     /// The first frame asks for the plan.
     is_new: bool,
     /// The dialog is for a pull: the plan comes after a fetch.
@@ -48,11 +49,11 @@ pub(crate) struct RebaseDialog {
 }
 
 impl RebaseDialog {
-    pub(crate) fn branch(&self) -> &str {
+    pub(crate) const fn branch(&self) -> &BranchName {
         return &self.branch;
     }
 
-    pub(crate) fn new(project: &Path, branch: String, onto: String) -> Self {
+    pub(crate) fn new(project: &Path, branch: BranchName, onto: String) -> Self {
         return Self {
             branch,
             is_new: true,
@@ -64,7 +65,7 @@ impl RebaseDialog {
     }
 
     /// The dialog of the pull of a branch that has commits of its own: `onto` is its upstream.
-    pub(crate) fn of_pull(project: &Path, branch: String, onto: String) -> Self {
+    pub(crate) fn of_pull(project: &Path, branch: BranchName, onto: String) -> Self {
         let mut dialog = Self::new(project, branch, onto);
         dialog.is_pull = true;
         return dialog;
@@ -78,11 +79,11 @@ impl RebaseDialog {
     pub(crate) fn receive(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         onto: &str,
         plan: Result<Plan, Refusal>,
     ) {
-        if self.project == project && self.branch == branch && self.onto == onto {
+        if self.project == project && self.branch == *branch && self.onto == onto {
             self.plan = Some(plan);
         }
     }
@@ -243,6 +244,7 @@ mod tests {
     use git2::Oid;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     const MAIN: &str = "refs/heads/main";
 
@@ -250,22 +252,36 @@ mod tests {
     fn a_plan_of_a_different_branch_is_ignored() {
         let mut shown = dialog();
         let project = Path::new("/project");
-        shown.receive(project, "feature", "refs/heads/dev", Ok(plan(1, 0)));
-        shown.receive(Path::new("/other"), "feature", MAIN, Ok(plan(1, 0)));
-        shown.receive(project, "dev", MAIN, Ok(plan(1, 0)));
+        shown.receive(
+            project,
+            &branch_name("feature"),
+            "refs/heads/dev",
+            Ok(plan(1, 0)),
+        );
+        shown.receive(
+            Path::new("/other"),
+            &branch_name("feature"),
+            MAIN,
+            Ok(plan(1, 0)),
+        );
+        shown.receive(project, &branch_name("dev"), MAIN, Ok(plan(1, 0)));
         assert!(shown.plan.is_none());
-        shown.receive(project, "feature", MAIN, Ok(plan(1, 0)));
+        shown.receive(project, &branch_name("feature"), MAIN, Ok(plan(1, 0)));
         assert!(matches!(shown.plan, Some(Ok(_))));
     }
 
     fn dialog() -> RebaseDialog {
-        return RebaseDialog::new(Path::new("/project"), "feature".to_owned(), MAIN.to_owned());
+        return RebaseDialog::new(
+            Path::new("/project"),
+            branch_name("feature"),
+            MAIN.to_owned(),
+        );
     }
 
     fn plan(commits: usize, pushed: usize) -> Plan {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         return Plan {
-            branch: "feature".to_owned(),
+            branch: branch_name("feature"),
             onto: MAIN.to_owned(),
             onto_tip: tip,
             pushed,
@@ -320,7 +336,8 @@ mod tests {
     #[test]
     fn the_first_frame_asks_for_the_plan() {
         let main = MAIN.to_owned();
-        let pull = RebaseDialog::of_pull(Path::new("/project"), "feature".to_owned(), main.clone());
+        let pull =
+            RebaseDialog::of_pull(Path::new("/project"), branch_name("feature"), main.clone());
         let cases = [
             (dialog(), Answer::Plan(main.clone())),
             (pull, Answer::PlanPull(main)),

@@ -3,6 +3,8 @@
 use git2::Repository;
 use tempfile::TempDir;
 
+use crate::names::BranchName;
+
 /// A file of a commit.
 pub(crate) struct TestFile<'text> {
     pub name: &'text str,
@@ -20,6 +22,10 @@ pub(crate) struct TestRemote {
 pub(crate) struct TestRepository {
     pub dir: TempDir,
     pub repo: Repository,
+}
+
+pub(crate) fn branch_name(name: &str) -> BranchName {
+    return BranchName::new(name).unwrap();
 }
 
 pub(crate) const fn text_file<'text>(name: &'text str, text: &'text str) -> TestFile<'text> {
