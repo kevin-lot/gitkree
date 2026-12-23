@@ -133,7 +133,7 @@ mod tests {
                     egui::Pos2::ZERO,
                     egui::vec2(200.0, 300.0),
                 )),
-                time: Some(f64::from(time) / 60.0),
+                time: Some(f64::from(time) / 60.0_f64),
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
@@ -149,13 +149,13 @@ mod tests {
                     let rows: Vec<Rangef> = projects
                         .iter()
                         .map(|_| {
-                            let size = egui::vec2(100.0, theme::TITLE_H);
-                            return list.allocate_space(size).1.y_range();
+                            let title = egui::vec2(100.0, theme::TITLE_H);
+                            return list.allocate_space(title).1.y_range();
                         })
                         .collect();
                     show(list, &projects, &rows, side);
                 });
-                offset = area.state.offset().y;
+                offset = area.state.clamped_offset().y;
             });
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();

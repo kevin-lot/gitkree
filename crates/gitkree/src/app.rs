@@ -3605,6 +3605,8 @@ mod tests {
         Instant,
     };
 
+    use eframe::epaint::ClippedShape;
+
     use crate::graph_view::branch_color;
     use gitkree_core::git::{
         ItemKind,
@@ -4070,6 +4072,21 @@ mod tests {
     }
 
     #[test]
+    fn description_height_keeps_the_choice_of_the_user_in_the_space() {
+        let heights = [
+            (None, 500.0),
+            (Some(300.0), 200.0),
+            (Some(300.0), 500.0),
+            (Some(0.0), 0.0),
+        ]
+        .map(|(chosen, max_height)| return description_height(chosen, max_height));
+        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H];
+        for (height, wanted) in heights.into_iter().zip(expected) {
+            assert!((height - wanted).abs() < 0.1, "{height}");
+        }
+    }
+
+    #[test]
     fn description_leaves_space_for_five_files() {
         let mut app = empty_app();
         app.saved.description_h = Some(5000.0);
@@ -4092,33 +4109,22 @@ mod tests {
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
-        let files = output
-            .shapes
-            .iter()
-            .filter(|shown| match &shown.shape {
+        let is_shown = |shown: &ClippedShape| {
+            #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
+            match &shown.shape {
                 egui::Shape::Text(text) => {
                     return text.galley.text() == "cart.rs"
                         && shown.clip_rect.contains_rect(text.visual_bounding_rect());
                 }
                 _ => return false,
-            })
+            }
+        };
+        let files = output
+            .shapes
+            .iter()
+            .filter(|shown| return is_shown(shown))
             .count();
         assert_eq!(files, 5);
-    }
-
-    #[test]
-    fn description_height_keeps_the_choice_of_the_user_in_the_space() {
-        let heights = [
-            (None, 500.0),
-            (Some(300.0), 200.0),
-            (Some(300.0), 500.0),
-            (Some(0.0), 0.0),
-        ]
-        .map(|(chosen, max_height)| return description_height(chosen, max_height));
-        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H];
-        for (height, wanted) in heights.into_iter().zip(expected) {
-            assert!((height - wanted).abs() < 0.1, "{height}");
-        }
     }
 
     fn empty_app() -> GitkreeApp {
