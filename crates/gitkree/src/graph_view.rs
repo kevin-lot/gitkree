@@ -1206,13 +1206,19 @@ mod tests {
     }
 
     #[test]
-    fn a_submenu_acts_on_its_branch() {
-        let mut both = snapshot();
-        // 2 is in the two branches
-        both.items[2].key = item_key("refs/heads/main");
-        let snap = laid_out(both);
+    fn a_submenu_stays_on_its_branch_after_a_load() {
+        // 2 is in `main` and in `shop-cart`
+        let load = |tip: u8| {
+            let mut loaded = snapshot();
+            loaded.items[2].key = item_key("refs/heads/main");
+            loaded.items[2].tip = oid(tip);
+            return laid_out(loaded);
+        };
+        let snap = load(6);
+        // `main` has one action less: the row of the submenu goes up
+        let after = load(2);
         let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
+        let frame = |shown: &RepoSnapshot, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..egui::RawInput::default()
@@ -1221,7 +1227,7 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| {
                 show(
                     ui,
-                    &snap,
+                    shown,
                     ViewState {
                         action: &mut action,
                         dropped: &mut None,
@@ -1240,37 +1246,45 @@ mod tests {
             output.textures_delta.clear();
             return (action, output.shapes.clone());
         };
-        let click = |pos: Pos2, button: egui::PointerButton| {
-            frame(vec![egui::Event::PointerMoved(pos)]);
+        let click = |shown: &RepoSnapshot, pos: Pos2, button: egui::PointerButton| {
+            frame(shown, vec![egui::Event::PointerMoved(pos)]);
             let [pressed, released] = [true, false].map(|pressed| {
-                return frame(vec![egui::Event::PointerButton {
-                    button,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                }]);
+                return frame(
+                    shown,
+                    vec![egui::Event::PointerButton {
+                        button,
+                        modifiers: egui::Modifiers::NONE,
+                        pos,
+                        pressed,
+                    }],
+                );
             });
             return pressed.0.or(released.0);
         };
-        frame(Vec::new());
-        let row = text_rect(&frame(Vec::new()).1, "message 2").unwrap();
-        click(row.center(), egui::PointerButton::Secondary);
-        let menu = frame(Vec::new()).1;
+        frame(&snap, Vec::new());
+        let row = text_rect(&frame(&snap, Vec::new()).1, "message 2").unwrap();
+        click(&snap, row.center(), egui::PointerButton::Secondary);
+        let menu = frame(&snap, Vec::new()).1;
         assert!(text_rect(&menu, "Revert…").is_some(), "main at once");
         assert_eq!(text_rect(&menu, "Move up…"), None, "in the submenu");
         let title = text_rect(&menu, "shop-cart").unwrap().center();
-        frame(vec![egui::Event::PointerMoved(title)]);
-        frame(Vec::new());
-        let submenu = frame(Vec::new()).1;
+        frame(&snap, vec![egui::Event::PointerMoved(title)]);
+        frame(&snap, Vec::new());
+        let submenu = frame(&snap, Vec::new()).1;
         let up = text_rect(&submenu, "Move up…").unwrap().center();
         assert!(up.x > title.x, "on the right");
-        let action = click(up, egui::PointerButton::Primary);
+        frame(&snap, vec![egui::Event::PointerMoved(up)]);
+        frame(&after, Vec::new());
+        let loaded = frame(&after, Vec::new()).1;
+        let moved = text_rect(&loaded, "Move up…").unwrap().center();
+        assert!(moved.y < up.y, "the row went up");
+        let action = click(&after, moved, egui::PointerButton::Primary);
         let branch = match action {
             Some(CommitAction::Open(Topic::Rewrite(order))) => Some(order.branch),
             None | Some(CommitAction::Open(_) | CommitAction::Run(_)) => None,
         };
         assert_eq!(branch, Some(branch_name("shop-cart")));
-        frame(Vec::new());
+        frame(&after, Vec::new());
         assert!(!egui::Popup::is_any_open(&ctx), "the menu closes");
     }
 

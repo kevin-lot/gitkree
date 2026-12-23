@@ -171,11 +171,17 @@ pub(crate) fn show(
         }
     }
     for block in others {
-        let submenu = ui.menu_button(block.branch.as_str(), |inside| {
-            theme::menu_rows(inside);
-            return buttons(inside, block.buttons);
+        let name = block.branch.as_str();
+        // After a refresh, an open submenu must not show the actions of a different branch. `push_id` is not enough:
+        // its id changes with the number of the widgets above
+        let own_id = egui::UiBuilder::new().scope_id(ui.scope_id().with(name));
+        let submenu = ui.scope_builder(own_id, |row| {
+            return row.menu_button(name, |inside| {
+                theme::menu_rows(inside);
+                return buttons(inside, block.buttons);
+            });
         });
-        chosen = submenu.inner.flatten().or(chosen);
+        chosen = submenu.inner.inner.flatten().or(chosen);
     }
     let has_reason = commits.len() > 1;
     if is_empty && has_reason {
