@@ -359,6 +359,13 @@ pub(crate) mod tests {
     use super::*;
     use crate::icons;
 
+    pub(crate) struct ThemeCase {
+        pub choice: Choice,
+        /// The least contrast of its small texts.
+        pub least: f32,
+        pub visuals: egui::Visuals,
+    }
+
     /// A context with the fonts and the style of the app: a text in a font that egui does not know stops the
     /// test.
     pub(crate) fn context() -> egui::Context {
@@ -377,20 +384,24 @@ pub(crate) mod tests {
         return one.max(other) / one.min(other);
     }
 
-    /// Each theme, the least contrast of its small texts, and its colors.
-    pub(crate) fn each_theme() -> Vec<(Choice, f32, egui::Visuals)> {
+    pub(crate) fn each_theme() -> Vec<ThemeCase> {
         return [
             (Choice::Dark, 4.5, Theme::Dark),
             (Choice::DarkContrast, 7.0, Theme::Dark),
             (Choice::Light, 5.0, Theme::Light),
             (Choice::LightContrast, 7.0, Theme::Light),
         ]
-        .map(|(wanted, least, mode)| {
+        .into_iter()
+        .map(|(choice, least, mode)| {
             let ctx = context();
-            choose(&ctx, wanted);
-            return (wanted, least, ctx.style_of(mode).visuals.clone());
+            choose(&ctx, choice);
+            return ThemeCase {
+                choice,
+                least,
+                visuals: ctx.style_of(mode).visuals.clone(),
+            };
         })
-        .to_vec();
+        .collect();
     }
 
     #[test]
@@ -489,14 +500,19 @@ pub(crate) mod tests {
 
     #[test]
     fn the_texts_are_readable_in_each_theme() {
-        for (theme, least, visuals) in each_theme() {
+        for ThemeCase {
+            choice,
+            least,
+            visuals,
+        } in each_theme()
+        {
             for color in [AMBER, BLUE, GREEN, RED] {
                 let found = contrast(ink(&visuals, color), tint(&visuals, color));
-                assert!(found >= 4.5, "{theme:?} {color:?} {found}");
+                assert!(found >= 4.5, "{choice:?} {color:?} {found}");
             }
             for back in [visuals.panel_fill, visuals.window_fill] {
                 let found = contrast(visuals.weak_text_color(), back);
-                assert!(found >= least, "{theme:?} {back:?} {found}");
+                assert!(found >= least, "{choice:?} {back:?} {found}");
             }
         }
     }

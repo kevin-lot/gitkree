@@ -26,15 +26,35 @@ use gitkree_exit::OrNone as _;
 use crate::dialog::Topic;
 use crate::rewrite_dialog;
 
-/// The actions on a branch: its short name, then the text and the action of each button.
-type Block<'snap> = (&'snap str, Vec<(String, CommitAction)>);
-
 /// What the user chooses in the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CommitAction {
     Open(Topic),
     /// Change the history of a branch without a dialog.
     Run(rewrite::Order),
+}
+
+/// The commits that a click marks.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Marks {
+    /// The last one first.
+    pub marked: Vec<Oid>,
+    /// The commit that the details show.
+    pub shown: Oid,
+}
+
+/// The actions on a branch.
+#[derive(Debug, PartialEq, Eq)]
+struct Block<'snap> {
+    /// The short name of the branch.
+    branch: &'snap str,
+    buttons: Vec<MenuButton>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct MenuButton {
+    action: CommitAction,
+    text: String,
 }
 
 /// The short name of the branch of the item, when a worktree with a folder has it.
@@ -55,29 +75,35 @@ pub(crate) fn has_menu(snap: &RepoSnapshot, commits: &[Oid]) -> bool {
     return commits.len() > 1 || !blocks(snap, commits).is_empty();
 }
 
-/// The marked commits after a click with Ctrl or Shift, the last one first, and the commit that the details
-/// show. `selected` is the one before the click: Shift marks from it to the clicked commit.
+/// The marked commits after a click with Ctrl or Shift. `selected` is the commit of the details before the click:
+/// Shift marks from it to the clicked commit.
 pub(crate) fn mark(
     snap: &RepoSnapshot,
-    (marked, selected): (&[Oid], Option<Oid>),
+    marked: &[Oid],
+    selected: Option<Oid>,
     clicked: Oid,
     modifiers: Modifiers,
-) -> (Vec<Oid>, Oid) {
+) -> Marks {
+    let alone = || {
+        return Marks {
+            marked: Vec::new(),
+            shown: clicked,
+        };
+    };
     let start = match selected {
-        None => return (Vec::new(), clicked),
+        None => return alone(),
         Some(start) => start,
     };
     if modifiers.shift {
         let line = snap
             .first_parent_line(start, clicked)
             .or_else(|| return snap.first_parent_line(clicked, start));
-        return line.map_or_else(
-            || return (Vec::new(), clicked),
-            |commits| {
-                let oids = commits.iter().map(|commit| return commit.oid).collect();
-                return (oids, start);
-            },
-        );
+        return line.map_or_else(alone, |commits| {
+            return Marks {
+                marked: commits.iter().map(|commit| return commit.oid).collect(),
+                shown: start,
+            };
+        });
     }
     let mut all = marked.to_vec();
     if all.is_empty() {
@@ -88,10 +114,15 @@ pub(crate) fn mark(
     if all.len() == count {
         all.push(clicked);
         all.sort_by_key(|oid| return snap.index.get(oid).copied());
-        return (all, clicked);
+        return Marks {
+            marked: all,
+            shown: clicked,
+        };
     }
-    let shown = all.first().copied().unwrap_or(clicked);
-    return (all, shown);
+    return Marks {
+        shown: all.first().copied().unwrap_or(clicked),
+        marked: all,
+    };
 }
 
 /// The marked commits, the last one first, when each one is the first parent of the one before it.
@@ -116,14 +147,14 @@ pub(crate) fn show(
     let mut chosen = None;
     let blocks = blocks(snap, commits);
     let is_empty = blocks.is_empty();
-    for (position, (branch, actions)) in blocks.into_iter().enumerate() {
+    for (position, block) in blocks.into_iter().enumerate() {
         if position > 0 {
             ui.separator();
         }
-        ui.label(RichText::new(branch).small().weak());
-        for (text, action) in actions {
-            if ui.button(text).clicked() {
-                chosen = Some(action);
+        ui.label(RichText::new(block.branch).small().weak());
+        for button in block.buttons {
+            if ui.button(button.text).clicked() {
+                chosen = Some(button.action);
             }
         }
     }
@@ -166,24 +197,19 @@ fn blocks<'snap>(snap: &'snap RepoSnapshot, commits: &[Oid]) -> Vec<Block<'snap>
         .into_iter()
         .filter_map(|item| {
             let branch = checked_out(snap, item).or_none()?;
-            let actions = match commits {
+            let buttons = match commits {
                 [at] => commit_actions(snap, branch, item.tip, *at),
                 [] | [_, _, ..] => squash_action(snap, branch, item.tip, commits)
                     .into_iter()
                     .collect(),
             };
-            return (!actions.is_empty()).then_some((branch, actions));
+            return (!buttons.is_empty()).then_some(Block { branch, buttons });
         })
         .collect();
 }
 
 /// The possible actions on one commit of a branch whose last commit is `tip`.
-fn commit_actions(
-    snap: &RepoSnapshot,
-    branch: &str,
-    tip: Oid,
-    at: Oid,
-) -> Vec<(String, CommitAction)> {
+fn commit_actions(snap: &RepoSnapshot, branch: &str, tip: Oid, at: Oid) -> Vec<MenuButton> {
     let commit = match snap.commit(at) {
         None => return Vec::new(),
         Some(commit) => commit,
@@ -196,8 +222,10 @@ fn commit_actions(
         };
     };
     let open = |text: &str, edit: Edit| {
-        let action = CommitAction::Open(Topic::Rewrite(order(edit)));
-        return (text.to_owned(), action);
+        return MenuButton {
+            action: CommitAction::Open(Topic::Rewrite(order(edit))),
+            text: text.to_owned(),
+        };
     };
     let is_last = tip == at;
     // Without a line, a merge is in the way: the commits cannot be written again
@@ -213,7 +241,12 @@ fn commit_actions(
     return [
         (is_in_line && !is_last).then(|| return moved(snap, "Move up", order(Edit::MoveUp(at)))),
         can_go_down.then(|| return moved(snap, "Move down", order(Edit::MoveDown(at)))),
-        (!is_last).then(|| return ("Reset to here…".to_owned(), reset)),
+        (!is_last).then(|| {
+            return MenuButton {
+                action: reset,
+                text: "Reset to here…".to_owned(),
+            };
+        }),
         (commit.parents.len() < 2).then(|| {
             let text = revert_text(commit);
             return open("Revert…", Edit::Revert { commit: at, text });
@@ -225,14 +258,17 @@ fn commit_actions(
 }
 
 /// The button of a move. A dialog asks first when a remote has the commits.
-fn moved(snap: &RepoSnapshot, text: &str, order: rewrite::Order) -> (String, CommitAction) {
+fn moved(snap: &RepoSnapshot, text: &str, order: rewrite::Order) -> MenuButton {
     if rewrite_dialog::pushed(snap, &order) == 0 {
-        return (text.to_owned(), CommitAction::Run(order));
+        return MenuButton {
+            action: CommitAction::Run(order),
+            text: text.to_owned(),
+        };
     }
-    return (
-        format!("{text}…"),
-        CommitAction::Open(Topic::Rewrite(order)),
-    );
+    return MenuButton {
+        action: CommitAction::Open(Topic::Rewrite(order)),
+        text: format!("{text}…"),
+    };
 }
 
 /// The message that `git revert` writes.
@@ -249,7 +285,7 @@ fn squash_action(
     branch: &str,
     tip: Oid,
     commits: &[Oid],
-) -> Option<(String, CommitAction)> {
+) -> Option<MenuButton> {
     let (newest, oldest) = (*commits.first().or_none()?, *commits.last().or_none()?);
     let line = snap.commit_line(tip, oldest).or_none()?;
     let oids: Vec<Oid> = line.iter().map(|commit| return commit.oid).collect();
@@ -271,8 +307,10 @@ fn squash_action(
         },
         tip,
     };
-    let action = CommitAction::Open(Topic::Rewrite(order));
-    return Some((format!("Squash {} commits…", commits.len()), action));
+    return Some(MenuButton {
+        action: CommitAction::Open(Topic::Rewrite(order)),
+        text: format!("Squash {} commits…", commits.len()),
+    });
 }
 
 #[cfg(test)]
@@ -380,25 +418,31 @@ pub(crate) mod tests {
         let ctrl = |marked: &[Oid], shown: u8, clicked: u8| {
             return mark(
                 &snap,
-                (marked, Some(oid(shown))),
+                marked,
+                Some(oid(shown)),
                 oid(clicked),
                 Modifiers::COMMAND,
             );
         };
+        let marks = |marked: Vec<Oid>, shown: u8| {
+            return Marks {
+                marked,
+                shown: oid(shown),
+            };
+        };
         let two = vec![oid(4), oid(2)];
-        assert_eq!(ctrl(&[], 2, 4), (two.clone(), oid(4)), "in their order");
-        assert_eq!(ctrl(&two, 4, 4), (vec![oid(2)], oid(2)), "taken away");
+        assert_eq!(ctrl(&[], 2, 4), marks(two.clone(), 4), "in their order");
+        assert_eq!(ctrl(&two, 4, 4), marks(vec![oid(2)], 2), "taken away");
         let shift = |from: Option<u8>, clicked: u8| {
-            let start = (two.as_slice(), from.map(oid));
-            return mark(&snap, start, oid(clicked), Modifiers::SHIFT);
+            return mark(&snap, &two, from.map(oid), oid(clicked), Modifiers::SHIFT);
         };
         let three = vec![oid(4), oid(3), oid(2)];
-        assert_eq!(shift(Some(2), 4), (three.clone(), oid(2)));
-        assert_eq!(shift(Some(4), 2), (three, oid(4)));
+        assert_eq!(shift(Some(2), 4), marks(three.clone(), 2));
+        assert_eq!(shift(Some(4), 2), marks(three, 4));
         let merged = vec![oid(6), oid(2)];
-        assert_eq!(shift(Some(6), 2), (merged, oid(6)), "through a merge");
-        assert_eq!(shift(Some(5), 4), (Vec::new(), oid(4)), "no line");
-        assert_eq!(shift(None, 4), (Vec::new(), oid(4)));
+        assert_eq!(shift(Some(6), 2), marks(merged, 6), "through a merge");
+        assert_eq!(shift(Some(5), 4), marks(Vec::new(), 4), "no line");
+        assert_eq!(shift(None, 4), marks(Vec::new(), 4));
     }
 
     #[test]
@@ -407,14 +451,17 @@ pub(crate) mod tests {
         let of = |id: u8| {
             return blocks(&snap, &[oid(id)])
                 .into_iter()
-                .map(|(branch, actions)| {
-                    let texts: Vec<String> =
-                        actions.into_iter().map(|(text, _)| return text).collect();
-                    return (branch.to_owned(), texts.join(" "));
+                .map(|block| {
+                    let texts: Vec<String> = block
+                        .buttons
+                        .into_iter()
+                        .map(|button| return button.text)
+                        .collect();
+                    return format!("{}: {}", block.branch, texts.join(" "));
                 })
-                .collect::<Vec<(String, String)>>();
+                .collect::<Vec<_>>();
         };
-        let cart = |texts: &str| return ("shop-cart".to_owned(), texts.to_owned());
+        let cart = |texts: &str| return format!("shop-cart: {texts}");
         assert_eq!(of(4), [cart("Move down Revert…")]);
         assert_eq!(
             of(3),
@@ -426,16 +473,16 @@ pub(crate) mod tests {
             of(2),
             [
                 cart("Move up… Reset to here… Revert…"),
-                ("shop".to_owned(), "Reset to here… Revert…".to_owned())
+                "shop: Reset to here… Revert…".to_owned()
             ],
             "shop has a merge after it"
         );
         assert_eq!(
             of(5),
-            [("shop".to_owned(), "Reset to here… Revert…".to_owned())],
+            ["shop: Reset to here… Revert…".to_owned()],
             "fix/typo has no worktree"
         );
-        assert_eq!(of(6), [], "a merge at the end");
+        assert_eq!(of(6), [""; 0], "a merge at the end");
     }
 
     #[test]
@@ -493,13 +540,13 @@ pub(crate) mod tests {
         };
         assert_eq!(
             of(&[3, 2]),
-            [(
-                "shop-cart",
-                vec![(
-                    "Squash 2 commits…".to_owned(),
-                    CommitAction::Open(Topic::Rewrite(expected))
-                )]
-            )]
+            [Block {
+                branch: "shop-cart",
+                buttons: vec![MenuButton {
+                    action: CommitAction::Open(Topic::Rewrite(expected)),
+                    text: "Squash 2 commits…".to_owned(),
+                }],
+            }]
         );
         assert_eq!(of(&[4, 2]), [], "3 is between them");
         assert_eq!(of(&[5, 3]), [], "two lines");

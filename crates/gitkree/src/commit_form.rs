@@ -111,7 +111,7 @@ impl Draft {
                 );
             });
         let mut is_clicked = false;
-        let (button, hint) = button_text(self.is_amend());
+        let ButtonTexts { hint, text: button } = button_texts(self.is_amend());
         ui.horizontal(|line| {
             is_clicked = line
                 .add_enabled(can_commit, egui::Button::new(button))
@@ -217,15 +217,23 @@ pub(crate) struct Place<'snap> {
     pub last: Option<Last<'snap>>,
 }
 
-/// The text of the button, and its tooltip.
-const fn button_text(is_amend: bool) -> (&'static str, &'static str) {
+struct ButtonTexts {
+    /// The tooltip.
+    hint: &'static str,
+    text: &'static str,
+}
+
+const fn button_texts(is_amend: bool) -> ButtonTexts {
     if is_amend {
-        return (
-            "Amend",
-            "Replace the last commit: git commit --amend (Ctrl+Enter)",
-        );
+        return ButtonTexts {
+            hint: "Replace the last commit: git commit --amend (Ctrl+Enter)",
+            text: "Amend",
+        };
     }
-    return ("Commit", "Commit the staged files (Ctrl+Enter)");
+    return ButtonTexts {
+        hint: "Commit the staged files (Ctrl+Enter)",
+        text: "Commit",
+    };
 }
 
 /// Why the button does nothing.
@@ -292,7 +300,7 @@ mod tests {
         ctx.memory_mut(|memory| {
             memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
         });
-        let given = frame(&ctx, &mut draft, &place, enter()).1.unwrap();
+        let given = frame(&ctx, &mut draft, &place, enter()).unwrap();
         assert_eq!(
             (given.amended, given.message.as_str()),
             (Some(oid), "feat: old")
@@ -344,29 +352,28 @@ mod tests {
         assert!(draft.message.is_empty() && draft.error.is_none());
     }
 
-    /// The size of the form, and the message that it gives.
+    /// Shows the form one time, and gives its order.
     fn frame(
         ctx: &egui::Context,
         draft: &mut Draft,
         place: &Place<'_>,
         events: Vec<egui::Event>,
-    ) -> (f32, Option<Order>) {
+    ) -> Option<Order> {
         let input = egui::RawInput {
             events,
             ..Default::default()
         };
-        let mut shown = (0.0, None);
+        let mut order = None;
         let mut output = ctx.run_ui(input, |ui| {
             let top = ui.next_widget_position().y;
             let limit = draft.height(ui, place);
-            let order = draft.show(ui, Path::new("/a"), place);
+            order = draft.show(ui, Path::new("/a"), place);
             let used = ui.next_widget_position().y - top;
             assert!(used <= limit, "{used} is more than {limit}");
-            shown = (used, order);
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
-        return shown;
+        return order;
     }
 
     fn on(branch: Option<&str>) -> Place<'_> {
@@ -386,19 +393,19 @@ mod tests {
             memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
         });
         assert_eq!(
-            frame(&ctx, &mut draft, &on(None), enter()).1,
+            frame(&ctx, &mut draft, &on(None), enter()),
             None,
             "no branch"
         );
         let message = draft.message.clone();
-        let given = frame(&ctx, &mut draft, &on(Some("main")), enter()).1;
+        let given = frame(&ctx, &mut draft, &on(Some("main")), enter());
         let expected = Order {
             amended: None,
             message,
         };
         assert_eq!(given, Some(expected), "no line is added");
         assert!(draft.is_running && draft.error.is_none());
-        let again = frame(&ctx, &mut draft, &on(Some("main")), enter()).1;
+        let again = frame(&ctx, &mut draft, &on(Some("main")), enter());
         assert_eq!(again, None, "in progress");
     }
 }

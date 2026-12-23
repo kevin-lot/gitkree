@@ -175,8 +175,8 @@ pub(crate) enum Request {
 }
 
 pub(crate) enum Response {
-    /// The new worktree of this repository: its local branch and its folder, or the error.
-    Added(PathBuf, Result<(String, PathBuf), SwitchError>),
+    /// The new worktree of this repository, or the error.
+    Added(PathBuf, Result<AddedWorktree, SwitchError>),
     /// The worktrees of the followed repository are read: the text of their files can be different.
     Checked(PathBuf),
     /// The commit of a worktree of this repository, or the refusal.
@@ -255,6 +255,13 @@ pub(crate) enum Response {
     Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
     /// A local branch is back where it was, or the refusal.
     Undone(PathBuf, undo::Order, Result<(), undo::Refusal>),
+}
+
+/// The new worktree of a branch.
+pub(crate) struct AddedWorktree {
+    /// The short name of the local branch.
+    pub branch: String,
+    pub folder: PathBuf,
 }
 
 /// The system refuses the thread of the worker.
@@ -343,8 +350,8 @@ enum Msg {
 
 /// What the worker thread keeps between two messages.
 struct State {
-    /// project -> the folders of its worktrees and their changes, at the last load.
-    changes: BTreeMap<PathBuf, Vec<(PathBuf, WorktreeStatus)>>,
+    /// project -> the changes of its worktrees, at the last load.
+    changes: BTreeMap<PathBuf, Vec<WorktreeChanges>>,
     /// The time of the next read of the worktrees of the followed project.
     check_at: Option<Instant>,
     ctx: egui::Context,
@@ -369,7 +376,7 @@ impl State {
         match request {
             Request::AddWorktree(project, start, folder) => {
                 let result = checkout::add_worktree(&project, &start, &folder)
-                    .map(|local| return (local, folder));
+                    .map(|branch| return AddedWorktree { branch, folder });
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Added(project, result));
             }
@@ -470,8 +477,9 @@ impl State {
             Some(followed) => followed.clone(),
         };
         let has_new_change = self.changes.get(&project).is_some_and(|worktrees| {
-            return worktrees.iter().any(|(folder, files)| {
-                return changes::uncommitted_files(folder).unwrap_or_default() != *files;
+            return worktrees.iter().any(|worktree| {
+                let found = changes::uncommitted_files(&worktree.folder).unwrap_or_default();
+                return found != worktree.status;
             });
         });
         if has_new_change {
@@ -687,7 +695,12 @@ impl State {
                 let worktrees = snap
                     .worktrees
                     .iter()
-                    .map(|worktree| return (worktree.path.clone(), worktree.changes.clone()))
+                    .map(|worktree| {
+                        return WorktreeChanges {
+                            folder: worktree.path.clone(),
+                            status: worktree.changes.clone(),
+                        };
+                    })
                     .collect();
                 self.changes.insert(project.clone(), worktrees);
                 return Response::Loaded(project, Box::new(snap));
@@ -838,6 +851,11 @@ impl State {
             }
         }
     }
+}
+
+struct WorktreeChanges {
+    folder: PathBuf,
+    status: WorktreeStatus,
 }
 
 /// The `git` commands that do the same as a request. None for a read, and for a request that runs `git`.
@@ -1403,7 +1421,7 @@ mod tests {
             .worker
             .send(Request::Pull(project.path(), "dev".to_owned()));
         let commands = project.wait_for_commands();
-        let shown: Vec<(String, bool)> = commands
+        let shown: Vec<_> = commands
             .iter()
             .map(|command| return (command.short(), command.is_run()))
             .collect();

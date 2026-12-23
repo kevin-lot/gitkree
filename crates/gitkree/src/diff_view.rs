@@ -74,9 +74,9 @@ impl DiffText {
             | FileDiff::Whitespace => &[],
             FileDiff::Text(text) => text.lines.as_slice(),
         };
-        let (titles, texts): (Vec<&Line>, Vec<&Line>) = lines
+        let (titles, texts) = lines
             .iter()
-            .partition(|line| return line.kind == LineKind::Hunk);
+            .partition::<Vec<_>, _>(|line| return line.kind == LineKind::Hunk);
         let (columns, title_columns) = (longest(&texts), longest(&titles));
         let split = split_rows(lines);
         return Self {
@@ -166,6 +166,12 @@ enum Side {
     Old,
 }
 
+/// The sign of a line, and its color.
+struct Sign {
+    color: Color32,
+    text: &'static str,
+}
+
 /// A row of the split mode: the positions of its lines in the diff. The two sides of a context line
 /// and of the title of a hunk have the same position.
 #[derive(Debug, PartialEq, Eq)]
@@ -207,7 +213,7 @@ impl SplitView<'_> {
             (_, Side::New) => (line.new_number, side_rect),
             (_, Side::Old) => (line.old_number, side_rect),
         };
-        let (sign, color) = sign(line.kind);
+        let Sign { color, text: sign } = sign(line.kind);
         let weak = ui.visuals().weak_text_color();
         let painter = ui.painter();
         painter.rect_filled(shown_rect, 0.0, color.gamma_multiply(0.15));
@@ -295,7 +301,7 @@ fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line) {
 /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
 fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
-    let (sign, color) = sign(line.kind);
+    let Sign { color, text: sign } = sign(line.kind);
     let weak = ui.visuals().weak_text_color();
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, color.gamma_multiply(0.15));
@@ -338,13 +344,14 @@ const fn same_text_reason(kind: ChangeKind) -> &'static str {
 }
 
 /// The sign of a line, and the color of its row.
-const fn sign(kind: LineKind) -> (&'static str, Color32) {
-    match kind {
-        LineKind::Added => return ("+", ADDED),
-        LineKind::Context | LineKind::Note => return ("", Color32::TRANSPARENT),
-        LineKind::Deleted => return ("-", DELETED),
-        LineKind::Hunk => return ("", HUNK),
-    }
+const fn sign(kind: LineKind) -> Sign {
+    let (text, color) = match kind {
+        LineKind::Added => ("+", ADDED),
+        LineKind::Context | LineKind::Note => ("", Color32::TRANSPARENT),
+        LineKind::Deleted => ("-", DELETED),
+        LineKind::Hunk => ("", HUNK),
+    };
+    return Sign { color, text };
 }
 
 /// Puts the deleted lines on the left of the added lines that replace them.
@@ -414,26 +421,6 @@ mod tests {
         assert!((height - ROW_H).abs() < 0.1, "{height}");
     }
 
-    /// The positions of the old and of the new line of each row.
-    fn pairs(kinds: &[LineKind]) -> Vec<(Option<usize>, Option<usize>)> {
-        let lines: Vec<Line> = kinds
-            .iter()
-            .map(|kind| {
-                return Line {
-                    has_crlf_mark: false,
-                    kind: *kind,
-                    new_number: None,
-                    old_number: None,
-                    text: String::new(),
-                };
-            })
-            .collect();
-        return split_rows(&lines)
-            .into_iter()
-            .map(|row| return (row.old, row.new))
-            .collect();
-    }
-
     #[test]
     fn row_width_compares_a_title_with_the_two_sides() {
         let view = SplitView {
@@ -450,6 +437,23 @@ mod tests {
         }
     }
 
+    /// The rows of lines of these kinds.
+    fn rows(kinds: &[LineKind]) -> Vec<SplitRow> {
+        let lines: Vec<Line> = kinds
+            .iter()
+            .map(|kind| {
+                return Line {
+                    has_crlf_mark: false,
+                    kind: *kind,
+                    new_number: None,
+                    old_number: None,
+                    text: String::new(),
+                };
+            })
+            .collect();
+        return split_rows(&lines);
+    }
+
     #[test]
     fn split_rows_puts_a_note_on_the_side_of_its_line() {
         let kinds = [
@@ -461,12 +465,24 @@ mod tests {
             LineKind::Note,
         ];
         assert_eq!(
-            pairs(&kinds),
+            rows(&kinds),
             [
-                (Some(0), Some(2)),
-                (Some(1), Some(3)),
-                (Some(4), Some(4)),
-                (Some(5), Some(5)),
+                SplitRow {
+                    new: Some(2),
+                    old: Some(0)
+                },
+                SplitRow {
+                    new: Some(3),
+                    old: Some(1)
+                },
+                SplitRow {
+                    new: Some(4),
+                    old: Some(4)
+                },
+                SplitRow {
+                    new: Some(5),
+                    old: Some(5)
+                },
             ]
         );
     }
@@ -482,13 +498,28 @@ mod tests {
             LineKind::Added,
         ];
         assert_eq!(
-            pairs(&kinds),
+            rows(&kinds),
             [
-                (Some(0), Some(0)),
-                (None, Some(1)),
-                (Some(2), Some(2)),
-                (Some(3), Some(5)),
-                (Some(4), None),
+                SplitRow {
+                    new: Some(0),
+                    old: Some(0)
+                },
+                SplitRow {
+                    new: Some(1),
+                    old: None
+                },
+                SplitRow {
+                    new: Some(2),
+                    old: Some(2)
+                },
+                SplitRow {
+                    new: Some(5),
+                    old: Some(3)
+                },
+                SplitRow {
+                    new: None,
+                    old: Some(4)
+                },
             ]
         );
     }

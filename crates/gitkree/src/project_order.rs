@@ -27,6 +27,12 @@ pub(crate) struct Dragged {
     pub project: PathBuf,
 }
 
+/// The new place of a project in the list.
+pub(crate) struct Move {
+    pub place: usize,
+    pub project: PathBuf,
+}
+
 /// Puts a project at a place of the list: the place 0 is before the first project.
 pub(crate) fn move_to(projects: &mut Vec<PathBuf>, project: &Path, place: usize) {
     let from = match projects.iter().position(|path| return path == project) {
@@ -46,7 +52,7 @@ pub(crate) fn show(
     projects: &[PathBuf],
     rows: &[Rangef],
     side: egui::Rect,
-) -> Option<(PathBuf, usize)> {
+) -> Option<Move> {
     let dragged = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
     let pointer = ui
         .ctx()
@@ -67,7 +73,7 @@ pub(crate) fn show(
     ui.painter()
         .hline(ui.max_rect().x_range(), line_y(rows, place), line);
     let is_dropped = ui.input(|input| return input.pointer.any_released());
-    return is_dropped.then_some((project, place));
+    return is_dropped.then_some(Move { place, project });
 }
 
 /// Starts the drag of a project from its title.

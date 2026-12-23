@@ -94,15 +94,15 @@ impl Notifications {
     /// footer, then counts the time of the frame. Gives the request of the button after a click.
     pub(crate) fn show(&mut self, ctx: &egui::Context, bottom: f32) -> Option<Request> {
         let seconds = ctx.input(|input| return input.stable_dt.min(MAX_FRAME_SECONDS));
-        let (is_hovered, is_clicked) = match &self.shown {
-            None => (false, false),
+        let card = match &self.shown {
+            None => CardResponse::default(),
             Some(shown) => card(ctx, shown, bottom),
         };
         let undo = self
             .shown
-            .take_if(|_| return is_clicked)
+            .take_if(|_| return card.is_clicked)
             .and_then(|shown| return shown.notification.undo);
-        self.tick(seconds, is_hovered);
+        self.tick(seconds, card.is_hovered);
         if self.shown.is_some() {
             // The bar moves, and the next notification comes without an input
             ctx.request_repaint();
@@ -161,6 +161,14 @@ impl Notifications {
     }
 }
 
+/// What the pointer does with a card.
+#[derive(Default)]
+struct CardResponse {
+    /// The user clicks the button.
+    is_clicked: bool,
+    is_hovered: bool,
+}
+
 /// The notification on the screen.
 struct Shown {
     /// The seconds on the screen, without the time under the pointer.
@@ -178,9 +186,8 @@ impl Shown {
     }
 }
 
-/// Draws the card above the `bottom` pixels of the window. Tells if the pointer is on it, and if the user clicks its
-/// button.
-fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> (bool, bool) {
+/// Draws the card above the `bottom` pixels of the window.
+fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
     let area = egui::Area::new(shown.id)
         .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN - bottom])
         .order(Order::Foreground)
@@ -212,7 +219,10 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> (bool, bool) {
                 });
             return is_clicked;
         });
-    return (area.response.contains_pointer(), area.inner);
+    return CardResponse {
+        is_clicked: area.inner,
+        is_hovered: area.response.contains_pointer(),
+    };
 }
 
 #[cfg(test)]

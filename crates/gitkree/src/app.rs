@@ -100,6 +100,7 @@ use crate::system_theme::SystemTheme;
 use crate::theme;
 use crate::touchpad::Touchpad;
 use crate::worker::{
+    AddedWorktree,
     Request,
     Response,
     SpawnError,
@@ -414,7 +415,7 @@ impl GitkreeApp {
         let clicked = self
             .files
             .as_ref()
-            .and_then(|files| return commit_files(ui, files, (open, reveal)));
+            .and_then(|files| return commit_files(ui, files, open, reveal));
         match clicked {
             None => {}
             Some(file) => self.toggle_diff(project, range.change_set(), file),
@@ -644,15 +645,19 @@ impl GitkreeApp {
             None => return,
             Some(FolderAction::Copy) => {
                 ui.ctx().copy_text(snap.path.display().to_string());
-                Some((Kind::Info, "Copied the path of the folder".to_owned()))
+                Some(Notice {
+                    kind: Kind::Info,
+                    text: "Copied the path of the folder".to_owned(),
+                })
             }
             Some(FolderAction::Open) => open_folder(&snap.path),
         };
         match result {
             None => {}
-            Some((kind, text)) => {
+            Some(notice) => {
                 let name = snap.name.clone();
-                self.notifications.push(Notification::new(kind, name, text));
+                self.notifications
+                    .push(Notification::new(notice.kind, name, notice.text));
             }
         }
     }
@@ -788,12 +793,9 @@ impl GitkreeApp {
     /// Selects the file before or after the selected file. A shown diff follows the selection.
     fn navigate_file(&mut self, snap: &RepoSnapshot, step: Step) {
         let files = self.selection_files(snap);
-        let current = self
-            .diff
-            .as_ref()
-            .map(|diff| return (&diff.change_set, &diff.file));
+        let current = self.diff.as_ref().map(OpenDiff::listed);
         let shown = self.diff.as_ref().is_some_and(|diff| return diff.shown);
-        match neighbor_file(&files, current, step).and_then(|at| return files.get(at)) {
+        match neighbor_file(&files, current.as_ref(), step).and_then(|at| return files.get(at)) {
             None => {}
             Some(found) => {
                 self.select_file(&snap.path, found.clone(), shown);
@@ -806,9 +808,9 @@ impl GitkreeApp {
     fn navigate_row(&mut self, snap: &RepoSnapshot, step: Step) {
         match next_row(snap, self.selected.as_ref(), step) {
             None => {}
-            Some((change_set, row)) => {
-                self.selected = Some(change_set);
-                self.reveal_row = Some(row);
+            Some(next) => {
+                self.selected = Some(next.change_set);
+                self.reveal_row = Some(next.row);
             }
         }
     }
@@ -941,7 +943,7 @@ impl GitkreeApp {
                 self.receive_pushed(&project, &result, deleted_on_remote_text(&plan, &result));
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
-                self.receive_diff(&project, &change_set, (&file, shown_view), result);
+                self.receive_diff(&project, &change_set, &file, shown_view, result);
             }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
@@ -1015,7 +1017,7 @@ impl GitkreeApp {
     }
 
     /// Shows the result of the creation of a worktree.
-    fn receive_added(&mut self, project: &Path, result: &Result<(String, PathBuf), SwitchError>) {
+    fn receive_added(&mut self, project: &Path, result: &Result<AddedWorktree, SwitchError>) {
         let kind = match result {
             Err(_) => Kind::Error,
             Ok(_) => Kind::Info,
@@ -1087,7 +1089,8 @@ impl GitkreeApp {
         &mut self,
         project: &Path,
         change_set: &ChangeSet,
-        (file, shown_view): (&ChangedFile, View),
+        file: &ChangedFile,
+        shown_view: View,
         result: Result<FileDiff, DiffError>,
     ) {
         match &mut self.diff {
@@ -1392,9 +1395,9 @@ impl GitkreeApp {
                 };
                 match found {
                     None => {}
-                    Some((item, row)) => {
-                        self.selected = Some(ChangeSet::Commit(item.tip));
-                        self.scroll_to = row;
+                    Some(found_item) => {
+                        self.selected = Some(ChangeSet::Commit(found_item.item.tip));
+                        self.scroll_to = found_item.row;
                     }
                 }
                 Kind::Error
@@ -1527,7 +1530,7 @@ impl GitkreeApp {
     fn select_file(
         &mut self,
         project: &Path,
-        (change_set, file): (ChangeSet, ChangedFile),
+        ListedFile { change_set, file }: ListedFile,
         shown: bool,
     ) {
         let diff = OpenDiff {
@@ -1544,7 +1547,7 @@ impl GitkreeApp {
 
     /// The files of the selection, in the order of the details: the files of a commit, or the unstaged
     /// then the staged files of a worktree. The files of a commit come when the worker read them.
-    fn selection_files(&self, snap: &RepoSnapshot) -> Vec<(ChangeSet, ChangedFile)> {
+    fn selection_files(&self, snap: &RepoSnapshot) -> Vec<ListedFile> {
         let shown = match self.shown_changes(snap) {
             None => return Vec::new(),
             Some(shown) => shown,
@@ -1560,14 +1563,18 @@ impl GitkreeApp {
             | ChangeSet::Unstaged(folder)
             | ChangeSet::Worktree(folder) => {
                 let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
-                let staged = changes
-                    .staged
-                    .into_iter()
-                    .map(|file| return (ChangeSet::Staged(folder.clone()), file));
-                let unstaged = changes
-                    .unstaged
-                    .into_iter()
-                    .map(|file| return (ChangeSet::Unstaged(folder.clone()), file));
+                let staged = changes.staged.into_iter().map(|file| {
+                    return ListedFile {
+                        change_set: ChangeSet::Staged(folder.clone()),
+                        file,
+                    };
+                });
+                let unstaged = changes.unstaged.into_iter().map(|file| {
+                    return ListedFile {
+                        change_set: ChangeSet::Unstaged(folder.clone()),
+                        file,
+                    };
+                });
                 return unstaged.chain(staged).collect();
             }
         }
@@ -1666,20 +1673,21 @@ impl GitkreeApp {
                 }
                 let is_fetching = self.fetching.contains(project);
                 // Its own ids: the titles below do not change with its rows
-                let card = list.push_id(project, |card| {
-                    return project_card(card, project, state, is_fetching);
-                });
-                let (asked, below) = card.inner;
-                action = asked.or_else(|| return action.take());
-                place = below;
+                let card = list
+                    .push_id(project, |inside| {
+                        return project_card(inside, project, state, is_fetching);
+                    })
+                    .inner;
+                action = card.action.or_else(|| return action.take());
+                place = card.drop_place;
                 rows.push(Rangef::new(top, list.min_rect().bottom()));
             }
             moved = project_order::show(list, &self.saved.projects, &rows, side);
         });
         match moved {
             None => {}
-            Some((project, to)) => {
-                project_order::move_to(&mut self.saved.projects, &project, to);
+            Some(order) => {
+                project_order::move_to(&mut self.saved.projects, &order.project, order.place);
             }
         }
 
@@ -1822,7 +1830,7 @@ impl GitkreeApp {
             self.toggle_shown();
             return;
         }
-        self.select_file(project, (change_set, file), true);
+        self.select_file(project, ListedFile { change_set, file }, true);
     }
 
     /// Shows the diff of the selected file, or hides it. The diff of a hidden file is read when it
@@ -2123,6 +2131,13 @@ enum Step {
     Forward,
 }
 
+/// How the UI shows a kind of change.
+struct ChangeLabel {
+    color: Color32,
+    icon: &'static str,
+    name: &'static str,
+}
+
 /// The colors of the rows of a project: bit k of a mask is the color k of the branches.
 struct Colors {
     /// For each row, the masks of the lanes at its top.
@@ -2149,6 +2164,25 @@ struct FileList<'files> {
     title: &'static str,
 }
 
+/// A file of a list, and the list that has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListedFile {
+    change_set: ChangeSet,
+    file: ChangedFile,
+}
+
+/// A row of the graph, and what it selects: the uncommitted changes of a worktree, or a commit.
+struct NextRow {
+    change_set: ChangeSet,
+    row: usize,
+}
+
+/// The kind and the text of a notification.
+struct Notice {
+    kind: Kind,
+    text: String,
+}
+
 /// The selected file, and its diff.
 struct OpenDiff {
     change_set: ChangeSet,
@@ -2162,6 +2196,13 @@ struct OpenDiff {
 }
 
 impl OpenDiff {
+    fn listed(&self) -> ListedFile {
+        return ListedFile {
+            change_set: self.change_set.clone(),
+            file: self.file.clone(),
+        };
+    }
+
     /// Asks the worker to read the diff, when it is on the screen.
     fn load(&self, worker: &Worker) {
         if self.shown {
@@ -2201,6 +2242,13 @@ struct Persisted {
     sidebar_w: Option<f32>,
 }
 
+/// What the frame of the open project gives.
+struct ProjectCard {
+    action: Option<ProjectAction>,
+    /// The place of the drop buttons.
+    drop_place: Option<egui::Rect>,
+}
+
 /// The row of a file, and a click on its button.
 struct RowResponse {
     acted: bool,
@@ -2214,12 +2262,18 @@ struct Targets {
     project: PathBuf,
 }
 
+/// The item of a worktree, and the row of its last commit.
+struct WorktreeItem<'snap> {
+    item: &'snap Item,
+    row: Option<usize>,
+}
+
 /// The small button that stages or unstages the file of a row.
 fn action_button(ui: &mut egui::Ui, action: Action) -> egui::Response {
-    let (icon, hint) = icons::stage_icon(action);
+    let button = icons::stage_button(action);
     return ui
-        .add(egui::Button::new(icon).frame(false))
-        .on_hover_text(hint);
+        .add(egui::Button::new(button.icon).frame(false))
+        .on_hover_text(button.hint);
 }
 
 /// The commits of the branches that a worktree has: its last commit and its first parents.
@@ -2242,11 +2296,12 @@ fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
 }
 
 /// The text of the result of the creation of a worktree.
-fn added_text(result: &Result<(String, PathBuf), SwitchError>) -> String {
+fn added_text(result: &Result<AddedWorktree, SwitchError>) -> String {
     match result {
         Err(error) => return format!("No worktree: {error}"),
-        Ok((local, folder)) => {
-            return format!("Created the worktree {} for {local}", folder.display());
+        Ok(added) => {
+            let folder = added.folder.display();
+            return format!("Created the worktree {folder} for {}", added.branch);
         }
     }
 }
@@ -2262,22 +2317,18 @@ fn amend_undo(project: &Path, created: &commit::Created) -> Option<Request> {
     return Some(Request::Undo(project.to_path_buf(), back));
 }
 
-/// The icon, the name and the color of a kind of change.
-fn change_label(
-    visuals: &egui::Visuals,
-    kind: ChangeKind,
-) -> (&'static str, &'static str, Color32) {
+fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
     let (name, color) = match kind {
         ChangeKind::Added => ("Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
         ChangeKind::Deleted => ("Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
         ChangeKind::Modified => ("Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
         ChangeKind::Renamed => ("Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
     };
-    return (
-        icons::change_icon(kind),
+    return ChangeLabel {
+        color: theme::readable(visuals, color),
+        icon: icons::change_icon(kind),
         name,
-        theme::readable(visuals, color),
-    );
+    };
 }
 
 /// The first co-author, and a counter of the others. Their names are on the counter.
@@ -2314,13 +2365,18 @@ const fn command_origin(command: &GitCommand) -> &'static str {
 }
 
 /// The files of the commits with their change set, when the worker read them.
-fn commit_file_list(commit: &CommitFiles) -> Vec<(ChangeSet, ChangedFile)> {
+fn commit_file_list(commit: &CommitFiles) -> Vec<ListedFile> {
     match &commit.state {
         FilesState::Error(_) | FilesState::Loading => return Vec::new(),
         FilesState::Ready(files) => {
             return files
                 .iter()
-                .map(|file| return (commit.range.change_set(), file.clone()))
+                .map(|file| {
+                    return ListedFile {
+                        change_set: commit.range.change_set(),
+                        file: file.clone(),
+                    };
+                })
                 .collect();
         }
     }
@@ -2330,7 +2386,8 @@ fn commit_file_list(commit: &CommitFiles) -> Vec<(ChangeSet, ChangedFile)> {
 fn commit_files(
     ui: &mut egui::Ui,
     commit: &CommitFiles,
-    open: (Option<&ChangedFile>, bool),
+    open: Option<&ChangedFile>,
+    reveals_open: bool,
 ) -> Option<ChangedFile> {
     match &commit.state {
         FilesState::Error(error) => {
@@ -2347,10 +2404,10 @@ fn commit_files(
                 change_set: &commit.range.change_set(),
                 files,
                 max_height: f32::INFINITY,
-                reveals_open: open.1,
+                reveals_open,
                 title: "Files",
             };
-            let click = file_list(ui, &list, open.0).or_none()?;
+            let click = file_list(ui, &list, open).or_none()?;
             return opened(click);
         }
     }
@@ -2567,7 +2624,7 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
 /// Shows the diff of a file in the center, and tells if the user closes it. The buttons change the
 /// mode and the whitespace of the diffs in `saved`. `commits` is the number of the marked commits.
 fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Persisted) -> bool {
-    let (icon, name, color) = change_label(ui.visuals(), diff.file.kind);
+    let ChangeLabel { color, icon, name } = change_label(ui.visuals(), diff.file.kind);
     let size = egui::vec2(ui.available_width(), theme::ROW_H);
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     let is_closed = ui
@@ -2736,7 +2793,7 @@ fn file_list(
                 });
                 match position {
                     None => {}
-                    Some(row) => graph_view::reveal_row(rows, (range.start, row), theme::ROW_H),
+                    Some(row) => graph_view::reveal_row(rows, range.start, row, theme::ROW_H),
                 }
                 for file in files.get(range).unwrap_or_default() {
                     let shown = file_row(rows, file, open == Some(file), list.action);
@@ -2760,7 +2817,7 @@ fn file_row(
     is_open: bool,
     action: Option<Action>,
 ) -> RowResponse {
-    let (icon, name, color) = change_label(ui.visuals(), file.kind);
+    let ChangeLabel { color, icon, name } = change_label(ui.visuals(), file.kind);
     ui.spacing_mut().interact_size.y = theme::ROW_H;
     let background = ui.painter().add(egui::Shape::Noop);
     let mut button = None;
@@ -2988,16 +3045,9 @@ fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
 
 /// The position of the file before or after the `current` file. Without a current file, the first
 /// step forward gives the first file. The list does not go round.
-fn neighbor_file(
-    files: &[(ChangeSet, ChangedFile)],
-    current: Option<(&ChangeSet, &ChangedFile)>,
-    step: Step,
-) -> Option<usize> {
-    let position = current.and_then(|(change_set, file)| {
-        return files
-            .iter()
-            .position(|(set, found)| return set == change_set && found == file);
-    });
+fn neighbor_file(files: &[ListedFile], current: Option<&ListedFile>, step: Step) -> Option<usize> {
+    let position =
+        current.and_then(|file| return files.iter().position(|found| return found == file));
     match (position, step) {
         (None, Step::Back) => return None,
         (None, Step::Forward) => return (!files.is_empty()).then_some(0),
@@ -3008,13 +3058,8 @@ fn neighbor_file(
     }
 }
 
-/// The row before or after the selection, and what it selects: the uncommitted changes of a
-/// worktree, or a commit. Without a selection, a step gives the first row. The rows do not go round.
-fn next_row(
-    snap: &RepoSnapshot,
-    selected: Option<&ChangeSet>,
-    step: Step,
-) -> Option<(ChangeSet, usize)> {
+/// The row before or after the selection. Without a selection, a step gives the first row. The rows do not go round.
+fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Option<NextRow> {
     let current = selected.and_then(|change_set| return row_of(snap, change_set));
     let row = match (current, step) {
         (None, _) => 0,
@@ -3032,23 +3077,30 @@ fn next_row(
             .get(position)
             .map(|commit| return ChangeSet::Commit(commit.oid)),
     };
-    return change_set.map(|found| return (found, row));
+    return change_set.map(|found| {
+        return NextRow {
+            change_set: found,
+            row,
+        };
+    });
 }
 
 /// Opens the folder in the file manager of the system, without waiting for it. Gives the
 /// notification of an error.
-fn open_folder(path: &Path) -> Option<(Kind, String)> {
+fn open_folder(path: &Path) -> Option<Notice> {
     match open::that_detached(path) {
         Err(error) => {
             let text = format!("Cannot open the folder: {error}");
             console::error(&format!("{text} ({})", path.display()));
-            return Some((Kind::Error, text));
+            return Some(Notice {
+                kind: Kind::Error,
+                text,
+            });
         }
         Ok(()) => return None,
     }
 }
 
-/// The tooltip of a parent: the first parent of a merge is the branch that it goes on.
 /// The file of a click that opens a diff. The files of a commit have no other click.
 fn opened(click: ListClick) -> Option<ChangedFile> {
     match click {
@@ -3057,6 +3109,7 @@ fn opened(click: ListClick) -> Option<ChangedFile> {
     }
 }
 
+/// The tooltip of a parent: the first parent of a merge is the branch that it goes on.
 fn parent_hint(rank: usize, count: usize) -> String {
     match (count, rank) {
         (0 | 1, _) => return "Parent".to_owned(),
@@ -3173,13 +3226,13 @@ fn project_body(
     }
 }
 
-/// Shows the open project in one frame: its title, then its items. Gives also the place of the drop buttons.
+/// Shows the open project in one frame: its title, then its items.
 fn project_card(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
     is_fetching: bool,
-) -> (Option<ProjectAction>, Option<egui::Rect>) {
+) -> ProjectCard {
     let frame = sidebar::project_frame(ui.visuals());
     let band = Frame::new().fill(ui.visuals().selection.bg_fill);
     return frame
@@ -3188,8 +3241,10 @@ fn project_card(
             let title = band.show(card, |line| {
                 return project_title(line, project, state, true, is_fetching);
             });
-            let action = project_body(card, project, state).or(title.inner);
-            return (action, drop_place(card, state));
+            return ProjectCard {
+                action: project_body(card, project, state).or(title.inner),
+                drop_place: drop_place(card, state),
+            };
         })
         .inner;
 }
@@ -3577,11 +3632,7 @@ fn worktree_changes<'snap>(
         .map(|worktree| return &worktree.changes);
 }
 
-/// The item of a worktree, and the row of its last commit.
-fn worktree_item<'snap>(
-    snap: &'snap RepoSnapshot,
-    folder: &Path,
-) -> Option<(&'snap Item, Option<usize>)> {
+fn worktree_item<'snap>(snap: &'snap RepoSnapshot, folder: &Path) -> Option<WorktreeItem<'snap>> {
     let position = snap
         .worktrees
         .iter()
@@ -3592,7 +3643,10 @@ fn worktree_item<'snap>(
         .iter()
         .find(|item| return item.worktree == Some(position))
         .or_none()?;
-    return Some((item, snap.graph_row(item.tip)));
+    return Some(WorktreeItem {
+        item,
+        row: snap.graph_row(item.tip),
+    });
 }
 
 /// The names of the worktrees whose HEAD contains the commit.
@@ -3634,6 +3688,24 @@ mod tests {
     use std::slice;
 
     use super::*;
+
+    /// A frame of the title of a project, and the center of its fetch button.
+    struct ButtonFrame {
+        action: Option<ProjectAction>,
+        button: Option<egui::Pos2>,
+    }
+
+    /// The text of a shape, and the center of its place.
+    struct TextPlace {
+        center: egui::Pos2,
+        text: String,
+    }
+
+    /// A frame of the title of a project, and its words.
+    struct WordsFrame {
+        action: Option<ProjectAction>,
+        words: Vec<TextPlace>,
+    }
 
     #[test]
     fn a_changed_message_selects_the_new_commit_after_the_load() {
@@ -3679,7 +3751,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&changed_file("b"), View::default()),
+            &changed_file("b"),
+            View::default(),
             Ok(FileDiff::Binary),
         );
         let is_loading = |shown_app: &GitkreeApp| {
@@ -3692,7 +3765,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, View::default()),
+            &file,
+            View::default(),
             Err(DiffError::NoChange),
         );
         assert!(!is_loading(&app), "the error");
@@ -3748,7 +3822,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, View::default()),
+            &file,
+            View::default(),
             Ok(FileDiff::Binary),
         );
         app.saved.hides_whitespace = true;
@@ -3764,7 +3839,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, View::default()),
+            &file,
+            View::default(),
             Ok(FileDiff::Binary),
         );
         assert_eq!(
@@ -3775,7 +3851,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, NEW_VIEW),
+            &file,
+            NEW_VIEW,
             Ok(FileDiff::Whitespace),
         );
         assert_eq!(state(&app), Some((NEW_VIEW, false)));
@@ -3813,7 +3890,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, View::default()),
+            &file,
+            View::default(),
             Err(DiffError::NoChange),
         );
         app.hide_diff();
@@ -3832,7 +3910,8 @@ mod tests {
         app.receive_diff(
             &project,
             &change_set,
-            (&file, View::default()),
+            &file,
+            View::default(),
             Ok(FileDiff::Binary),
         );
         app.hide_diff();
@@ -4010,9 +4089,12 @@ mod tests {
         let range = CommitRange { newest, oldest };
         app.request_files(&snap.path, range);
         app.receive_files(&snap.path, range, Ok(vec![changed_file("a")]));
-        let expected = (ChangeSet::Commits(range), changed_file("a"));
+        let expected = ListedFile {
+            change_set: ChangeSet::Commits(range),
+            file: changed_file("a"),
+        };
         assert_eq!(app.selection_files(&snap), slice::from_ref(&expected));
-        app.toggle_diff(&snap.path, expected.0, expected.1);
+        app.toggle_diff(&snap.path, expected.change_set, expected.file);
         app.close_old_diff(Some(&snap));
         assert!(app.diff.is_some());
         app.marked = vec![newest, oldest];
@@ -4485,6 +4567,7 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
+                .map(|place| return (place.text, place.center))
                 .collect();
             return (places, output.platform_output.commands.clone());
         };
@@ -4676,13 +4759,17 @@ mod tests {
     fn neighbor_file_goes_from_the_unstaged_files_to_the_staged_ones() {
         let folder = PathBuf::from("/project");
         let files = [
-            (ChangeSet::Unstaged(folder.clone()), changed_file("a")),
-            (ChangeSet::Staged(folder.clone()), changed_file("a")),
-            (ChangeSet::Staged(folder), changed_file("b")),
-        ];
-        let at = |position: usize| {
-            return files.get(position).map(|(set, file)| return (set, file));
-        };
+            (ChangeSet::Unstaged(folder.clone()), "a"),
+            (ChangeSet::Staged(folder.clone()), "a"),
+            (ChangeSet::Staged(folder), "b"),
+        ]
+        .map(|(change_set, name)| {
+            return ListedFile {
+                change_set,
+                file: changed_file(name),
+            };
+        });
+        let at = |position: usize| return files.get(position);
         assert_eq!(neighbor_file(&files, None, Step::Forward), Some(0));
         assert_eq!(neighbor_file(&files, None, Step::Back), None);
         assert_eq!(neighbor_file(&files, at(0), Step::Back), None, "no round");
@@ -4780,18 +4867,24 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
-                .find(|(text, _)| return text.ends_with("fetch"))
-                .map(|(_, place)| return place);
-            return (action, button);
+                .find(|place| return place.text.ends_with("fetch"))
+                .map(|place| return place.center);
+            return ButtonFrame { action, button };
         };
         let local = RepoState::Ready(empty_snapshot(&project));
         let mut snap = empty_snapshot(&project);
         snap.settings.remotes = vec!["fork".to_owned()];
         let remote = RepoState::Ready(snap);
         // Each frame gives the place of "fetch"
-        assert!(frame(&local, false, Vec::new()).1.is_none(), "no remote");
-        assert!(frame(&remote, true, Vec::new()).1.is_none(), "in progress");
-        let pos = frame(&remote, false, Vec::new()).1.unwrap();
+        assert!(
+            frame(&local, false, Vec::new()).button.is_none(),
+            "no remote"
+        );
+        assert!(
+            frame(&remote, true, Vec::new()).button.is_none(),
+            "in progress"
+        );
+        let pos = frame(&remote, false, Vec::new()).button.unwrap();
         let click = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -4805,7 +4898,7 @@ mod tests {
             false,
             vec![egui::Event::PointerMoved(pos), click(true)],
         );
-        let (action, _) = frame(&remote, false, vec![click(false)]);
+        let action = frame(&remote, false, vec![click(false)]).action;
         assert!(
             matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
             "a click fetches"
@@ -4827,31 +4920,34 @@ mod tests {
             });
             // egui stops the test when nothing draws the textures
             output.textures_delta.clear();
-            let words: Vec<(String, egui::Pos2)> = output
+            let words: Vec<TextPlace> = output
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
-                .filter(|(text, _)| return ["add origin", "remove"].contains(&text.as_str()))
+                .filter(|place| return ["add origin", "remove"].contains(&place.text.as_str()))
                 .collect();
-            return (action, words);
+            return WordsFrame { action, words };
         };
-        let texts = |words: &[(String, egui::Pos2)]| -> Vec<String> {
-            return words.iter().map(|(text, _)| return text.clone()).collect();
+        let texts = |words: &[TextPlace]| -> Vec<String> {
+            return words.iter().map(|word| return word.text.clone()).collect();
         };
         let mut snap = empty_snapshot(&project);
         let without = RepoState::Ready(empty_snapshot(&project));
         snap.settings.remotes = vec!["origin".to_owned()];
         let with = RepoState::Ready(snap);
-        assert_eq!(texts(&frame(&without, true, Vec::new()).1), ["add origin"]);
-        assert_eq!(texts(&frame(&without, false, Vec::new()).1), [""; 0]);
-        assert_eq!(texts(&frame(&with, true, Vec::new()).1), [""; 0]);
+        assert_eq!(
+            texts(&frame(&without, true, Vec::new()).words),
+            ["add origin"]
+        );
+        assert_eq!(texts(&frame(&without, false, Vec::new()).words), [""; 0]);
+        assert_eq!(texts(&frame(&with, true, Vec::new()).words), [""; 0]);
         let title = egui::pos2(20.0, 20.0);
         frame(&with, false, vec![egui::Event::PointerMoved(title)]);
-        let closed = frame(&with, false, Vec::new()).1;
+        let closed = frame(&with, false, Vec::new()).words;
         assert_eq!(texts(&closed), [""; 0], "a closed project has no button");
-        let (_, words) = frame(&with, true, Vec::new());
+        let words = frame(&with, true, Vec::new()).words;
         assert_eq!(texts(&words), ["remove"], "under the pointer");
-        let pos = words[0].1;
+        let pos = words[0].center;
         let click = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -4862,7 +4958,7 @@ mod tests {
         };
         frame(&with, true, vec![egui::Event::PointerMoved(pos)]);
         frame(&with, true, vec![click(true)]);
-        let (action, _) = frame(&with, true, vec![click(false)]);
+        let action = frame(&with, true, vec![click(false)]).action;
         assert!(matches!(action, Some(ProjectAction::Remove(found)) if found == project));
     }
 
@@ -5201,10 +5297,10 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| return text_place(&clipped.shape))
-                .map(|(text, place)| {
+                .map(|place| {
                     // Without the mark of the accordion
-                    let name = text.rsplit(' ').next().unwrap_or_default();
-                    return (name.to_owned(), place);
+                    let name = place.text.rsplit(' ').next().unwrap_or_default();
+                    return (name.to_owned(), place.center);
                 })
                 .collect();
             return places;
@@ -5287,13 +5383,14 @@ mod tests {
         assert!(app.repos.is_empty());
     }
 
-    /// The text of a shape, and the center of its place.
-    fn text_place(shape: &egui::Shape) -> Option<(String, egui::Pos2)> {
+    fn text_place(shape: &egui::Shape) -> Option<TextPlace> {
         #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
         match shape {
             egui::Shape::Text(text) => {
-                let center = shape.visual_bounding_rect().center();
-                return Some((text.galley.text().to_owned(), center));
+                return Some(TextPlace {
+                    center: shape.visual_bounding_rect().center(),
+                    text: text.galley.text().to_owned(),
+                });
             }
             _ => return None,
         }
@@ -5376,7 +5473,7 @@ mod tests {
         );
         let staged = ChangeSet::Staged(project);
         assert_eq!(
-            next_row(&snap, Some(&staged), Step::Forward).map(|(_, row)| return row),
+            next_row(&snap, Some(&staged), Step::Forward).map(|next| return next.row),
             Some(1)
         );
     }
@@ -5409,18 +5506,19 @@ mod tests {
                     .shapes
                     .iter()
                     .filter_map(|clipped| return text_place(&clipped.shape))
-                    .find(|(text, _)| return text == name);
+                    .find(|place| return place.text == name)
+                    .map(|place| return place.center);
             };
             assert!(find(&mut app, &snap, "Commit").is_none(), "no staged file");
             snap.worktrees[0].changes.staged = many.clone();
-            let (_, place) = find(&mut app, &snap, "Commit").unwrap();
+            let place = find(&mut app, &snap, "Commit").unwrap();
             assert!(place.y < 680.0, "{place}");
             let unstage_all = icons::stage_all(Action::Unstage);
-            let (_, staged) = find(&mut app, &snap, unstage_all).unwrap();
+            let staged = find(&mut app, &snap, unstage_all).unwrap();
             assert!(staged.y < place.y, "above the form");
             match find(&mut app, &snap, icons::stage_all(Action::Stage)) {
                 None => assert!(is_alone, "the unstaged files show"),
-                Some((_, first)) => assert!(first.y < staged.y, "the unstaged files are first"),
+                Some(first) => assert!(first.y < staged.y, "the unstaged files are first"),
             }
             app.drafts.insert(folder.clone(), Draft::running());
             assert!(find(&mut app, &snap, unstage_all).is_none(), "in progress");

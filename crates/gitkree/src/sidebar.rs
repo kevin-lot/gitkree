@@ -101,6 +101,13 @@ pub(crate) struct PullOrder {
     pub rebase_onto: Option<String>,
 }
 
+/// The parts of a name such as `origin/feat/x`.
+pub(crate) struct RemoteParts<'name> {
+    /// The name of the branch on the remote.
+    pub branch: &'name str,
+    pub remote: &'name str,
+}
+
 /// What a row does during a drag.
 enum RowDrag {
     /// No drag, or nothing to do with it.
@@ -120,18 +127,25 @@ struct Badge {
 }
 
 impl Badge {
-    /// The text and its color. Under the pointer, the word of the button comes first.
-    fn look(&self, visuals: &egui::Visuals, is_hovered: bool, color: Color32) -> (String, Color32) {
+    /// Under the pointer, the word of the button comes first.
+    fn look(&self, visuals: &egui::Visuals, is_hovered: bool, color: Color32) -> BadgeLook {
         return self
             .button
             .as_ref()
             .filter(|_| return is_hovered)
             .map_or_else(
-                || return (self.text.clone(), color),
+                || {
+                    return BadgeLook {
+                        color,
+                        text: self.text.clone(),
+                    };
+                },
                 |button| {
-                    let shade = theme::ink(visuals, button.color);
                     let text = format!("{} {}", button.word, self.text);
-                    return (text.trim_start().to_owned(), shade);
+                    return BadgeLook {
+                        color: theme::ink(visuals, button.color),
+                        text: text.trim_start().to_owned(),
+                    };
                 },
             );
     }
@@ -153,6 +167,11 @@ struct BadgeButton {
     word: &'static str,
 }
 
+struct BadgeLook {
+    color: Color32,
+    text: String,
+}
+
 /// The items of a project, in the order of the screen.
 struct Parts<'snap> {
     /// The remotes that have a branch, `origin` first.
@@ -168,6 +187,17 @@ struct Remote<'snap> {
     branches: Vec<&'snap Item>,
     /// Such as `origin`.
     name: &'snap str,
+}
+
+/// The badges that a row shows, and the color of their texts.
+struct RowBadges {
+    badges: Vec<Badge>,
+    color: Color32,
+}
+
+struct RowColors {
+    icon: Color32,
+    name: Color32,
 }
 
 /// How a row looks.
@@ -198,6 +228,14 @@ struct Slot<'snap> {
     /// The position of the worktree in the snapshot: 0 is the main worktree.
     position: usize,
     worktree: &'snap WorktreeInfo,
+}
+
+/// The badge of the title of a slot.
+struct TitleButton {
+    /// What a click on it asks for.
+    action: Option<ItemAction>,
+    /// The width that the title leaves for it.
+    width: f32,
 }
 
 /// The width that shows each row of a project without a cut.
@@ -275,23 +313,27 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<It
     return action;
 }
 
-/// The remote of a name such as `origin/feat/x`, and the name of the branch on it. The name of a remote can have a `/`:
-/// the longest one wins. The branch of a deleted remote has the text before its first `/`.
+/// Divides a name such as `origin/feat/x`. The name of a remote can have a `/`: the longest one wins. The branch of a deleted remote has the text before its first `/`.
 pub(crate) fn remote_parts<'snap>(
     snap: &'snap RepoSnapshot,
     full: &'snap str,
-) -> (&'snap str, &'snap str) {
+) -> RemoteParts<'snap> {
     return snap
         .settings
         .remotes
         .iter()
         .filter_map(|remote| {
             let rest = full.strip_prefix(remote.as_str()).or_none()?;
-            return Some((remote.as_str(), rest.strip_prefix('/').or_none()?));
+            return Some(RemoteParts {
+                branch: rest.strip_prefix('/').or_none()?,
+                remote,
+            });
         })
-        .max_by_key(|(remote, _)| return remote.len())
-        .or_else(|| return full.split_once('/'))
-        .unwrap_or(("", full));
+        .max_by_key(|parts| return parts.remote.len())
+        .unwrap_or_else(|| {
+            let (remote, branch) = full.split_once('/').unwrap_or(("", full));
+            return RemoteParts { branch, remote };
+        });
 }
 
 /// Shows a part of the open project, with a line above it.
@@ -472,7 +514,10 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         }
     }
     let is_marked = response.hovered() || matches!(state, RowDrag::Moved);
-    let (icon_color, text_color) = row_colors(visuals, look, is_marked);
+    let RowColors {
+        icon: icon_color,
+        name: text_color,
+    } = row_colors(visuals, look, is_marked);
     let middle = rect.center().y;
     painter.text(
         egui::pos2(rect.left() + NAME_LEFT, middle),
@@ -494,12 +539,15 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     // The buttons keep their place when a word shows: the pointer can go from one to the other
     let mut button_end = right;
     let mut action = None;
-    let (badges, badge_color) = row_badges(visuals, look, state);
+    let RowBadges {
+        badges,
+        color: badge_color,
+    } = row_badges(visuals, look, state);
     for badge in badges.iter().rev() {
         let button = badge_button(ui, &response, badge, button_end);
         button_end -= text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
         let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
-        let (text, color) = badge.look(visuals, is_hovered, badge_color);
+        let BadgeLook { color, text } = badge.look(visuals, is_hovered, badge_color);
         let shown = painter.text(
             egui::pos2(right, middle),
             egui::Align2::RIGHT_CENTER,
@@ -554,7 +602,7 @@ fn origin_title(ui: &mut egui::Ui, snap: &RepoSnapshot) {
     let back = ui.painter().add(egui::Shape::Noop);
     let title = section_title(ui, icons::REMOTE_BRANCH, ORIGIN);
     let hint = "Drag it to change its URL".to_owned();
-    title_drag(ui, snap, DragKind::Origin, hint, (title, back));
+    title_drag(ui, snap, DragKind::Origin, hint, title, back);
 }
 
 /// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
@@ -692,7 +740,7 @@ fn remote_content(
 
 /// How a remote branch looks. Its name does not have the remote: the title of the section gives it.
 fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
-    let (_, name) = remote_parts(snap, &item.name);
+    let name = remote_parts(snap, &item.name).branch;
     return RowLook {
         badges: Vec::new(),
         dot: Some(dot_color(visuals, snap, item)),
@@ -718,55 +766,71 @@ fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Ite
 /// The remotes that have a branch: `origin`, then the others by name. `origin` is there also without a branch:
 /// the drag of its title changes its URL.
 fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
-    let mut found: BTreeMap<(bool, &str), Vec<&Item>> = BTreeMap::new();
+    let mut found: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     if snap
         .settings
         .remotes
         .iter()
         .any(|remote| return remote == ORIGIN)
     {
-        found.insert((false, ORIGIN), Vec::new());
+        found.insert(ORIGIN, Vec::new());
     }
     for item in &snap.items {
         if item.kind == ItemKind::RemoteBranch {
-            let (name, _) = remote_parts(snap, &item.name);
-            found.entry((name != ORIGIN, name)).or_default().push(item);
+            let name = remote_parts(snap, &item.name).remote;
+            found.entry(name).or_default().push(item);
         }
     }
-    return found
+    let origin = found.remove_entry(ORIGIN);
+    return origin
         .into_iter()
-        .map(|((_, name), branches)| return Remote { branches, name })
+        .chain(found)
+        .map(|(name, branches)| return Remote { branches, name })
         .collect();
 }
 
-/// The texts on the right of a row, and their color.
-fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> (Vec<Badge>, Color32) {
+fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> RowBadges {
     match state {
-        RowDrag::Idle => return (look.badges.clone(), visuals.weak_text_color()),
+        RowDrag::Idle => {
+            return RowBadges {
+                badges: look.badges.clone(),
+                color: visuals.weak_text_color(),
+            };
+        }
         RowDrag::Moved => {
-            return (
-                vec![Badge::text(DRAGGED.to_owned())],
-                visuals.weak_text_color(),
-            );
+            return RowBadges {
+                badges: vec![Badge::text(DRAGGED.to_owned())],
+                color: visuals.weak_text_color(),
+            };
         }
         RowDrag::Target(label, color) => {
-            return (
-                vec![Badge::text((*label).to_owned())],
-                theme::ink(visuals, *color),
-            );
+            return RowBadges {
+                badges: vec![Badge::text((*label).to_owned())],
+                color: theme::ink(visuals, *color),
+            };
         }
     }
 }
 
-/// The colors of the icon and of the name of a row. The row under the pointer stands out.
-fn row_colors(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> (Color32, Color32) {
+/// The row under the pointer stands out.
+fn row_colors(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> RowColors {
     if look.is_warning {
-        return (visuals.warn_fg_color, visuals.warn_fg_color);
+        return RowColors {
+            icon: visuals.warn_fg_color,
+            name: visuals.warn_fg_color,
+        };
     }
+    let weak = visuals.weak_text_color();
     if is_marked {
-        return (visuals.weak_text_color(), visuals.text_color());
+        return RowColors {
+            icon: weak,
+            name: visuals.text_color(),
+        };
     }
-    return (visuals.weak_text_color(), visuals.weak_text_color());
+    return RowColors {
+        icon: weak,
+        name: weak,
+    };
 }
 
 /// What the row of an item does during the drag of a thing.
@@ -875,12 +939,12 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let is_moved = kind
         .as_ref()
         .is_some_and(|kind| return is_dragged(ui, snap, kind));
-    let (button_w, asked) = title_button(ui, &folder, slot_badge(snap, slot));
+    let button = title_button(ui, &folder, slot_badge(snap, slot));
     let label = offer.as_ref().map(|found| return found.label);
     let end = title_end(
         ui,
         label.or_else(|| return is_moved.then_some(DRAGGED)),
-        button_w,
+        button.width,
     );
     let title = ui.horizontal(|line| {
         // The width comes first: it puts the next widget at the start of the line
@@ -891,11 +955,11 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         None => {}
         Some(kind) => {
             let hint = format!("{folder}\nDrag it to remove the worktree");
-            title_drag(ui, snap, kind, hint, (title.response.rect, back));
+            title_drag(ui, snap, kind, hint, title.response.rect, back);
         }
     }
     let dropped = title_drop(ui, &worktree.path, offer, title.response.rect, back);
-    return slot_item(ui, snap, slot).or(asked).or(dropped);
+    return slot_item(ui, snap, slot).or(button.action).or(dropped);
 }
 
 /// The tooltip of the item of a slot: the folder, the changes, the distance to the upstream, then the
@@ -994,12 +1058,17 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
     return galley.size().x;
 }
 
-/// Draws a badge at the end of the next line. Gives the width that it takes, and its action after a click.
-fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>) -> (f32, Option<ItemAction>) {
+/// Draws a badge at the end of the next line.
+fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>) -> TitleButton {
     let badge = match badge {
         // The name of a drop takes its place
         Some(badge) if !egui::DragAndDrop::has_any_payload(ui.ctx()) => badge,
-        None | Some(_) => return (END_GAP, None),
+        None | Some(_) => {
+            return TitleButton {
+                action: None,
+                width: END_GAP,
+            };
+        }
     };
     let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
@@ -1008,7 +1077,8 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>) -> (f32, Option<
     let right = rect.right() - END_GAP;
     let button = badge_button(ui, &line, &badge, right);
     let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
-    let (text, color) = badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
+    let BadgeLook { color, text } =
+        badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
     let shown = ui.painter().text(
         egui::pos2(right, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -1020,7 +1090,10 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>) -> (f32, Option<
         .filter(egui::Response::clicked)
         .and(badge.button)
         .map(|asked| return asked.action);
-    return (rect.right() - shown.left() + BADGE_GAP, action);
+    return TitleButton {
+        action,
+        width: rect.right() - shown.left() + BADGE_GAP,
+    };
 }
 
 /// Lets the user drag the title of a section. It has a background under the pointer and during its drag. `back` is the
@@ -1030,7 +1103,8 @@ fn title_drag(
     snap: &RepoSnapshot,
     kind: DragKind,
     hint: String,
-    (title, back): (egui::Rect, ShapeIdx),
+    title: egui::Rect,
+    back: ShapeIdx,
 ) {
     // The full width of the section, as the rows
     let rect = title.with_max_x(ui.max_rect().right());
@@ -1405,7 +1479,7 @@ mod tests {
                 .map(|found_item| return found_item.key.clone())
                 .collect::<Vec<_>>();
         };
-        let slots: Vec<(usize, Option<String>)> = found
+        let slots: Vec<_> = found
             .slots
             .iter()
             .map(|slot| return (slot.position, slot.item.map(|held| return held.key.clone())))
@@ -1597,7 +1671,7 @@ mod tests {
             );
         })
         .to_vec();
-        let found: Vec<(&str, Vec<String>)> = remotes(&snap)
+        let found: Vec<_> = remotes(&snap)
             .iter()
             .map(|remote| {
                 let names = remote
