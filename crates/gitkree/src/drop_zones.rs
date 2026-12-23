@@ -252,7 +252,7 @@ fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Colo
     return (fill, theme::ink(visuals, shown.color));
 }
 
-/// Draws a line of buttons that share the width. A button alone is as wide as its text.
+/// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
 fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String>> {
     let count: f32 = zones.iter().map(|_| return 1.0).sum();
     let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
@@ -263,6 +263,8 @@ fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String
     let size = egui::vec2(width, ZONE_H);
     let mut found = None;
     ui.horizontal(|line| {
+        let used = count * width + (count - 1.0) * GAP;
+        line.add_space((line.available_width() - used) / 2.0);
         for shown in zones {
             let response = line.allocate_exact_size(size, egui::Sense::hover()).1;
             found = zone(line, shown, &response).or_else(|| return found.take());
@@ -326,6 +328,38 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+
+    #[test]
+    fn a_button_alone_is_in_the_middle() {
+        let snap = snapshot();
+        let ctx = theme::tests::context();
+        let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(400.0, 100.0));
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Origin,
+                project: snap.path.clone(),
+            },
+        );
+        let frame = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui.ctx(), place, &snap);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output.shapes.clone();
+        };
+        // The first frame of an area only measures it
+        frame();
+        let shapes = frame();
+        let label = shapes
+            .iter()
+            .find(|clipped| return matches!(&clipped.shape, egui::Shape::Text(_)))
+            .map(|clipped| return clipped.shape.visual_bounding_rect().center().x)
+            .unwrap();
+        assert!((label - place.center().x).abs() < 2.0, "{label}");
+    }
 
     fn branch(full: &str) -> DragKind {
         return DragKind::Branch(full.to_owned());

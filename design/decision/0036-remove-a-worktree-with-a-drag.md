@@ -11,6 +11,7 @@ A gray trash icon was on the name of each linked worktree at all times, for an a
 - The user drags the name of a linked worktree onto the red button "remove worktree", under the remote branches. It
   replaces the trash icon of 0021, and "A worktree cannot be dragged" of
   [0017](0017-act-on-a-branch-with-a-drag.md).
+- A button alone on its line is in the middle of the sidebar, also "edit url". It stays as wide as its text.
 - The confirmation and the refusals of [0010](0010-remove-a-worktree.md) stay the same.
 - The name of the main worktree cannot be dragged: nothing removes it.
 
