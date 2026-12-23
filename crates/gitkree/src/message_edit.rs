@@ -17,6 +17,7 @@ use gitkree_core::rewrite::{
 use gitkree_exit::OrNone as _;
 
 use crate::button::{
+    self,
     EndButtons,
     EndChoice,
 };
@@ -24,6 +25,7 @@ use crate::commit_menu;
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
 use crate::rewrite_dialog;
+use crate::theme;
 
 /// What the user does with the message.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,6 +111,7 @@ impl MessageEdit {
             hint: "",
             id,
             is_enabled: !is_saving,
+            rest_h: button::HEIGHT + theme::LARGE,
         }
         .show(ui, &mut self.text);
         if self.is_new {
@@ -246,7 +249,6 @@ mod tests {
         oid,
         snapshot,
     };
-    use crate::theme;
 
     #[test]
     fn a_save_needs_a_new_text_and_a_branch() {

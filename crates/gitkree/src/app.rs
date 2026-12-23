@@ -194,6 +194,8 @@ const DESCRIPTION_MIN_H: f32 = 8.0 * DESCRIPTION_ROW_H;
 /// the files and 5 files.
 const DESCRIPTION_REST_H: f32 =
     9.0 * theme::ROW_H + 2.0 * (theme::MEDIUM + 2.0 * theme::SMALL) + theme::SMALL;
+/// The same in a low window, which leaves 2 files.
+const DESCRIPTION_REST_MIN_H: f32 = DESCRIPTION_REST_H - 3.0 * theme::ROW_H;
 /// The height of a line of the description.
 const DESCRIPTION_ROW_H: f32 = 20.0;
 /// The name of the panel of the details.
@@ -2551,7 +2553,10 @@ fn deleted_text(branch: &BranchName, result: &Result<Oid, delete::Refusal>) -> S
 /// The description of a commit. The user changes its height with the line below it. A small space
 /// makes it lower, but the height that the user chose stays for a larger space.
 fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
-    let max_height = (ui.available_height() - DESCRIPTION_REST_H).max(DESCRIPTION_MIN_H);
+    let space = ui.available_height();
+    // In a low window, the files count more than the lowest height
+    let low = (space - DESCRIPTION_REST_MIN_H).clamp(DESCRIPTION_ROW_H, DESCRIPTION_MIN_H);
+    let max_height = (space - DESCRIPTION_REST_H).max(low);
     let height = description_height(*chosen, max_height);
     let line = ui.visuals().widgets.noninteractive.bg_stroke;
     let margin = Margin {
@@ -2599,7 +2604,7 @@ fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) 
 fn description_height(chosen: Option<f32>, max_height: f32) -> f32 {
     return chosen
         .unwrap_or(DESCRIPTION_H)
-        .clamp(DESCRIPTION_MIN_H, max_height.max(DESCRIPTION_MIN_H));
+        .clamp(DESCRIPTION_MIN_H.min(max_height), max_height);
 }
 
 /// A line of the details: its name, then its content. Gives the name.
@@ -2988,8 +2993,8 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
 /// not staged, which take half of the space at most.
 fn list_height(ui: &egui::Ui, changes: &WorktreeStatus, action: Action) -> f32 {
     let space = ui.available_height().max(0.0);
+    let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
     if action == Action::Unstage {
-        let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
         return (space - title_h).max(theme::ROW_H);
     }
     if changes.staged.is_empty() {
@@ -2999,7 +3004,7 @@ fn list_height(ui: &egui::Ui, changes: &WorktreeStatus, action: Action) -> f32 {
         f32::from(u16::try_from(changes.unstaged.len()).unwrap_or(u16::MAX)) * theme::ROW_H;
     // A long path adds a horizontal bar, which takes its own height
     let bar_h = ui.spacing().scroll.allocated_width();
-    return (rows_h + bar_h).min(space / 2.0);
+    return (rows_h + bar_h).min((space / 2.0 - title_h).max(theme::ROW_H));
 }
 
 /// The ids and the summaries of the marked commits, on some lines at most: a longer list scrolls.
@@ -4174,10 +4179,11 @@ mod tests {
             (None, 500.0),
             (Some(300.0), 200.0),
             (Some(300.0), 500.0),
-            (Some(0.0), 0.0),
+            (Some(0.0), 500.0),
+            (Some(300.0), 50.0),
         ]
         .map(|(chosen, max_height)| return description_height(chosen, max_height));
-        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H];
+        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H, 50.0];
         for (height, wanted) in heights.into_iter().zip(expected) {
             assert!((height - wanted).abs() < 0.1, "{height}");
         }
@@ -4710,6 +4716,7 @@ mod tests {
                 return list_height(ui, status, action);
             };
             let space = ui.available_height();
+            let title_h = theme::ROW_H + ui.spacing().item_spacing.y * 2.0;
             assert!(height(&changes(2, 0), Action::Stage).is_infinite());
             assert!(height(&changes(2, 1), Action::Unstage) < space);
             heights = vec![
@@ -4717,7 +4724,10 @@ mod tests {
                     height(&changes(2, 1), Action::Stage),
                     2.0 * theme::ROW_H + bar_h,
                 ),
-                (height(&changes(1000, 1), Action::Stage), space / 2.0),
+                (
+                    height(&changes(1000, 1), Action::Stage),
+                    space / 2.0 - title_h,
+                ),
             ];
         });
         // egui stops the test when nothing draws the textures
@@ -5651,6 +5661,59 @@ mod tests {
         let other = changed_snapshot(&project, vec![changed_file("b")]);
         app.receive_snapshot(&project, other);
         assert!(app.diff.is_none(), "the file has no change any more");
+    }
+
+    #[test]
+    fn the_smallest_window_shows_the_files() {
+        // The window without the footer and the margins of the panel
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 440.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let shown = |frame: &mut dyn FnMut(&mut egui::Ui)| {
+            let mut output = theme::tests::context().run_ui(input.clone(), |ui| frame(ui));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output
+                .shapes
+                .iter()
+                .filter_map(|clipped| {
+                    let rect = clipped.shape.visual_bounding_rect();
+                    let is_visible =
+                        clipped.clip_rect.contains_rect(rect) && screen.contains_rect(rect);
+                    return text_place(&clipped.shape).filter(|_| return is_visible);
+                })
+                .map(|place| return place.text)
+                .collect::<Vec<_>>();
+        };
+        let mut app = empty_app();
+        let mut snap = commit_menu::tests::snapshot();
+        let commit = snap.commits.first_mut().unwrap();
+        commit.description = "a line\n".repeat(200);
+        let oid = commit.oid;
+        app.files = Some(CommitFiles {
+            project: snap.path.clone(),
+            range: CommitRange::one(oid),
+            state: FilesState::Ready(vec![changed_file("cart.rs"); 50]),
+        });
+        let details = shown(&mut |ui| app.commit_details(ui, &snap, oid));
+        assert!(
+            details.iter().any(|text| return text == "cart.rs"),
+            "{details:?}"
+        );
+
+        let folder = PathBuf::from("/repo");
+        let mut changed = changed_snapshot(&folder, vec![changed_file("a"); 50]);
+        changed.worktrees[0].changes.staged = vec![changed_file("b"); 50];
+        app.drafts.insert(folder.clone(), Draft::long());
+        let lists = shown(&mut |ui| app.worktree_details(ui, &changed, &folder));
+        for wanted in ["a", "b", "Commit"] {
+            assert!(
+                lists.iter().any(|text| return text == wanted),
+                "{wanted}: {lists:?}"
+            );
+        }
     }
 
     #[test]

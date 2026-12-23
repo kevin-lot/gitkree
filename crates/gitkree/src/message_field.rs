@@ -13,6 +13,8 @@ use crate::theme;
 
 /// The most height of the message. A longer one scrolls.
 const MAX_H: f32 = 260.0;
+/// The lowest height of the message in a low window: 3 lines.
+const MIN_H: f32 = 64.0;
 const ROWS: usize = 6;
 
 pub(crate) struct MessageField<'text> {
@@ -20,6 +22,8 @@ pub(crate) struct MessageField<'text> {
     pub hint: &'text str,
     pub id: egui::Id,
     pub is_enabled: bool,
+    /// The height that a long message leaves below the field.
+    pub rest_h: f32,
 }
 
 impl MessageField<'_> {
@@ -28,10 +32,13 @@ impl MessageField<'_> {
             hint,
             id,
             is_enabled,
+            rest_h,
         } = self;
         // Before the field: it would add a line
         let is_entered = ui.memory(|memory| return memory.has_focus(id))
             && ui.input_mut(|input| return input.consume_key(Modifiers::COMMAND, Key::Enter));
+        let margin_h = theme::FIELD_MARGIN.sum().y;
+        let max_height = (ui.available_height() - margin_h - rest_h).clamp(MIN_H, MAX_H);
         let visuals = ui.visuals();
         // The frame is around the scroll area: a long message does not move it
         let response = Frame::new()
@@ -40,7 +47,9 @@ impl MessageField<'_> {
             .corner_radius(theme::RADIUS)
             .inner_margin(theme::FIELD_MARGIN)
             .show(ui, |frame| {
-                let area = egui::ScrollArea::vertical().id_salt(id).max_height(MAX_H);
+                let area = egui::ScrollArea::vertical()
+                    .id_salt(id)
+                    .max_height(max_height);
                 let field = TextEdit::multiline(text)
                     .desired_rows(ROWS)
                     .desired_width(f32::INFINITY)

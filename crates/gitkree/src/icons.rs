@@ -22,13 +22,13 @@ pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
-/// A linked worktree, or a branch that is checked out in one. The main worktree has no icon.
+/// A linked worktree, or a branch that is checked out in one.
 pub(crate) const LINKED_WORKTREE: &str = regular::LINK;
 /// A local branch that no worktree has.
 pub(crate) const LOCAL_BRANCH: &str = regular::LAPTOP;
-/// The options of the app.
 /// The main worktree: the first folder of the project.
 pub(crate) const MAIN_WORKTREE: &str = regular::HOUSE;
+/// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;

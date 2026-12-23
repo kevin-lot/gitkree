@@ -319,7 +319,8 @@ the files that they change together. Click a file to see one diff for all of the
 
 ### Commit
 Write the message above the lists, then click "Commit" or press Ctrl+Enter. The commit has only
-the staged files, and the button is off without one. It needs the `git` program: your hooks run, and git signs if your config asks for it.
+the staged files, and the button is off without one. It needs the `git` program: your hooks run, and git signs if
+your config asks for it.
 
 - To add the staged files to the last commit, check "amend": the field gets its message. The notification has the
   button "undo". When a remote has the commit, the next push is a [force push](#push).

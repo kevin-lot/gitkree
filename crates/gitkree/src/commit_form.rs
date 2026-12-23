@@ -11,12 +11,18 @@ use git2::Oid;
 use gitkree_core::commit::Order;
 use gitkree_core::names::BranchName;
 
-use crate::button::EndButtons;
+use crate::button::{
+    self,
+    EndButtons,
+};
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
+use crate::theme;
 
 /// The most height of the messages of a commit that fails.
 const ERROR_H: f32 = 96.0;
+/// The height that a long message leaves: the line of the button, a separator, and the title and 2 files of each list.
+const REST_H: f32 = button::HEIGHT + 6.0 * theme::ROW_H + 4.0 * theme::MEDIUM;
 
 /// The commit that the user writes for a worktree.
 #[derive(Debug, Default)]
@@ -55,6 +61,15 @@ impl Draft {
         return self.is_running;
     }
 
+    /// A long message, for the tests of the panel.
+    #[cfg(test)]
+    pub(crate) fn long() -> Self {
+        return Self {
+            message: "line\n".repeat(40),
+            ..Self::default()
+        };
+    }
+
     /// A commit in progress, for the tests of the panel.
     #[cfg(test)]
     pub(crate) fn running() -> Self {
@@ -80,6 +95,7 @@ impl Draft {
             hint: "Commit message",
             id,
             is_enabled: !self.is_running,
+            rest_h: REST_H,
         }
         .show(ui, &mut self.message);
         match self.warning(place) {
@@ -233,7 +249,6 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::theme;
 
     #[test]
     fn a_long_branch_name_does_not_make_the_form_wider() {

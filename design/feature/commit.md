@@ -13,6 +13,7 @@ lists.
 
 - A field for the message, the same as the one that [changes a message](commit-details.md). The blue button "Commit",
   on the right, or Ctrl+Enter commits.
+- A long message makes the field higher, up to a limit. A low window makes the field lower: the lists stay visible.
 - The box "amend" and the branch that gets the commit are on the left of the button.
 - During the commit, a spinner shows, and the field and the button are off. The buttons that stage and
   unstage are not there: a change of the index would go in the commit.
