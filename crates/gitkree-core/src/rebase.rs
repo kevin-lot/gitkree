@@ -330,9 +330,7 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
     let commits = own_commits(repo, tip, onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
-    let skipped = squash::skipped(repo, &commits, onto_tip)
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let skipped = squash::skipped(repo, &commits, onto_tip);
     let left = commits.get(skipped.len()..).unwrap_or_default();
     let written = summaries(repo, left).map_err(Refusal::Git).or_error()?;
     // A branch that only moves forward gets no new commit to sign
@@ -541,6 +539,28 @@ mod tests {
         assert_eq!(tip(&repo, FEATURE), old);
         assert!(!dir.path().join("m").exists(), "a file of main");
         assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_missing_old_file_does_not_prevent_the_rebase() {
+        let (dir, repo) = repository();
+        let root = tip(&repo, MAIN);
+        commit(
+            &repo,
+            FEATURE,
+            "own",
+            &[("a", "ten\n"), ("b", "b")],
+            &[root],
+        );
+        // Only this commit has the file with "old"
+        let old = commit(&repo, MAIN, "old", &[("a", "old\n"), ("b", "c")], &[root]);
+        commit(&repo, MAIN, "new", &[("m", "main")], &[old]);
+        let tree = repo.find_commit(old).unwrap().tree_id().to_string();
+        let (folder, file) = tree.split_at(2);
+        fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
+        drop(repo);
+        let found = plan(dir.path(), "feature", MAIN).unwrap();
+        assert_eq!((found.skipped.len(), found.written.len()), (0, 1));
     }
 
     #[test]

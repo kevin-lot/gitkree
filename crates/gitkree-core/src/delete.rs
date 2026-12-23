@@ -115,8 +115,7 @@ fn unmerged(repo: &Repository, branch: &str, tip: Oid) -> Result<Unmerged, git2:
     let main = head.shorthand().unwrap_or("HEAD").to_owned();
     let head_tip = head.peel_to_commit().or_error()?.id();
     let own = rebase::own_commits(repo, tip, head_tip, false).or_error()?;
-    // A partial clone does not have all the files: the search then finds nothing, and the deletion stays possible
-    let skipped = squash::skipped(repo, &own, head_tip).unwrap_or_default();
+    let skipped = squash::skipped(repo, &own, head_tip);
     let mut walk = repo.revwalk().or_error()?;
     walk.push(tip).or_error()?;
     walk.hide(head_tip).or_error()?;

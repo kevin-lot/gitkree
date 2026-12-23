@@ -47,18 +47,9 @@ struct Squash<'list> {
 
 /// The first commits of `commits` whose changes `onto` already has. `commits` are the ones that only the branch has, the
 /// oldest first. A branch with a merge commit gives all of them or none: it has no first commits.
-pub(crate) fn skipped(
-    repo: &Repository,
-    commits: &[Oid],
-    onto: Oid,
-) -> Result<Vec<Skipped>, git2::Error> {
-    // The merges of the tests write objects: a second handle keeps them in memory, not in the project
-    let memory = Repository::open(repo.path()).or_error()?;
-    let objects = memory.odb().or_error()?;
-    let _backend = objects
-        .add_new_mempack_backend(MEMORY_PRIORITY)
-        .or_error()?;
-    return search(&memory, commits, onto);
+pub(crate) fn skipped(repo: &Repository, commits: &[Oid], onto: Oid) -> Vec<Skipped> {
+    // A partial clone does not have all the files: the search then finds nothing, and prevents nothing
+    return search_in_memory(repo, commits, onto).unwrap_or_default();
 }
 
 /// The summary of a commit, or an empty text.
@@ -202,7 +193,7 @@ fn prefixes<'repo>(
         .collect();
 }
 
-/// Does the work of [`skipped`].
+/// Does the work of [`skipped`]. It writes objects in `repo`.
 fn search(repo: &Repository, commits: &[Oid], onto: Oid) -> Result<Vec<Skipped>, git2::Error> {
     let own: Vec<Commit<'_>> = commits
         .iter()
@@ -221,6 +212,20 @@ fn search(repo: &Repository, commits: &[Oid], onto: Oid) -> Result<Vec<Skipped>,
     return Ok(into.map_or_default(|oid| {
         return own.iter().map(|commit| return skip(commit, oid)).collect();
     }));
+}
+
+/// Does the search in a second handle of the project: its merges write objects, and they stay in memory.
+fn search_in_memory(
+    repo: &Repository,
+    commits: &[Oid],
+    onto: Oid,
+) -> Result<Vec<Skipped>, git2::Error> {
+    let memory = Repository::open(repo.path()).or_error()?;
+    let objects = memory.odb().or_error()?;
+    let _backend = objects
+        .add_new_mempack_backend(MEMORY_PRIORITY)
+        .or_error()?;
+    return search(&memory, commits, onto);
 }
 
 fn skip(commit: &Commit<'_>, into: Oid) -> Skipped {
@@ -414,7 +419,7 @@ mod tests {
 
     /// The commit of `onto` that has each skipped commit.
     fn found(repo: &Repository, own: &[Oid], onto: Oid) -> Vec<Oid> {
-        let commits = skipped(repo, own, onto).unwrap();
+        let commits = search_in_memory(repo, own, onto).unwrap();
         for (commit, oid) in commits.iter().zip(own) {
             assert_eq!(commit.oid, *oid);
         }

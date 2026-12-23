@@ -37,5 +37,6 @@ lost.
 - When the other branch reverted the squash merge, the commits are not skipped: their changes are not there any more. A new
   squash merge of the same commits counts.
 - The search writes nothing in the repository: its merges are in memory.
-- In a partial clone, a file that is not on the computer stops the search. The deletion then counts all the commits.
+- In a partial clone, a file that is not on the computer stops the search. The rebase and the deletion
+  are then as before.
 - The deletion of a branch of a remote does not use it.
