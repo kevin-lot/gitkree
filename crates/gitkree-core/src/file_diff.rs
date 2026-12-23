@@ -121,8 +121,7 @@ pub struct View {
     pub whitespace: Whitespace,
 }
 
-/// Gives the diff of a file of a change set. `path` is a folder of the repository. `file` comes from
-/// [`changes::changed_files`] or from [`changes::uncommitted_files`].
+/// Gives the diff of a file of a change set. `path` is a folder of the repository.
 ///
 /// # Errors
 /// When the repository cannot be read, or when the file has no change.
@@ -319,9 +318,8 @@ fn read_worktree(
     return diff_of_file(&repo, &mut diff, file, view.whitespace);
 }
 
-/// The lines of the diff. A hidden whitespace also hides the blank lines that are added or removed,
-/// and a group of lines without a change after that: libgit2 keeps a blank line that is near another
-/// change.
+/// The lines of the diff. libgit2 keeps a blank line that is near another change: a hidden
+/// whitespace also hides it.
 fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2::Error> {
     let mut lines: Vec<Line> = Vec::new();
     // The changed lines that end with CRLF, and if a changed line ends with LF only

@@ -46,13 +46,11 @@ pub struct Picked {
     pub old_tip: Oid,
 }
 
-/// Applies commits on the local branch `branch`, a short name: the first one of `commits` first. The new
-/// commits keep the author and the message.
+/// Applies commits on a local branch, the first one of `commits` first.
 ///
 /// # Errors
-/// When the branch has the changes already, when a commit has a conflict or is a merge, when the
-/// worktree of the branch has changes that are not committed, or when git refuses. Nothing changes
-/// then. An error of the disk can stop the write of the files halfway.
+/// When a commit has a conflict or is a merge. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, commits: &[Oid], branch: &str) -> Result<Picked, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let old_tip = repo

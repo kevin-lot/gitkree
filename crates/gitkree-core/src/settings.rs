@@ -1,8 +1,5 @@
 //! Reads and writes the settings of the branches and of the remote `origin`.
-//!
-//! They are the name of a branch, its upstream, and the URL of `origin`. A new branch is a change
-//! too. A change of a setting changes no commit and no file of a worktree, and it never uses the
-//! network.
+//! A setting changes no commit and no file of a worktree, and it never uses the network.
 
 use std::collections::{
     BTreeSet,
@@ -107,10 +104,8 @@ struct ConfigEntry<'text> {
 /// Writes a setting of the repository of `project`.
 ///
 /// # Errors
-/// When the name or the URL is not valid, when the branch or the commit does not exist, when the new
-/// name exists,
-/// when no remote has the upstream, or when a rebase or a bisect of the branch is in progress.
-/// Nothing changes then. An error of the disk can stop a write halfway.
+/// When the setting is not valid, or when the new name exists. Nothing changes then.
+/// An error of the disk can stop a write halfway.
 pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
     let repo = git::open_main(project).or_error()?;
     match change {

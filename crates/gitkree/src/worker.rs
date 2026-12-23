@@ -1,6 +1,5 @@
-//! Background thread: loads the repositories and watches their .git folders. It reads the worktrees
-//! of one project again at a regular interval: nothing watches their files.
-//! The UI sends `Request` values, receives `Response` values, and never blocks.
+//! Background thread: loads the repositories, so that the UI never blocks.
+//! It reads the followed project at an interval: nothing watches the files of its worktrees.
 
 use std::collections::{
     BTreeMap,

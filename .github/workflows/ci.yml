@@ -139,10 +139,8 @@ jobs:
     # A release builds without a cache.
     timeout-minutes: 30
 
-  # Makes the dnf and apt repositories of the packages. For a pull request, a temporary key
-  # signs them. For a release, the real key signs them. The real key is a secret of the
-  # `signing` environment. Only this job can read it.
-  # Then test-install tests the repositories that the release publishes.
+  # Makes the dnf and apt repositories of the packages. A temporary key signs them in a pull
+  # request. Then test-install tests the repositories that the release publishes.
   sign-package-repos:
     environment: ${{ inputs.release && 'signing' || '' }}
     needs: [package]

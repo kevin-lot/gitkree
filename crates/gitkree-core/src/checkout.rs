@@ -84,13 +84,10 @@ pub(crate) struct Target {
     pub local: String,
 }
 
-/// Creates a linked worktree in `folder`, and gives its local branch. The parent of the folder is created
-/// when it is missing.
+/// Creates a linked worktree in `folder`, and gives its local branch.
 ///
 /// # Errors
-/// When the start is not a branch or a commit, when a worktree has the branch, when the new branch or the
-/// folder exists, or when the repository uses a sparse checkout or a filter of files. Nothing changes
-/// then.
+/// When a worktree has the branch, or when the folder exists. Nothing changes then.
 pub fn add_worktree(project: &Path, start: &Start, folder: &Path) -> Result<String, SwitchError> {
     let repo = git::open_main(project).or_error()?;
     if is_sparse(&repo) {
@@ -222,17 +219,11 @@ pub(crate) fn same_folder(first: &Path, second: &Path) -> bool {
     });
 }
 
-/// Switches a worktree of `project` to a branch, and gives the name of the local branch. `worktree`
-/// is its folder: the main worktree, or a linked one.
-///
-/// `full` is the full name of a local branch, or of a remote branch: the switch then uses the local
-/// branch with the same name, or creates it with the remote branch as its upstream.
+/// Switches the worktree in this folder to the full name of a branch, and gives the local branch.
+/// A remote branch gives its local branch, which the switch can create.
 ///
 /// # Errors
-/// When `full` is not a branch, when an other worktree has the branch, when the switch would lose a
-/// change that is not committed, when a merge or a rebase is in progress, or when the repository uses
-/// a sparse checkout or a filter of files.
-/// Nothing changes then.
+/// When the switch would lose a change that is not committed. Nothing changes then.
 pub fn switch(project: &Path, worktree: &Path, full: &str) -> Result<String, SwitchError> {
     let main = git::open_main(project).or_error()?;
     let repo = git::open(worktree).or_error()?;
@@ -520,8 +511,6 @@ fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
     return Ok(names);
 }
 
-/// The local branch of a full branch name. A remote branch gives the local branch with the same
-/// name, or the one to create.
 /// The commit of the branch to check out: the local branch, or the remote branch of a new one.
 fn source_commit<'repo>(
     repo: &'repo Repository,

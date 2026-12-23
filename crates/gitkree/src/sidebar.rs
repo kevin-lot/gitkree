@@ -292,9 +292,8 @@ pub(crate) fn project_frame(visuals: &egui::Visuals) -> egui::Frame {
         .stroke(visuals.widgets.noninteractive.bg_stroke);
 }
 
-/// Shows the worktrees, the local branches and the remote branches of a project, each item in the color
-/// of its branch in the graph. A click asks to show the last commit of the item. A double-click on a
-/// branch asks for a switch, except on the branch of the main worktree.
+/// Shows the worktrees, the local branches and the remote branches of a project.
+/// A double-click asks for a switch, except on the branch of the main worktree.
 pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
     let parts = parts(snap);
     let mut action = None;

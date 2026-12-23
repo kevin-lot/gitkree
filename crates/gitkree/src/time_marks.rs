@@ -49,7 +49,6 @@ struct Unit {
 }
 
 /// The text of the mark above each row that starts an age. `times` gives the time of each row.
-///
 /// The graph can put a recent commit below an old one: an age has its mark one time only.
 pub(crate) fn marks(times: impl Iterator<Item = i64>, now: i64) -> BTreeMap<usize, String> {
     let mut oldest = 0;

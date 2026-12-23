@@ -83,12 +83,11 @@ impl Display for Target {
     }
 }
 
-/// Deletes the branch of the remote that the user confirmed. The server refuses it when the branch moved since
-/// the last fetch. The local branches stay. It blocks until the end of the push.
+/// Deletes the branch of the remote that the user confirmed. It blocks until the end of the push.
+/// The server refuses it when the branch moved since the last fetch.
 ///
 /// # Errors
-/// When the branch moved after the plan, for a reason of [`plan`], or when `git`, a hook or the server
-/// refuses. The branch stays then.
+/// When the branch moved after the plan, or for a reason of [`plan`]. The branch stays then.
 pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = &confirmed.target;
@@ -104,8 +103,7 @@ pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
     }
 }
 
-/// Fetches the remote, then tells what the deletion of one of its branches loses. It blocks until the end of
-/// the fetch.
+/// Fetches the remote, then tells what the deletion of one of its branches loses.
 ///
 /// # Errors
 /// When it is the main branch, when the remote does not have it, or when the fetch fails.

@@ -50,8 +50,7 @@ pub struct Pulled {
     pub old: Oid,
 }
 
-/// Fetches the remote of the upstream of the local branch `branch`, a short name. An upstream that is a
-/// local branch needs no fetch. It blocks until the end of the fetch.
+/// Fetches the remote of the upstream of a local branch. It blocks until the end of the fetch.
 ///
 /// # Errors
 /// When the branch has no upstream, or when the fetch fails.
@@ -67,12 +66,10 @@ pub fn fetch(project: &Path, branch: &str) -> Result<(), Refusal> {
     return Ok(());
 }
 
-/// Moves the local branch `branch`, a short name, forward to its upstream, as `git merge --ff-only` does.
-/// The files of its worktree change, and the changes that are not committed stay.
+/// Moves a local branch forward to its upstream. The changes that are not committed stay.
 ///
 /// # Errors
-/// When the branch has commits of its own, when an operation of git is in progress, or when a change that
-/// is not committed would be lost. Nothing changes then.
+/// When the branch has commits of its own, or when a change would be lost. Nothing changes then.
 pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
     let repo = git::open_main(project).or_error()?;
     if settings::is_in_progress(&repo, branch) {
@@ -104,8 +101,7 @@ pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
     });
 }
 
-/// Fetches as [`fetch`], then tells what the rebase of the branch onto `onto`, the full name of its
-/// upstream, does.
+/// Fetches as [`fetch`], then tells what the rebase of the branch onto its upstream does.
 ///
 /// # Errors
 /// When the fetch or the rebase is not possible.

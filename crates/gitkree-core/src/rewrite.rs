@@ -1,7 +1,5 @@
-//! Writes the commits of a local branch again: a move, a squash or a new message. It also reverts a commit.
-//!
-//! The new commits are made in memory, as a rebase: the branch and its files change only when all
-//! the commits apply. A conflict changes nothing.
+//! Writes the commits of a local branch again, or reverts a commit.
+//! The new commits are made in memory: a conflict changes nothing.
 
 use std::path::Path;
 
@@ -96,9 +94,8 @@ struct Written {
 /// Does the change, and gives the new last commit of the branch.
 ///
 /// # Errors
-/// When a commit has a conflict or is a merge, when the branch moved after the order, when its worktree
-/// has changes that are not committed, or when git refuses. Nothing changes then. An error of the disk
-/// can stop the write of the files halfway.
+/// When a commit has a conflict, or when the branch moved after the order. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = repo

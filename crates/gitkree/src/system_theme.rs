@@ -18,16 +18,15 @@ use eframe::egui::{
 #[cfg(target_os = "linux")]
 use gitkree_exit::OrError as _;
 #[cfg(target_os = "linux")]
-use serde::Deserialize;
-#[cfg(target_os = "linux")]
 use zbus::blocking::{
     Connection,
     Proxy,
 };
 #[cfg(target_os = "linux")]
 use zbus::zvariant::{
+    self,
     OwnedValue,
-    Type,
+    Structure,
     Value,
 };
 
@@ -101,16 +100,15 @@ impl SystemTheme {
     }
 }
 
-/// The arguments of the signal `SettingChanged`, in the order of the portal.
+/// The new value of a setting. The portal sends the namespace and the key before it.
 #[cfg(target_os = "linux")]
-#[derive(Deserialize, Type)]
-struct SettingChanged<'message> {
-    #[expect(dead_code, reason = "the portal sends it first")]
-    namespace: &'message str,
-    #[expect(dead_code, reason = "the portal sends it before the value")]
-    key: &'message str,
-    #[serde(borrow)]
-    value: Value<'message>,
+fn changed_value<'message>(
+    arguments: &'message Structure<'_>,
+) -> zbus::Result<&'message Value<'message>> {
+    match arguments.fields() {
+        [_, _, value] => return Ok(value),
+        [..] => return Err(zvariant::Error::IncorrectType.into()),
+    }
 }
 
 /// Sends a theme to the app, and wakes it.
@@ -155,8 +153,8 @@ fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> {
     send(ctx, sender, &now);
     for change in changes {
         let body = change.body();
-        let setting: SettingChanged<'_> = body.deserialize().or_error()?;
-        send(ctx, sender, &setting.value);
+        let arguments: Structure<'_> = body.deserialize().or_error()?;
+        send(ctx, sender, changed_value(&arguments).or_error()?);
     }
     return Ok(());
 }
@@ -169,6 +167,20 @@ mod tests {
     use zbus::Message;
 
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn changed_value_reads_the_arguments_of_the_portal() {
+        let path = "/org/freedesktop/portal/desktop";
+        let message = Message::signal(path, "org.freedesktop.portal.Settings", "SettingChanged")
+            .unwrap()
+            .build(&(NAMESPACE, KEY, Value::U32(1)))
+            .unwrap();
+        let body = message.body();
+        let arguments: Structure<'_> = body.deserialize().unwrap();
+        let value = changed_value(&arguments).unwrap();
+        assert_eq!(theme_of(value), Some(Theme::Dark));
+    }
 
     #[test]
     fn correct_keeps_the_last_theme() {
@@ -197,19 +209,6 @@ mod tests {
         };
         SystemTheme::default().correct(&mut raw_input);
         assert_eq!(raw_input.system_theme, Some(Theme::Light));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn setting_changed_has_the_order_of_the_portal() {
-        let path = "/org/freedesktop/portal/desktop";
-        let message = Message::signal(path, "org.freedesktop.portal.Settings", "SettingChanged")
-            .unwrap()
-            .build(&(NAMESPACE, KEY, Value::U32(1)))
-            .unwrap();
-        let body = message.body();
-        let setting: SettingChanged<'_> = body.deserialize().unwrap();
-        assert_eq!(theme_of(&setting.value), Some(Theme::Dark));
     }
 
     #[cfg(target_os = "linux")]

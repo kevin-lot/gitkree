@@ -1,6 +1,5 @@
-//! Reads a git repository: worktrees, refs, history, and which commits
-//! each worktree contains. All of this runs in the worker thread, never
-//! in the render loop.
+//! Reads a git repository: its worktrees, its branches and its history.
+//! The worker thread runs it: a read in the render loop would stop the window.
 
 use std::collections::{
     HashMap,
@@ -363,7 +362,7 @@ struct Refs {
 /// The common .git folder of a project (to watch), also if `path` is a linked worktree.
 ///
 /// # Errors
-/// When `path` is not in a repository, or when the repository cannot open.
+/// When `path` is not in a repository.
 pub fn common_folder(path: &Path) -> Result<PathBuf, OpenError> {
     return open_main(path).map(|repo| return repo.commondir().to_path_buf());
 }
@@ -492,10 +491,8 @@ pub(crate) fn open_main(path: &Path) -> Result<Repository, OpenError> {
     return Ok(repo);
 }
 
-/// Gives a mask for each commit: bit k is set when `tips[k]` can reach the commit.
-///
-/// The commits must be in topological order (children first): one pass is then sufficient. Only the
-/// first 64 tips count.
+/// Gives a mask for each commit: bit k is set when `tips[k]` can reach it, for the first 64 tips.
+/// The children come before the parents: one pass is then sufficient.
 #[must_use]
 pub fn reach_masks<S>(
     commits: &[CommitRow],
@@ -777,10 +774,8 @@ fn main_tip(branches: &[Branch], origin_head: Option<&str>) -> Option<Oid> {
     return found.next();
 }
 
-/// For each commit, the item whose branch has the closest last commit above it, along the first
-/// parents. So the commits that two branches share have the color of the branch that stops lower,
-/// and the commits that one branch has in more have its color. The commits of `main` have none.
-/// When two items are at the same distance, the first one of `items` wins.
+/// For each commit, the item whose last commit is the closest above it, along the first parents.
+/// So the common commits of two branches have the color of the branch that stops lower.
 fn owners<S>(
     commits: &[CommitRow],
     index: &HashMap<Oid, usize, S>,

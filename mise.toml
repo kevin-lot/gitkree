@@ -1,8 +1,7 @@
 # Tool versions for this project and the CI. Tasks: `mise tasks` (scripts in mise-tasks/).
 [env]
-# The Fedora releases that get an RPM (`mise run local:package rpm`): the supported ones. Change it
-# at each Fedora release, with the matrices of package and of test-install in
-# .github/workflows/ci.yml.
+# The supported Fedora releases. Change them at each Fedora release, with the matrices of package
+# and of test-install in .github/workflows/ci.yml.
 FEDORA_RELEASES = "44 45"
 
 [tools]

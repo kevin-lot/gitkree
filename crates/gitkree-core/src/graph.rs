@@ -1,10 +1,5 @@
-//! Calculates the "lanes" (columns) of the commit graph.
-//!
-//! Input: the last commits of the worktrees with uncommitted changes, then the commits in
-//! topological order (children before parents).
-//! Output: for each row, the lane of the commit and the segments to draw.
-//! The commits of the main branch (its tip and its first parents) stay in lane 0.
-//! Calculated one time for each load. The UI only reads it.
+//! Calculates the lanes (columns) of the commit graph. The main branch stays in lane 0.
+//! The UI only reads them: they are calculated one time for each load.
 
 use std::collections::HashSet;
 use std::hash::BuildHasher;
@@ -58,13 +53,8 @@ pub const fn edge_mask(mask: u64, rank: usize, first_parent: u64) -> u64 {
     return mask & !first_parent;
 }
 
-/// Gives, for each row, the masks of the lanes at its top: the mask of the first commit that the lane
-/// comes from.
-///
-/// `masks` has one mask for each row. The lane of an edge to a parent has the mask of the child. An
-/// edge that joins a lane takes the mask of this lane: the line of the main branch, whose mask is
-/// empty, keeps its color. Only the edge to the first parent keeps the bits of `first_parent`, and it adds
-/// them to a lane that it joins.
+/// Gives, for each row, the masks of the lanes at its top. An edge has the mask of its child, or of
+/// the lane that it joins: the line of the main branch, whose mask is empty, keeps its color.
 #[must_use]
 pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64>> {
     // None: no line is in the lane
@@ -100,11 +90,8 @@ pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64
     return tops;
 }
 
-/// Gives a row for each of the `uncommitted` changes, then a row for each commit. `uncommitted` has the
-/// last commit of each worktree with changes: no edge of the history joins its lane.
-///
-/// `main` has the commits of the main branch: its tip and its first parents. They are in lane 0, and
-/// no other commit is. An empty `main` keeps no lane.
+/// Gives a row for each of the `uncommitted` changes, then a row for each commit.
+/// Only the commits of `main` are in lane 0. An empty `main` keeps no lane.
 pub fn layout<'commit, I, S>(uncommitted: &[Oid], main: &HashSet<Oid, S>, commits: I) -> Layout
 where
     I: Iterator<Item = Node<'commit>>,

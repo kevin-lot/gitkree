@@ -18,9 +18,8 @@ git2 = { default-features = false, features = ["vendored-libgit2"], version = "0
 thiserror = "2.0.21"
 
 [workspace.lints.clippy]
-# All the groups are on. Each `allow` gives its reason: a lint that contradicts a different rule, or
-# that has no use here. The code has no `#[allow]` and no `#[expect]`.
-# Hardening has its own order (order-rust).
+# Each `allow` gives its reason: a lint that contradicts a different rule, or that has no use
+# here. The code has no `#[allow]`, and only the tests have an `#[expect]`.
 arbitrary_source_item_ordering = "allow"
 # It refuses the full `restriction` group.
 blanket_clippy_restriction_lints = "allow"

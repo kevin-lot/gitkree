@@ -1,8 +1,5 @@
-//! Finds the commits of a branch whose changes are already in a different branch, such as after a squash merge.
-//!
-//! A squash merge writes one commit with other ids: git does not see that the work is there, and a rebase of the
-//! branch has a conflict with its own changes. So each candidate is tested: the same squash is done in memory, and it
-//! must give the same files.
+//! Finds the commits of a branch whose changes are already in a different branch.
+//! A squash merge writes other ids: the same squash, in memory, must give the same files.
 
 use std::collections::BTreeSet;
 use std::slice;

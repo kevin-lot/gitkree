@@ -44,8 +44,8 @@ pub enum Refusal {
     Uncommitted(Vec<String>),
 }
 
-/// Forgets the linked worktrees whose folder is missing, and gives their number. A locked worktree
-/// stays.
+/// Forgets the linked worktrees whose folder is missing, and gives their number.
+/// A locked worktree stays.
 ///
 /// # Errors
 /// When the repository cannot be read, or when git refuses.
@@ -68,12 +68,10 @@ pub fn prune(project: &Path) -> Result<usize, Refusal> {
     return Ok(count);
 }
 
-/// Removes the linked worktree in `folder`: its folder, and its data in the `.git` folder. Its branch
-/// stays.
+/// Removes the linked worktree in `folder`, and its data in the `.git` folder. Its branch stays.
 ///
 /// # Errors
-/// When `folder` is not a linked worktree of the project, when it is locked, when it has changes
-/// that are not committed (new files too), or when git refuses. Nothing changes then.
+/// When it is locked, or when it has changes that are not committed. Nothing changes then.
 pub fn remove(project: &Path, folder: &Path) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let worktree = linked(&repo, folder)

@@ -870,9 +870,8 @@ impl GitkreeApp {
         }
     }
 
-    /// The ids of the parents of a commit, in a layout from right to left: the first parent stays on
-    /// the left. Each id has the color of the text and an arrow on its right. A click on a parent
-    /// selects it, when the history has it.
+    /// The ids of the parents of a commit, in a layout from right to left: the first parent stays
+    /// on the left. A click on a parent selects it, when the history has it.
     fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
         for (rank, parent) in commit.parents.iter().enumerate().rev() {
             let text = format!("{} {}", git::short_id(*parent), icons::PARENT);

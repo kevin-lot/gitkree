@@ -1,6 +1,5 @@
-//! The scroll of a touchpad on Wayland. winit tells neither that the events come from a touchpad, nor
-//! how the content continues when the fingers leave it: each app must calculate it. Remove this module
-//! when winit or egui does it.
+//! The scroll of a touchpad on Wayland. winit does not tell how the content continues when the
+//! fingers leave it. Remove this module when winit or egui does it.
 
 use std::mem;
 use std::time::Duration;

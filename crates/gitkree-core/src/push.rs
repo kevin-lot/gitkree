@@ -85,12 +85,10 @@ struct Target {
     tip: Oid,
 }
 
-/// Pushes the local branch `branch`, a short name, to its upstream, and gives the number of the pushed
-/// commits. It blocks until the end of the push.
+/// Pushes a local branch to its upstream, and gives the number of the pushed commits.
 ///
 /// # Errors
-/// When the upstream is not a branch of a remote with the same name, when it has commits that the branch
-/// does not have, or when `git`, a hook or the server refuses.
+/// When the upstream has commits that the branch does not have, or when the server refuses.
 pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = target(&repo, branch).or_error()?;
@@ -111,12 +109,11 @@ pub fn branch(project: &Path, branch: &str) -> Result<usize, Refusal> {
     return Ok(target.ahead);
 }
 
-/// Does the force push that the user confirmed. The server refuses it when its branch moved since the last
-/// fetch. It blocks until the end of the push.
+/// Does the force push that the user confirmed.
+/// The server refuses it when its branch moved since the last fetch.
 ///
 /// # Errors
-/// When a branch moved after the plan, or for a reason of [`plan`] or of [`branch`]. The remote keeps its
-/// commits then.
+/// When a branch moved after the plan, or for a reason of [`plan`] or of [`branch`].
 pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let branch = &confirmed.branch;
@@ -150,11 +147,10 @@ pub(crate) fn lease(branch: &str, old: Oid) -> String {
     return format!("--force-with-lease={LOCAL_PREFIX}{branch}:{old}");
 }
 
-/// Tells what the force push of the local branch `branch`, a short name, replaces.
+/// Tells what the force push of a local branch replaces.
 ///
 /// # Errors
-/// When the branch is the main one, when its upstream has a commit that the branch never had, when a rebase
-/// is in progress, or for a reason of [`branch`].
+/// When it is the main branch, or when its upstream has a commit that the branch never had.
 pub fn plan(project: &Path, branch: &str) -> Result<ForcePlan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch);

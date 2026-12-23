@@ -1,7 +1,5 @@
-//! Moves a local branch to a commit, as `git reset --soft`.
-//!
-//! The index and the files of its worktree stay: the difference between the old and the new commit
-//! shows as staged changes. No file is lost, and the reflog of the branch keeps the old commit.
+//! Moves a local branch to a commit, as `git reset --soft`: the index and the files stay.
+//! So no file is lost, and the reflog of the branch keeps the old commit.
 
 use std::path::Path;
 
@@ -46,12 +44,10 @@ pub struct Order {
     pub tip: Oid,
 }
 
-/// Moves the branch of the order from its tip to its target. The worktree that has the branch keeps
-/// its index and its files.
+/// Moves the branch of the order from its tip to its target.
 ///
 /// # Errors
-/// When the branch is not at `tip` any more, when it is already at `target`, when its worktree has an
-/// operation of git in progress, or when git refuses. Nothing changes then.
+/// When the branch moved, or when an operation of git is in progress. Nothing changes then.
 pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
     let Order {
         branch,

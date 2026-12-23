@@ -1,6 +1,5 @@
 //! Stages and unstages the files of a worktree, as `git add` and `git restore --staged`.
-//!
-//! Only the index changes: the files on the disk stay. The worker runs it.
+//! Only the index changes: the files on the disk stay.
 
 use std::path::{
     Path,
@@ -65,11 +64,9 @@ pub struct Order {
 }
 
 /// Changes the index of the worktree of the order, and gives the number of the paths that change.
-/// Nothing changes when a file is refused.
 ///
 /// # Errors
-/// When a file uses a filter with a driver, or when git refuses: an other program holds the lock of
-/// the index, for example.
+/// When a file uses a filter with a driver, or when git refuses. Nothing changes then.
 pub fn apply(order: &Order) -> Result<usize, Refusal> {
     let repo = git::open(&order.worktree).or_error()?;
     let files = files_of(order).or_error()?;

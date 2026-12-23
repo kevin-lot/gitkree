@@ -1,6 +1,5 @@
-//! The buttons of a drag. A branch or a commit gives a new branch or a new worktree. A branch can also go away, and
-//! a local branch gets a new name or a new upstream. `origin` gets a new URL, and a worktree goes away. The buttons of a commit are in place of
-//! the titles of the graph, and the others are under the items of the sidebar.
+//! The buttons of a drag: what the user can do with the branch, the commit or the worktree.
+//! The ones of a commit replace the titles of the graph. The others are under the sidebar items.
 
 use eframe::egui::{
     self,

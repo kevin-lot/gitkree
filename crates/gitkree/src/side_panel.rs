@@ -1,6 +1,5 @@
-//! The panels on the two sides of the window, with the widths that the user chose.
-//!
-//! egui saves the size of a panel too, but with the `TypeId` of Rust: a new build of the app can lose it.
+//! The panels on the two sides of the window. egui saves their size with the `TypeId` of Rust: a
+//! new build of the app can lose it, so the app saves the widths.
 
 use eframe::egui;
 use eframe::egui::containers::panel::PanelState;

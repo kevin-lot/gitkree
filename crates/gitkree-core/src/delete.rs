@@ -59,12 +59,10 @@ pub struct Unmerged {
     pub tip: Oid,
 }
 
-/// Deletes the local branch `branch`, a short name, and gives its last commit. The user confirmed the
-/// deletion for the commit `confirmed`.
+/// Deletes a local branch, and gives its last commit. The user saw `confirmed` as this commit.
 ///
 /// # Errors
-/// When a worktree has the branch, when it is the HEAD, when a rebase of it is in progress, when its last
-/// commit is not `confirmed` any more, or when git refuses. Nothing changes then.
+/// When a worktree has the branch, or when the branch moved. Nothing changes then.
 pub fn branch(project: &Path, branch: &str, confirmed: Oid) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = deletable(&repo, branch).or_error()?;
@@ -80,7 +78,7 @@ pub fn branch(project: &Path, branch: &str, confirmed: Oid) -> Result<Oid, Refus
     return Ok(tip);
 }
 
-/// Tells what the deletion of the local branch `branch`, a short name, loses.
+/// Tells what the deletion of a local branch loses.
 ///
 /// # Errors
 /// When the deletion is not possible: see [`branch`].

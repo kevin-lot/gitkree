@@ -82,12 +82,10 @@ pub struct Order {
     pub message: String,
 }
 
-/// Commits the staged files of the worktree in this folder, as `git commit`, or as `git commit --amend`. The
-/// files that are not staged stay as they are. It blocks until the end of the hooks.
+/// Commits the staged files of the worktree in this folder. It blocks until the end of the hooks.
 ///
 /// # Errors
-/// When the message is empty, when no file is staged, when the worktree has no branch or has an
-/// operation in progress, when a submodule is staged, when the commit to amend is not the last one, or when `git` refuses: a hook that fails, or no key to sign, for example.
+/// When no file is staged, or when `git` refuses, for example after a hook that fails.
 pub fn create(worktree: &Path, order: &Order) -> Result<Created, Refusal> {
     if order.message.trim().is_empty() {
         return Err(Refusal::NoMessage);

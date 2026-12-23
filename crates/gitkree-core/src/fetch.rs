@@ -53,8 +53,8 @@ pub struct RemoteFailure {
     pub refusal: Refusal,
 }
 
-/// Fetches each remote, as `git fetch --all --prune`, and gives the number of their branches that changed.
-/// It blocks until the end of the last fetch. A remote that fails does not stop the others.
+/// Fetches each remote, and gives the number of their branches that changed.
+/// A remote that fails does not stop the others.
 ///
 /// # Errors
 /// When the project has no remote, or for the remotes that fail: see [`remote`].
@@ -86,12 +86,10 @@ pub fn all(project: &Path) -> Result<usize, Refusal> {
     return Err(Refusal::Remotes(failures));
 }
 
-/// Fetches the remote `name`, as `git fetch --prune <name>`, and gives the number of its branches that
-/// changed. The local branches and the files stay. It blocks until the end of the fetch.
+/// Fetches a remote, and gives the number of its branches that changed.
 ///
 /// # Errors
-/// When the project does not have the remote, when it is a mirror, when `git` does not start, or when
-/// the fetch fails, for example without the network or without a key.
+/// When the remote is a mirror, or when the fetch fails, for example without the network.
 pub fn remote(project: &Path, name: &str) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let remote = match repo.find_remote(name) {

@@ -1,7 +1,5 @@
-//! Rebases a local branch onto a different branch, as `git rebase` does.
-//!
-//! The new commits are made in memory: the branch and its files change only when all the commits
-//! apply. A conflict changes nothing.
+//! Rebases a local branch onto a different branch. The new commits are made in memory: a conflict
+//! changes nothing.
 
 use std::collections::BTreeSet;
 use std::path::{
@@ -105,8 +103,8 @@ pub struct Rebased {
 /// Does the rebase that the user confirmed. A commit whose changes are already there is dropped.
 ///
 /// # Errors
-/// When a commit has a conflict, when a branch moved after the plan, or for a reason of [`plan`].
-/// Nothing changes then. An error of the disk can stop the write of the files halfway.
+/// When a commit has a conflict, or when a branch moved after the plan. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, confirmed: &Plan) -> Result<Rebased, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let current = make_plan(&repo, &confirmed.branch, &confirmed.onto).or_error()?;
@@ -244,8 +242,7 @@ pub(crate) fn pick<'repo>(
     return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
 }
 
-/// Tells what the rebase of a local branch does: `branch` is its short name, and `onto` the full name
-/// of a local or of a remote branch.
+/// Tells what the rebase of a local branch onto the full name of a branch does.
 ///
 /// # Errors
 /// When the rebase is not possible, or not safe: see [`Refusal`].

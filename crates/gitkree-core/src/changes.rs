@@ -168,12 +168,11 @@ impl WorktreeStatus {
     }
 }
 
-/// Gives the files that commits change together, compared to the first parent of the oldest one. The first
-/// commit of a history adds all its files. `path` is a folder of the repository.
+/// Gives the files that commits change together, compared to the first parent of the oldest one.
+/// `path` is a folder of the repository.
 ///
 /// # Errors
-/// When `path` is not in a repository, or when the repository does not have one of the commits or the
-/// parent.
+/// When the repository does not have one of the commits.
 pub fn changed_files(path: &Path, range: CommitRange) -> Result<Vec<ChangedFile>, FilesError> {
     let repo = git::open_main(path).or_error()?;
     let mut diff = range_diff(&repo, range, &mut DiffOptions::new()).or_error()?;
@@ -254,11 +253,10 @@ pub(crate) fn staged_submodule(repo: &Repository) -> Result<Option<PathBuf>, Fil
         .and_then(|file| return file.path().map(Path::to_path_buf)));
 }
 
-/// Gives the files of a worktree that are not committed: the staged ones, and the changed and the
-/// new ones that are not staged. `worktree` is the folder of the worktree.
+/// Gives the staged files of a worktree, and the other files that are not committed.
 ///
 /// # Errors
-/// When `worktree` is not a worktree, or when the repository cannot be read.
+/// When `worktree` is not the folder of a worktree.
 pub fn uncommitted_files(worktree: &Path) -> Result<WorktreeStatus, FilesError> {
     let repo = git::open(worktree).or_error()?;
     let mut staged = staged_diff(&repo, &mut DiffOptions::new()).or_error()?;
