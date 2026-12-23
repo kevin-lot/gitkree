@@ -612,11 +612,23 @@ impl GitkreeApp {
         let mut action = None;
         let mut is_copied = false;
         ui.horizontal(|line| {
-            line.label(RichText::new(footer_text(snap)).weak());
-            is_copied = last_command(line, commands);
-            let right = egui::Layout::right_to_left(egui::Align::Center);
-            line.with_layout(right, |folder| {
+            // The text has its own spaces around each "·"
+            line.spacing_mut().item_spacing.x = 0.0;
+            line.label(RichText::new(format!("{}   ·   ", footer_text(snap))).weak());
+            let mut folder_w = line.available_width();
+            // The last command keeps the other half
+            if !commands.is_empty() {
+                folder_w /= 2.0;
+            }
+            line.scope(|folder| {
+                folder.set_max_width(folder_w);
                 action = folder_link(folder, &snap.path);
+            });
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            line.with_layout(right, |command| {
+                command.spacing_mut().item_spacing.x = theme::SMALL;
+                command.spacing_mut().button_padding.x = theme::TINY;
+                is_copied = last_command(command, commands);
             });
         });
         if is_copied {
@@ -2877,8 +2889,8 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     }
 }
 
-/// Draws the last `git` command of the project, and tells if the user copies it. The full command is in the
-/// tooltip.
+/// Draws the last `git` command of the project from the right, and tells if the user copies it. The full command is
+/// in the tooltip.
 fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
     let last = match commands.last() {
         None => return false,
@@ -2889,22 +2901,17 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
     if others > 0 {
         text = format!("{text}  +{others}");
     }
-    ui.label(RichText::new("·").weak());
-    // The folder of the project keeps the other half
-    let limit = ui.available_width() / 2.0;
-    ui.scope(|part| {
-        part.set_max_width(limit);
-        let label = egui::Label::new(RichText::new(text).monospace())
-            .selectable(false)
-            .show_tooltip_when_elided(false)
-            .truncate();
-        part.add(label)
-            .on_hover_ui(|hint| command_hint(hint, commands));
-    });
-    return ui
+    let is_copied = ui
         .add(egui::Button::new(icons::COPY).frame_when_inactive(false))
         .on_hover_text("Copy the full command")
         .clicked();
+    let label = egui::Label::new(RichText::new(text).monospace())
+        .selectable(false)
+        .show_tooltip_when_elided(false)
+        .truncate();
+    ui.add(label)
+        .on_hover_ui(|hint| command_hint(hint, commands));
+    return is_copied;
 }
 
 /// The most height of a list of a worktree, from the space that is left. The commit form is under the staged
@@ -4386,6 +4393,9 @@ mod tests {
             places.contains_key("git branch -D fix  +1"),
             "the last one: {places:?}"
         );
+        let [folder, command, copy] =
+            ["/project", "git branch -D fix  +1", icons::COPY].map(|text| return places[text].x);
+        assert!(folder < command && command < copy, "{places:?}");
         let pos = places[icons::COPY];
         let click = |pressed| {
             return egui::Event::PointerButton {

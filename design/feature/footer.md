@@ -15,10 +15,11 @@ A thin line at the bottom of the window, over its full width, shows the active p
 | Left | The name of the project. |
 | Left | The branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
 | Left | The number of commits, and "(limited to N)" when the history is cut. |
-| Left | The last `git` command of the project, and a button that copies it. |
-| Right | The folder of the project, as a link. A long path is cut with "…". |
+| Left | The folder of the project, as a link. A long path is cut with "…". |
+| Right | The last `git` command of the project, and a button that copies it. |
 
 - The parts on the left have a "·" between them.
+- With a command, the folder takes half of the free space at most.
 - The text is gray, with the size of the other texts.
 - Without a project that is ready, the line is empty and keeps its height.
 - The button "Add repository…" is not here: it is at the bottom of the [sidebar](sidebar-items.md).
@@ -39,7 +40,7 @@ The footer shows the last command of the active project, such as `git push origi
 - The commands of the background, such as the read of the worktrees, do not show.
 
 ### Folder
-The folder on the right is a link: when the pointer is on it, the pointer is a hand and a line is
+The folder is a link: when the pointer is on it, the pointer is a hand and a line is
 under the path.
 
 | Action | Result |
@@ -55,7 +56,7 @@ under the path.
 
 ## Examples
 Good: the user switches the main worktree to `feat/x`. After the load, the footer shows
-`gitkree · feat/x · 1284 commits` and its folder on the right.
+`gitkree · feat/x · 1284 commits`, then its folder.
 
 Good: the user clicks the folder in the footer: the file manager opens it.
 
