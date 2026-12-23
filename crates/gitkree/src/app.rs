@@ -38,7 +38,11 @@ use serde::{
     Serialize,
 };
 
-use crate::button;
+use crate::button::{
+    self,
+    CopyText,
+    Hint,
+};
 use crate::commit_form::{
     Draft,
     Last,
@@ -180,8 +184,6 @@ use gitkree_exit::{
     OrNone as _,
 };
 
-/// The width of the full command in its tooltip.
-const COMMAND_HINT_W: f32 = 700.0;
 /// The space for the number of the other co-authors.
 const COUNTER_W: f32 = 40.0;
 /// The first height of the description of a commit.
@@ -623,13 +625,10 @@ impl GitkreeApp {
             line.add_space(theme::MEDIUM);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |command| {
-                command.spacing_mut().item_spacing.x = theme::SMALL;
-                command.spacing_mut().button_padding.x = theme::TINY;
                 is_copied = last_command(command, commands);
             });
         });
         if is_copied {
-            ui.ctx().copy_text(copied_commands(commands));
             let text = "Copied the git command".to_owned();
             let name = snap.name.clone();
             self.notifications
@@ -2360,15 +2359,6 @@ fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
         .on_hover_text(names.join("\n"));
 }
 
-/// The full commands, and who did the work.
-fn command_hint(ui: &mut egui::Ui, commands: &[GitCommand]) {
-    ui.set_max_width(COMMAND_HINT_W);
-    for command in commands {
-        ui.label(RichText::new(command.full()).monospace());
-        ui.label(RichText::new(command_origin(command)).weak());
-    }
-}
-
 const fn command_origin(command: &GitCommand) -> &'static str {
     if command.is_run() {
         return "run by git";
@@ -2427,19 +2417,16 @@ fn commit_files(
 
 /// The short id of a commit. A click copies the full id.
 fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
-    let text = RichText::new(format!("{} {}", commit.short, icons::COPY)).monospace();
-    // A text that the user can select takes the click
-    let label = egui::Label::new(text)
-        .selectable(false)
-        .sense(egui::Sense::click());
-    let response = ui
-        .add(label)
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("{}\nClick to copy the full id", commit.oid));
-    if response.clicked() {
-        ui.copy_text(commit.oid.to_string());
-    }
-    return response;
+    let full = commit.oid.to_string();
+    let text = CopyText {
+        action: "Click to copy the full id",
+        hints: vec![Hint {
+            note: None,
+            text: full.clone(),
+        }],
+        shown: &commit.short,
+    };
+    return button::copy(ui, &text, || return full);
 }
 
 /// The text after a number of commits that is cut.
@@ -2973,21 +2960,25 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
         None => return false,
         Some(last) => last,
     };
-    let mut text = last.short();
+    let mut shown = last.short();
     let others = commands.len().saturating_sub(1);
     if others > 0 {
-        text = format!("{text}  +{others}");
+        shown = format!("{shown}  +{others}");
     }
-    let is_copied = button::icon(ui, icons::COPY, false)
-        .on_hover_text("Copy the full command")
-        .clicked();
-    let label = egui::Label::new(RichText::new(text).monospace())
-        .selectable(false)
-        .show_tooltip_when_elided(false)
-        .truncate();
-    ui.add(label)
-        .on_hover_ui(|hint| command_hint(hint, commands));
-    return is_copied;
+    let text = CopyText {
+        action: "Click to copy the full command",
+        hints: commands
+            .iter()
+            .map(|command| {
+                return Hint {
+                    note: Some(command_origin(command)),
+                    text: command.full(),
+                };
+            })
+            .collect(),
+        shown: &shown,
+    };
+    return button::copy(ui, &text, || return copied_commands(commands)).clicked();
 }
 
 /// The most height of a list of a worktree, from the space that is left. The commit form is under the staged
@@ -4587,19 +4578,21 @@ mod tests {
         let [folder, command, copy] =
             ["/project", "git branch -D fix  +1", icons::COPY].map(|text| return places[text].x);
         assert!(folder < command && command < copy, "{places:?}");
-        let pos = places[icons::COPY];
-        let click = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
+        for part in ["git branch -D fix  +1", icons::COPY] {
+            let pos = places[part];
+            let click = |pressed| {
+                return egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                };
             };
-        };
-        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
-        let (_, copied) = frame(vec![click(false)]);
-        let text = "git -C /project worktree prune && git -C /project branch -D fix";
-        assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
+            frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+            let (_, copied) = frame(vec![click(false)]);
+            let text = "git -C /project worktree prune && git -C /project branch -D fix";
+            assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
+        }
     }
 
     #[test]

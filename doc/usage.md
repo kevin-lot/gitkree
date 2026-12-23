@@ -347,7 +347,7 @@ The line at the bottom of the window shows the active project, the branch of its
 it in the file manager, or right-click it, then "Copy path".
 
 After an action, the right of the line shows its `git` command, such as `git push origin feat/cart`. Put the mouse on it to
-see the full command, and click the copy icon to copy it. gitkree does some actions without the `git` program,
+see the full command, and click it to copy it. A very long command is cut there, but the copy has all of it. gitkree does some actions without the `git` program,
 such as a switch or a rebase: the command is then the equivalent one, and the tooltip tells it.
 
 ### Notifications
