@@ -467,3 +467,395 @@ fn show_worktree(dialog: &mut WorktreeDialog, ctx: &egui::Context) -> Outcome {
         request,
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::Key;
+    use egui_kittest::Harness;
+    use gitkree_core::checkout::Start;
+    use gitkree_core::delete::Unmerged;
+    use gitkree_core::push::ForcePlan;
+    use gitkree_core::rebase::Plan;
+    use gitkree_core::rewrite::Edit;
+    use gitkree_core::settings::Change;
+    use gitkree_core::{
+        delete_remote_branch,
+        tag,
+    };
+
+    use super::*;
+    use crate::commit_menu::tests::{
+        branch_name,
+        oid,
+        ref_name,
+        remote_name,
+        snapshot,
+        tag_name,
+    };
+    use crate::options_dialog::Example;
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        WINDOW,
+        show,
+    };
+
+    const PROJECT: &str = "/wt/shop";
+
+    /// What the app does after a frame.
+    #[derive(Debug, PartialEq)]
+    enum Answer {
+        Ask(Request),
+        Close,
+        Refuse { project: PathBuf, text: String },
+        Run(Request),
+        Save(Options),
+    }
+
+    #[test]
+    fn a_name_that_is_not_valid_closes_the_dialog_with_the_reason() {
+        let cases = [
+            (
+                Topic::NewWorktree(Place::Commit(oid(4))),
+                "No worktree: a b is not a valid name for a branch",
+            ),
+            (
+                Topic::Setting(Field::Create(oid(4), None)),
+                "\"a b\" is not a valid branch name",
+            ),
+            (
+                Topic::Tag(oid(4)),
+                "Tag a b: a b is not a valid name for a tag",
+            ),
+        ];
+        for (topic, reason) in cases {
+            let mut window = window(topic);
+            write(&mut window, "a b");
+            window.press(Key::Enter);
+            let refused = Answer::Refuse {
+                project: project(),
+                text: reason.to_owned(),
+            };
+            assert_eq!(window.state_mut().answers(), [refused]);
+        }
+    }
+
+    fn ask(topic: &Topic) -> Option<Answer> {
+        let request = match topic {
+            Topic::DeleteBranch(branch) => Request::PlanDelete(project(), branch.clone()),
+            Topic::DeleteOnRemote(target) => Request::PlanDeleteOnRemote(project(), target.clone()),
+            Topic::ForcePush(branch) => Request::PlanForce(project(), branch.clone()),
+            Topic::NewWorktree(_)
+            | Topic::RemoveWorktree(_)
+            | Topic::Reset(_)
+            | Topic::Rewrite(_)
+            | Topic::Setting(_)
+            | Topic::Tag(_) => return None,
+            Topic::Pull { branch, onto } => {
+                Request::PlanPull(project(), branch.clone(), onto.clone())
+            }
+            Topic::Rebase { branch, onto } => {
+                Request::PlanRebase(project(), branch.clone(), onto.clone())
+            }
+        };
+        return Some(Answer::Ask(request));
+    }
+
+    #[test]
+    fn enter_confirms_only_what_a_frame_showed() {
+        let folder = PathBuf::from("/wt/shop-cart");
+        let order = reset_order();
+        let cases = [
+            (
+                Topic::DeleteBranch(branch_name("shop-cart")),
+                Request::DeleteBranch(project(), branch_name("shop-cart"), oid(4)),
+            ),
+            (
+                Topic::RemoveWorktree(folder.clone()),
+                Request::RemoveWorktree(project(), folder),
+            ),
+            (
+                Topic::Reset(order.clone()),
+                Request::Reset(project(), order),
+            ),
+        ];
+        for (topic, request) in cases {
+            let asked = ask(&topic);
+            let mut dialog = open(topic);
+            receive_plan(&mut dialog);
+            // The dialog opens in a frame that has an Enter
+            let mut window = show(WINDOW, (false, dialog), |ui, (is_open, shown)| {
+                return is_open.then(|| return frame(shown, ui)).flatten();
+            });
+            window.state_mut().data.0 = true;
+            window.key_down(Key::Enter);
+            window.step();
+            assert_eq!(window.state_mut().answers(), Vec::from_iter(asked));
+            window.key_down(Key::Enter);
+            window.step();
+            assert_eq!(window.state_mut().answers(), [Answer::Run(request)]);
+        }
+    }
+
+    #[test]
+    fn enter_in_the_field_confirms_only_a_text() {
+        let at = oid(4);
+        let cases = [
+            (
+                Topic::NewWorktree(Place::Commit(at)),
+                Request::AddWorktree(
+                    project(),
+                    Start::Commit {
+                        at,
+                        name: branch_name("v1"),
+                    },
+                    PathBuf::from("/wt/.worktrees/shop/v1"),
+                ),
+            ),
+            (
+                Topic::Setting(Field::Create(at, None)),
+                Request::Set(
+                    project(),
+                    Change::Create {
+                        at,
+                        name: branch_name("v1"),
+                    },
+                ),
+            ),
+            (
+                Topic::Tag(at),
+                Request::Tag(
+                    project(),
+                    tag::Order {
+                        at,
+                        name: tag_name("v1"),
+                        remote: None,
+                    },
+                ),
+            ),
+        ];
+        for (topic, request) in cases {
+            let mut window = window(topic);
+            window.press(Key::Enter);
+            assert_eq!(window.state_mut().answers(), [], "no text");
+            write(&mut window, "v1");
+            window.press(Key::Enter);
+            let answers = window.state_mut().answers();
+            assert_eq!(answers, [Answer::Run(request)], "the field kept the focus");
+        }
+    }
+
+    #[test]
+    fn esc_and_cancel_close_each_dialog() {
+        let topics = [
+            Topic::DeleteBranch(branch_name("shop-cart")),
+            Topic::DeleteOnRemote(target()),
+            Topic::ForcePush(branch_name("shop-cart")),
+            Topic::NewWorktree(Place::Commit(oid(4))),
+            Topic::Pull {
+                branch: branch_name("shop-cart"),
+                onto: ref_name("refs/remotes/origin/shop-cart"),
+            },
+            Topic::Rebase {
+                branch: branch_name("shop-cart"),
+                onto: ref_name("refs/heads/shop"),
+            },
+            Topic::RemoveWorktree(PathBuf::from("/wt/shop-cart")),
+            Topic::Reset(reset_order()),
+            Topic::Rewrite(rewrite_order()),
+            Topic::Setting(Field::Origin),
+            Topic::Tag(oid(4)),
+        ];
+        let dialogs = || {
+            let options = OptionsDialog::new(&Options::default(), Example::default());
+            return topics
+                .iter()
+                .map(|topic| return (ask(topic), open(topic.clone())))
+                .chain([(None, Dialog::Options(options))]);
+        };
+        for (asked, dialog) in dialogs() {
+            let mut window = show(WINDOW, dialog, |ui, shown| return frame(shown, ui));
+            window.run_steps(2);
+            let answers = window.state_mut().answers();
+            assert_eq!(answers, Vec::from_iter(asked), "one time");
+            window.press(Key::Escape);
+            assert_eq!(window.state_mut().answers(), [Answer::Close]);
+        }
+        for (_, dialog) in dialogs() {
+            let mut window = show(WINDOW, dialog, |ui, shown| return frame(shown, ui));
+            window.state_mut().answers();
+            window.click_text("Cancel");
+            assert_eq!(window.state_mut().answers(), [Answer::Close]);
+        }
+    }
+
+    /// Shows a frame of the dialog.
+    fn frame(dialog: &mut Dialog, ui: &egui::Ui) -> Option<Answer> {
+        let outcome = dialog.show(ui.ctx());
+        match (outcome.request, outcome.options, outcome.error) {
+            (Some(request), ..) if outcome.closes => return Some(Answer::Run(request)),
+            (Some(request), ..) => return Some(Answer::Ask(request)),
+            (None, Some(options), _) => return Some(Answer::Save(options)),
+            (None, None, Some(Refused { project, text })) => {
+                return Some(Answer::Refuse { project, text });
+            }
+            (None, None, None) => return outcome.closes.then_some(Answer::Close),
+        }
+    }
+
+    fn open(topic: Topic) -> Dialog {
+        return Dialog::open(&project(), &snapshot(), &Options::default(), topic);
+    }
+
+    #[test]
+    fn options_are_saved_with_enter() {
+        let dialog = OptionsDialog::new(&Options::default(), Example::default());
+        let opened = Dialog::Options(dialog);
+        let mut window = show(WINDOW, opened, |ui, shown| return frame(shown, ui));
+        window.press(Key::Enter);
+        let saved = Answer::Save(Options::default());
+        assert_eq!(window.state_mut().answers(), [saved]);
+    }
+
+    fn project() -> PathBuf {
+        return PathBuf::from(PROJECT);
+    }
+
+    fn push_plan() -> ForcePlan {
+        return ForcePlan {
+            branch: branch_name("shop-cart"),
+            commits: 1,
+            lost: 1,
+            old: oid(3),
+            remote: remote_name("origin"),
+            tip: oid(4),
+        };
+    }
+
+    fn rebase_plan() -> Plan {
+        return Plan {
+            branch: branch_name("shop-cart"),
+            onto: ref_name("refs/heads/shop"),
+            onto_tip: oid(6),
+            pushed: 0,
+            skipped: Vec::new(),
+            tip: oid(4),
+            written: vec!["cart".to_owned()],
+        };
+    }
+
+    /// Gives its plan to a dialog that waits for one.
+    fn receive_plan(dialog: &mut Dialog) {
+        let (shop, cart) = (project(), branch_name("shop-cart"));
+        match dialog {
+            Dialog::Delete(shown) => {
+                let unmerged = Unmerged {
+                    count: 1,
+                    is_in_main: false,
+                    main: "main".to_owned(),
+                    skipped: Vec::new(),
+                    tip: oid(4),
+                };
+                shown.receive(&shop, &cart, Ok(unmerged));
+            }
+            Dialog::DeleteOnRemote(shown) => shown.receive(&shop, &target(), Ok(remote_plan())),
+            Dialog::Options(_)
+            | Dialog::Remove(_)
+            | Dialog::Reset(_)
+            | Dialog::Rewrite(_)
+            | Dialog::Setting(_)
+            | Dialog::Tag(_)
+            | Dialog::Worktree(_) => {}
+            Dialog::Push(shown) => shown.receive(&shop, &cart, Ok(push_plan())),
+            Dialog::Rebase(shown) => {
+                let onto = ref_name("refs/heads/shop");
+                shown.receive(&shop, &cart, &onto, Ok(rebase_plan()));
+            }
+        }
+    }
+
+    fn remote_plan() -> delete_remote_branch::Plan {
+        return delete_remote_branch::Plan {
+            keeper: None,
+            lost: 1,
+            target: target(),
+            tip: oid(4),
+        };
+    }
+
+    fn reset_order() -> reset::Order {
+        return reset::Order {
+            branch: branch_name("shop-cart"),
+            target: oid(2),
+            tip: oid(4),
+        };
+    }
+
+    fn rewrite_order() -> rewrite::Order {
+        return rewrite::Order {
+            branch: branch_name("shop-cart"),
+            edit: Edit::MoveUp(oid(3)),
+            tip: oid(4),
+        };
+    }
+
+    #[test]
+    fn some_actions_need_a_click() {
+        let cases = [
+            (
+                Topic::DeleteOnRemote(target()),
+                "Delete on origin",
+                Request::DeleteOnRemote(project(), remote_plan()),
+            ),
+            (
+                Topic::ForcePush(branch_name("shop-cart")),
+                "Force push",
+                Request::ForcePush(project(), push_plan()),
+            ),
+            (
+                Topic::Rebase {
+                    branch: branch_name("shop-cart"),
+                    onto: ref_name("refs/heads/shop"),
+                },
+                "Rebase",
+                Request::Rebase(project(), rebase_plan()),
+            ),
+            (
+                Topic::Rewrite(rewrite_order()),
+                "Move",
+                Request::Rewrite(project(), rewrite_order()),
+            ),
+        ];
+        for (topic, main, request) in cases {
+            let mut window = window(topic);
+            receive_plan(&mut window.state_mut().data);
+            // Only the deletion on a remote has a field
+            write(&mut window, "shop-cart");
+            for _ in 0..2_u8 {
+                window.press(Key::Enter);
+                assert_eq!(window.state_mut().answers(), [], "{main}");
+            }
+            window.click_text(main);
+            assert_eq!(window.state_mut().answers(), [Answer::Run(request)]);
+        }
+    }
+
+    fn target() -> Target {
+        return Target {
+            branch: branch_name("shop-cart"),
+            remote: remote_name("origin"),
+        };
+    }
+
+    /// The window of a dialog, after its first answer.
+    fn window(topic: Topic) -> Harness<'static, Tested<Dialog, Answer>> {
+        let mut window = show(WINDOW, open(topic), |ui, shown| return frame(shown, ui));
+        window.state_mut().answers();
+        return window;
+    }
+
+    fn write(window: &mut Harness<'_, Tested<Dialog, Answer>>, text: &str) {
+        window.event(egui::Event::Text(text.to_owned()));
+        window.run();
+    }
+}
