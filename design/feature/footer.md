@@ -16,7 +16,7 @@ A thin line at the bottom of the window, over its full width, shows the active p
 | Left | The branch of the main worktree: "detached HEAD" without a branch, "no commit" in a repository without a commit. |
 | Left | The number of commits, and "(limited to N)" when the history is cut. |
 | Left | The folder of the project, as a link. A long path is cut with "…". |
-| Right | The last `git` command of the project, and a button that copies it. |
+| Right | The last `git` command of the project, with the copy icon after it. |
 
 - The parts on the left have a "·" between them.
 - With a command, the folder takes half of the free space at most.
@@ -33,7 +33,10 @@ The footer shows the last command of the active project, such as `git push origi
   and its `git fetch` is in the tooltip.
 - The tooltip shows each full command, and under it "run by git" or "equivalent command: gitkree did it with
   libgit2".
-- The copy button copies the full commands, with `&&` between them. They work in any folder.
+- A command of more than 12 lines in the tooltip is cut with "…": a tooltip cannot scroll.
+- A click on the command or on its icon copies the full commands, with `&&` between them. They work in any folder. It
+  is the same element as the short id in the [details](commit-details.md): see
+  [0041](../decision/0041-one-element-for-a-text-to-copy.md).
 - A command that ran also shows when it failed. The equivalent of a refused action does not show.
 - Nothing shows before the first action. The app does not save the commands.
 - The message of a commit goes to `git` through its input. The command shows it with `--message`.
