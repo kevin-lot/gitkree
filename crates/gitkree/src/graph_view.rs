@@ -51,11 +51,13 @@ use crate::commit_menu::{
     self,
     CommitAction,
 };
+use crate::dialog::Topic;
 use crate::drag::{
     self,
     DragKind,
 };
 use crate::{
+    drop_zones,
     theme,
     time_marks,
 };
@@ -132,8 +134,8 @@ const TAG_LABEL_W: f32 = 100.0;
 const TITLE_AGE: &str = "age";
 const TITLE_BRANCH: &str = "branch";
 const TITLE_GRAPH: &str = "graph";
-/// The height of the row of the titles.
-const TITLE_H: f32 = 28.0;
+/// The height of the row of the titles, with its line: the line of the first row of the details is at the same height.
+const TITLE_H: f32 = theme::ROW_H + theme::MEDIUM;
 const TITLE_MESSAGE: &str = "message";
 const TITLE_TAG: &str = "tag";
 
@@ -152,6 +154,8 @@ pub(crate) struct UncommittedRow<'view> {
 pub(crate) struct ViewState<'view> {
     /// What the user chooses in the menu of the commits.
     pub action: &'view mut Option<CommitAction>,
+    /// The dialog that the drop of a commit on a button opens.
+    pub dropped: &'view mut Option<Topic>,
     /// For each row, the masks of the lanes at its top.
     pub lane_masks: &'view [Vec<u64>],
     /// The commits that the user selected together, the last one first. Empty for one commit.
@@ -505,7 +509,6 @@ impl<'view> Scene<'view> {
     /// Draws the titles of the columns in `view`. `row` is the place of a row: a horizontal scroll moves it.
     fn draw_titles(&self, painter: &egui::Painter, view: Rect, row: Rangef) {
         let texts = painter.with_clip_rect(view.intersect(painter.clip_rect()));
-        texts.hline(view.x_range(), view.bottom() - 0.5, self.mark_stroke);
         let graph = row.min + self.branches_w;
         let end = row.max - MARK_W;
         let mut titles = vec![
@@ -556,6 +559,27 @@ impl<'view> Scene<'view> {
             left..=left + self.graph_w,
             view.rect.y_range(),
         ));
+    }
+
+    /// Draws the titles of the columns, or the buttons of a dragged commit in their place. It gives the dialog that a
+    /// drop on a button opens.
+    fn header(
+        &self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        view: Rect,
+        row: Rangef,
+    ) -> Option<Topic> {
+        let line = view.bottom() - 0.5;
+        ui.painter().hline(view.x_range(), line, self.mark_stroke);
+        let place = Rect::from_min_size(view.min, Vec2::new(view.width(), theme::ROW_H));
+        match drop_zones::commit_zones(ui.ctx(), snap) {
+            None => {
+                self.draw_titles(ui.painter(), place, row);
+                return None;
+            }
+            Some(zones) => return drop_zones::show_line(ui, place, zones),
+        }
     }
 
     /// A line that comes from the top of the row in a lane.
@@ -749,6 +773,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     }
     let ViewState {
         action,
+        dropped,
         lane_masks,
         marked,
         masks,
@@ -850,7 +875,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     });
     let left = shown.inner_rect.left() - shown.state.unclamped_offset().x;
     let row = Rangef::new(left, left + shown.inner);
-    scene.draw_titles(ui.painter(), titles_rect, row);
+    *dropped = scene.header(ui, snap, titles_rect, row);
 }
 
 /// The commits of an action on a row: the marked ones when it is one of them.
@@ -1133,6 +1158,7 @@ mod tests {
                     snap,
                     ViewState {
                         action: &mut action,
+                        dropped: &mut None,
                         lane_masks: &[],
                         marked: &mut Vec::new(),
                         masks: &[],
@@ -1219,6 +1245,40 @@ mod tests {
         assert_eq!(count_text(&[]), None);
         assert_eq!(count_text(&[&main]), None);
         assert_eq!(count_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
+    }
+
+    #[test]
+    fn drag_of_a_commit_puts_the_buttons_in_place_of_the_titles() {
+        let snap = laid_out(snapshot());
+        let ctx = theme::tests::context();
+        let still = shapes_in(&ctx, &snap, 600.0);
+        let drag = |commits: Vec<Oid>| {
+            egui::DragAndDrop::set_payload(
+                &ctx,
+                drag::Dragged {
+                    holders: Vec::new(),
+                    kind: DragKind::Commits(commits),
+                    project: snap.path.clone(),
+                },
+            );
+            return shapes_in(&ctx, &snap, 600.0);
+        };
+        let oid = snap.commits[0].oid;
+        let moved = drag(vec![oid]);
+        assert!(text_rect(&moved, TITLE_BRANCH).is_none());
+        let place = |label: &str| return text_rect(&moved, label).unwrap();
+        let (branch, worktree) = (place("new branch"), place("new worktree"));
+        assert!(branch.right() < worktree.left(), "{branch} {worktree}");
+        assert!(worktree.right() < 300.0, "as wide as the texts");
+        let title = text_rect(&still, TITLE_BRANCH).unwrap();
+        assert!((branch.center().y - title.center().y).abs() < 1.0);
+        assert_eq!(
+            text_rect(&moved, "message 6"),
+            text_rect(&still, "message 6"),
+            "the rows stay at their place"
+        );
+        let several = drag(vec![oid, oid]);
+        assert!(text_rect(&several, TITLE_BRANCH).is_some(), "no button");
     }
 
     #[test]
@@ -1309,7 +1369,10 @@ mod tests {
 
     /// What the graph draws in a view of this width.
     fn shapes(snap: &RepoSnapshot, width: f32) -> Vec<ClippedShape> {
-        let ctx = theme::tests::context();
+        return shapes_in(&theme::tests::context(), snap, width);
+    }
+
+    fn shapes_in(ctx: &egui::Context, snap: &RepoSnapshot, width: f32) -> Vec<ClippedShape> {
         let mut found = Vec::new();
         for _ in 0..2_u8 {
             let input = egui::RawInput {
@@ -1322,6 +1385,7 @@ mod tests {
                     snap,
                     ViewState {
                         action: &mut None,
+                        dropped: &mut None,
                         lane_masks: &[],
                         marked: &mut Vec::new(),
                         masks: &[],

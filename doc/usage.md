@@ -109,7 +109,7 @@ click the gear at the bottom of the sidebar, and write a different pattern in "W
 
 `{branch}` is necessary. The options show an example during the typing.
 
-You can also drag a commit of the graph onto "new worktree". Write the name of a new branch: it starts at this commit,
+You can also drag a commit of the graph onto "new worktree", over the graph. Write the name of a new branch: it starts at this commit,
 and the folder gets its name, with `-` in place of `/`.
 
 ### Remove a worktree
@@ -125,7 +125,7 @@ on the right of the name of the main worktree. Click it to forget them, as `git 
 stays.
 
 ### New branch
-Drag a commit of the graph onto "new branch", under the branches of the sidebar, and write the name of the branch. The
+Drag a commit of the graph onto "new branch", over the graph, and write the name of the branch. The
 branch starts at this commit. You can also drag a branch: the new one starts at its last commit. No worktree
 changes: double-click the branch to switch to it. A name that a branch already has is refused.
 
@@ -258,7 +258,8 @@ commit is a merge or the first commit, when one has a conflict, or for a reason 
 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
-The first line gives the titles of the columns, and it stays when you scroll.
+The first line gives the titles of the columns, and it stays when you scroll. During the drag of a commit,
+the buttons "new branch" and "new worktree" take its place.
 
 The main branch is always in the first lane on the left: the default branch of `origin`, else
 `main`, else `master`. Its first parents stay in this lane, and the other branches join it.
