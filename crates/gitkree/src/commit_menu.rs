@@ -49,6 +49,12 @@ pub(crate) fn checked_out<'snap>(snap: &RepoSnapshot, item: &'snap Item) -> Opti
     return item.key.strip_prefix(LOCAL_PREFIX);
 }
 
+/// Whether the menu of the `commits` has something to show. More than one commit has at least the reason why
+/// there is no squash.
+pub(crate) fn has_menu(snap: &RepoSnapshot, commits: &[Oid]) -> bool {
+    return commits.len() > 1 || !blocks(snap, commits).is_empty();
+}
+
 /// The marked commits after a click with Ctrl or Shift, the last one first, and the commit that the details
 /// show. `selected` is the one before the click: Shift marks from it to the clicked commit.
 pub(crate) fn mark(
@@ -121,23 +127,12 @@ pub(crate) fn show(
             }
         }
     }
-    match commits {
-        [at] => {
-            if !is_empty {
-                ui.separator();
-            }
-            if ui.button("Create tag…").clicked() {
-                chosen = Some(CommitAction::Open(Topic::Tag(*at)));
-            }
-        }
-        [] | [_, _, ..] if is_empty => {
-            ui.label(
-                RichText::new("No squash: a checked out branch must have them in a row").weak(),
-            );
-        }
-        [] | [_, _, ..] => {}
+    let has_reason = commits.len() > 1;
+    if is_empty && has_reason {
+        ui.label(RichText::new("No squash: a checked out branch must have them in a row").weak());
     }
-    if chosen.is_some() {
+    // A refresh can take the actions of one commit away while its menu is open
+    if chosen.is_some() || (is_empty && !has_reason) {
         ui.close();
     }
     return chosen;

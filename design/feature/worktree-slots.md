@@ -70,6 +70,7 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 | Commits of the graph | A local branch that does not have them | They are applied on the branch, the oldest first. | `git cherry-pick` |
 | One commit of the graph | "new branch", over the graph | A dialog for the name, empty. | `git branch` |
 | One commit of the graph | "new worktree", over the graph | A dialog for the name of a new branch, empty. The folder gets this name. | `git worktree add -b` |
+| One commit of the graph | "new tag", over the graph | The dialog of the [tag](tag-create.md). | `git tag` |
 
 A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go
 into a worktree.

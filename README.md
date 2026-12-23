@@ -29,10 +29,10 @@ gitkree shows the git history of more than one project in one window, with their
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
   of its own. Buttons in the sidebar create a branch or a worktree from it, rename it, set its upstream, or
   delete it.
-- **Drag commits**: onto a local branch to cherry-pick them, or onto a button to start a branch or a
-  worktree there.
-- **Clean the history**: a right-click on a commit moves it, changes its message, reverts it, resets the
-  branch to it or creates a tag. Select several commits to squash them. The notification has an "undo".
+- **Drag commits**: onto a local branch to cherry-pick them, or onto a button to create a branch, a
+  worktree or a tag there.
+- **Clean the history**: a right-click on a commit moves it, changes its message, reverts it, or resets the
+  branch to it. Select several commits to squash them. The notification has an "undo".
 - **Automatic refresh** when the refs, HEAD, the index, the worktrees or their files change.
 
 It is a native app in Rust (egui and a static libgit2), for macOS and Linux. It reads the local

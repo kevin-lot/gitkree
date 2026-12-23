@@ -28,7 +28,7 @@ not possible does not show.
 | Reset to here… | The commit is not the last one. | The [soft reset](branch-reset.md). |
 | Revert… | The commit is not a merge. | A new commit does the opposite, at the end of the branch. |
 
-"Create tag…" is always at the end: see [create a tag](tag-create.md).
+A commit without an action has no menu: the right-click only selects it. A [tag](tag-create.md) is created with a drag.
 
 The message changes in the [details](commit-details.md#change-the-message).
 

@@ -7,7 +7,8 @@ A tag gives a name to a commit, for example for a release. It needed a terminal:
 [0025](../decision/0025-change-the-history-from-the-graph.md).
 
 ## Feature
-"Create tag…", in the [menu of a commit](commit-actions.md#menu-of-one-commit), opens a dialog:
+A commit of the graph dropped on the button "new tag" over the graph opens a dialog
+([0037](../decision/0037-create-a-tag-with-a-drag.md)):
 
 - one text field for the name, empty;
 - "Push it to <remote>" for each remote. No remote is chosen at the start, and one at most is possible.
