@@ -34,6 +34,7 @@ use crate::rewrite::{
 use crate::settings::{
     self,
     Change,
+    UpstreamName,
 };
 use crate::stage::{
     self,
@@ -94,6 +95,13 @@ impl GitCommand {
         }
         return shown.join(" ");
     }
+}
+
+/// An upstream that does not exist yet.
+struct MissingUpstream {
+    /// The full name of the branch on the remote.
+    merge: String,
+    remote: String,
 }
 
 /// The equivalent of [`checkout::add_worktree`].
@@ -265,12 +273,18 @@ pub fn set(project: &Path, change: &Change) -> Vec<GitCommand> {
 #[must_use]
 pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
     // `git restore --staged` fails before the first commit, and `git reset` without a path ends a merge
-    let (one, all): (&str, &[&str]) = match order.action {
-        Action::Stage => ("add", &["add", "--all"]),
-        Action::Unstage => ("reset", &["reset", "--", "."]),
+    let one = match order.action {
+        Action::Stage => "add",
+        Action::Unstage => "reset",
     };
     match &order.files {
-        Files::All => return equivalent(&order.worktree, all, &[]),
+        Files::All => {
+            let all: &[&str] = match order.action {
+                Action::Stage => &["add", "--all"],
+                Action::Unstage => &["reset", "--", "."],
+            };
+            return equivalent(&order.worktree, all, &[]);
+        }
         Files::One(file) => {
             let paths: Vec<String> = stage::paths_of(file).map(literal).collect();
             let mut words = vec![one, "--"];
@@ -360,8 +374,8 @@ fn literal(path: &Path) -> String {
     return text;
 }
 
-/// The remote and the full name of an upstream that does not exist yet. None when it exists.
-fn missing_upstream(project: &Path, name: &str) -> Option<(String, String)> {
+/// The upstream when it does not exist yet. None when it exists.
+fn missing_upstream(project: &Path, name: &str) -> Option<MissingUpstream> {
     let repo = git::open_main(project).ok().or_none()?;
     let exists = [BranchType::Local, BranchType::Remote]
         .into_iter()
@@ -369,8 +383,11 @@ fn missing_upstream(project: &Path, name: &str) -> Option<(String, String)> {
     if exists {
         return None;
     }
-    let (remote, branch) = settings::parse_upstream(&repo, name).or_none()?;
-    return Some((remote, format!("{LOCAL_PREFIX}{branch}")));
+    let UpstreamName { branch, remote } = settings::parse_upstream(&repo, name).or_none()?;
+    return Some(MissingUpstream {
+        merge: format!("{LOCAL_PREFIX}{branch}"),
+        remote,
+    });
 }
 
 /// A command in the worktree of the branch. Without one, the main worktree switches to the branch first.
@@ -410,7 +427,7 @@ fn set_upstream(project: &Path, branch: &str, name: &str) -> Vec<GitCommand> {
             let option = format!("--set-upstream-to={name}");
             return equivalent(project, &["branch", &option], &[branch]);
         },
-        |(remote, merge)| {
+        |MissingUpstream { merge, remote }| {
             let [remote_key, merge_key] =
                 ["remote", "merge"].map(|key| return format!("branch.{branch}.{key}"));
             let mut commands = equivalent(project, &["config", &remote_key], &[&remote]);
@@ -506,6 +523,11 @@ mod tests {
     use crate::squash::Skipped;
 
     const ID: &str = "0101010101010101010101010101010101010101";
+
+    struct Shop {
+        dir: TempDir,
+        folder: PathBuf,
+    }
 
     #[test]
     fn a_command_has_no_password() {
@@ -618,7 +640,7 @@ mod tests {
     }
 
     /// A repository whose worktree has `feat/cart`, with a free branch `fix` and `origin/new`.
-    fn shop() -> (TempDir, PathBuf) {
+    fn shop() -> Shop {
         let dir = TempDir::new().unwrap();
         let folder = dir.path().canonicalize().unwrap();
         let repo = Repository::init(&folder).unwrap();
@@ -642,7 +664,7 @@ mod tests {
             .unwrap()
             .set_upstream(Some("origin/fix"))
             .unwrap();
-        return (dir, folder);
+        return Shop { dir, folder };
     }
 
     fn shorts(commands: &[GitCommand]) -> Vec<String> {
@@ -654,7 +676,10 @@ mod tests {
 
     #[test]
     fn the_equivalents_depend_on_the_worktree_of_the_branch() {
-        let (_dir, shop) = shop();
+        let Shop {
+            dir: _dir,
+            folder: shop,
+        } = shop();
         assert_eq!(
             shorts(&pick(&shop, &[id()], "feat/cart")),
             ["git cherry-pick 01010101"]
@@ -687,7 +712,10 @@ mod tests {
 
     #[test]
     fn the_equivalents_of_a_switch_create_a_missing_branch() {
-        let (_dir, shop) = shop();
+        let Shop {
+            dir: _dir,
+            folder: shop,
+        } = shop();
         let cart = Path::new("/shop cart");
         let branch = |full: &str| return Start::Branch(full.to_owned());
         assert_eq!(
@@ -718,7 +746,10 @@ mod tests {
 
     #[test]
     fn the_equivalents_of_the_actions_on_a_commit() {
-        let (_dir, shop) = shop();
+        let Shop {
+            dir: _dir,
+            folder: shop,
+        } = shop();
         let rewritten = |branch: &str, edit: Edit| {
             return shorts(&rewrite(
                 &shop,
@@ -771,7 +802,10 @@ mod tests {
 
     #[test]
     fn the_equivalents_of_the_settings_and_of_the_index() {
-        let (_dir, shop) = shop();
+        let Shop {
+            dir: _dir,
+            folder: shop,
+        } = shop();
         let one = |change: &Change| return shorts(&set(&shop, change)).concat();
         assert_eq!(
             one(&Change::Create {

@@ -30,18 +30,6 @@ use crate::settings;
 
 const REMOTES_PREFIX: &str = "refs/remotes/";
 
-/// What the deletion of a branch of a remote loses. The user confirms it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Plan {
-    /// A local branch that has all the commits of the branch.
-    pub keeper: Option<String>,
-    /// The number of the commits that no other branch of the remote has.
-    pub lost: usize,
-    pub target: Target,
-    /// The last commit of the branch: a confirmation is for this commit only.
-    pub tip: Oid,
-}
-
 /// Why a branch of a remote stays.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -59,6 +47,18 @@ pub enum Refusal {
     Open(#[from] OpenError),
     #[error(transparent)]
     Push(#[from] push::Refusal),
+}
+
+/// What the deletion of a branch of a remote loses. The user confirms it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// A local branch that has all the commits of the branch.
+    pub keeper: Option<String>,
+    /// The number of the commits that no other branch of the remote has.
+    pub lost: usize,
+    pub target: Target,
+    /// The last commit of the branch: a confirmation is for this commit only.
+    pub tip: Oid,
 }
 
 /// A branch of a remote. It shows as `origin/feat/x`.
@@ -83,12 +83,11 @@ impl Display for Target {
     }
 }
 
-/// Deletes the branch of the remote that the user confirmed. The server refuses it when the branch moved since
-/// the last fetch. The local branches stay. It blocks until the end of the push.
+/// Deletes the branch of the remote that the user confirmed. It blocks until the end of the push.
+/// The server refuses it when the branch moved since the last fetch.
 ///
 /// # Errors
-/// When the branch moved after the plan, for a reason of [`plan`], or when `git`, a hook or the server
-/// refuses. The branch stays then.
+/// When the branch moved after the plan, or for a reason of [`plan`]. The branch stays then.
 pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = &confirmed.target;
@@ -104,8 +103,7 @@ pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
     }
 }
 
-/// Fetches the remote, then tells what the deletion of one of its branches loses. It blocks until the end of
-/// the fetch.
+/// Fetches the remote, then tells what the deletion of one of its branches loses.
 ///
 /// # Errors
 /// When it is the main branch, when the remote does not have it, or when the fetch fails.
@@ -153,8 +151,8 @@ fn is_other_branch(repo: &Repository, target: &Target, full: &str) -> bool {
     return full
         .strip_prefix(REMOTES_PREFIX)
         .and_then(|name| return settings::parse_upstream(repo, name))
-        .is_some_and(|(remote, branch)| {
-            return remote == target.remote && branch != target.branch;
+        .is_some_and(|found| {
+            return found.remote == target.remote && found.branch != target.branch;
         });
 }
 
@@ -208,6 +206,7 @@ mod tests {
 
     use super::*;
     use crate::fetch;
+    use crate::fixture::TestRemote;
 
     const FEATURE: &str = "refs/heads/feature";
     const ORIGIN: &str = "origin";
@@ -215,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_branch_goes_away_from_its_remote_and_the_local_one_stays() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         let tip = server.refname_to_id(FEATURE).unwrap();
         clone.reference(FEATURE, tip, false, "test").unwrap();
         let confirmed = plan(&project(&dir), &on_origin("feature")).unwrap();
@@ -242,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_branch_that_moved_on_the_server_stays() {
-        let (dir, server, _clone) = repositories();
+        let TestRemote { dir, server, .. } = repositories();
         let confirmed = plan(&project(&dir), &on_origin("feature")).unwrap();
         let theirs = commit(&server, FEATURE, "theirs", &[confirmed.tip]);
         let unknown = branch(&project(&dir), &confirmed).unwrap_err();
@@ -256,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_remote_does_not_have_the_branches_of_an_other_one() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         clone.remote_rename(ORIGIN, "team").unwrap();
         clone
             .remote("team/eu", server.path().to_str().unwrap())
@@ -298,7 +297,7 @@ mod tests {
 
     #[test]
     fn plan_tells_which_places_keep_the_commits() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         let places = || {
             let found = plan(&project(&dir), &on_origin("feature")).unwrap();
             return (found.lost, found.keeper);
@@ -318,7 +317,7 @@ mod tests {
     }
 
     /// A bare server with `shop`, and `feature` that has one more commit, and a clone that fetched them.
-    fn repositories() -> (TempDir, Repository, Repository) {
+    fn repositories() -> TestRemote {
         let dir = TempDir::new().unwrap();
         let folder = dir.path().join("server");
         let server = Repository::init_bare(&folder).unwrap();
@@ -327,12 +326,12 @@ mod tests {
         let clone = Repository::init(project(&dir)).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         fetch::remote(&project(&dir), ORIGIN).unwrap();
-        return (dir, server, clone);
+        return TestRemote { clone, dir, server };
     }
 
     #[test]
     fn the_main_branch_of_origin_stays() {
-        let (dir, _server, clone) = repositories();
+        let TestRemote { clone, dir, .. } = repositories();
         let target = "refs/remotes/origin/shop";
         clone
             .reference_symbolic("refs/remotes/origin/HEAD", target, true, "test")

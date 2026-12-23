@@ -173,48 +173,6 @@ pub(crate) struct ViewState<'view> {
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
 
-/// A label: a text, with a frame for a branch that a worktree has, and a line below a tag.
-struct Chip {
-    color: Color32,
-    is_framed: bool,
-    is_underlined: bool,
-    left: f32,
-    /// The height of the middle of the label.
-    middle: f32,
-    width: f32,
-}
-
-impl Chip {
-    /// Draws the label. A text that is too long ends with "…".
-    fn draw(&self, painter: &egui::Painter, text: &str) {
-        let mut format = TextFormat::simple(FontId::proportional(CHIP_FONT), self.color);
-        if self.is_underlined {
-            format.underline = Stroke::new(1.0, self.color);
-        }
-        let mut job = LayoutJob::single_section(text.to_owned(), format);
-        job.break_on_newline = false;
-        job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
-        let galley = painter.layout_job(job);
-        let rect = Rect::from_min_size(
-            Pos2::new(self.left, self.middle - CHIP_H / 2.0),
-            Vec2::new(self.width, CHIP_H),
-        );
-        if self.is_framed {
-            painter.rect_stroke(
-                rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0, self.color),
-                StrokeKind::Inside,
-            );
-        }
-        painter.galley(
-            Pos2::new(self.left + CHIP_PAD, self.middle - galley.size().y / 2.0),
-            galley,
-            self.color,
-        );
-    }
-}
-
 /// What a row of the graph shows.
 #[derive(Clone, Copy)]
 enum RowKind<'view> {
@@ -272,6 +230,48 @@ impl RowKind<'_> {
             Self::Commit(commit) => return commit.oid.to_string(),
             Self::Uncommitted(changes) => return changes.folder.display().to_string(),
         }
+    }
+}
+
+/// A label: a text, with a frame for a branch that a worktree has, and a line below a tag.
+struct Chip {
+    color: Color32,
+    is_framed: bool,
+    is_underlined: bool,
+    left: f32,
+    /// The height of the middle of the label.
+    middle: f32,
+    width: f32,
+}
+
+impl Chip {
+    /// Draws the label. A text that is too long ends with "…".
+    fn draw(&self, painter: &egui::Painter, text: &str) {
+        let mut format = TextFormat::simple(FontId::proportional(CHIP_FONT), self.color);
+        if self.is_underlined {
+            format.underline = Stroke::new(1.0, self.color);
+        }
+        let mut job = LayoutJob::single_section(text.to_owned(), format);
+        job.break_on_newline = false;
+        job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
+        let galley = painter.layout_job(job);
+        let rect = Rect::from_min_size(
+            Pos2::new(self.left, self.middle - CHIP_H / 2.0),
+            Vec2::new(self.width, CHIP_H),
+        );
+        if self.is_framed {
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, self.color),
+                StrokeKind::Inside,
+            );
+        }
+        painter.galley(
+            Pos2::new(self.left + CHIP_PAD, self.middle - galley.size().y / 2.0),
+            galley,
+            self.color,
+        );
     }
 }
 
@@ -362,7 +362,7 @@ impl<'view> Scene<'view> {
     }
 
     fn draw_commit_row(&self, view: &RowView<'_>, graph: &Row, commit: &CommitRow) {
-        let (branches, tags) = split_refs(&commit.refs, &self.active_branches);
+        let SplitRefs { branches, tags } = split_refs(&commit.refs, &self.active_branches);
         // Before the graph: the lanes go over the line
         self.draw_mark(view);
         self.draw_labels(view, &view.painter, view.rect.left(), &branches);
@@ -642,7 +642,7 @@ impl<'view> Scene<'view> {
             .commits
             .iter()
             .map(|commit| {
-                let (branches, tags) = split_refs(&commit.refs, &active_branches);
+                let SplitRefs { branches, tags } = split_refs(&commit.refs, &active_branches);
                 return (
                     group_w(ui.painter(), &branches),
                     group_w(ui.painter(), &tags),
@@ -738,6 +738,12 @@ struct Segment {
     width: f32,
 }
 
+/// The labels of a commit.
+struct SplitRefs<'refs> {
+    branches: Vec<&'refs RefLabel>,
+    tags: Vec<&'refs RefLabel>,
+}
+
 /// The color k of the branches.
 pub(crate) fn branch_color(visuals: &egui::Visuals, slot: usize) -> Color32 {
     if visuals.dark_mode {
@@ -747,8 +753,8 @@ pub(crate) fn branch_color(visuals: &egui::Visuals, slot: usize) -> Color32 {
 }
 
 /// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
-/// before the first row that it draws: `rows.0` is this first row, and `rows.1` the row to show.
-pub(crate) fn reveal_row(ui: &egui::Ui, (first, row): (usize, usize), row_h: f32) {
+/// before the row `first`, the first one that it draws.
+pub(crate) fn reveal_row(ui: &egui::Ui, first: usize, row: usize, row_h: f32) {
     // The left of the visible part: the horizontal scroll stays
     let top = ui.cursor().top() - px(first) * row_h + px(row) * row_h;
     let rect = Rect::from_min_size(Pos2::new(ui.clip_rect().left(), top), Vec2::new(1.0, row_h));
@@ -805,7 +811,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     let shown = area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
         match reveal.take() {
             None => {}
-            Some(row) => reveal_row(list, (range.start, row), ROW_H),
+            Some(row) => reveal_row(list, range.start, row, ROW_H),
         }
         // As wide as the view: the ages are at its right end
         let least = scene.branches_w + scene.graph_w + MESSAGE_MIN_W + scene.tags_w + MARK_W;
@@ -842,11 +848,11 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             painter.rect_filled(rect, CornerRadius::ZERO, fill);
             if response.clicked() {
                 let modifiers = list.input(|input| return input.modifiers);
-                click(snap, kind, modifiers, (selected, marked));
+                click(snap, kind, modifiers, selected, marked);
             }
             match (&kind, response.interact_pointer_pos()) {
                 (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
-                    let (branches, _) = split_refs(&commit.refs, &scene.active_branches);
+                    let branches = split_refs(&commit.refs, &scene.active_branches).branches;
                     // Under the pointer, all the labels have the width of the widest one
                     let label_w = widest_w(&painter, &branches);
                     *switch = branch_at(&branches, label_w, clicked_at.x - rect.left())
@@ -855,8 +861,8 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
             }
 
-            *action = row_menu(&response, snap, kind, (selected, marked))
-                .or_else(|| return action.take());
+            *action =
+                row_menu(&response, snap, kind, selected, marked).or_else(|| return action.take());
             let mask = masks.get(row).copied().unwrap_or(0);
             let view = RowView {
                 is_hovered: response.hovered(),
@@ -919,15 +925,15 @@ fn click(
     snap: &RepoSnapshot,
     kind: RowKind<'_>,
     modifiers: egui::Modifiers,
-    (selected, marked): (&mut Option<ChangeSet>, &mut Vec<Oid>),
+    selected: &mut Option<ChangeSet>,
+    marked: &mut Vec<Oid>,
 ) {
     match kind {
         RowKind::Commit(commit) if modifiers.command || modifiers.shift => {
             let before = selected.as_ref().and_then(selected_commit);
-            let (marks, shown) =
-                commit_menu::mark(snap, (marked.as_slice(), before), commit.oid, modifiers);
-            *selected = Some(ChangeSet::Commit(shown));
-            *marked = marks;
+            let marks = commit_menu::mark(snap, marked, before, commit.oid, modifiers);
+            *selected = Some(ChangeSet::Commit(marks.shown));
+            *marked = marks.marked;
         }
         RowKind::Commit(_) | RowKind::Uncommitted(_) => {
             *selected = Some(kind.change_set());
@@ -1032,7 +1038,8 @@ fn row_menu(
     response: &egui::Response,
     snap: &RepoSnapshot,
     kind: RowKind<'_>,
-    (selected, marked): (&mut Option<ChangeSet>, &mut Vec<Oid>),
+    selected: &mut Option<ChangeSet>,
+    marked: &mut Vec<Oid>,
 ) -> Option<CommitAction> {
     let commit = match kind {
         RowKind::Commit(commit) => commit,
@@ -1083,12 +1090,9 @@ fn s_curve(painter: &egui::Painter, segment: &Segment) {
     painter.add(curve);
 }
 
-/// The branches of a commit, and its tags. The branches of the worktrees are first: the row shows only one
-/// label. Then come the other local branches, and the ones of the remotes.
-fn split_refs<'refs>(
-    refs: &'refs [RefLabel],
-    active_branches: &HashSet<&str>,
-) -> (Vec<&'refs RefLabel>, Vec<&'refs RefLabel>) {
+/// Puts the branches of the worktrees first: the row shows only one label. Then come the other local branches,
+/// and the ones of the remotes.
+fn split_refs<'refs>(refs: &'refs [RefLabel], active_branches: &HashSet<&str>) -> SplitRefs<'refs> {
     let mut branches: Vec<&RefLabel> = refs
         .iter()
         .filter(|label| return !matches!(label.kind, RefKind::Tag))
@@ -1102,7 +1106,7 @@ fn split_refs<'refs>(
         .iter()
         .filter(|label| matches!(label.kind, RefKind::Tag))
         .collect();
-    return (branches, tags);
+    return SplitRefs { branches, tags };
 }
 
 /// The width of a label that shows all of `text`: the counter label.
@@ -1141,6 +1145,7 @@ mod tests {
         oid,
         snapshot,
     };
+    use crate::theme::tests::ThemeCase;
 
     #[test]
     fn a_commit_without_an_action_opens_no_menu() {
@@ -1283,11 +1288,16 @@ mod tests {
 
     #[test]
     fn branch_colors_are_readable_in_each_theme() {
-        for (theme, least, visuals) in theme::tests::each_theme() {
+        for ThemeCase {
+            choice,
+            least,
+            visuals,
+        } in theme::tests::each_theme()
+        {
             for slot in 0..COLOR_COUNT {
                 let found =
                     theme::tests::contrast(branch_color(&visuals, slot), visuals.panel_fill);
-                assert!(found >= least, "{theme:?} {slot} {found}");
+                assert!(found >= least, "{choice:?} {slot} {found}");
             }
         }
     }
@@ -1474,7 +1484,7 @@ mod tests {
             label("dev", RefKind::LocalBranch),
             label("main", RefKind::LocalBranch),
         ];
-        let (branches, tags) = split_refs(&refs, &HashSet::from(["main"]));
+        let SplitRefs { branches, tags } = split_refs(&refs, &HashSet::from(["main"]));
         let names: Vec<&str> = branches
             .iter()
             .map(|branch| return branch.name.as_str())

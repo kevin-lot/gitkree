@@ -25,13 +25,6 @@ const MAX_LINES: usize = 3;
 /// The app has no terminal: ssh must fail and not ask, and a dead connection must end.
 const SSH_OPTIONS: &str = "-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15";
 
-/// The end of a command.
-pub(crate) struct Ended {
-    pub is_success: bool,
-    /// What the command wrote, its errors too.
-    pub messages: String,
-}
-
 /// Why `git` gives no result.
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -39,6 +32,13 @@ pub enum RunError {
     Output(#[source] io::Error),
     #[error("cannot start git: {0}")]
     Start(#[source] io::Error),
+}
+
+/// The end of a command.
+pub(crate) struct Ended {
+    pub is_success: bool,
+    /// What the command wrote, its errors too.
+    pub messages: String,
 }
 
 /// A `git` command in the worktree of the repository. The folder gives the repository, not the shell

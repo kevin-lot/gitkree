@@ -24,7 +24,9 @@ use zbus::blocking::{
 };
 #[cfg(target_os = "linux")]
 use zbus::zvariant::{
+    self,
     OwnedValue,
+    Structure,
     Value,
 };
 
@@ -98,6 +100,17 @@ impl SystemTheme {
     }
 }
 
+/// The new value of a setting. The portal sends the namespace and the key before it.
+#[cfg(target_os = "linux")]
+fn changed_value<'message>(
+    arguments: &'message Structure<'_>,
+) -> zbus::Result<&'message Value<'message>> {
+    match arguments.fields() {
+        [_, _, value] => return Ok(value),
+        [..] => return Err(zvariant::Error::IncorrectType.into()),
+    }
+}
+
 /// Sends a theme to the app, and wakes it.
 #[cfg(target_os = "linux")]
 fn send(ctx: &egui::Context, sender: &Sender<Theme>, value: &Value<'_>) {
@@ -140,8 +153,8 @@ fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> {
     send(ctx, sender, &now);
     for change in changes {
         let body = change.body();
-        let (_, _, value): (&str, &str, Value<'_>) = body.deserialize().or_error()?;
-        send(ctx, sender, &value);
+        let arguments: Structure<'_> = body.deserialize().or_error()?;
+        send(ctx, sender, changed_value(&arguments).or_error()?);
     }
     return Ok(());
 }
@@ -150,7 +163,24 @@ fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> {
 mod tests {
     use std::sync::mpsc;
 
+    #[cfg(target_os = "linux")]
+    use zbus::Message;
+
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn changed_value_reads_the_arguments_of_the_portal() {
+        let path = "/org/freedesktop/portal/desktop";
+        let message = Message::signal(path, "org.freedesktop.portal.Settings", "SettingChanged")
+            .unwrap()
+            .build(&(NAMESPACE, KEY, Value::U32(1)))
+            .unwrap();
+        let body = message.body();
+        let arguments: Structure<'_> = body.deserialize().unwrap();
+        let value = changed_value(&arguments).unwrap();
+        assert_eq!(theme_of(value), Some(Theme::Dark));
+    }
 
     #[test]
     fn correct_keeps_the_last_theme() {

@@ -40,14 +40,32 @@ use crate::worktree_pattern::{
 };
 
 /// The contrasts of the themes: true for the ones with more contrast.
-const CONTRASTS: [(bool, &str); 2] = [(false, "Normal"), (true, "High")];
+const CONTRASTS: [ListChoice<bool>; 2] = [
+    ListChoice {
+        text: "Normal",
+        value: false,
+    },
+    ListChoice {
+        text: "High",
+        value: true,
+    },
+];
 /// The width of the two lists.
 const LIST_W: f32 = 160.0;
 /// The themes that the user can choose. The user set this order.
-const MODES: [(ThemePreference, &str); 3] = [
-    (ThemePreference::System, "Auto"),
-    (ThemePreference::Light, "Light"),
-    (ThemePreference::Dark, "Dark"),
+const MODES: [ListChoice<ThemePreference>; 3] = [
+    ListChoice {
+        text: "Auto",
+        value: ThemePreference::System,
+    },
+    ListChoice {
+        text: "Light",
+        value: ThemePreference::Light,
+    },
+    ListChoice {
+        text: "Dark",
+        value: ThemePreference::Dark,
+    },
 ];
 const PATTERN_FONT: f32 = 11.0;
 const WIDTH: f32 = 420.0;
@@ -224,8 +242,14 @@ impl OptionsDialog {
     }
 }
 
+/// A choice of a list, and its text.
+struct ListChoice<T> {
+    text: &'static str,
+    value: T,
+}
+
 /// A name, and the list of its choices on the right. True after a click on a choice.
-fn choice_line<T>(ui: &mut egui::Ui, name: &str, choices: &[(T, &str)], chosen: &mut T) -> bool
+fn choice_line<T>(ui: &mut egui::Ui, name: &str, choices: &[ListChoice<T>], chosen: &mut T) -> bool
 where
     T: Copy + PartialEq,
 {
@@ -236,14 +260,14 @@ where
         line.with_layout(right, |end| {
             let shown = choices
                 .iter()
-                .find(|(choice, _)| return choice == chosen)
-                .map_or_default(|(_, text)| return *text);
+                .find(|choice| return choice.value == *chosen)
+                .map_or_default(|choice| return choice.text);
             egui::ComboBox::from_id_salt(name)
                 .selected_text(shown)
                 .width(LIST_W)
                 .show_ui(end, |list| {
-                    for (choice, text) in choices {
-                        let row = list.selectable_value(chosen, *choice, *text);
+                    for choice in choices {
+                        let row = list.selectable_value(chosen, choice.value, choice.text);
                         is_clicked |= row.clicked();
                     }
                 });
@@ -325,9 +349,15 @@ mod tests {
     use super::*;
     use crate::commit_menu;
 
+    struct ShownFrame {
+        answer: Option<Answer>,
+        /// The center of each text.
+        places: HashMap<String, egui::Pos2>,
+    }
+
     /// Clicks a text of the dialog.
     fn click(ctx: &egui::Context, shown: &mut OptionsDialog, text: &str) {
-        let pos = frame(ctx, shown, Vec::new()).1[text];
+        let pos = frame(ctx, shown, Vec::new()).places[text];
         let button = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -364,16 +394,16 @@ mod tests {
             theme: Choice::LightContrast,
             worktrees: None,
         };
-        let answer = frame(&ctx, &mut shown, vec![enter]).0;
+        let answer = frame(&ctx, &mut shown, vec![enter]).answer;
         assert_eq!(answer, Some(Answer::Save(saved)));
     }
 
-    /// Shows the dialog one time: its answer, and the center of each of its texts.
+    /// Shows the dialog one time.
     fn frame(
         ctx: &egui::Context,
         shown: &mut OptionsDialog,
         events: Vec<egui::Event>,
-    ) -> (Option<Answer>, HashMap<String, egui::Pos2>) {
+    ) -> ShownFrame {
         let mut answer = None;
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let input = egui::RawInput {
@@ -394,7 +424,7 @@ mod tests {
                 _ => {}
             }
         }
-        return (answer, places);
+        return ShownFrame { answer, places };
     }
 
     #[test]

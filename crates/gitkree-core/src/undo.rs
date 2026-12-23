@@ -12,6 +12,17 @@ use crate::rebase;
 use crate::reset;
 use crate::settings;
 
+/// Why an undo is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error(transparent)]
+    Rebase(#[from] rebase::Refusal),
+    #[error(transparent)]
+    Reset(#[from] reset::Refusal),
+}
+
 /// An action to undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
@@ -25,22 +36,11 @@ pub struct Order {
     pub to: Oid,
 }
 
-/// Why an undo is refused.
-#[derive(Debug, thiserror::Error)]
-pub enum Refusal {
-    #[error(transparent)]
-    Open(#[from] OpenError),
-    #[error(transparent)]
-    Rebase(#[from] rebase::Refusal),
-    #[error(transparent)]
-    Reset(#[from] reset::Refusal),
-}
-
 /// Moves the branch back to the commit that it had. The commits exist already: nothing is signed.
 ///
 /// # Errors
-/// When the branch moved after the action, when its worktree has changes that are not committed, or when
-/// git refuses. Nothing changes then. An error of the disk can stop the write of the files halfway.
+/// When the branch moved after the action, or when git refuses. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, order: &Order) -> Result<(), Refusal> {
     if order.is_soft {
         let back = reset::Order {

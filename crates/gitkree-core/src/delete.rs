@@ -59,12 +59,10 @@ pub struct Unmerged {
     pub tip: Oid,
 }
 
-/// Deletes the local branch `branch`, a short name, and gives its last commit. The user confirmed the
-/// deletion for the commit `confirmed`.
+/// Deletes a local branch, and gives its last commit. The user saw `confirmed` as this commit.
 ///
 /// # Errors
-/// When a worktree has the branch, when it is the HEAD, when a rebase of it is in progress, when its last
-/// commit is not `confirmed` any more, or when git refuses. Nothing changes then.
+/// When a worktree has the branch, or when the branch moved. Nothing changes then.
 pub fn branch(project: &Path, branch: &str, confirmed: Oid) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = deletable(&repo, branch).or_error()?;
@@ -80,7 +78,7 @@ pub fn branch(project: &Path, branch: &str, confirmed: Oid) -> Result<Oid, Refus
     return Ok(tip);
 }
 
-/// Tells what the deletion of the local branch `branch`, a short name, loses.
+/// Tells what the deletion of a local branch loses.
 ///
 /// # Errors
 /// When the deletion is not possible: see [`branch`].
@@ -158,12 +156,17 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        TestFile,
+        TestRepository,
+        text_file,
+    };
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
     #[test]
     fn a_branch_in_main_loses_nothing() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.config()
@@ -182,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_branch_of_a_worktree_or_the_head_stays() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let head = plan(dir.path(), "main").unwrap_err();
         assert!(matches!(head, Refusal::InWorktree(_)), "{head}");
         let root = repo.refname_to_id(MAIN).unwrap();
@@ -199,16 +202,16 @@ mod tests {
 
     #[test]
     fn a_branch_with_a_squash_merge_loses_nothing() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let first = commit(&repo, FEATURE, "login", &[("a", "2")], &[root]);
-        let fix = commit(&repo, FEATURE, "fix", &[("a", "3")], &[first]);
-        let squash = commit(&repo, MAIN, "squash", &[("a", "3")], &[root]);
+        let first = commit(&repo, FEATURE, "login", &[text_file("a", "2")], &[root]);
+        let fix = commit(&repo, FEATURE, "fix", &[text_file("a", "3")], &[first]);
+        let squash = commit(&repo, MAIN, "squash", &[text_file("a", "3")], &[root]);
         let found = plan(dir.path(), "feature").unwrap();
         assert_eq!((found.count, found.skipped.len()), (0, 2));
         assert_eq!(found.skipped[1].into, squash);
         assert!(found.is_in_main);
-        let new = commit(&repo, FEATURE, "new", &[("a", "4")], &[fix]);
+        let new = commit(&repo, FEATURE, "new", &[text_file("a", "4")], &[fix]);
         let more = plan(dir.path(), "feature").unwrap();
         assert_eq!((more.count, more.skipped.len()), (1, 2), "a later commit");
         // Its upstream has the later commit, and main does not
@@ -227,9 +230,9 @@ mod tests {
 
     #[test]
     fn a_branch_with_commits_of_its_own_tells_what_it_loses() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let own = commit(&repo, FEATURE, "own", &[("a", "2")], &[root]);
+        let own = commit(&repo, FEATURE, "own", &[text_file("a", "2")], &[root]);
         repo.set_head(MAIN).unwrap();
         assert_eq!(
             plan(dir.path(), "feature").unwrap(),
@@ -249,10 +252,10 @@ mod tests {
 
     #[test]
     fn a_missing_file_does_not_prevent_the_deletion() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let own = commit(&repo, FEATURE, "login", &[("a", "2")], &[root]);
-        commit(&repo, MAIN, "squash", &[("a", "2")], &[root]);
+        let own = commit(&repo, FEATURE, "login", &[text_file("a", "2")], &[root]);
+        commit(&repo, MAIN, "squash", &[text_file("a", "2")], &[root]);
         let tree = repo.find_commit(own).unwrap().tree_id().to_string();
         let (folder, file) = tree.split_at(2);
         fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
@@ -265,11 +268,11 @@ mod tests {
         repo: &Repository,
         reference: &str,
         message: &str,
-        files: &[(&str, &str)],
+        files: &[TestFile<'_>],
         parents: &[Oid],
     ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
+        for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
@@ -288,11 +291,11 @@ mod tests {
         return oid;
     }
 
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head(MAIN).unwrap();
-        commit(&repo, MAIN, "root", &[("a", "1")], &[]);
-        return (dir, repo);
+        commit(&repo, MAIN, "root", &[text_file("a", "1")], &[]);
+        return TestRepository { dir, repo };
     }
 }

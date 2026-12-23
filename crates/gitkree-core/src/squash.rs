@@ -1,8 +1,5 @@
-//! Finds the commits of a branch whose changes are already in a different branch, such as after a squash merge.
-//!
-//! A squash merge writes one commit with other ids: git does not see that the work is there, and a rebase of the
-//! branch has a conflict with its own changes. So each candidate is tested: the same squash is done in memory, and it
-//! must give the same files.
+//! Finds the commits of a branch whose changes are already in a different branch.
+//! A squash merge writes other ids: the same squash, in memory, must give the same files.
 
 use std::collections::BTreeSet;
 use std::slice;
@@ -300,42 +297,53 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::TestRepository;
+
+    /// The new text of a line, by its number.
+    struct Change<'text> {
+        line: usize,
+        text: &'text str,
+    }
 
     #[test]
     fn a_change_near_the_same_lines_does_not_hide_the_squash() {
-        let (_dir, repo) = repository();
+        let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[(10, "ten")], &[(10, "TEN")]]);
-        let near = commit(&repo, &lines(&[(12, "twelve")]), &[root]);
-        let squash = commit(&repo, &lines(&[(10, "TEN"), (12, "twelve")]), &[near]);
+        let own = branch(&repo, root, &[&[at(10, "ten")], &[at(10, "TEN")]]);
+        let near = commit(&repo, &lines(&[at(12, "twelve")]), &[root]);
+        let squash = commit(&repo, &lines(&[at(10, "TEN"), at(12, "twelve")]), &[near]);
         assert_eq!(found(&repo, &own, squash), [squash, squash]);
     }
 
     #[test]
     fn a_different_change_of_the_same_file_is_not_a_squash() {
-        let (_dir, repo) = repository();
+        let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[(10, "ten")], &[(10, "TEN")]]);
-        let rival = commit(&repo, &lines(&[(10, "rival")]), &[root]);
-        let near = commit(&repo, &lines(&[(10, "rival"), (3, "three")]), &[rival]);
+        let own = branch(&repo, root, &[&[at(10, "ten")], &[at(10, "TEN")]]);
+        let rival = commit(&repo, &lines(&[at(10, "rival")]), &[root]);
+        let near = commit(&repo, &lines(&[at(10, "rival"), at(3, "three")]), &[rival]);
         assert_eq!(found(&repo, &own, near), []);
         assert_eq!(found(&repo, &[], near), []);
     }
 
     #[test]
     fn a_merge_in_the_branch_gives_all_the_commits_or_none() {
-        let (_dir, repo) = repository();
+        let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[(10, "ten")]]);
-        let side = commit(&repo, &lines(&[(3, "three")]), &[root]);
+        let own = branch(&repo, root, &[&[at(10, "ten")]]);
+        let side = commit(&repo, &lines(&[at(3, "three")]), &[root]);
         // The branch merges the other one, then continues
-        let merge = commit(&repo, &lines(&[(3, "three"), (10, "ten")]), &[own[0], side]);
-        let text = lines(&[(3, "three"), (10, "TEN")]);
+        let merge = commit(
+            &repo,
+            &lines(&[at(3, "three"), at(10, "ten")]),
+            &[own[0], side],
+        );
+        let text = lines(&[at(3, "three"), at(10, "TEN")]);
         let last = commit(&repo, &text, &[merge]);
         let squash = commit(&repo, &text, &[side]);
         let commits = [own[0], merge, last];
         assert_eq!(found(&repo, &commits, squash), [squash; 3]);
-        let part = commit(&repo, &lines(&[(3, "three"), (10, "ten")]), &[side]);
+        let part = commit(&repo, &lines(&[at(3, "three"), at(10, "ten")]), &[side]);
         assert_eq!(found(&repo, &commits, part), []);
         let alone = commit(&repo, "alone", &[]);
         assert_eq!(found(&repo, &commits, alone), [], "no common commit");
@@ -343,25 +351,25 @@ mod tests {
 
     #[test]
     fn a_reverted_squash_does_not_count_until_a_new_one() {
-        let (_dir, repo) = repository();
+        let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[(10, "ten")], &[(10, "TEN")]]);
-        let squash = commit(&repo, &lines(&[(10, "TEN")]), &[root]);
-        let near = commit(&repo, &lines(&[(10, "TEN"), (3, "three")]), &[squash]);
+        let own = branch(&repo, root, &[&[at(10, "ten")], &[at(10, "TEN")]]);
+        let squash = commit(&repo, &lines(&[at(10, "TEN")]), &[root]);
+        let near = commit(&repo, &lines(&[at(10, "TEN"), at(3, "three")]), &[squash]);
         assert_eq!(found(&repo, &own, near), [squash; 2]);
-        let revert = commit(&repo, &lines(&[(3, "three")]), &[near]);
+        let revert = commit(&repo, &lines(&[at(3, "three")]), &[near]);
         assert_eq!(found(&repo, &own, revert), []);
-        let again = commit(&repo, &lines(&[(10, "TEN"), (3, "three")]), &[revert]);
+        let again = commit(&repo, &lines(&[at(10, "TEN"), at(3, "three")]), &[revert]);
         assert_eq!(found(&repo, &own, again), [again; 2]);
     }
 
     #[test]
     fn a_search_writes_nothing_in_the_project() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[(10, "ten")]]);
-        let near = commit(&repo, &lines(&[(3, "three")]), &[root]);
-        let rival = commit(&repo, &lines(&[(3, "three"), (17, "rival")]), &[near]);
+        let own = branch(&repo, root, &[&[at(10, "ten")]]);
+        let near = commit(&repo, &lines(&[at(3, "three")]), &[root]);
+        let rival = commit(&repo, &lines(&[at(3, "three"), at(17, "rival")]), &[near]);
         let count = || {
             return fs::read_dir(dir.path().join(".git/objects"))
                 .unwrap()
@@ -373,8 +381,12 @@ mod tests {
         assert_eq!(count(), before);
     }
 
+    const fn at(line: usize, text: &str) -> Change<'_> {
+        return Change { line, text };
+    }
+
     /// The commits of a branch: each one has these lines.
-    fn branch(repo: &Repository, root: Oid, changes: &[&[(usize, &str)]]) -> Vec<Oid> {
+    fn branch(repo: &Repository, root: Oid, changes: &[&[Change<'_>]]) -> Vec<Oid> {
         let mut last = root;
         return changes
             .iter()
@@ -403,17 +415,22 @@ mod tests {
 
     #[test]
     fn each_squash_of_a_pile_of_branches_is_found() {
-        let (_dir, repo) = repository();
+        let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
         // The second branch changes the line of the first one
         let own = branch(
             &repo,
             root,
-            &[&[(10, "a")], &[(10, "b")], &[(10, "c")], &[(10, "d")]],
+            &[
+                &[at(10, "a")],
+                &[at(10, "b")],
+                &[at(10, "c")],
+                &[at(10, "d")],
+            ],
         );
-        let first = commit(&repo, &lines(&[(10, "b")]), &[root]);
-        let other = commit(&repo, &lines(&[(10, "b"), (3, "three")]), &[first]);
-        let second = commit(&repo, &lines(&[(10, "c"), (3, "three")]), &[other]);
+        let first = commit(&repo, &lines(&[at(10, "b")]), &[root]);
+        let other = commit(&repo, &lines(&[at(10, "b"), at(3, "three")]), &[first]);
+        let second = commit(&repo, &lines(&[at(10, "c"), at(3, "three")]), &[other]);
         assert_eq!(found(&repo, &own, second), [first, first, second]);
     }
 
@@ -427,24 +444,24 @@ mod tests {
     }
 
     /// A file of 20 lines, with these changes.
-    fn lines(changes: &[(usize, &str)]) -> String {
+    fn lines(changes: &[Change<'_>]) -> String {
         return (1..=20_usize)
             .map(|number| {
                 let text = changes
                     .iter()
-                    .find(|(line, _)| return *line == number)
+                    .find(|change| return change.line == number)
                     .map_or_else(
                         || return number.to_string(),
-                        |(_, text)| return (*text).to_owned(),
+                        |change| return change.text.to_owned(),
                     );
                 return format!("{text}\n");
             })
             .collect();
     }
 
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 }

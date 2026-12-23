@@ -72,7 +72,7 @@ impl RewriteDialog {
 
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        let (title, button) = title(&self.order.edit);
+        let Texts { button, title } = texts(&self.order.edit);
         theme::title(ui, title);
         ui.label(RichText::new(format!("On the branch {}", self.order.branch)).weak());
         let is_ready = match text_mut(&mut self.order.edit) {
@@ -116,6 +116,12 @@ impl RewriteDialog {
     }
 }
 
+/// The texts of the dialog that depend on the change.
+struct Texts {
+    button: &'static str,
+    title: String,
+}
+
 /// The number of the commits that the change writes again and that a remote has. A revert only adds a commit.
 pub(crate) fn pushed(snap: &RepoSnapshot, order: &Order) -> usize {
     let oldest = match &order.edit {
@@ -144,28 +150,22 @@ const fn text_mut(edit: &mut Edit) -> Option<&mut String> {
     }
 }
 
-/// The title of the dialog, and the text of its button.
-fn title(edit: &Edit) -> (String, &'static str) {
-    match edit {
-        Edit::Message { commit, .. } => {
-            return (format!("Message of {}", git::short_id(*commit)), "Save");
-        }
-        Edit::MoveDown(commit) => {
-            return (format!("Move {} down", git::short_id(*commit)), "Move");
-        }
-        Edit::MoveUp(commit) => return (format!("Move {} up", git::short_id(*commit)), "Move"),
-        Edit::Revert { commit, .. } => {
-            return (format!("Revert {}", git::short_id(*commit)), "Revert");
-        }
+fn texts(edit: &Edit) -> Texts {
+    let (title, button) = match edit {
+        Edit::Message { commit, .. } => (format!("Message of {}", git::short_id(*commit)), "Save"),
+        Edit::MoveDown(commit) => (format!("Move {} down", git::short_id(*commit)), "Move"),
+        Edit::MoveUp(commit) => (format!("Move {} up", git::short_id(*commit)), "Move"),
+        Edit::Revert { commit, .. } => (format!("Revert {}", git::short_id(*commit)), "Revert"),
         Edit::Squash { newest, oldest, .. } => {
             let title = format!(
                 "Squash from {} to {}",
                 git::short_id(*oldest),
                 git::short_id(*newest)
             );
-            return (title, "Squash");
+            (title, "Squash")
         }
-    }
+    };
+    return Texts { button, title };
 }
 
 #[cfg(test)]

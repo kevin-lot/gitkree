@@ -38,6 +38,11 @@ pub(crate) const UNIFIED: &str = regular::ROWS;
 /// The whitespace of a diff: a pilcrow.
 pub(crate) const WHITESPACE: &str = regular::PARAGRAPH;
 
+pub(crate) struct StageButton {
+    pub hint: &'static str,
+    pub icon: &'static str,
+}
+
 /// The icon of a kind of change.
 pub(crate) const fn change_icon(kind: ChangeKind) -> &'static str {
     match kind {
@@ -65,10 +70,20 @@ pub(crate) const fn stage_all(action: Action) -> &'static str {
     }
 }
 
-/// The icon of the button of a file row, and its hint.
-pub(crate) const fn stage_icon(action: Action) -> (&'static str, &'static str) {
+/// The button of a file row.
+pub(crate) const fn stage_button(action: Action) -> StageButton {
     match action {
-        Action::Stage => return (regular::PLUS_CIRCLE, "Stage"),
-        Action::Unstage => return (regular::MINUS_CIRCLE, "Unstage"),
+        Action::Stage => {
+            return StageButton {
+                hint: "Stage",
+                icon: regular::PLUS_CIRCLE,
+            };
+        }
+        Action::Unstage => {
+            return StageButton {
+                hint: "Unstage",
+                icon: regular::MINUS_CIRCLE,
+            };
+        }
     }
 }

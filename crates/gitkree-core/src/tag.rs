@@ -17,15 +17,6 @@ use crate::push;
 
 pub(crate) const TAG_PREFIX: &str = "refs/tags/";
 
-/// A tag to create.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    pub at: Oid,
-    pub name: String,
-    /// The remote that gets the tag.
-    pub remote: Option<String>,
-}
-
 /// Why a tag is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -42,6 +33,15 @@ pub enum Refusal {
         "the tag is created, but not pushed: {0} has a tag with this name at a different commit"
     )]
     Taken(String),
+}
+
+/// A tag to create.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub at: Oid,
+    pub name: String,
+    /// The remote that gets the tag.
+    pub remote: Option<String>,
 }
 
 /// Creates a lightweight tag. A tag with this name stays as it is.

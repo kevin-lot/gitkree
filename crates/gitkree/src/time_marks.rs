@@ -18,18 +18,37 @@ const DAY: i64 = 24 * HOUR;
 const HOUR: i64 = 60 * 60;
 const MONTH: i64 = 30 * DAY;
 /// The units of the texts, from the longest.
-const UNITS: [(i64, &str); 5] = [
-    (YEAR, "year"),
-    (MONTH, "month"),
-    (WEEK, "week"),
-    (DAY, "day"),
-    (HOUR, "hour"),
+const UNITS: [Unit; 5] = [
+    Unit {
+        name: "year",
+        seconds: YEAR,
+    },
+    Unit {
+        name: "month",
+        seconds: MONTH,
+    },
+    Unit {
+        name: "week",
+        seconds: WEEK,
+    },
+    Unit {
+        name: "day",
+        seconds: DAY,
+    },
+    Unit {
+        name: "hour",
+        seconds: HOUR,
+    },
 ];
 const WEEK: i64 = 7 * DAY;
 const YEAR: i64 = 365 * DAY;
 
+struct Unit {
+    name: &'static str,
+    seconds: i64,
+}
+
 /// The text of the mark above each row that starts an age. `times` gives the time of each row.
-///
 /// The graph can put a recent commit below an old one: an age has its mark one time only.
 pub(crate) fn marks(times: impl Iterator<Item = i64>, now: i64) -> BTreeMap<usize, String> {
     let mut oldest = 0;
@@ -60,7 +79,7 @@ fn marked_age(age: i64) -> i64 {
 fn text(age: i64) -> String {
     return UNITS
         .into_iter()
-        .map(|(unit, name)| return (age.div_euclid(unit), name))
+        .map(|unit| return (age.div_euclid(unit.seconds), unit.name))
         .find(|(count, _)| return *count > 0)
         .map_or_default(|(count, name)| {
             let plural = match count {
@@ -79,20 +98,26 @@ mod tests {
 
     #[test]
     fn a_gap_has_only_the_mark_of_its_oldest_age() {
-        assert_eq!(texts(&[20 * 60, 8 * DAY]), [(1, "1 week ago".to_owned())]);
+        assert_eq!(
+            texts(&[20 * 60, 8 * DAY]),
+            BTreeMap::from([(1, "1 week ago".to_owned())])
+        );
     }
 
     #[test]
     fn a_mark_starts_at_its_exact_age() {
-        assert_eq!(texts(&[HOUR - 1]), []);
-        assert_eq!(texts(&[HOUR]), [(0, "1 hour ago".to_owned())]);
+        assert!(texts(&[HOUR - 1]).is_empty());
+        assert_eq!(
+            texts(&[HOUR]),
+            BTreeMap::from([(0, "1 hour ago".to_owned())])
+        );
     }
 
     #[test]
     fn a_recent_commit_below_an_old_one_adds_no_mark() {
         assert_eq!(
             texts(&[DAY, HOUR, DAY, 3 * DAY]),
-            [(0, "1 day ago".to_owned()), (3, "3 days ago".to_owned())]
+            BTreeMap::from([(0, "1 day ago".to_owned()), (3, "3 days ago".to_owned())])
         );
     }
 
@@ -111,10 +136,7 @@ mod tests {
             .into_iter()
             .chain([YEAR, 2 * YEAR, 10 * YEAR])
             .collect();
-        let found: Vec<String> = texts(&ages)
-            .into_iter()
-            .map(|(_, text)| return text)
-            .collect();
+        let found: Vec<String> = texts(&ages).into_values().collect();
         assert_eq!(
             found,
             [
@@ -135,9 +157,7 @@ mod tests {
     }
 
     /// The rows and the texts of the marks, for commits of these ages.
-    fn texts(ages: &[i64]) -> Vec<(usize, String)> {
-        return marks(ages.iter().map(|age| return NOW.saturating_sub(*age)), NOW)
-            .into_iter()
-            .collect();
+    fn texts(ages: &[i64]) -> BTreeMap<usize, String> {
+        return marks(ages.iter().map(|age| return NOW.saturating_sub(*age)), NOW);
     }
 }

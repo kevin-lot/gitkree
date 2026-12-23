@@ -1,6 +1,5 @@
-//! The scroll of a touchpad on Wayland. winit tells neither that the events come from a touchpad, nor
-//! how the content continues when the fingers leave it: each app must calculate it. Remove this module
-//! when winit or egui does it.
+//! The scroll of a touchpad on Wayland. winit does not tell how the content continues when the
+//! fingers leave it. Remove this module when winit or egui does it.
 
 use std::mem;
 use std::time::Duration;
@@ -33,8 +32,8 @@ const STOP_SPEED: f32 = 15.0;
 #[derive(Default)]
 pub(crate) struct Touchpad {
     glide: Option<Glide>,
-    /// The last moves of the fingers: their times and their distances.
-    moves: Vec<(f64, Vec2)>,
+    /// The last moves of the fingers.
+    moves: Vec<Move>,
 }
 
 impl Touchpad {
@@ -73,22 +72,19 @@ impl Touchpad {
 
     /// The speed of the fingers when they leave the touchpad, in points per second.
     fn end_speed(&self, time: f64) -> Vec2 {
-        let recent: Vec<&(f64, Vec2)> = self
+        let recent: Vec<&Move> = self
             .moves
             .iter()
-            .filter(|(moved_at, _)| return time - moved_at < REST_TIME)
+            .filter(|found| return time - found.time < REST_TIME)
             .collect();
         let (start, others) = match recent.as_slice() {
             [] => return Vec2::ZERO,
-            [(start, _), others @ ..] => (*start, others),
+            [first, others @ ..] => (first.time, others),
         };
         // The distance of the first move comes from the time before it
-        let (x, y, end) =
-            others
-                .iter()
-                .fold((0.0, 0.0, start), |(x, y, _), (moved_at, distance)| {
-                    return (x + distance.x, y + distance.y, *moved_at);
-                });
+        let (x, y, end) = others.iter().fold((0.0, 0.0, start), |(x, y, _), found| {
+            return (x + found.distance.x, y + found.distance.y, found.time);
+        });
         let duration = seconds(end - start);
         if duration <= 0.0 {
             return Vec2::ZERO;
@@ -150,7 +146,7 @@ impl Touchpad {
                 let is_rested = self
                     .moves
                     .last()
-                    .is_none_or(|(moved_at, _)| return time - moved_at >= REST_TIME);
+                    .is_none_or(|found| return time - found.time >= REST_TIME);
                 // egui ignores the distance of a start
                 if is_rested || phase == TouchPhase::Start {
                     self.moves.clear();
@@ -165,15 +161,18 @@ impl Touchpad {
     /// Keeps a move of the fingers. All the moves of an input have the same time.
     fn record(&mut self, time: f64, delta: Vec2) {
         match self.moves.last_mut() {
-            Some((moved_at, distance)) if *moved_at >= time => {
-                *distance = Vec2::new(distance.x + delta.x, distance.y + delta.y);
+            Some(last) if last.time >= time => {
+                last.distance = Vec2::new(last.distance.x + delta.x, last.distance.y + delta.y);
                 return;
             }
             None | Some(_) => {}
         }
         self.moves
-            .retain(|(moved_at, _)| return time - moved_at < REST_TIME);
-        self.moves.push((time, delta));
+            .retain(|found| return time - found.time < REST_TIME);
+        self.moves.push(Move {
+            distance: delta,
+            time,
+        });
     }
 
     /// Moves the content for the time since the last input.
@@ -211,6 +210,12 @@ struct Glide {
     time: f64,
     /// In points per second.
     velocity: Vec2,
+}
+
+/// A move of the fingers.
+struct Move {
+    distance: Vec2,
+    time: f64,
 }
 
 fn scale(vector: Vec2, factor: f32) -> Vec2 {

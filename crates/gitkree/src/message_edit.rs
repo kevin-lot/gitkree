@@ -279,8 +279,8 @@ mod tests {
             let ctx = theme::tests::context();
             let mut shown = MessageEdit::new(&commit(3, &[2]));
             text.clone_into(&mut shown.text);
-            frame(&ctx, &mut shown, (branches, old), Vec::new());
-            let answer = frame(&ctx, &mut shown, (branches, old), enter());
+            frame(&ctx, &mut shown, branches, old, Vec::new());
+            let answer = frame(&ctx, &mut shown, branches, old, enter());
             let order = Order {
                 branch: "shop-cart".to_owned(),
                 edit: Edit::Message {
@@ -290,7 +290,7 @@ mod tests {
                 tip: oid(4),
             };
             assert_eq!(answer, expected.then_some(Answer::Save(order)), "{text}");
-            let again = frame(&ctx, &mut shown, (branches, old), enter());
+            let again = frame(&ctx, &mut shown, branches, old, enter());
             assert_eq!(again, None, "one time");
             let follow = Follow {
                 depth: 1,
@@ -332,7 +332,8 @@ mod tests {
     fn frame(
         ctx: &egui::Context,
         shown: &mut MessageEdit,
-        (targets, old): (&[Target], &str),
+        targets: &[Target],
+        old: &str,
         events: Vec<egui::Event>,
     ) -> Option<Answer> {
         let input = egui::RawInput {

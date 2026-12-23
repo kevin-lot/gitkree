@@ -21,13 +21,6 @@ use crate::rebase::{
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
-/// What a cherry-pick did: the old commit of the branch and its new one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Picked {
-    pub new_tip: Oid,
-    pub old_tip: Oid,
-}
-
 /// Why a cherry-pick is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -46,13 +39,18 @@ pub enum Refusal {
     Root,
 }
 
-/// Applies commits on the local branch `branch`, a short name: the first one of `commits` first. The new
-/// commits keep the author and the message.
+/// What a cherry-pick did: the old commit of the branch and its new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub new_tip: Oid,
+    pub old_tip: Oid,
+}
+
+/// Applies commits on a local branch, the first one of `commits` first.
 ///
 /// # Errors
-/// When the branch has the changes already, when a commit has a conflict or is a merge, when the
-/// worktree of the branch has changes that are not committed, or when git refuses. Nothing changes
-/// then. An error of the disk can stop the write of the files halfway.
+/// When a commit has a conflict or is a merge. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, commits: &[Oid], branch: &str) -> Result<Picked, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let old_tip = repo
@@ -115,18 +113,35 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        TestFile,
+        TestRepository,
+        text_file,
+    };
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
 
     #[test]
     fn a_commit_of_main_goes_on_the_branch_and_its_files_follow() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let fix = commit(&repo, MAIN, "fix", &[("a", "1"), ("b", "2")], &[root]);
+        let fix = commit(
+            &repo,
+            MAIN,
+            "fix",
+            &[text_file("a", "1"), text_file("b", "2")],
+            &[root],
+        );
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.set_head(FEATURE).unwrap();
-        let own = commit(&repo, FEATURE, "own", &[("a", "1"), ("c", "3")], &[root]);
+        let own = commit(
+            &repo,
+            FEATURE,
+            "own",
+            &[text_file("a", "1"), text_file("c", "3")],
+            &[root],
+        );
         let picked = apply(dir.path(), &[fix], "feature").unwrap();
         assert_eq!(picked.old_tip, own);
         assert_eq!(repo.refname_to_id(FEATURE).unwrap(), picked.new_tip);
@@ -140,16 +155,16 @@ mod tests {
 
     #[test]
     fn an_unsafe_cherry_pick_is_refused() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let fix = commit(&repo, MAIN, "fix", &[("a", "fixed")], &[root]);
+        let fix = commit(&repo, MAIN, "fix", &[text_file("a", "fixed")], &[root]);
         let in_main = apply(dir.path(), &[fix], "main").unwrap_err();
         assert!(matches!(in_main, Refusal::AlreadyThere), "{in_main}");
         let first = apply(dir.path(), &[root], "main").unwrap_err();
         assert!(matches!(first, Refusal::AlreadyThere), "{first}");
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.set_head(FEATURE).unwrap();
-        let other = commit(&repo, FEATURE, "other", &[("a", "other")], &[root]);
+        let other = commit(&repo, FEATURE, "other", &[text_file("a", "other")], &[root]);
         let conflict = apply(dir.path(), &[fix], "feature").unwrap_err();
         assert!(
             matches!(
@@ -176,11 +191,11 @@ mod tests {
         repo: &Repository,
         reference: &str,
         message: &str,
-        files: &[(&str, &str)],
+        files: &[TestFile<'_>],
         parents: &[Oid],
     ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
+        for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
@@ -201,11 +216,23 @@ mod tests {
 
     #[test]
     fn commits_go_on_a_free_branch_in_their_order_or_not_at_all() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
         repo.reference(FEATURE, root, false, "test").unwrap();
-        let one = commit(&repo, MAIN, "one", &[("a", "1"), ("b", "1")], &[root]);
-        let two = commit(&repo, MAIN, "two", &[("a", "1"), ("b", "2")], &[one]);
+        let one = commit(
+            &repo,
+            MAIN,
+            "one",
+            &[text_file("a", "1"), text_file("b", "1")],
+            &[root],
+        );
+        let two = commit(
+            &repo,
+            MAIN,
+            "two",
+            &[text_file("a", "1"), text_file("b", "2")],
+            &[one],
+        );
         // The second one needs the first one
         let wrong = apply(dir.path(), &[two, one], "feature").unwrap_err();
         assert!(
@@ -219,7 +246,7 @@ mod tests {
         assert_eq!(last.parent(0).unwrap().parent_id(0).unwrap(), root);
     }
 
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head(MAIN).unwrap();
@@ -231,7 +258,7 @@ mod tests {
         ] {
             config.set_str(key, value).unwrap();
         }
-        commit(&repo, MAIN, "root", &[("a", "1")], &[]);
-        return (dir, repo);
+        commit(&repo, MAIN, "root", &[text_file("a", "1")], &[]);
+        return TestRepository { dir, repo };
     }
 }

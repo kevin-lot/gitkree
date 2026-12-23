@@ -31,24 +31,6 @@ use crate::git_program::{
     RunError,
 };
 
-/// The commit that a worktree got.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Created {
-    /// The commit that an amend replaces.
-    pub amended: Option<Oid>,
-    /// The short name of the branch.
-    pub branch: String,
-    pub oid: Oid,
-}
-
-/// The commit that the user asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    /// The last commit of the branch, when the new commit replaces it.
-    pub amended: Option<Oid>,
-    pub message: String,
-}
-
 /// Why there is no commit.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -82,12 +64,28 @@ pub enum Refusal {
     Submodule(PathBuf),
 }
 
-/// Commits the staged files of the worktree in this folder, as `git commit`, or as `git commit --amend`. The
-/// files that are not staged stay as they are. It blocks until the end of the hooks.
+/// The commit that a worktree got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Created {
+    /// The commit that an amend replaces.
+    pub amended: Option<Oid>,
+    /// The short name of the branch.
+    pub branch: String,
+    pub oid: Oid,
+}
+
+/// The commit that the user asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The last commit of the branch, when the new commit replaces it.
+    pub amended: Option<Oid>,
+    pub message: String,
+}
+
+/// Commits the staged files of the worktree in this folder. It blocks until the end of the hooks.
 ///
 /// # Errors
-/// When the message is empty, when no file is staged, when the worktree has no branch or has an
-/// operation in progress, when a submodule is staged, when the commit to amend is not the last one, or when `git` refuses: a hook that fails, or no key to sign, for example.
+/// When no file is staged, or when `git` refuses, for example after a hook that fails.
 pub fn create(worktree: &Path, order: &Order) -> Result<Created, Refusal> {
     if order.message.trim().is_empty() {
         return Err(Refusal::NoMessage);
@@ -192,13 +190,14 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::TestRepository;
     use crate::reset;
 
     const MESSAGE: &str = "feat: add a\n\n#12 is \"done\"\n";
 
     #[test]
     fn an_amend_replaces_the_last_commit_only() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
         stage(&dir, &repo, "b");
         let mut amend = order("fix: a and b\n");
@@ -228,7 +227,7 @@ mod tests {
 
     #[test]
     fn create_commits_the_staged_files_only() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         fs::write(dir.path().join("b"), "not staged").unwrap();
         let created = create(dir.path(), &order(MESSAGE)).unwrap();
         let head = repo.head().unwrap();
@@ -250,7 +249,7 @@ mod tests {
     fn create_gives_all_the_messages_of_a_hook_that_fails() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let hook = repo.path().join("hooks").join("pre-commit");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(
@@ -266,7 +265,7 @@ mod tests {
 
     #[test]
     fn create_refuses_a_staged_submodule() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
         stage(&dir, &repo, "c");
         let mut index = repo.index().unwrap();
@@ -285,7 +284,7 @@ mod tests {
 
     #[test]
     fn create_refuses_an_empty_message_a_free_head_and_a_merge() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         assert!(matches!(
             create(dir.path(), &order(" \n")),
             Err(Refusal::NoMessage)
@@ -314,7 +313,7 @@ mod tests {
     }
 
     /// A repository with the staged file `a` and no commit. No config of the user signs or adds a hook.
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let mut config = repo.config().unwrap();
@@ -327,7 +326,7 @@ mod tests {
             .set_str("core.hooksPath", hooks.to_str().unwrap())
             .unwrap();
         stage(&dir, &repo, "a");
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     fn stage(dir: &TempDir, repo: &Repository, name: &str) {

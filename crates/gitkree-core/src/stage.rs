@@ -1,6 +1,5 @@
 //! Stages and unstages the files of a worktree, as `git add` and `git restore --staged`.
-//!
-//! Only the index changes: the files on the disk stay. The worker runs it.
+//! Only the index changes: the files on the disk stay.
 
 use std::path::{
     Path,
@@ -41,15 +40,6 @@ pub enum Files {
     One(ChangedFile),
 }
 
-/// A change of the index of a worktree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    pub action: Action,
-    pub files: Files,
-    /// The folder of the worktree.
-    pub worktree: PathBuf,
-}
-
 /// Why the index does not change.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -64,12 +54,19 @@ pub enum Refusal {
     Open(#[from] OpenError),
 }
 
+/// A change of the index of a worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub action: Action,
+    pub files: Files,
+    /// The folder of the worktree.
+    pub worktree: PathBuf,
+}
+
 /// Changes the index of the worktree of the order, and gives the number of the paths that change.
-/// Nothing changes when a file is refused.
 ///
 /// # Errors
-/// When a file uses a filter with a driver, or when git refuses: an other program holds the lock of
-/// the index, for example.
+/// When a file uses a filter with a driver, or when git refuses. Nothing changes then.
 pub fn apply(order: &Order) -> Result<usize, Refusal> {
     let repo = git::open(&order.worktree).or_error()?;
     let files = files_of(order).or_error()?;
@@ -199,10 +196,11 @@ mod tests {
         ChangeKind,
         WorktreeStatus,
     };
+    use crate::fixture::TestRepository;
 
     #[test]
     fn a_deleted_file_with_a_filter_driver_can_be_staged() {
-        let (dir, repo) = committed();
+        let TestRepository { dir, repo } = committed();
         fs::write(dir.path().join(".gitattributes"), "gone filter=lfs\n").unwrap();
         repo.config()
             .unwrap()
@@ -216,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_file_with_a_filter_driver_is_refused() {
-        let (dir, repo) = committed();
+        let TestRepository { dir, repo } = committed();
         fs::write(dir.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
         repo.config()
             .unwrap()
@@ -241,7 +239,7 @@ mod tests {
     }
 
     /// A repository with one commit of the files `f` and `gone`.
-    fn committed() -> (TempDir, Repository) {
+    fn committed() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         for name in ["f", "gone"] {
@@ -256,7 +254,7 @@ mod tests {
         repo.commit(Some("HEAD"), &author, &author, "first", &tree, &[])
             .unwrap();
         drop(tree);
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     fn file(path: &str, kind: ChangeKind) -> ChangedFile {
@@ -284,7 +282,7 @@ mod tests {
 
     #[test]
     fn stage_all_and_unstage_all_move_the_lists() {
-        let (dir, _repo) = committed();
+        let TestRepository { dir, .. } = committed();
         fs::write(dir.path().join("f"), "changed").unwrap();
         fs::write(dir.path().join("new"), "new").unwrap();
         fs::remove_file(dir.path().join("gone")).unwrap();
@@ -301,7 +299,7 @@ mod tests {
 
     #[test]
     fn stage_one_file_leaves_the_others() {
-        let (dir, _repo) = committed();
+        let TestRepository { dir, .. } = committed();
         fs::write(dir.path().join("f"), "changed").unwrap();
         fs::write(dir.path().join("new"), "new").unwrap();
         let one = Files::One(file("new", ChangeKind::Added));
@@ -317,7 +315,7 @@ mod tests {
 
     #[test]
     fn unstage_a_renamed_file_puts_back_its_old_path() {
-        let (dir, _repo) = committed();
+        let TestRepository { dir, .. } = committed();
         fs::rename(dir.path().join("f"), dir.path().join("moved")).unwrap();
         apply(&order(&dir, Action::Stage, Files::All)).unwrap();
         let renamed = status(&dir).staged;

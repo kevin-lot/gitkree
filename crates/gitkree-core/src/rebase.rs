@@ -1,7 +1,5 @@
-//! Rebases a local branch onto a different branch, as `git rebase` does.
-//!
-//! The new commits are made in memory: the branch and its files change only when all the commits
-//! apply. A conflict changes nothing.
+//! Rebases a local branch onto a different branch. The new commits are made in memory: a conflict
+//! changes nothing.
 
 use std::collections::BTreeSet;
 use std::path::{
@@ -41,33 +39,6 @@ use crate::squash::{
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
-/// What a rebase does. The user confirms it, then [`apply`] refuses to do something different.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Plan {
-    /// The short name of the branch.
-    pub branch: String,
-    /// The full name of the branch that gets the commits.
-    pub onto: String,
-    pub onto_tip: Oid,
-    /// The number of the commits of the branch that a remote branch has.
-    pub pushed: usize,
-    /// The first commits of the branch, when `onto` already has their changes: the rebase leaves them out.
-    pub skipped: Vec<Skipped>,
-    /// The last commit of the branch before the rebase.
-    pub tip: Oid,
-    /// The summaries of the commits to write again, the oldest first. Empty when the branch only moves forward.
-    pub written: Vec<String>,
-}
-
-/// What a rebase did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rebased {
-    /// The number of the new commits.
-    pub commits: usize,
-    /// The last commit of the branch after the rebase.
-    pub new_tip: Oid,
-}
-
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -102,22 +73,49 @@ pub enum Refusal {
     UpToDate,
 }
 
+/// What a rebase does. The user confirms it, then [`apply`] refuses to do something different.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The short name of the branch.
+    pub branch: String,
+    /// The full name of the branch that gets the commits.
+    pub onto: String,
+    pub onto_tip: Oid,
+    /// The number of the commits of the branch that a remote branch has.
+    pub pushed: usize,
+    /// The first commits of the branch, when `onto` already has their changes: the rebase leaves them out.
+    pub skipped: Vec<Skipped>,
+    /// The last commit of the branch before the rebase.
+    pub tip: Oid,
+    /// The summaries of the commits to write again, the oldest first. Empty when the branch only moves forward.
+    pub written: Vec<String>,
+}
+
+/// What a rebase did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rebased {
+    /// The number of the new commits.
+    pub commits: usize,
+    /// The last commit of the branch after the rebase.
+    pub new_tip: Oid,
+}
+
 /// Does the rebase that the user confirmed. A commit whose changes are already there is dropped.
 ///
 /// # Errors
-/// When a commit has a conflict, when a branch moved after the plan, or for a reason of [`plan`].
-/// Nothing changes then. An error of the disk can stop the write of the files halfway.
+/// When a commit has a conflict, or when a branch moved after the plan. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, confirmed: &Plan) -> Result<Rebased, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let current = make_plan(&repo, &confirmed.branch, &confirmed.onto).or_error()?;
     if current != *confirmed {
         return Err(Refusal::Moved);
     }
-    let (new_tip, commits) = replay(&repo, confirmed).or_error()?;
+    let rebased = replay(&repo, confirmed).or_error()?;
     let message = format!("rebase: onto {} ({})", confirmed.onto, confirmed.onto_tip);
-    let tips = [confirmed.tip, new_tip];
+    let tips = [confirmed.tip, rebased.new_tip];
     finish(&repo, &confirmed.branch, tips, &message).or_error()?;
-    return Ok(Rebased { commits, new_tip });
+    return Ok(rebased);
 }
 
 /// Refuses a branch whose commits gitkree cannot write again: it does not sign, and the worktree must
@@ -244,8 +242,7 @@ pub(crate) fn pick<'repo>(
     return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
 }
 
-/// Tells what the rebase of a local branch does: `branch` is its short name, and `onto` the full name
-/// of a local or of a remote branch.
+/// Tells what the rebase of a local branch onto the full name of a branch does.
 ///
 /// # Errors
 /// When the rebase is not possible, or not safe: see [`Refusal`].
@@ -366,15 +363,18 @@ fn move_branch(
     return lock.commit();
 }
 
-/// Writes the commits of the plan again, without the skipped ones. It gives the last new commit, and their number.
-fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
+/// Writes the commits of the plan again, without the skipped ones.
+fn replay(repo: &Repository, plan: &Plan) -> Result<Rebased, Refusal> {
     let own = own_commits(repo, plan.tip, plan.onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
     let commits = own.get(plan.skipped.len()..).unwrap_or_default();
     // No commit to write: git needs no user name to move a branch forward
     if commits.is_empty() {
-        return Ok((plan.onto_tip, 0));
+        return Ok(Rebased {
+            commits: 0,
+            new_tip: plan.onto_tip,
+        });
     }
     let committer = repo.signature().map_err(Refusal::Git).or_error()?;
     let mut last = repo
@@ -392,7 +392,10 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
             }
         }
     }
-    return Ok((last.id(), count));
+    return Ok(Rebased {
+        commits: count,
+        new_tip: last.id(),
+    });
 }
 
 fn summaries(repo: &Repository, commits: &[Oid]) -> Result<Vec<String>, git2::Error> {
@@ -454,23 +457,28 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        TestFile,
+        TestRepository,
+        text_file,
+    };
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
 
     #[test]
     fn a_branch_without_a_commit_of_its_own_moves_forward() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let old = commit(
             &repo,
             MAIN,
             "two",
-            &[("a", "1"), ("b", "2")],
+            &[text_file("a", "1"), text_file("b", "2")],
             &[tip(&repo, MAIN)],
         );
         repo.branch("late", &repo.find_commit(old).unwrap(), false)
             .unwrap();
-        let new = commit(&repo, MAIN, "three", &[("a", "3")], &[old]);
+        let new = commit(&repo, MAIN, "three", &[text_file("a", "3")], &[old]);
         // No signature and no user name: there is no new commit
         let mut config = repo.config().unwrap();
         config.set_bool("commit.gpgsign", true).unwrap();
@@ -481,18 +489,24 @@ mod tests {
 
     #[test]
     fn a_commit_that_is_already_there_is_dropped_and_an_empty_one_stays() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = tip(&repo, MAIN);
-        let same = commit(&repo, FEATURE, "same", &[("a", "2")], &[root]);
-        commit(&repo, FEATURE, "empty", &[("a", "2")], &[same]);
-        commit(&repo, MAIN, "main", &[("a", "2"), ("b", "b")], &[root]);
+        let same = commit(&repo, FEATURE, "same", &[text_file("a", "2")], &[root]);
+        commit(&repo, FEATURE, "empty", &[text_file("a", "2")], &[same]);
+        commit(
+            &repo,
+            MAIN,
+            "main",
+            &[text_file("a", "2"), text_file("b", "b")],
+            &[root],
+        );
         assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 1);
         assert_eq!(messages(&repo, FEATURE), ["empty", "main", "root"]);
     }
 
     #[test]
     fn a_conflict_changes_nothing() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         let root = repo
             .find_commit(tip(&repo, MAIN))
             .unwrap()
@@ -502,7 +516,7 @@ mod tests {
             &repo,
             "refs/heads/other",
             "other",
-            &[("a", "other")],
+            &[text_file("a", "other")],
             &[root],
         );
         let next = tip(&repo, "refs/heads/other");
@@ -510,7 +524,7 @@ mod tests {
             &repo,
             "refs/heads/rival",
             "rival",
-            &[("a", "rival")],
+            &[text_file("a", "rival")],
             &[root],
         );
         repo.set_head("refs/heads/other").unwrap();
@@ -528,7 +542,7 @@ mod tests {
 
     #[test]
     fn a_locked_branch_keeps_its_files() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         repo.set_head(FEATURE).unwrap();
         repo.checkout_head(Some(CheckoutBuilder::new().force()))
             .unwrap();
@@ -543,18 +557,24 @@ mod tests {
 
     #[test]
     fn a_missing_old_file_does_not_prevent_the_rebase() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let root = tip(&repo, MAIN);
         commit(
             &repo,
             FEATURE,
             "own",
-            &[("a", "ten\n"), ("b", "b")],
+            &[text_file("a", "ten\n"), text_file("b", "b")],
             &[root],
         );
         // Only this commit has the file with "old"
-        let old = commit(&repo, MAIN, "old", &[("a", "old\n"), ("b", "c")], &[root]);
-        commit(&repo, MAIN, "new", &[("m", "main")], &[old]);
+        let old = commit(
+            &repo,
+            MAIN,
+            "old",
+            &[text_file("a", "old\n"), text_file("b", "c")],
+            &[root],
+        );
+        commit(&repo, MAIN, "new", &[text_file("m", "main")], &[old]);
         let tree = repo.find_commit(old).unwrap().tree_id().to_string();
         let (folder, file) = tree.split_at(2);
         fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
@@ -565,7 +585,7 @@ mod tests {
 
     #[test]
     fn a_plan_counts_the_commits_that_a_remote_branch_has() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         let found = plan(dir.path(), "feature", MAIN).unwrap();
         assert_eq!((found.written.len(), found.pushed), (2, 0));
         let first = repo.find_commit(found.tip).unwrap().parent_id(0).unwrap();
@@ -577,9 +597,9 @@ mod tests {
 
     #[test]
     fn a_plan_that_is_old_is_refused() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         let old = plan(dir.path(), "feature", MAIN).unwrap();
-        let files = [("a", "1"), ("f", "3")];
+        let files = [text_file("a", "1"), text_file("f", "3")];
         let next = commit(&repo, FEATURE, "next", &files, &[old.tip]);
         let error = apply(dir.path(), &old).unwrap_err();
         assert!(matches!(error, Refusal::Moved), "{error}");
@@ -588,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_rebase_keeps_the_authors_and_updates_the_worktree() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         repo.set_head(FEATURE).unwrap();
         repo.checkout_head(Some(CheckoutBuilder::new().force()))
             .unwrap();
@@ -608,7 +628,7 @@ mod tests {
 
     #[test]
     fn a_rebase_updates_the_worktree_of_a_bare_repository() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         repo.set_head(FEATURE).unwrap();
         repo.config().unwrap().set_bool("core.bare", true).unwrap();
         let bare = Repository::open(repo.path()).unwrap();
@@ -627,7 +647,7 @@ mod tests {
 
     #[test]
     fn a_rebase_updates_the_worktree_that_has_the_branch() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         let folder = dir.path().join(".git/linked");
         let reference = repo.find_reference(FEATURE).unwrap();
         let mut options = git2::WorktreeAddOptions::new();
@@ -646,10 +666,14 @@ mod tests {
 
     #[test]
     fn a_squash_merge_of_the_first_commits_is_skipped() {
-        let (dir, repo) = squashed();
+        let TestRepository { dir, repo } = squashed();
         let login = tip(&repo, FEATURE);
         let cart = "refs/heads/cart";
-        let files = [("a", "TEN\n"), ("c", "cart"), ("m", "main")];
+        let files = [
+            text_file("a", "TEN\n"),
+            text_file("c", "cart"),
+            text_file("m", "main"),
+        ];
         commit(&repo, cart, "cart", &files, &[login]);
         let found = plan(dir.path(), "cart", MAIN).unwrap();
         let skipped: Vec<&str> = found
@@ -665,7 +689,7 @@ mod tests {
 
     #[test]
     fn a_squash_merge_of_the_whole_branch_moves_it_forward() {
-        let (dir, repo) = squashed();
+        let TestRepository { dir, repo } = squashed();
         // No signature: there is no new commit
         let mut config = repo.config().unwrap();
         config.set_bool("commit.gpgsign", true).unwrap();
@@ -679,7 +703,7 @@ mod tests {
 
     #[test]
     fn an_impossible_rebase_is_refused() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         let refused = |branch: &str, onto: &str| return plan(dir.path(), branch, onto).unwrap_err();
         let [main, feature] = [MAIN, FEATURE].map(|name| return tip(&repo, name));
         let root = repo.find_commit(main).unwrap().parent_id(0).unwrap();
@@ -687,14 +711,20 @@ mod tests {
             .unwrap();
         let error = refused("feature", "refs/heads/root");
         assert!(matches!(error, Refusal::UpToDate), "{error}");
-        commit(&repo, "refs/heads/alone", "alone", &[("z", "z")], &[]);
+        commit(
+            &repo,
+            "refs/heads/alone",
+            "alone",
+            &[text_file("z", "z")],
+            &[],
+        );
         let unrelated = refused("feature", "refs/heads/alone");
         assert!(matches!(unrelated, Refusal::Unrelated), "{unrelated}");
         commit(
             &repo,
             "refs/heads/merge",
             "merge",
-            &[("a", "1")],
+            &[text_file("a", "1")],
             &[feature, root],
         );
         let merge = refused("merge", MAIN);
@@ -709,7 +739,7 @@ mod tests {
 
     #[test]
     fn an_operation_in_progress_is_refused() {
-        let (dir, repo) = diverged();
+        let TestRepository { dir, repo } = diverged();
         fs::write(
             repo.path().join("MERGE_HEAD"),
             format!("{}\n", tip(&repo, FEATURE)),
@@ -724,11 +754,11 @@ mod tests {
         repo: &Repository,
         reference: &str,
         message: &str,
-        files: &[(&str, &str)],
+        files: &[TestFile<'_>],
         parents: &[Oid],
     ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
+        for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
@@ -748,13 +778,31 @@ mod tests {
     }
 
     /// `main` has one commit after the root, and `feature` has two.
-    fn diverged() -> (TempDir, Repository) {
-        let (dir, repo) = repository();
+    fn diverged() -> TestRepository {
+        let TestRepository { dir, repo } = repository();
         let root = tip(&repo, MAIN);
-        let first = commit(&repo, FEATURE, "f1", &[("a", "1"), ("f", "1")], &[root]);
-        commit(&repo, FEATURE, "f2", &[("a", "1"), ("f", "2")], &[first]);
-        commit(&repo, MAIN, "main", &[("a", "1"), ("m", "main")], &[root]);
-        return (dir, repo);
+        let first = commit(
+            &repo,
+            FEATURE,
+            "f1",
+            &[text_file("a", "1"), text_file("f", "1")],
+            &[root],
+        );
+        commit(
+            &repo,
+            FEATURE,
+            "f2",
+            &[text_file("a", "1"), text_file("f", "2")],
+            &[first],
+        );
+        commit(
+            &repo,
+            MAIN,
+            "main",
+            &[text_file("a", "1"), text_file("m", "main")],
+            &[root],
+        );
+        return TestRepository { dir, repo };
     }
 
     /// The messages of a branch, the last commit first.
@@ -776,7 +824,7 @@ mod tests {
     }
 
     /// A repository with a commit, on `main`.
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head(MAIN).unwrap();
@@ -788,29 +836,29 @@ mod tests {
         ] {
             config.set_str(key, value).unwrap();
         }
-        commit(&repo, MAIN, "root", &[("a", "1")], &[]);
+        commit(&repo, MAIN, "root", &[text_file("a", "1")], &[]);
         assert!(
             repo.find_branch("main", BranchType::Local)
                 .is_ok_and(|main| return main.is_head())
         );
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     /// `feature` has two commits, and `main` has them as one commit, then changes the same file.
-    fn squashed() -> (TempDir, Repository) {
-        let (dir, repo) = repository();
+    fn squashed() -> TestRepository {
+        let TestRepository { dir, repo } = repository();
         let root = tip(&repo, MAIN);
-        let first = commit(&repo, FEATURE, "login", &[("a", "ten\n")], &[root]);
-        commit(&repo, FEATURE, "fix", &[("a", "TEN\n")], &[first]);
-        let squash = commit(&repo, MAIN, "squash", &[("a", "TEN\n")], &[root]);
+        let first = commit(&repo, FEATURE, "login", &[text_file("a", "ten\n")], &[root]);
+        commit(&repo, FEATURE, "fix", &[text_file("a", "TEN\n")], &[first]);
+        let squash = commit(&repo, MAIN, "squash", &[text_file("a", "TEN\n")], &[root]);
         commit(
             &repo,
             MAIN,
             "after",
-            &[("a", "TEN\n"), ("m", "main")],
+            &[text_file("a", "TEN\n"), text_file("m", "main")],
             &[squash],
         );
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     fn tip(repo: &Repository, reference: &str) -> Oid {

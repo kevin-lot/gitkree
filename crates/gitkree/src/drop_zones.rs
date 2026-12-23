@@ -1,6 +1,5 @@
-//! The buttons of a drag. A branch or a commit gives a new branch or a new worktree. A branch can also go away, and
-//! a local branch gets a new name or a new upstream. `origin` gets a new URL, and a worktree goes away. The buttons of a commit are in place of
-//! the titles of the graph, and the others are under the items of the sidebar.
+//! The buttons of a drag: what the user can do with the branch, the commit or the worktree.
+//! The ones of a commit replace the titles of the graph. The others are under the sidebar items.
 
 use eframe::egui::{
     self,
@@ -24,6 +23,7 @@ use crate::drag::{
 use crate::rebase_dialog::short_name;
 use crate::settings_dialog::Field;
 use crate::sidebar::{
+    RemoteParts,
     folder_name,
     remote_parts,
 };
@@ -46,6 +46,11 @@ pub(crate) struct Zone {
     label: &'static str,
     /// What a drop opens, or why the button is off.
     state: Result<Topic, String>,
+}
+
+struct ZoneColors {
+    fill: Color32,
+    text: Color32,
 }
 
 /// The buttons for a dragged commit. More than one commit has none: only a branch gets them.
@@ -184,7 +189,7 @@ fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<To
             return taken.map_or_else(|| return Ok(Topic::DeleteBranch(branch.to_owned())), Err);
         }
     }
-    let (remote, branch) = remote_parts(snap, short_name(full));
+    let RemoteParts { branch, remote } = remote_parts(snap, short_name(full));
     if snap
         .settings
         .remotes
@@ -229,7 +234,7 @@ fn new_zones(branch: Field, start: Result<Start, String>) -> [Zone; 2] {
 fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Result<Topic, String>> {
     let rect = response.rect;
     let is_pointed = response.contains_pointer();
-    let (fill, text) = zone_colors(ui.visuals(), &shown, is_pointed);
+    let ZoneColors { fill, text } = zone_colors(ui.visuals(), &shown, is_pointed);
     ui.painter().rect_filled(rect, theme::RADIUS, fill);
     ui.painter().text(
         rect.center(),
@@ -248,17 +253,26 @@ fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Result<
 }
 
 /// The background of a button, and the color of its text.
-fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Color32, Color32) {
+fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> ZoneColors {
     if shown.state.is_err() {
         let text = visuals.weak_text_color().gamma_multiply(0.6);
-        return (visuals.widgets.inactive.weak_bg_fill, text);
+        return ZoneColors {
+            fill: visuals.widgets.inactive.weak_bg_fill,
+            text,
+        };
     }
     let fill = theme::tint(visuals, shown.color);
     if is_pointed {
         let stronger = fill.lerp_to_gamma(shown.color, 0.35);
-        return (stronger, visuals.strong_text_color());
+        return ZoneColors {
+            fill: stronger,
+            text: visuals.strong_text_color(),
+        };
     }
-    return (fill, theme::ink(visuals, shown.color));
+    return ZoneColors {
+        fill,
+        text: theme::ink(visuals, shown.color),
+    };
 }
 
 /// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
@@ -275,7 +289,7 @@ fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String
         let used = count * width + (count - 1.0) * GAP;
         line.add_space((line.available_width() - used) / 2.0);
         for shown in zones {
-            let response = line.allocate_exact_size(size, egui::Sense::hover()).1;
+            let (_, response) = line.allocate_exact_size(size, egui::Sense::hover());
             found = zone(line, shown, &response).or_else(|| return found.take());
         }
     });

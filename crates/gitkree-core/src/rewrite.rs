@@ -1,7 +1,5 @@
-//! Writes the commits of a local branch again: a move, a squash or a new message. It also reverts a commit.
-//!
-//! The new commits are made in memory, as a rebase: the branch and its files change only when all
-//! the commits apply. A conflict changes nothing.
+//! Writes the commits of a local branch again, or reverts a commit.
+//! The new commits are made in memory: a conflict changes nothing.
 
 use std::path::Path;
 
@@ -44,16 +42,6 @@ pub enum Edit {
     },
 }
 
-/// A change that the user asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    /// The short name of the local branch.
-    pub branch: String,
-    pub edit: Edit,
-    /// The last commit of the branch when the user asked.
-    pub tip: Oid,
-}
-
 /// Why a change is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -78,6 +66,16 @@ pub enum Refusal {
     SameLines,
 }
 
+/// A change that the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The short name of the local branch.
+    pub branch: String,
+    pub edit: Edit,
+    /// The last commit of the branch when the user asked.
+    pub tip: Oid,
+}
+
 /// The commits of a branch from one commit to the last one.
 struct Line<'repo> {
     /// The parent of the first commit.
@@ -86,12 +84,18 @@ struct Line<'repo> {
     commits: Vec<Commit<'repo>>,
 }
 
+/// The new commits, before the branch moves.
+struct Written {
+    /// The message for the reflog.
+    message: String,
+    new_tip: Oid,
+}
+
 /// Does the change, and gives the new last commit of the branch.
 ///
 /// # Errors
-/// When a commit has a conflict or is a merge, when the branch moved after the order, when its worktree
-/// has changes that are not committed, or when git refuses. Nothing changes then. An error of the disk
-/// can stop the write of the files halfway.
+/// When a commit has a conflict, or when the branch moved after the order. Nothing changes then.
+/// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = repo
@@ -102,7 +106,7 @@ pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
         return Err(Refusal::Rebase(RebaseRefusal::Moved));
     }
     rebase::check_branch(&repo, &order.branch, tip).or_error()?;
-    let (new_tip, message) = write(&repo, order).or_error()?;
+    let Written { message, new_tip } = write(&repo, order).or_error()?;
     // A revert can bring back a filter of files that the last commit does not have
     match checkout::worktree_of(&repo, &order.branch) {
         None => {}
@@ -274,13 +278,16 @@ fn trees(repo: &Repository, [old, new]: [Oid; 2]) -> Result<[Oid; 2], git2::Erro
     ]);
 }
 
-/// Writes the new commits in memory. It gives the last one, and the message for the reflog.
-fn write(repo: &Repository, order: &Order) -> Result<(Oid, String), Refusal> {
+/// Writes the new commits in memory.
+fn write(repo: &Repository, order: &Order) -> Result<Written, Refusal> {
     let tip = order.tip;
     match &order.edit {
         Edit::Message { commit, text } => {
             let new_tip = squash(repo, tip, [*commit, *commit], text).or_error()?;
-            return Ok((new_tip, format!("reword: {}", git::short_id(*commit))));
+            return Ok(Written {
+                message: format!("reword: {}", git::short_id(*commit)),
+                new_tip,
+            });
         }
         Edit::MoveDown(commit) => {
             let moved = repo.find_commit(*commit).map_err(Refusal::Git).or_error()?;
@@ -290,15 +297,24 @@ fn write(repo: &Repository, order: &Order) -> Result<(Oid, String), Refusal> {
                 .or_error()?;
             // A merge has more than one parent: `line` refuses it
             let new_tip = swap(repo, tip, parent).or_error()?;
-            return Ok((new_tip, format!("move down: {}", git::short_id(*commit))));
+            return Ok(Written {
+                message: format!("move down: {}", git::short_id(*commit)),
+                new_tip,
+            });
         }
         Edit::MoveUp(commit) => {
             let new_tip = swap(repo, tip, *commit).or_error()?;
-            return Ok((new_tip, format!("move up: {}", git::short_id(*commit))));
+            return Ok(Written {
+                message: format!("move up: {}", git::short_id(*commit)),
+                new_tip,
+            });
         }
         Edit::Revert { commit, text } => {
             let new_tip = revert(repo, tip, *commit, text).or_error()?;
-            return Ok((new_tip, format!("revert: {}", git::short_id(*commit))));
+            return Ok(Written {
+                message: format!("revert: {}", git::short_id(*commit)),
+                new_tip,
+            });
         }
         Edit::Squash {
             newest,
@@ -306,7 +322,10 @@ fn write(repo: &Repository, order: &Order) -> Result<(Oid, String), Refusal> {
             text,
         } => {
             let new_tip = squash(repo, tip, [*oldest, *newest], text).or_error()?;
-            return Ok((new_tip, format!("squash: up to {}", git::short_id(*newest))));
+            return Ok(Written {
+                message: format!("squash: up to {}", git::short_id(*newest)),
+                new_tip,
+            });
         }
     }
 }
@@ -320,13 +339,28 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        TestFile,
+        text_file,
+    };
     use crate::undo;
 
     const MAIN: &str = "refs/heads/main";
 
+    /// A repository with its commits after the root, the oldest one first.
+    struct History {
+        commits: [Oid; 3],
+        dir: TempDir,
+        repo: Repository,
+    }
+
     #[test]
     fn a_move_exchanges_two_commits_and_keeps_the_files() {
-        let (dir, repo, [one, two, three]) = history();
+        let History {
+            commits: [one, two, three],
+            dir,
+            repo,
+        } = history();
         for (edit, expected) in [
             (Edit::MoveUp(one), ["three", "one", "two", "root"]),
             (Edit::MoveDown(two), ["three", "one", "two", "root"]),
@@ -345,7 +379,11 @@ mod tests {
 
     #[test]
     fn a_new_message_keeps_the_next_commits() {
-        let (dir, repo, [_, two, three]) = history();
+        let History {
+            commits: [_, two, three],
+            dir,
+            repo,
+        } = history();
         let text = "better  \n\nwhy\n\n".to_owned();
         run(&dir, three, Edit::Message { commit: two, text }).unwrap();
         assert_eq!(messages(&repo), ["three", "better\n\nwhy", "one", "root"]);
@@ -353,7 +391,11 @@ mod tests {
 
     #[test]
     fn a_revert_removes_the_changes_of_a_commit() {
-        let (dir, repo, [_, two, three]) = history();
+        let History {
+            commits: [_, two, three],
+            dir,
+            repo,
+        } = history();
         let order = || {
             return Edit::Revert {
                 commit: two,
@@ -372,10 +414,17 @@ mod tests {
 
     #[test]
     fn a_revert_that_brings_back_a_filter_is_refused() {
-        let (dir, repo, [_, _, three]) = history();
-        let with = [("a", "1"), (".gitattributes", "*.bin filter=demo")];
+        let History {
+            commits: [_, _, three],
+            dir,
+            repo,
+        } = history();
+        let with = [
+            text_file("a", "1"),
+            text_file(".gitattributes", "*.bin filter=demo"),
+        ];
         let filtered = commit(&repo, "filter", &with, &[three]);
-        let removed = commit(&repo, "no filter", &[("a", "1")], &[filtered]);
+        let removed = commit(&repo, "no filter", &[text_file("a", "1")], &[filtered]);
         let mut config = repo.config().unwrap();
         config.set_str("filter.demo.smudge", "cat").unwrap();
         let edit = Edit::Revert {
@@ -392,7 +441,11 @@ mod tests {
 
     #[test]
     fn a_squash_makes_one_commit() {
-        let (dir, repo, [one, two, three]) = history();
+        let History {
+            commits: [one, two, three],
+            dir,
+            repo,
+        } = history();
         let squash = |newest: Oid, oldest: Oid| {
             return Edit::Squash {
                 newest,
@@ -410,7 +463,11 @@ mod tests {
 
     #[test]
     fn an_impossible_change_is_refused() {
-        let (dir, repo, [one, two, three]) = history();
+        let History {
+            commits: [one, two, three],
+            dir,
+            repo,
+        } = history();
         let refused = |tip: Oid, edit: Edit| return run(&dir, tip, edit).unwrap_err();
         let root = repo.find_commit(one).unwrap().parent_id(0).unwrap();
         assert!(matches!(refused(three, Edit::MoveUp(three)), Refusal::Last));
@@ -431,13 +488,21 @@ mod tests {
         let next = commit(
             &repo,
             "next",
-            &[("a", "4"), ("b", "2"), ("c", "3")],
+            &[
+                text_file("a", "4"),
+                text_file("b", "2"),
+                text_file("c", "3"),
+            ],
             &[three],
         );
         let last = commit(
             &repo,
             "last",
-            &[("a", "5"), ("b", "2"), ("c", "3")],
+            &[
+                text_file("a", "5"),
+                text_file("b", "2"),
+                text_file("c", "3"),
+            ],
             &[next],
         );
         let conflict = refused(last, Edit::MoveUp(next));
@@ -452,7 +517,11 @@ mod tests {
         let back = commit(
             &repo,
             "back",
-            &[("a", "4"), ("b", "2"), ("c", "3")],
+            &[
+                text_file("a", "4"),
+                text_file("b", "2"),
+                text_file("c", "3"),
+            ],
             &[last],
         );
         assert!(matches!(
@@ -462,7 +531,11 @@ mod tests {
         let merge = commit(
             &repo,
             "merge",
-            &[("a", "4"), ("b", "2"), ("c", "3")],
+            &[
+                text_file("a", "4"),
+                text_file("b", "2"),
+                text_file("c", "3"),
+            ],
             &[back, one],
         );
         assert!(matches!(
@@ -477,9 +550,9 @@ mod tests {
         assert_eq!(repo.refname_to_id(MAIN).unwrap(), merge, "nothing changes");
     }
 
-    fn commit(repo: &Repository, message: &str, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
+    fn commit(repo: &Repository, message: &str, files: &[TestFile<'_>], parents: &[Oid]) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
+        for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
@@ -499,7 +572,7 @@ mod tests {
     }
 
     /// A repository on `main`, with a root and three commits that each add a file.
-    fn history() -> (TempDir, Repository, [Oid; 3]) {
+    fn history() -> History {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head(MAIN).unwrap();
@@ -512,11 +585,19 @@ mod tests {
             config.set_str(key, value).unwrap();
         }
         let root = commit(&repo, "root", &[], &[]);
-        let files = [("a", "1"), ("b", "2"), ("c", "3")];
+        let files = [
+            text_file("a", "1"),
+            text_file("b", "2"),
+            text_file("c", "3"),
+        ];
         let one = commit(&repo, "one", &files[..1], &[root]);
         let two = commit(&repo, "two", &files[..2], &[one]);
         let three = commit(&repo, "three", &files, &[two]);
-        return (dir, repo, [one, two, three]);
+        return History {
+            commits: [one, two, three],
+            dir,
+            repo,
+        };
     }
 
     /// The messages of `main`, the last commit first.
