@@ -97,7 +97,7 @@ impl WorktreeDialog {
                 "The worktree gets the name of the branch",
             ),
         };
-        ui.heading(title);
+        theme::title(ui, title);
         ui.label(label);
         let field = ui.add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY));
         if self.is_new {

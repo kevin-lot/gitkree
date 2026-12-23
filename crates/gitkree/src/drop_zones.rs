@@ -29,13 +29,13 @@ use crate::sidebar::{
 use crate::theme;
 
 /// The space between two buttons.
-const GAP: f32 = 6.0;
+const GAP: f32 = theme::SMALL;
 const LABEL_FONT: f32 = 12.0;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
 /// The line below the buttons that tells why one is off.
-const REASON_H: f32 = 22.0;
-const ZONE_H: f32 = 28.0;
+const REASON_H: f32 = theme::ROW_H;
+const ZONE_H: f32 = theme::ROW_H;
 
 /// A button that accepts the dragged thing, or tells why it does not.
 struct Zone {
@@ -174,8 +174,7 @@ fn zone(ui: &mut egui::Ui, shown: Zone, size: egui::Vec2) -> Option<Result<Topic
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let is_pointed = response.contains_pointer();
     let (fill, text) = zone_colors(ui.visuals(), &shown, is_pointed);
-    ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(8), fill);
+    ui.painter().rect_filled(rect, theme::RADIUS, fill);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,

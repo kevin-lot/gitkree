@@ -23,6 +23,7 @@ use gitkree_core::git::{
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
+use crate::project_order;
 use crate::rebase_dialog::{
     commits_text,
     short_name,
@@ -31,9 +32,9 @@ use crate::sidebar::ItemAction;
 use crate::theme;
 
 /// The space between the pointer and the name that follows it.
-const GHOST_OFFSET: egui::Vec2 = egui::vec2(24.0, 16.0);
+const GHOST_OFFSET: egui::Vec2 = egui::vec2(theme::LARGE, theme::MEDIUM);
 /// The space around the name that follows the pointer.
-const GHOST_PADDING: egui::Vec2 = egui::vec2(8.0, 4.0);
+const GHOST_PADDING: egui::Vec2 = egui::vec2(theme::SMALL, theme::TINY);
 const PICK_COLOR: Color32 = theme::BLUE;
 const REBASE_COLOR: Color32 = Color32::from_rgb(127, 119, 221);
 const REMOTE_PREFIX: &str = "refs/remotes/";
@@ -118,11 +119,14 @@ pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Arc<Dr
 
 /// Draws the name of the dragged thing next to the pointer.
 pub(crate) fn ghost(ctx: &egui::Context) {
-    let dragged = egui::DragAndDrop::payload::<Dragged>(ctx);
+    let thing =
+        egui::DragAndDrop::payload::<Dragged>(ctx).map(|dragged| return ghost_name(&dragged.kind));
+    let project = egui::DragAndDrop::payload::<project_order::Dragged>(ctx)
+        .map(|dragged| return dragged.name.clone());
     let pointer = ctx.pointer_interact_pos();
-    match (dragged, pointer) {
+    match (thing.or(project), pointer) {
         (None, _) | (_, None) => {}
-        (Some(thing), Some(pos)) => ghost_at(ctx, &thing.kind, pos),
+        (Some(name), Some(pos)) => ghost_at(ctx, name, pos),
     }
 }
 
@@ -177,11 +181,7 @@ pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind
     }
 }
 
-fn ghost_at(ctx: &egui::Context, kind: &DragKind, pos: egui::Pos2) {
-    let name = match kind {
-        DragKind::Branch(full) => short_name(full).to_owned(),
-        DragKind::Commits(commits) => commits_name(commits),
-    };
+fn ghost_at(ctx: &egui::Context, name: String, pos: egui::Pos2) {
     let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drag_ghost"));
     let painter = ctx.layer_painter(layer);
     let visuals = ctx.global_style().visuals.clone();
@@ -193,12 +193,20 @@ fn ghost_at(ctx: &egui::Context, kind: &DragKind, pos: egui::Pos2) {
     let text = egui::Rect::from_min_size(pos, galley.size()).translate(GHOST_OFFSET);
     painter.rect(
         text.expand2(GHOST_PADDING),
-        egui::CornerRadius::same(6),
+        theme::RADIUS,
         visuals.window_fill,
         visuals.window_stroke,
         egui::StrokeKind::Inside,
     );
     painter.galley(text.min, galley, visuals.strong_text_color());
+}
+
+/// The name of the thing that follows the pointer.
+fn ghost_name(kind: &DragKind) -> String {
+    match kind {
+        DragKind::Branch(full) => return short_name(full).to_owned(),
+        DragKind::Commits(commits) => return commits_name(commits),
+    }
 }
 
 /// The full names of the branches that have one of the commits.

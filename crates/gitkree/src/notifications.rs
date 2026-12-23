@@ -14,12 +14,14 @@ use eframe::egui::{
 
 use crate::worker::Request;
 
+use crate::theme;
+
 /// The seconds that an error stays on the screen.
 const ERROR_SECONDS: f32 = 10.0;
 /// The seconds that an information stays on the screen.
 const INFO_SECONDS: f32 = 5.0;
 /// The space between the card and the corner of the window.
-const MARGIN: f32 = 12.0;
+const MARGIN: f32 = theme::MEDIUM;
 /// The longest time of a frame that counts: a slow frame does not make the card jump.
 const MAX_FRAME_SECONDS: f32 = 0.1;
 /// The width of the card.
@@ -184,26 +186,30 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> (bool, bool) {
         .order(Order::Foreground)
         .show(ctx, |ui| {
             let mut is_clicked = false;
-            Frame::popup(ui.style()).show(ui, |inside| {
-                inside.set_width(WIDTH);
-                let notification = &shown.notification;
-                inside.label(RichText::new(&notification.project).small().weak());
-                let color = match notification.kind {
-                    Kind::Error => inside.visuals().error_fg_color,
-                    Kind::Info => inside.visuals().text_color(),
-                };
-                inside.add(egui::Label::new(RichText::new(&notification.text).color(color)).wrap());
-                if notification.undo.is_some() {
-                    is_clicked = inside.button("undo").clicked();
-                }
-                inside.add_space(4.0);
-                inside.add(
-                    ProgressBar::new(shown.left())
-                        .desired_height(3.0)
-                        .corner_radius(1.0)
-                        .fill(color),
-                );
-            });
+            Frame::popup(ui.style())
+                .inner_margin(theme::PANEL_MARGIN)
+                .show(ui, |inside| {
+                    inside.set_width(WIDTH);
+                    let notification = &shown.notification;
+                    inside.label(RichText::new(&notification.project).small().weak());
+                    let color = match notification.kind {
+                        Kind::Error => inside.visuals().error_fg_color,
+                        Kind::Info => inside.visuals().text_color(),
+                    };
+                    inside.add(
+                        egui::Label::new(RichText::new(&notification.text).color(color)).wrap(),
+                    );
+                    if notification.undo.is_some() {
+                        is_clicked = inside.button("undo").clicked();
+                    }
+                    inside.add_space(theme::TINY);
+                    inside.add(
+                        ProgressBar::new(shown.left())
+                            .desired_height(3.0)
+                            .corner_radius(1.0)
+                            .fill(color),
+                    );
+                });
             return is_clicked;
         });
     return (area.response.contains_pointer(), area.inner);

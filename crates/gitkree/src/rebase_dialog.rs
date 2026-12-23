@@ -113,11 +113,10 @@ impl RebaseDialog {
 
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading(format!(
-            "Rebase {} onto {}",
-            self.branch,
-            short_name(&self.onto)
-        ));
+        theme::title(
+            ui,
+            format!("Rebase {} onto {}", self.branch, short_name(&self.onto)),
+        );
         self.summary(ui);
         let asked = self.is_new.then(|| return self.question());
         self.is_new = false;

@@ -86,7 +86,7 @@ impl DeleteDialog {
 
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading(format!("Delete {}", self.branch));
+        theme::title(ui, format!("Delete {}", self.branch));
         self.summary(ui);
         let tip = self
             .plan

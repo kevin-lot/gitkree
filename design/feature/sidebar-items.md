@@ -20,6 +20,11 @@ it active, and closes the others. A click on the title of the open project does 
 - The title of a project with an error has the error color: the error shows when the project is open.
 - The first width of the sidebar is 380 px. Its lowest width shows the names of the active project
   without a cut, between 320 px and 520 px. The user can make it wider.
+- The width that the user chose [stays](../decision/0032-save-the-widths-of-the-panels.md). A project with longer names
+  makes the sidebar wider, and the next project brings the chosen width back.
+- A drag of the title of a project changes the order of the projects. A blue line shows its new place, and the name
+  follows the pointer. A drop out of the sidebar, or `Esc`, changes nothing. Near the top or the bottom of a long list,
+  the list scrolls.
 - The button "Add repository…" is at the bottom of the sidebar, and stays there when the list scrolls.
   The window has no toolbar.
 

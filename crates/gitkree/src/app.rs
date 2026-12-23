@@ -24,6 +24,7 @@ use eframe::egui::{
     CursorIcon,
     Frame,
     Margin,
+    Rangef,
     RichText,
     Stroke,
 };
@@ -83,11 +84,13 @@ use crate::options_dialog::{
     Options,
     OptionsDialog,
 };
+use crate::project_order;
 use crate::rebase_dialog::{
     commits_text,
     short_name,
 };
 use crate::settings_dialog::Field;
+use crate::side_panel::SidePanel;
 use crate::sidebar::{
     self,
     ItemAction,
@@ -183,29 +186,29 @@ const COUNTER_W: f32 = 40.0;
 const DESCRIPTION_H: f32 = 180.0;
 /// The lowest height of the description of a commit.
 const DESCRIPTION_MIN_H: f32 = 40.0;
-/// The height that a high description leaves to the people and to the files.
-const DESCRIPTION_REST_H: f32 = 260.0;
-/// The space between two lines of the people and of the worktrees.
-const DETAIL_GAP: f32 = 2.0;
-/// The height of a line of the people and of the worktrees.
-const DETAIL_ROW_H: f32 = 20.0;
+/// The height that a high description leaves: its line, 3 lines of people and worktrees, a separator, the title of
+/// the files and 5 files.
+const DESCRIPTION_REST_H: f32 =
+    9.0 * theme::ROW_H + 2.0 * (theme::MEDIUM + 2.0 * theme::SMALL) + theme::SMALL;
+/// The height of a line of the description.
+const DESCRIPTION_ROW_H: f32 = 20.0;
+/// The name of the panel of the details.
+const DETAILS: &str = "details";
+/// The first width of the details.
+const DETAILS_FIRST_W: f32 = 380.0;
+/// The lowest width of the details.
+const DETAILS_MIN_W: f32 = 280.0;
 /// The width of the names of the details.
 const DETAIL_W: f32 = 80.0;
 /// The width of the button that fetches a project.
 const FETCH_W: f32 = 80.0;
-/// The height of a row of the file list.
-const FILE_ROW_H: f32 = 22.0;
-/// The inner margin of the footer: it is a thin line.
-const FOOTER_MARGIN: Margin = Margin::symmetric(16, 4);
 /// The height of the line that changes the height of the description.
-const HANDLE_H: f32 = 8.0;
+const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
 const MARKED_ROWS: f32 = 8.0;
 const MAX_COMMITS: usize = 20_000;
-/// The inner margin of the side panels.
-const PANEL_MARGIN: Margin = Margin::symmetric(16, 12);
-/// The height of the title of a project.
-const PROJECT_H: f32 = 32.0;
+/// The name of the panel of the projects.
+const SIDEBAR: &str = "projects";
 /// The space around the bottom of the sidebar: the panel already has the margin of its sides.
 const SIDEBAR_BOTTOM_MARGIN: Margin = Margin {
     bottom: 0,
@@ -219,9 +222,8 @@ const SIDEBAR_FIT_W: f32 = 520.0;
 const SIDEBAR_MIN_W: f32 = 320.0;
 /// The first width of the sidebar.
 const SIDEBAR_W: f32 = 380.0;
-/// The width of a tool button: an icon with a margin.
-const TOOL_BAR_H: f32 = 28.0;
-const TOOL_BUTTON: egui::Vec2 = egui::vec2(30.0, 26.0);
+/// The size of a tool button: an icon with a margin.
+const TOOL_BUTTON: egui::Vec2 = egui::vec2(32.0, theme::ROW_H);
 const TOOL_ICON_SIZE: f32 = 16.0;
 
 pub(crate) struct GitkreeApp {
@@ -375,13 +377,12 @@ impl GitkreeApp {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |parents| self.parent_links(parents, snap, commit));
         });
-        ui.separator();
+        theme::separator(ui);
         self.commit_message(ui, snap, commit);
-        // The lines of the people and of the worktrees are close: they make one block
+        // No space between the lines of the people and of the worktrees: they make one block
         ui.scope(|block| {
             let spacing = block.spacing_mut();
-            spacing.item_spacing.y = DETAIL_GAP;
-            spacing.interact_size.y = DETAIL_ROW_H;
+            spacing.item_spacing.y = 0.0;
             detail(block, "Author", |line| {
                 person_and_date(line, &commit.author, commit.author_time);
             });
@@ -401,7 +402,7 @@ impl GitkreeApp {
             })
             .on_hover_text("The worktrees whose HEAD contains this commit");
         });
-        ui.separator();
+        theme::separator(ui);
         self.commit_files(ui, &snap.path, CommitRange::one(commit.oid));
     }
 
@@ -434,16 +435,16 @@ impl GitkreeApp {
             None => {
                 ui.heading(&commit.summary);
                 if commit.description.is_empty() {
-                    ui.separator();
+                    theme::separator(ui);
                     return;
                 }
-                ui.add_space(4.0);
+                ui.add_space(theme::SMALL);
                 description(ui, commit, &mut self.saved.description_h);
                 return;
             }
             Some(edit) => edit.show(ui, targets, &commit.message),
         };
-        ui.separator();
+        theme::separator(ui);
         match answer {
             None => {}
             Some(Answer::Cancel) => self.edit = None,
@@ -507,7 +508,7 @@ impl GitkreeApp {
         if !can_edit || is_open {
             return;
         }
-        ui.spacing_mut().button_padding.x = 4.0;
+        ui.spacing_mut().button_padding.x = theme::TINY;
         let pencil = quiet_button(ui, icons::EDIT.to_owned());
         if ui.add(pencil).on_hover_text("Edit the message").clicked() {
             self.edit = Some(MessageEdit::new(commit));
@@ -725,9 +726,9 @@ impl GitkreeApp {
 
     /// The details of the commits that the user selected together: their titles, and the files that they change.
     fn marked_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
-        ui.heading(commits_text(self.marked.len()));
+        theme::title(ui, commits_text(self.marked.len()));
         marked_titles(ui, snap, &self.marked);
-        ui.separator();
+        theme::separator(ui);
         match commit_menu::range(snap, &self.marked) {
             None => {
                 let text = "No common diff: the commits must follow each other";
@@ -1630,13 +1631,18 @@ impl GitkreeApp {
 
         let mut action = None;
         let mut place = None;
+        let mut moved = None;
+        let side = ui.max_rect();
         let shown = egui::ScrollArea::vertical().show(ui, |list| {
+            let mut rows = Vec::new();
             for project in &self.saved.projects {
+                let top = list.cursor().top();
                 let state = self.repos.get(project);
                 // An accordion: only the active project is open
                 if self.saved.active.as_ref() != Some(project) {
                     action = project_title(list, project, state, false, false)
                         .or_else(|| return action.take());
+                    rows.push(Rangef::new(top, list.min_rect().bottom()));
                     continue;
                 }
                 let is_fetching = self.fetching.contains(project);
@@ -1647,8 +1653,16 @@ impl GitkreeApp {
                 let (asked, below) = card.inner;
                 action = asked.or_else(|| return action.take());
                 place = below;
+                rows.push(Rangef::new(top, list.min_rect().bottom()));
             }
+            moved = project_order::show(list, &self.saved.projects, &rows, side);
         });
+        match moved {
+            None => {}
+            Some((project, to)) => {
+                project_order::move_to(&mut self.saved.projects, &project, to);
+            }
+        }
 
         self.drop_buttons(ui.ctx(), place, shown.inner_rect);
         match action {
@@ -1704,19 +1718,16 @@ impl GitkreeApp {
     /// Shows the sidebar in its panel, and gives the width of the panel.
     fn sidebar_panel(&mut self, ui: &mut egui::Ui, frame: Frame) -> f32 {
         let lowest = self.sidebar_width(ui);
-        return egui::Panel::left("projects")
-            .frame(frame)
-            .default_size(SIDEBAR_W.max(lowest))
-            .min_size(lowest)
-            .resizable(true)
-            .show(ui, |panel| {
-                // The panel takes the width of its content: a short text must not change it
-                panel.take_available_width();
-                self.sidebar(panel);
-            })
-            .response
-            .rect
-            .width();
+        let side = SidePanel {
+            first: SIDEBAR_W,
+            lowest,
+            name: SIDEBAR,
+            panel: egui::Panel::left(SIDEBAR).frame(frame),
+        };
+        let mut chosen = self.saved.sidebar_w;
+        let width = side.show(ui, &mut chosen, |panel| self.sidebar(panel));
+        self.saved.sidebar_w = chosen;
+        return width;
     }
 
     /// The lowest width of the sidebar: it shows the names of the active project without a cut, up to
@@ -1731,7 +1742,7 @@ impl GitkreeApp {
             None | Some(RepoState::Error(_) | RepoState::Loading) => 0.0,
             Some(RepoState::Ready(snap)) => sidebar::content_width(ui, snap),
         };
-        let sides = PANEL_MARGIN.sum().x + ui.spacing().scroll.allocated_width();
+        let sides = theme::PANEL_MARGIN.sum().x + ui.spacing().scroll.allocated_width();
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
@@ -1818,8 +1829,7 @@ impl GitkreeApp {
 
     /// The details of the changes of a worktree that are not committed.
     fn worktree_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &Path) {
-        ui.heading("Uncommitted changes");
-        ui.add_space(12.0);
+        theme::title(ui, "Uncommitted changes");
         ui.horizontal_wrapped(|line| {
             line.label(RichText::new("Worktree").weak());
             match uncommitted_rows(snap, line.visuals())
@@ -1833,7 +1843,7 @@ impl GitkreeApp {
                 }
             }
         });
-        ui.separator();
+        theme::separator(ui);
         let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
         let draft = self.drafts.entry(folder.to_path_buf()).or_default();
         let place = commit_place(snap, folder, draft.is_amend());
@@ -1938,10 +1948,10 @@ impl eframe::App for GitkreeApp {
             }
             self.navigate_active(navigation_key(ui.ctx()));
         }
-        let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(PANEL_MARGIN);
+        let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(theme::PANEL_MARGIN);
         // The footer takes the full width of the window
         let footer_h = egui::Panel::bottom("footer")
-            .frame(Frame::side_top_panel(ui.style()).inner_margin(FOOTER_MARGIN))
+            .frame(Frame::side_top_panel(ui.style()).inner_margin(theme::FOOTER_MARGIN))
             .show(ui, |panel| self.footer(panel))
             .response
             .rect
@@ -1957,22 +1967,21 @@ impl eframe::App for GitkreeApp {
         match &taken {
             None => {}
             Some(snap) => {
-                egui::Panel::right("details")
-                    .frame(panel_frame)
-                    .default_size(380.0)
-                    .min_size(280.0)
-                    .resizable(true)
-                    .show(ui, |panel| {
-                        // The panel takes the width of its content: a short text must not change it
-                        panel.take_available_width();
-                        self.details(panel, snap);
-                    });
+                let side = SidePanel {
+                    first: DETAILS_FIRST_W,
+                    lowest: DETAILS_MIN_W,
+                    name: DETAILS,
+                    panel: egui::Panel::right(DETAILS).frame(panel_frame),
+                };
+                let mut chosen = self.saved.details_w;
+                side.show(ui, &mut chosen, |panel| self.details(panel, snap));
+                self.saved.details_w = chosen;
             }
         }
         self.close_old_diff(taken.as_deref());
 
         egui::CentralPanel::default()
-            .frame(Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(12, 8)))
+            .frame(Frame::central_panel(ui.style()).inner_margin(theme::PANEL_MARGIN))
             .show(ui, |panel| {
                 match &self.diff {
                     Some(diff) if diff.shown => {
@@ -2119,13 +2128,18 @@ struct Persisted {
     active: Option<PathBuf>,
     /// The height of the description of a commit that the user chose.
     description_h: Option<f32>,
+    /// The width of the details that the user chose.
+    details_w: Option<f32>,
     diff_mode: DiffMode,
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
     options: Options,
     /// The diffs show all the lines of the file.
     shows_file: bool,
+    /// In the order of the sidebar.
     projects: Vec<PathBuf>,
+    /// The width of the sidebar that the user chose.
+    sidebar_w: Option<f32>,
 }
 
 /// What the user asks for with the title of a project.
@@ -2468,7 +2482,7 @@ fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) 
     let height = description_height(*chosen, max_height);
     let line = ui.visuals().widgets.noninteractive.bg_stroke;
     let margin = Margin {
-        left: 12,
+        left: 8,
         ..Margin::ZERO
     };
     let shown = Frame::new().inner_margin(margin).show(ui, |frame| {
@@ -2477,7 +2491,10 @@ fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) 
             .auto_shrink([false, true])
             .min_scrolled_height(height)
             .max_height(height)
-            .show(frame, |area| return area.label(&commit.description));
+            .show(frame, |area| {
+                let text = RichText::new(&commit.description);
+                return area.label(text.line_height(Some(DESCRIPTION_ROW_H)));
+            });
     });
     // The line on the left separates the description from the title
     let rect = shown.response.rect;
@@ -2487,7 +2504,7 @@ fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) 
     let size = egui::vec2(ui.available_width(), HANDLE_H);
     // A short description has nothing to hide: its line does not move
     if text_h <= DESCRIPTION_MIN_H {
-        ui.separator();
+        theme::separator(ui);
         return;
     }
     let (place, handle) = ui.allocate_exact_size(size, egui::Sense::drag());
@@ -2532,7 +2549,7 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
 /// mode and the whitespace of the diffs in `saved`. `commits` is the number of the marked commits.
 fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Persisted) -> bool {
     let (icon, name, color) = change_label(ui.visuals(), diff.file.kind);
-    let size = egui::vec2(ui.available_width(), TOOL_BAR_H);
+    let size = egui::vec2(ui.available_width(), theme::ROW_H);
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     let is_closed = ui
         .allocate_ui_with_layout(size, layout, |right| {
@@ -2551,7 +2568,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Pe
             return is_closed;
         })
         .inner;
-    ui.separator();
+    theme::separator(ui);
     match &diff.state {
         DiffState::Error(error) => {
             ui.colored_label(ui.visuals().error_fg_color, error.to_string());
@@ -2572,8 +2589,8 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Pe
 /// The buttons of a diff, from the right: they have the same height, and a line between two groups. Tells if the
 /// user closes the diff.
 fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
-    ui.spacing_mut().item_spacing.x = 4.0;
-    ui.spacing_mut().button_padding.x = 6.0;
+    ui.spacing_mut().item_spacing.x = theme::TINY;
+    ui.spacing_mut().button_padding.x = theme::SMALL;
     let is_closed = tool_button(ui, icons::CLOSE, false)
         .on_hover_text("Close (Esc)")
         .clicked();
@@ -2603,7 +2620,7 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
             saved.diff_mode = mode;
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(theme::SMALL);
     return is_closed;
 }
 
@@ -2645,7 +2662,7 @@ fn escapes_diff(ctx: &egui::Context) -> bool {
 /// Shows the button that fetches the remotes, and tells if the user clicks it. A spinner replaces it during
 /// a fetch, with the same width.
 fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
-    let size = [FETCH_W, PROJECT_H];
+    let size = [FETCH_W, theme::TITLE_H];
     if is_fetching {
         ui.add_sized(size, egui::Spinner::new())
             .on_hover_text("git fetch is in progress");
@@ -2694,13 +2711,13 @@ fn file_list(
             .id_salt(("files", list.change_set))
             .auto_shrink([false, false])
             .max_height(list.max_height)
-            .show_rows(block, FILE_ROW_H, files.len(), |rows, range| {
+            .show_rows(block, theme::ROW_H, files.len(), |rows, range| {
                 let position = open.filter(|_| return list.reveals_open).and_then(|shown| {
                     return files.iter().position(|file| return file == shown);
                 });
                 match position {
                     None => {}
-                    Some(row) => graph_view::reveal_row(rows, (range.start, row), FILE_ROW_H),
+                    Some(row) => graph_view::reveal_row(rows, (range.start, row), theme::ROW_H),
                 }
                 for file in files.get(range).unwrap_or_default() {
                     let shown = file_row(rows, file, open == Some(file), list.action);
@@ -2717,7 +2734,7 @@ fn file_list(
 }
 
 /// Draws one row of the file list, with the button of the action of the list. Its height must be
-/// [`FILE_ROW_H`]: the list calculates the visible rows with it.
+/// [`theme::ROW_H`]: the list calculates the visible rows with it.
 fn file_row(
     ui: &mut egui::Ui,
     file: &ChangedFile,
@@ -2725,12 +2742,15 @@ fn file_row(
     action: Option<Action>,
 ) -> RowResponse {
     let (icon, name, color) = change_label(ui.visuals(), file.kind);
-    ui.spacing_mut().interact_size.y = FILE_ROW_H;
+    ui.spacing_mut().interact_size.y = theme::ROW_H;
     let background = ui.painter().add(egui::Shape::Noop);
     let mut button = None;
     let row = ui
         .horizontal(|line| {
             button = action.map(|act| return action_button(line, act));
+            if button.is_none() {
+                line.add_space(theme::SMALL);
+            }
             // A text that can be selected takes the clicks of the row
             for text in [
                 RichText::new(icon).color(color),
@@ -2758,7 +2778,7 @@ fn file_row(
     };
     ui.painter().set(
         background,
-        egui::Shape::rect_filled(rect, egui::CornerRadius::same(4), tint),
+        egui::Shape::rect_filled(rect, theme::RADIUS, tint),
     );
     return RowResponse {
         acted: button.is_some_and(|shown| return shown.clicked()),
@@ -2893,13 +2913,14 @@ fn list_height(ui: &egui::Ui, changes: &WorktreeStatus, action: Action, form_h: 
     let space = (ui.available_height() - form_h).max(0.0);
     if action == Action::Unstage {
         let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
-        return (space - title_h).max(FILE_ROW_H);
+        return (space - title_h).max(theme::ROW_H);
     }
     // Without a staged file, there is no form
     if changes.staged.is_empty() {
         return f32::INFINITY;
     }
-    let rows_h = f32::from(u16::try_from(changes.unstaged.len()).unwrap_or(u16::MAX)) * FILE_ROW_H;
+    let rows_h =
+        f32::from(u16::try_from(changes.unstaged.len()).unwrap_or(u16::MAX)) * theme::ROW_H;
     // A long path adds a horizontal bar, which takes its own height
     let bar_h = ui.spacing().scroll.allocated_width();
     return (rows_h + bar_h).min(space / 2.0);
@@ -2912,9 +2933,9 @@ fn marked_titles(ui: &mut egui::Ui, snap: &RepoSnapshot, marked: &[Oid]) {
         egui::ScrollArea::vertical()
             .id_salt("marked")
             .auto_shrink([false, true])
-            .max_height(MARKED_ROWS * DETAIL_ROW_H)
-            .show_rows(block, DETAIL_ROW_H, marked.len(), |rows, range| {
-                rows.spacing_mut().interact_size.y = DETAIL_ROW_H;
+            .max_height(MARKED_ROWS * theme::ROW_H)
+            .show_rows(block, theme::ROW_H, marked.len(), |rows, range| {
+                rows.spacing_mut().interact_size.y = theme::ROW_H;
                 for commit in marked
                     .get(range)
                     .unwrap_or_default()
@@ -3146,9 +3167,7 @@ fn project_card(
     is_fetching: bool,
 ) -> (Option<ProjectAction>, Option<egui::Rect>) {
     let frame = sidebar::project_frame(ui.visuals());
-    let band = Frame::new()
-        .fill(ui.visuals().selection.bg_fill)
-        .inner_margin(Margin::symmetric(0, 2));
+    let band = Frame::new().fill(ui.visuals().selection.bg_fill);
     return frame
         .show(ui, |card| {
             card.spacing_mut().item_spacing.y = 0.0;
@@ -3176,7 +3195,7 @@ fn project_header(
         Some(RepoState::Ready(snap)) => snap.name.clone(),
     };
     // The same look when it is open: only the frame changes
-    let mut text = theme::strong(title).color(ui.visuals().strong_text_color());
+    let mut text = theme::strong(&title).color(ui.visuals().strong_text_color());
     // The error itself shows only when the project is open
     if matches!(state, Some(RepoState::Error(_))) {
         text = text.color(ui.visuals().error_fg_color);
@@ -3187,13 +3206,15 @@ fn project_header(
         .corner_radius(0)
         .right_text("")
         .stroke(Stroke::NONE)
+        .sense(egui::Sense::click_and_drag())
         .truncate();
     // Its own id: the words before it come and go
     let response = ui
         .push_id("name", |name| {
-            return name.add_sized([name.available_width(), PROJECT_H], button);
+            return name.add_sized([name.available_width(), theme::TITLE_H], button);
         })
         .inner;
+    project_order::start(&response, &title, project);
     return response
         .on_hover_text(project.display().to_string())
         .clicked()
@@ -3213,7 +3234,7 @@ fn project_title(
         Some(RepoState::Ready(snap)) if is_active => Some(&snap.settings.remotes),
         None | Some(RepoState::Error(_) | RepoState::Loading | RepoState::Ready(_)) => None,
     };
-    let size = egui::vec2(ui.available_width(), PROJECT_H);
+    let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     // From the right: the name takes the width that the buttons leave
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     return ui
@@ -3456,7 +3477,7 @@ fn tool_button(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
 
 /// The line between two groups of tool buttons.
 fn tool_line(ui: &mut egui::Ui) {
-    ui.add(egui::Separator::default().vertical().shrink(6.0));
+    ui.add(egui::Separator::default().vertical().shrink(theme::SMALL));
 }
 
 /// The rows of the worktrees with changes, with the name of their items and the color of their last
@@ -3583,6 +3604,8 @@ mod tests {
         Duration,
         Instant,
     };
+
+    use eframe::epaint::ClippedShape;
 
     use crate::graph_view::branch_color;
     use gitkree_core::git::{
@@ -4063,6 +4086,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn description_leaves_space_for_five_files() {
+        let mut app = empty_app();
+        app.saved.description_h = Some(5000.0);
+        let mut snap = commit_menu::tests::snapshot();
+        let commit = snap.commits.first_mut().unwrap();
+        commit.description = "a line\n".repeat(200);
+        let oid = commit.oid;
+        app.files = Some(CommitFiles {
+            project: snap.path.clone(),
+            range: CommitRange::one(oid),
+            state: FilesState::Ready(vec![changed_file("cart.rs"); 50]),
+        });
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(380.0, 900.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = theme::tests::context().run_ui(input, |ui| {
+            app.commit_details(ui, &snap, oid);
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let is_shown = |shown: &ClippedShape| {
+            #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
+            match &shown.shape {
+                egui::Shape::Text(text) => {
+                    return text.galley.text() == "cart.rs"
+                        && shown.clip_rect.contains_rect(text.visual_bounding_rect());
+                }
+                _ => return false,
+            }
+        };
+        let files = output
+            .shapes
+            .iter()
+            .filter(|shown| return is_shown(shown))
+            .count();
+        assert_eq!(files, 5);
+    }
+
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
             colors: HashMap::new(),
@@ -4210,7 +4274,7 @@ mod tests {
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
-        assert!((height - FILE_ROW_H).abs() < 0.1, "{height}");
+        assert!((height - theme::ROW_H).abs() < 0.1, "{height}");
     }
 
     #[test]
@@ -4452,7 +4516,7 @@ mod tests {
             heights = vec![
                 (
                     height(&changes(2, 1), Action::Stage),
-                    2.0 * FILE_ROW_H + bar_h,
+                    2.0 * theme::ROW_H + bar_h,
                 ),
                 (height(&changes(1000, 1), Action::Stage), space / 2.0),
             ];
@@ -4955,6 +5019,44 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_moves_a_project_with_a_drag_of_its_title() {
+        let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
+        let mut app = empty_app();
+        app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
+        let ctx = theme::tests::context();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.sidebar(ui));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+        };
+        let button = |pos, pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        let title = egui::pos2(20.0, 20.0);
+        let end = egui::pos2(20.0, 200.0);
+        frame(Vec::new());
+        for events in [
+            vec![egui::Event::PointerMoved(title)],
+            vec![button(title, true)],
+            vec![egui::Event::PointerMoved(end)],
+            vec![button(end, false)],
+        ] {
+            frame(events);
+        }
+        assert_eq!(app.saved.projects, [second, third, first]);
+        assert_eq!(app.saved.active, None, "a drag is not a click");
+    }
+
+    #[test]
     fn sidebar_opens_only_the_active_project() {
         let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
         let mut app = empty_app();
@@ -5002,7 +5104,7 @@ mod tests {
         let title = places["title-second"];
         let gap = places["title-third"].y - title.y;
         assert!(
-            gap > PROJECT_H + 4.0,
+            gap > theme::TITLE_H + 4.0,
             "the rows of the open project do not bring the titles together: {gap}"
         );
         let click = |pressed| {

@@ -4,7 +4,6 @@ use eframe::egui::{
     self,
     Frame,
     Key,
-    Margin,
     Modifiers,
     RichText,
     Stroke,
@@ -118,8 +117,8 @@ impl MessageEdit {
         let field = Frame::new()
             .fill(visuals.window_fill)
             .stroke(Stroke::new(1.0, theme::BLUE))
-            .corner_radius(6)
-            .inner_margin(Margin::symmetric(10, 8))
+            .corner_radius(theme::RADIUS)
+            .inner_margin(theme::FIELD_MARGIN)
             .show(ui, |frame| {
                 let area = egui::ScrollArea::vertical().id_salt(id).max_height(FIELD_H);
                 let text = TextEdit::multiline(&mut self.text)

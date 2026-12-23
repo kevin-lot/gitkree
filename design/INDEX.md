@@ -31,6 +31,8 @@
 - [decision/0028-themes-with-more-contrast.md](decision/0028-themes-with-more-contrast.md)
 - [decision/0029-amend-and-common-diff.md](decision/0029-amend-and-common-diff.md)
 - [decision/0030-pattern-of-the-worktree-folder.md](decision/0030-pattern-of-the-worktree-folder.md)
+- [decision/0031-one-scale-for-the-spaces.md](decision/0031-one-scale-for-the-spaces.md)
+- [decision/0032-save-the-widths-of-the-panels.md](decision/0032-save-the-widths-of-the-panels.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)
