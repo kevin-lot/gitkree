@@ -21,8 +21,8 @@ From the top to the bottom:
 2. The summary.
 3. The description, with a line on its left. It takes the height of its text, up to 12 lines. The line below a
    long one changes this limit, to 8 lines at least, and the app keeps it.
-   A low window makes it lower than that, to keep space for two files, and the height comes back when the window is larger again. A commit
-   without a description does not have this part.
+   A low window makes it lower than that, to keep space for two files, and the height comes back when the window is
+   larger again. A commit without a description does not have this part.
 4. The people of the commit and the worktrees, in one block.
 5. The [files](commit-files.md).
 
@@ -30,11 +30,14 @@ The same space is above and below each separator ([0031](../decision/0031-one-sc
 panel stays after a restart and after an update of the app.
 
 ### Change the message
-The pencil, next to the short id, puts the message in a text field. "Save" or Ctrl+Enter writes the
+The pencil, on the right of the title, puts the message in a text field. "Save" or Ctrl+Enter writes the
 commit again, and "Cancel" forgets the text.
 
 - The pencil shows when a checked out branch has the commit, and when no merge is after it.
-- The field gives the name of the branch. When more than one checked out branch has the commit, the user chooses one.
+- The branch that gets the message is on the left of the buttons: "on feat/cart", with its dot. The other branches keep
+  the old commit.
+- When more than one checked out branch has the commit, an arrow is after the name. A click opens the list of the
+  branches. After the choice, the field has the focus again.
 - A warning shows when a remote has the commit or one after it.
 - After the write, the new commit is selected, and the notification has the button "undo".
 - The refusals are the ones of the [other actions](commit-actions.md#refusals). The text stays for the next try.

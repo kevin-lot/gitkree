@@ -371,7 +371,6 @@ impl GitkreeApp {
         // The id on the left, and the ids of the parents on the right
         ui.horizontal(|line| {
             commit_id(line, commit);
-            self.edit_button(line, commit);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |parents| self.parent_links(parents, snap, commit));
         });
@@ -431,7 +430,7 @@ impl GitkreeApp {
             .filter(|edit| return edit.commit() == commit.oid);
         let answer = match editing {
             None => {
-                ui.heading(&commit.summary);
+                self.commit_title(ui, commit);
                 if commit.description.is_empty() {
                     theme::separator(ui);
                     return;
@@ -440,7 +439,7 @@ impl GitkreeApp {
                 description(ui, commit, &mut self.saved.description_h);
                 return;
             }
-            Some(edit) => edit.show(ui, targets, &commit.message),
+            Some(edit) => edit.show(ui, snap, targets, &commit.message),
         };
         theme::separator(ui);
         match answer {
@@ -449,6 +448,40 @@ impl GitkreeApp {
             Some(Answer::Save(order)) => {
                 self.worker.send(Request::Rewrite(snap.path.clone(), order));
             }
+        }
+    }
+
+    /// The title of a commit, and the pencil that changes its message on the right, when a branch can get it.
+    fn commit_title(&mut self, ui: &mut egui::Ui, commit: &CommitRow) {
+        let can_edit = self
+            .targets
+            .as_ref()
+            .is_some_and(|found| return !found.list.is_empty());
+        if !can_edit {
+            ui.heading(&commit.summary);
+            return;
+        }
+        let place = ui.available_rect_before_wrap();
+        // The icon ends at the end of the panel: the space around it goes out
+        let right = place.right() + (button::ICON_W - button::ICON_FONT) / 2.0;
+        let title = ui.scope(|line| {
+            line.set_max_width(right - button::ICON_W - theme::SMALL - place.left());
+            return line.heading(&commit.summary).rect;
+        });
+        // A long title has more than one line: the pencil is on the first one
+        let line_h = ui.text_style_height(&egui::TextStyle::Heading);
+        let first = title.inner.top() + line_h / 2.0;
+        let button = egui::Rect::from_center_size(
+            egui::pos2(right - button::ICON_W / 2.0, first),
+            egui::vec2(button::ICON_W, button::HEIGHT),
+        );
+        // Out of the layout: the pencil does not make the line of the title higher
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(button));
+        if button::icon(&mut over, icons::EDIT, false)
+            .on_hover_text("Edit the message")
+            .clicked()
+        {
+            self.edit = Some(MessageEdit::new(commit));
         }
     }
 
@@ -491,27 +524,6 @@ impl GitkreeApp {
             Some(RepoState::Ready(snap)) => drop_zones::show(ctx, shown, snap),
         };
         self.open_dropped(&project, dropped);
-    }
-
-    /// The pencil that changes the message of a commit, when a branch can get it.
-    fn edit_button(&mut self, ui: &mut egui::Ui, commit: &CommitRow) {
-        let can_edit = self
-            .targets
-            .as_ref()
-            .is_some_and(|found| return !found.list.is_empty());
-        let is_open = self
-            .edit
-            .as_ref()
-            .is_some_and(|edit| return edit.commit() == commit.oid);
-        if !can_edit || is_open {
-            return;
-        }
-        if button::icon(ui, icons::EDIT, false)
-            .on_hover_text("Edit the message")
-            .clicked()
-        {
-            self.edit = Some(MessageEdit::new(commit));
-        }
     }
 
     /// The branch and the project of the example in the options.
@@ -3565,7 +3577,7 @@ fn uncommitted_rows<'snap>(
                 .find(|item| return item.worktree == Some(uncommitted.worktree))
                 .or_none()?;
             return Some(graph_view::UncommittedRow {
-                color: sidebar::item_color(visuals, snap, item)
+                color: sidebar::tip_color(visuals, snap, item.tip)
                     .unwrap_or_else(|| return visuals.weak_text_color()),
                 count: worktree.changes.count(),
                 folder: &worktree.path,
@@ -3656,7 +3668,7 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
                 .items
                 .iter()
                 .find(|item| return item.worktree == Some(position))
-                .and_then(|item| return sidebar::item_color(ui.visuals(), snap, item))
+                .and_then(|item| return sidebar::tip_color(ui.visuals(), snap, item.tip))
                 .unwrap_or_else(|| return ui.visuals().text_color());
             ui.label(RichText::new(&worktree.name).color(color))
                 .on_hover_text(worktree.path.display().to_string());
@@ -4693,7 +4705,7 @@ mod tests {
         let colors: Vec<_> = snap
             .items
             .iter()
-            .map(|found| return sidebar::item_color(&visuals, &snap, found))
+            .map(|found| return sidebar::tip_color(&visuals, &snap, found.tip))
             .collect();
         // A remote branch on the same commit has the same color
         assert_eq!(colors, [color, None, color]);
@@ -5661,6 +5673,60 @@ mod tests {
         let other = changed_snapshot(&project, vec![changed_file("b")]);
         app.receive_snapshot(&project, other);
         assert!(app.diff.is_none(), "the file has no change any more");
+    }
+
+    #[test]
+    fn the_pencil_is_on_the_right_of_the_title_and_opens_the_edit() {
+        for summary in ["short", &"a long title ".repeat(20)] {
+            let mut app = empty_app();
+            let mut snap = commit_menu::tests::snapshot();
+            // The commit 3 of the branch shop-cart
+            let commit = &mut snap.commits[3];
+            summary.clone_into(&mut commit.summary);
+            let oid = commit.oid;
+            let ctx = theme::tests::context();
+            let run = |tested: &mut GitkreeApp, events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    ui.set_max_width(360.0);
+                    tested.commit_details(ui, &snap, oid);
+                });
+                // egui stops the test when nothing draws the textures
+                output.textures_delta.clear();
+                return output.shapes.clone();
+            };
+            let shapes = run(&mut app, Vec::new());
+            let place = |text: &str| {
+                return shapes
+                    .iter()
+                    .find(|clipped| {
+                        return text_place(&clipped.shape)
+                            .is_some_and(|found| return found.text == text);
+                    })
+                    .map(|clipped| return clipped.shape.visual_bounding_rect())
+                    .unwrap();
+            };
+            let (title, pencil) = (place(summary), place(icons::EDIT));
+            assert!(title.right() < pencil.left(), "{title} {pencil}");
+            let gap = pencil.center().y - title.top();
+            assert!((0.0..20.0).contains(&gap), "on the first line: {gap}");
+            for pressed in [true, false] {
+                let event = egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos: pencil.center(),
+                    pressed,
+                };
+                run(
+                    &mut app,
+                    vec![egui::Event::PointerMoved(pencil.center()), event],
+                );
+            }
+            assert!(app.edit.is_some());
+        }
     }
 
     #[test]

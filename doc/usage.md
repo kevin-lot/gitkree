@@ -138,7 +138,7 @@ the commit has one row: put the pointer on it to open its actions. A branch alon
   changes of the commits after it show as staged. No file is lost.
 - **Revert…**: a new commit does the opposite of this one, as `git revert`.
 
-To change the message, click the pencil next to the short id in the panel on the right. Write the text, then click "Save" or
+To change the message, click the pencil on the right of the title of the commit. Write the text, then click "Save" or
 press Ctrl+Enter.
 
 To make one commit of several ones, select them with Ctrl+click, or click the first one and Shift+click the last one.

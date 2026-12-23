@@ -1,5 +1,6 @@
 //! The message of a commit in the details, when the user changes it. It writes nothing: the worker does it.
 
+use eframe::egui::containers::menu::MenuButton;
 use eframe::egui::{
     self,
     RichText,
@@ -22,9 +23,11 @@ use crate::button::{
     EndChoice,
 };
 use crate::commit_menu;
+use crate::icons;
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
 use crate::rewrite_dialog;
+use crate::sidebar;
 use crate::theme;
 
 /// What the user does with the message.
@@ -60,7 +63,7 @@ pub(crate) struct MessageEdit {
     /// The branch to change, when the user chose one.
     branch: Option<BranchName>,
     commit: Oid,
-    /// The text field takes the focus on the first frame.
+    /// The text field takes the focus on the next frame.
     is_new: bool,
     /// The number of the commits after this one, during the write.
     saving: Option<usize>,
@@ -102,6 +105,7 @@ impl MessageEdit {
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
         targets: &[Target],
         old: &str,
     ) -> Option<Answer> {
@@ -118,9 +122,6 @@ impl MessageEdit {
             field.response.request_focus();
             self.is_new = false;
         }
-        if targets.len() > 1 {
-            self.branch_choice(ui, targets);
-        }
         let target = self.target(targets);
         let pushed = target.map_or(0, |found| return found.pushed);
         if pushed > 0 {
@@ -133,8 +134,11 @@ impl MessageEdit {
             is_busy: is_saving,
             ..EndButtons::new("Save", can_save)
         };
+        let mut chosen = None;
         let choice = buttons
-            .show_after(ui, |left| on_branch(left, targets))
+            .show_after(ui, |left| {
+                chosen = target.and_then(|found| return branch_choice(left, snap, targets, found));
+            })
             .or_else(|| return (can_save && field.is_entered).then_some(EndChoice::Main));
         let is_cancelled = choice == Some(EndChoice::Cancel);
         let answer = choice
@@ -145,26 +149,12 @@ impl MessageEdit {
         if matches!(answer, Some(Answer::Save(_))) {
             self.saving = target.map(|found| return found.depth);
         }
+        if chosen.is_some() {
+            self.branch = chosen;
+            // The user goes on with the text, or with Ctrl+Enter
+            self.is_new = true;
+        }
         return answer;
-    }
-
-    /// The branch that gets the message. The user chooses when more than one worktree has the commit.
-    fn branch_choice(&mut self, ui: &mut egui::Ui, targets: &[Target]) {
-        let chosen = self
-            .target(targets)
-            .map(|target| return target.branch.clone());
-        ui.horizontal_wrapped(|line| {
-            line.label(RichText::new("On the branch").weak());
-            for target in targets {
-                let is_chosen = chosen.as_ref() == Some(&target.branch);
-                if line
-                    .selectable_label(is_chosen, target.branch.as_str())
-                    .clicked()
-                {
-                    self.branch = Some(target.branch.clone());
-                }
-            }
-        });
     }
 
     fn order(&self, target: &Target) -> Order {
@@ -224,19 +214,57 @@ pub(crate) fn targets(snap: &RepoSnapshot, commit: Oid) -> Vec<Target> {
         .collect();
 }
 
-/// The name of the only branch that can get the message. A long name must not hide the buttons.
-fn on_branch(ui: &mut egui::Ui, targets: &[Target]) {
-    match targets {
-        [target] => {
-            let text = RichText::new(format!("on {}", target.branch)).weak();
-            ui.add(egui::Label::new(text).truncate());
-        }
-        [] | [_, _, ..] => {}
+/// The branch that gets the message, on the left of the buttons. With more than one branch, a click on its name opens the
+/// list of them, and this gives the one that the user chooses.
+fn branch_choice(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    targets: &[Target],
+    current: &Target,
+) -> Option<BranchName> {
+    ui.label(RichText::new("on").weak());
+    let size = egui::vec2(sidebar::DOT_R * 2.0, button::HEIGHT);
+    let (dot, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let color = sidebar::dot_color(ui.visuals(), snap, current.tip);
+    ui.painter()
+        .circle_filled(dot.center(), sidebar::DOT_R, color);
+    let name = current.branch.as_str();
+    // A long name must not hide the buttons
+    if targets.len() < 2 {
+        ui.add(egui::Label::new(name).truncate());
+        return None;
     }
+    // The name stays near its dot
+    ui.spacing_mut().button_padding.x = theme::SMALL / 2.0;
+    // Only the first text of a button gets shorter: the arrow stays
+    let button = egui::Button::new((name, icons::CHOICES))
+        .frame_when_inactive(false)
+        .truncate();
+    let (shown, list) = MenuButton::from_button(button).ui(ui, |menu| {
+        theme::menu_rows(menu);
+        menu.spacing_mut().button_padding.x = theme::SMALL;
+        let mut chosen = None;
+        for target in targets {
+            let is_current = target.branch == current.branch;
+            let row = menu.selectable_label(is_current, target.branch.as_str());
+            if row.clicked() {
+                chosen = Some(target.branch.clone());
+            }
+        }
+        return chosen;
+    });
+    let is_cut = shown
+        .intrinsic_size()
+        .is_some_and(|full| return full.x > shown.rect.width() + 0.5);
+    if is_cut {
+        shown.on_hover_text(name);
+    }
+    return list.or_none()?.inner;
 }
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::epaint::ClippedShape;
     use eframe::egui::{
         Key,
         Modifiers,
@@ -249,6 +277,61 @@ mod tests {
         oid,
         snapshot,
     };
+
+    #[test]
+    fn a_long_name_keeps_the_arrow_and_shows_in_a_tooltip() {
+        let snap = snapshot();
+        let long = "feat/a-very-long-name-of-a-branch-for-the-cart-of-the-shop";
+        let all: Vec<Target> = [long, "feat/login"]
+            .into_iter()
+            .map(|name| {
+                return Target {
+                    branch: branch_name(name),
+                    depth: 0,
+                    pushed: 0,
+                    tip: oid(4),
+                };
+            })
+            .collect();
+        let ctx = theme::tests::context();
+        ctx.all_styles_mut(|style| {
+            style.interaction.show_tooltips_only_when_still = false;
+            style.interaction.tooltip_delay = 0.0;
+        });
+        let mut shown = MessageEdit::new(&commit(4, &[3]));
+        let mut run = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_max_width(360.0);
+                shown.show(ui, &snap, &all, "message 4");
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output.shapes.clone();
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted && !text.galley.elided);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect());
+        };
+        run(Vec::new());
+        let shapes = run(Vec::new());
+        let arrow = place(&shapes, icons::CHOICES).unwrap();
+        let cancel = place(&shapes, "Cancel").unwrap();
+        assert!(arrow.right() < cancel.left(), "{arrow} {cancel}");
+        assert_eq!(place(&shapes, long), None, "the line has no space for it");
+        // The first frame of a tooltip only measures it
+        run(vec![egui::Event::PointerMoved(arrow.center())]);
+        run(Vec::new());
+        let hovered = run(Vec::new());
+        assert!(place(&hovered, long).is_some(), "the tooltip");
+    }
 
     #[test]
     fn a_save_needs_a_new_text_and_a_branch() {
@@ -326,7 +409,9 @@ mod tests {
             ..egui::RawInput::default()
         };
         let mut answer = None;
-        let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui, targets, old));
+        let mut output = ctx.run_ui(input, |ui| {
+            answer = shown.show(ui, &snapshot(), targets, old);
+        });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
         return answer;
@@ -344,5 +429,69 @@ mod tests {
         assert_eq!(of(3), [(branch_name("shop-cart"), 1, 0)]);
         assert_eq!(of(2), [(branch_name("shop-cart"), 2, 1)], "a remote has it");
         assert_eq!(of(5), [], "fix/typo has no worktree");
+    }
+
+    #[test]
+    fn the_list_of_the_branches_changes_the_one_that_gets_the_message() {
+        let snap = snapshot();
+        let mut all = targets(&snap, oid(3));
+        all.push(Target {
+            branch: branch_name("feat/login"),
+            depth: 2,
+            pushed: 0,
+            tip: oid(6),
+        });
+        let ctx = theme::tests::context();
+        let mut shown = MessageEdit::new(&commit(3, &[2]));
+        "better".clone_into(&mut shown.text);
+        let mut run = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut answer = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_max_width(360.0);
+                answer = shown.show(ui, &snap, &all, "message 3");
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (answer, output.shapes.clone());
+        };
+        run(Vec::new());
+        for wanted in ["shop-cart", "feat/login"] {
+            // The first frame of a menu only measures it
+            run(Vec::new());
+            let (_, shapes) = run(Vec::new());
+            let pos = shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
+                .unwrap();
+            for pressed in [true, false] {
+                run(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                        pos,
+                        pressed,
+                    },
+                ]);
+            }
+        }
+        // The field has the focus again
+        run(Vec::new());
+        let order = Order {
+            branch: branch_name("feat/login"),
+            edit: Edit::Message {
+                commit: oid(3),
+                text: "better".to_owned(),
+            },
+            tip: oid(6),
+        };
+        assert_eq!(run(enter()).0, Some(Answer::Save(order)));
     }
 }

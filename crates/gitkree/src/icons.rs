@@ -13,6 +13,8 @@ pub(crate) const AHEAD: &str = regular::ARROW_UP;
 pub(crate) const BEHIND: &str = regular::ARROW_DOWN;
 /// The files of a worktree that are not committed.
 pub(crate) const CHANGES: &str = regular::PENCIL_SIMPLE;
+/// A list opens under the text before it.
+pub(crate) const CHOICES: &str = regular::CARET_DOWN;
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const COPY: &str = regular::COPY;
 /// A worktree without a branch.

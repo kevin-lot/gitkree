@@ -39,6 +39,8 @@ use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 
+/// The size of the dot of a branch.
+pub(crate) const DOT_R: f32 = 4.0;
 /// The remote whose section comes first.
 pub(crate) const ORIGIN: &str = "origin";
 
@@ -48,7 +50,6 @@ const ACTION_COLOR: Color32 = theme::BLUE;
 const BADGE_FONT: f32 = 12.0;
 /// The space between two badges, and between the name and the first one.
 const BADGE_GAP: f32 = theme::SMALL;
-const DOT_R: f32 = 4.0;
 /// The word on the right of the thing that the user drags.
 const DRAGGED: &str = "dragged";
 /// The space on the right of a row.
@@ -256,25 +257,17 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
     return widest + section_frame().total_margin().sum().x;
 }
 
+/// The color of the dot of a branch, from its last commit. The main branch is gray, as in the graph.
+pub(crate) fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) -> Color32 {
+    return tip_color(visuals, snap, tip).unwrap_or_else(|| return visuals.weak_text_color());
+}
+
 /// The name of the folder of a path, or the full path when it has none.
 pub(crate) fn folder_name(path: &Path) -> String {
     return path.file_name().map_or_else(
         || return path.display().to_string(),
         |name| return name.to_string_lossy().into_owned(),
     );
-}
-
-/// The color of an item: the color of the branch of its last commit. An item on the main branch
-/// has none.
-pub(crate) fn item_color(
-    visuals: &egui::Visuals,
-    snap: &RepoSnapshot,
-    item: &Item,
-) -> Option<Color32> {
-    let commit = snap.commit(item.tip).or_none()?;
-    return snap
-        .color(commit)
-        .map(|slot| return branch_color(visuals, slot));
 }
 
 /// Shows the worktrees, the local branches and the remote branches of a project.
@@ -331,6 +324,14 @@ pub(crate) fn section<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) 
     });
     ui.painter().hline(line, shown.response.rect.top(), stroke);
     return shown.inner;
+}
+
+/// The color of the branch of a last commit. The main branch has none.
+pub(crate) fn tip_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) -> Option<Color32> {
+    let commit = snap.commit(tip).or_none()?;
+    return snap
+        .color(commit)
+        .map(|slot| return branch_color(visuals, slot));
 }
 
 /// The button over a badge that has one. `right` is the end of the text of the badge.
@@ -462,11 +463,6 @@ fn divergence_hint(divergence: Divergence) -> String {
         commits_text(divergence.ahead),
         commits_text(divergence.behind)
     );
-}
-
-/// The color of the dot of an item. An item on the main branch is gray, as in the graph.
-fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Color32 {
-    return item_color(visuals, snap, item).unwrap_or_else(|| return visuals.weak_text_color());
 }
 
 /// Tells if the user drags this thing of the project now.
@@ -719,7 +715,7 @@ fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Row
     let name = remote_parts(snap, &item.name).branch;
     return RowLook {
         badges: Vec::new(),
-        dot: Some(dot_color(visuals, snap, item)),
+        dot: Some(dot_color(visuals, snap, item.tip)),
         icon: None,
         is_warning: false,
         name: name.to_owned(),
@@ -875,7 +871,7 @@ fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Opt
 fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
     return RowLook {
         badges: divergence_badges(snap, item),
-        dot: Some(dot_color(visuals, snap, item)),
+        dot: Some(dot_color(visuals, snap, item.tip)),
         icon: None,
         is_warning: false,
         name: item.name.clone(),
@@ -993,7 +989,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
         Some(item) if item.local_branch().is_some() => {
             return RowLook {
                 badges,
-                dot: Some(dot_color(visuals, snap, item)),
+                dot: Some(dot_color(visuals, snap, item.tip)),
                 icon: None,
                 is_warning: false,
                 name: item.name.clone(),
