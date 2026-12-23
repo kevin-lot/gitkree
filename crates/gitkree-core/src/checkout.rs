@@ -602,6 +602,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        TestFile,
+        TestRepository,
+        text_file,
+    };
 
     #[test]
     fn a_branch_gets_a_new_worktree_in_the_folder() {
@@ -609,8 +614,13 @@ mod tests {
         let project = dir.path().join("project");
         let repo = Repository::init(&project).unwrap();
         repo.set_head("refs/heads/main").unwrap();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-        commit(&repo, "refs/heads/feat/x", &[("a", "feature")], &[root]);
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/heads/feat/x",
+            &[text_file("a", "feature")],
+            &[root],
+        );
         let folder = dir.path().join("trees/project/feat-x");
         let local = add_worktree(&project, &branch("refs/heads/feat/x"), &folder).unwrap();
         assert_eq!(local, "feat/x");
@@ -632,9 +642,14 @@ mod tests {
 
     #[test]
     fn a_branch_of_a_worktree_without_its_folder_is_refused() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-        commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/heads/feature",
+            &[text_file("a", "feature")],
+            &[root],
+        );
         let folder = dir.path().join("linked");
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = git2::WorktreeAddOptions::new();
@@ -648,8 +663,8 @@ mod tests {
 
     #[test]
     fn a_branch_of_another_worktree_is_refused() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
         repo.branch("feature", &repo.find_commit(root).unwrap(), false)
             .unwrap();
         let folder = dir.path().join("linked");
@@ -667,12 +682,17 @@ mod tests {
 
     #[test]
     fn a_change_of_another_file_stays() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main"), ("b", "b")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(
+            &repo,
+            "refs/heads/main",
+            &[text_file("a", "main"), text_file("b", "b")],
+            &[],
+        );
         commit(
             &repo,
             "refs/heads/feature",
-            &[("a", "feature"), ("b", "b")],
+            &[text_file("a", "feature"), text_file("b", "b")],
             &[root],
         );
         fs::write(dir.path().join("b"), "mine").unwrap();
@@ -687,9 +707,14 @@ mod tests {
 
     #[test]
     fn a_change_that_the_switch_would_lose_is_refused() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-        commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/heads/feature",
+            &[text_file("a", "feature")],
+            &[root],
+        );
         fs::write(dir.path().join("a"), "mine").unwrap();
         let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
         assert!(
@@ -706,8 +731,8 @@ mod tests {
         let project = dir.path().join("project");
         let repo = Repository::init(&project).unwrap();
         repo.set_head("refs/heads/main").unwrap();
-        let old = commit(&repo, "refs/heads/main", &[("a", "old")], &[]);
-        commit(&repo, "refs/heads/main", &[("a", "new")], &[old]);
+        let old = commit(&repo, "refs/heads/main", &[text_file("a", "old")], &[]);
+        commit(&repo, "refs/heads/main", &[text_file("a", "new")], &[old]);
         let folder = dir.path().join("fix-typo");
         let start = |name: &str| {
             return Start::Commit {
@@ -731,9 +756,14 @@ mod tests {
 
     #[test]
     fn a_filter_driver_without_attributes_does_not_stop_the_switch() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-        commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/heads/feature",
+            &[text_file("a", "feature")],
+            &[root],
+        );
         // As `git lfs install` writes it in the global config
         let mut config = repo.config().unwrap();
         config
@@ -747,11 +777,11 @@ mod tests {
 
     #[test]
     fn a_linked_worktree_switches_to_a_free_branch() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
         repo.branch("feature", &repo.find_commit(root).unwrap(), false)
             .unwrap();
-        commit(&repo, "refs/heads/free", &[("a", "free")], &[root]);
+        commit(&repo, "refs/heads/free", &[text_file("a", "free")], &[root]);
         let folder = dir.path().join("linked");
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = git2::WorktreeAddOptions::new();
@@ -775,9 +805,14 @@ mod tests {
 
     #[test]
     fn a_merge_in_progress_is_refused() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-        let feature = commit(&repo, "refs/heads/feature", &[("a", "feature")], &[root]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+        let feature = commit(
+            &repo,
+            "refs/heads/feature",
+            &[text_file("a", "feature")],
+            &[root],
+        );
         fs::write(repo.path().join("MERGE_HEAD"), format!("{feature}\n")).unwrap();
         let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
         assert!(matches!(error, SwitchError::InProgress("merge")), "{error}");
@@ -786,12 +821,12 @@ mod tests {
 
     #[test]
     fn a_remote_branch_creates_a_local_branch_that_follows_it() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
         commit(
             &repo,
             "refs/remotes/origin/feat/x",
-            &[("a", "remote")],
+            &[text_file("a", "remote")],
             &[root],
         );
         repo.remote("origin", "https://example.invalid/repo.git")
@@ -808,12 +843,12 @@ mod tests {
 
     #[test]
     fn a_remote_branch_that_cannot_be_checked_out_creates_no_branch() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
         commit(
             &repo,
             "refs/remotes/origin/feature",
-            &[("a", "remote")],
+            &[text_file("a", "remote")],
             &[root],
         );
         repo.remote("origin", "https://example.invalid/repo.git")
@@ -826,13 +861,18 @@ mod tests {
 
     #[test]
     fn a_remote_branch_uses_the_local_branch_with_its_name() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-        commit(&repo, "refs/heads/feature", &[("a", "local")], &[root]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+        commit(
+            &repo,
+            "refs/heads/feature",
+            &[text_file("a", "local")],
+            &[root],
+        );
         commit(
             &repo,
             "refs/remotes/origin/feature",
-            &[("a", "remote")],
+            &[text_file("a", "remote")],
             &[root],
         );
         repo.remote("origin", "https://example.invalid/repo.git")
@@ -852,9 +892,12 @@ mod tests {
                 "*.bin filter=lfs -text",
             ),
         ] {
-            let (dir, repo) = repository();
-            let root = commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
-            let files = [("a", "feature"), (".gitattributes", attributes)];
+            let TestRepository { dir, repo } = repository();
+            let root = commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
+            let files = [
+                text_file("a", "feature"),
+                text_file(".gitattributes", attributes),
+            ];
             commit(&repo, "refs/heads/feature", &files, &[root]);
             repo.config().unwrap().set_str(key, value).unwrap();
             let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
@@ -868,8 +911,8 @@ mod tests {
 
     #[test]
     fn a_tag_is_not_a_branch() {
-        let (dir, repo) = repository();
-        commit(&repo, "refs/heads/main", &[("a", "main")], &[]);
+        let TestRepository { dir, repo } = repository();
+        commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
         let error = switch(dir.path(), dir.path(), "refs/tags/v1").unwrap_err();
         assert!(matches!(error, SwitchError::NotABranch(_)), "{error}");
     }
@@ -880,9 +923,9 @@ mod tests {
 
     /// Writes a commit with these files on a ref, and gives its id. A commit on the ref of HEAD also
     /// puts its files in the worktree.
-    fn commit(repo: &Repository, reference: &str, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
+    fn commit(repo: &Repository, reference: &str, files: &[TestFile<'_>], parents: &[Oid]) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
+        for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
@@ -909,10 +952,10 @@ mod tests {
     }
 
     /// A repository whose HEAD is `main`.
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head("refs/heads/main").unwrap();
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 }

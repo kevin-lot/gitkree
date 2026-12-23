@@ -107,9 +107,20 @@ mod tests {
         ChangedFile,
     };
 
+    /// A repository with its two commits, the oldest one first.
+    struct History {
+        commits: [Oid; 2],
+        dir: TempDir,
+        repo: Repository,
+    }
+
     #[test]
     fn a_branch_in_no_worktree_only_moves() {
-        let (dir, repo, [first, second]) = history();
+        let History {
+            commits: [first, second],
+            dir,
+            repo,
+        } = history();
         repo.branch("free", &repo.find_commit(second).unwrap(), false)
             .unwrap();
         soft(dir.path(), &order("free", second, first)).unwrap();
@@ -123,7 +134,11 @@ mod tests {
 
     #[test]
     fn a_reset_in_a_linked_worktree_keeps_its_files() {
-        let (dir, repo, [first, second]) = history();
+        let History {
+            commits: [first, second],
+            dir,
+            repo,
+        } = history();
         repo.branch("feature", &repo.find_commit(second).unwrap(), false)
             .unwrap();
         let folder = dir.path().join(".git/linked");
@@ -143,7 +158,11 @@ mod tests {
 
     #[test]
     fn a_reset_is_refused_when_it_is_not_safe() {
-        let (dir, repo, [first, second]) = history();
+        let History {
+            commits: [first, second],
+            dir,
+            repo,
+        } = history();
         let moved = soft(dir.path(), &order("main", first, first)).unwrap_err();
         assert!(matches!(moved, Refusal::UpToDate), "{moved}");
         let stale = soft(dir.path(), &order("main", first, second)).unwrap_err();
@@ -164,7 +183,11 @@ mod tests {
 
     #[test]
     fn a_reset_keeps_the_files_and_stages_the_difference() {
-        let (dir, repo, [first, second]) = history();
+        let History {
+            commits: [first, second],
+            dir,
+            repo,
+        } = history();
         soft(dir.path(), &order("main", second, first)).unwrap();
         assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), first);
         assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "second");
@@ -180,7 +203,7 @@ mod tests {
     }
 
     /// A repository whose `main` has the commits `first` then `second`: each one writes the file `f`.
-    fn history() -> (TempDir, Repository, [Oid; 2]) {
+    fn history() -> History {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head("refs/heads/main").unwrap();
@@ -205,7 +228,11 @@ mod tests {
             oids.push(oid);
         }
         let [first, second] = oids.try_into().unwrap();
-        return (dir, repo, [first, second]);
+        return History {
+            commits: [first, second],
+            dir,
+            repo,
+        };
     }
 
     fn order(branch: &str, tip: Oid, target: Oid) -> Order {

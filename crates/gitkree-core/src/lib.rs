@@ -26,3 +26,6 @@ pub mod stage;
 pub mod tag;
 pub mod undo;
 pub mod worktree;
+
+#[cfg(test)]
+mod fixture;

@@ -426,6 +426,7 @@ mod tests {
 
     use super::*;
     use crate::changes::ChangeKind;
+    use crate::fixture::TestRepository;
 
     /// The mode of a normal file.
     const FILE: i32 = 0o100_644;
@@ -436,17 +437,28 @@ mod tests {
         whitespace: Whitespace::Hidden,
     };
 
+    /// A file of a commit.
+    struct Entry<'file> {
+        name: &'file str,
+        version: Version<'file>,
+    }
+
+    struct Version<'file> {
+        content: &'file [u8],
+        mode: i32,
+    }
+
     #[test]
     fn a_binary_file_has_no_text() {
-        let diff = diff_of(Some((b"a\0b", FILE)), Some((b"a\0c", FILE)));
+        let diff = diff_of(Some(regular(b"a\0b")), Some(regular(b"a\0c")));
         assert_eq!(diff, FileDiff::Binary);
     }
 
     #[test]
     fn a_change_of_the_line_endings_has_a_mark() {
-        let diff = diff_of(Some((b"a\r\n", FILE)), Some((b"a\n", FILE)));
+        let diff = diff_of(Some(regular(b"a\r\n")), Some(regular(b"a\n")));
         assert_eq!(texts(&diff), ["@@ -1 +1 @@", "-a^M", "+a"]);
-        let same_endings = diff_of(Some((b"a\r\n", FILE)), Some((b"b\r\n", FILE)));
+        let same_endings = diff_of(Some(regular(b"a\r\n")), Some(regular(b"b\r\n")));
         assert_eq!(texts(&same_endings), ["@@ -1 +1 @@", "-a", "+b"]);
     }
 
@@ -454,16 +466,16 @@ mod tests {
     fn a_change_of_the_whitespace_only_is_hidden() {
         let before: &[u8] = b"fn main() {\n    run();\n}\n";
         let after: &[u8] = b"fn main() {\n\trun();  \n\n}\n";
-        let shown = diff_with(Some((before, FILE)), Some((after, FILE)), View::default());
+        let shown = diff_with(Some(regular(before)), Some(regular(after)), View::default());
         assert!(matches!(shown, FileDiff::Text(_)));
-        let hidden = diff_with(Some((before, FILE)), Some((after, FILE)), HIDDEN);
+        let hidden = diff_with(Some(regular(before)), Some(regular(after)), HIDDEN);
         assert_eq!(hidden, FileDiff::Whitespace);
     }
 
     #[test]
     fn a_commit_that_does_not_change_the_file_is_an_error() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("a", b"1", FILE)], None);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[entry("a", b"1")], None);
         let error = read(
             dir.path(),
             &ChangeSet::Commit(root),
@@ -486,8 +498,8 @@ mod tests {
         let before = text_of(|_| return true);
         let after = text_of(|number| return number % 10 != 5);
         let diff = diff_of(
-            Some((before.as_bytes(), FILE)),
-            Some((after.as_bytes(), FILE)),
+            Some(regular(before.as_bytes())),
+            Some(regular(after.as_bytes())),
         );
         let shown = lines(&diff);
         assert_eq!(shown.len(), MAX_LINES);
@@ -496,15 +508,15 @@ mod tests {
 
     #[test]
     fn a_deleted_file_gives_its_lines() {
-        let diff = diff_of(Some((b"one\ntwo\n", FILE)), None);
+        let diff = diff_of(Some(regular(b"one\ntwo\n")), None);
         assert_eq!(texts(&diff), ["@@ -1,2 +0,0 @@", "-one", "-two"]);
     }
 
     #[test]
     fn a_file_in_conflict_gives_its_text_on_the_disk() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let [base, ours, theirs] = [b"1\n", b"2\n", b"3\n"].map(|text| {
-            return commit(&repo, &[("a", text, FILE)], None);
+            return commit(&repo, &[entry("a", text)], None);
         });
         repo.reset(
             &repo.find_object(ours, None).unwrap(),
@@ -539,8 +551,8 @@ mod tests {
 
     #[test]
     fn a_file_staged_then_changed_has_a_diff_for_each_list() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("a", b"1\n", FILE)], None);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[entry("a", b"1\n")], None);
         repo.reset(
             &repo.find_object(root, None).unwrap(),
             ResetType::Hard,
@@ -574,7 +586,13 @@ mod tests {
 
     #[test]
     fn a_file_that_becomes_a_link_has_a_new_type() {
-        let diff = diff_of(Some((b"a\n", FILE)), Some((b"b", 0o120_000_i32)));
+        let diff = diff_of(
+            Some(regular(b"a\n")),
+            Some(Version {
+                content: b"b",
+                mode: 0o120_000_i32,
+            }),
+        );
         assert_eq!(diff, FileDiff::NewType);
     }
 
@@ -583,8 +601,8 @@ mod tests {
         let before = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
         let after = "a\nb\nc\nd\ne\nf\ng\nh\ni\nJ\n";
         let changes_only = diff_of(
-            Some((before.as_bytes(), FILE)),
-            Some((after.as_bytes(), FILE)),
+            Some(regular(before.as_bytes())),
+            Some(regular(after.as_bytes())),
         );
         assert_eq!(
             lines(&changes_only).len(),
@@ -596,8 +614,8 @@ mod tests {
             whitespace: Whitespace::Shown,
         };
         let all = diff_with(
-            Some((before.as_bytes(), FILE)),
-            Some((after.as_bytes(), FILE)),
+            Some(regular(before.as_bytes())),
+            Some(regular(after.as_bytes())),
             view,
         );
         assert_eq!(
@@ -609,8 +627,8 @@ mod tests {
 
     #[test]
     fn a_file_with_a_special_name_is_not_a_pattern() {
-        let (dir, repo) = repository();
-        let files: [(&str, &[u8], i32); 2] = [("*", b"star\n", FILE), ("a", b"letter\n", FILE)];
+        let TestRepository { dir, repo } = repository();
+        let files = [entry("*", b"star\n"), entry("a", b"letter\n")];
         let root = commit(&repo, &files, None);
         let diff = read(
             dir.path(),
@@ -624,7 +642,7 @@ mod tests {
 
     #[test]
     fn a_file_without_a_newline_at_its_end_has_a_note() {
-        let diff = diff_of(Some((b"one\n", FILE)), Some((b"one", FILE)));
+        let diff = diff_of(Some(regular(b"one\n")), Some(regular(b"one")));
         assert_eq!(
             texts(&diff),
             [
@@ -644,8 +662,8 @@ mod tests {
         let before = format!("a\n{}{}b\n", "y\n".repeat(10), "x\n".repeat(MAX_LINES));
         let after = format!("A\n{}{}B\n", "y\n".repeat(10), "x\n\n".repeat(MAX_LINES));
         let diff = diff_with(
-            Some((before.as_bytes(), FILE)),
-            Some((after.as_bytes(), FILE)),
+            Some(regular(before.as_bytes())),
+            Some(regular(after.as_bytes())),
             HIDDEN,
         );
         assert!(
@@ -663,7 +681,7 @@ mod tests {
     fn a_hidden_whitespace_keeps_the_other_changes() {
         let before: &[u8] = b"a\nb\n";
         let after: &[u8] = b"a\n\n  b\nc\n";
-        let diff = diff_with(Some((before, FILE)), Some((after, FILE)), HIDDEN);
+        let diff = diff_with(Some(regular(before)), Some(regular(after)), HIDDEN);
         let changed: Vec<String> = texts(&diff)
             .into_iter()
             .filter(|text| return text.starts_with(['+', '-']))
@@ -675,7 +693,7 @@ mod tests {
     fn a_hidden_whitespace_removes_a_group_of_blank_lines_only() {
         let before: &[u8] = b"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
         let after: &[u8] = b"a\n\nb\nc\nd\ne\nf\ng\nh\ni\nJ\n";
-        let diff = diff_with(Some((before, FILE)), Some((after, FILE)), HIDDEN);
+        let diff = diff_with(Some(regular(before)), Some(regular(after)), HIDDEN);
         let hunks = lines(&diff)
             .iter()
             .filter(|line| return line.kind == LineKind::Hunk)
@@ -686,7 +704,7 @@ mod tests {
     #[test]
     fn a_huge_diff_is_cut() {
         let text = "x\n".repeat(MAX_LINES + 10);
-        match diff_of(None, Some((text.as_bytes(), FILE))) {
+        match diff_of(None, Some(regular(text.as_bytes()))) {
             FileDiff::Text(text_diff) => {
                 assert_eq!((text_diff.is_cut, text_diff.lines.len()), (true, MAX_LINES));
             }
@@ -705,10 +723,10 @@ mod tests {
     fn a_large_file_is_not_compared() {
         let text = vec![b'x'; MAX_BYTES + 1];
         assert_eq!(
-            diff_of(Some((b"x", FILE)), Some((&text, FILE))),
+            diff_of(Some(regular(b"x")), Some(regular(&text))),
             FileDiff::TooLarge
         );
-        assert_eq!(diff_of(Some((&text, FILE)), None), FileDiff::TooLarge);
+        assert_eq!(diff_of(Some(regular(&text)), None), FileDiff::TooLarge);
     }
 
     #[test]
@@ -724,7 +742,10 @@ mod tests {
     #[test]
     fn a_modified_file_gives_the_numbers_of_its_lines() {
         let before = b"1\n2\n3\n4\n5\n6\n";
-        let diff = diff_of(Some((before, FILE)), Some((b"1\n2\n3\n4\nfive\n6\n", FILE)));
+        let diff = diff_of(
+            Some(regular(before)),
+            Some(regular(b"1\n2\n3\n4\nfive\n6\n")),
+        );
         let numbers: Vec<_> = lines(&diff)
             .iter()
             .map(|line| return (line.kind, line.old_number, line.new_number))
@@ -745,7 +766,7 @@ mod tests {
 
     #[test]
     fn a_nested_repository_is_not_an_empty_file() {
-        let (dir, _repo) = repository();
+        let TestRepository { dir, .. } = repository();
         Repository::init(dir.path().join("nested")).unwrap();
         fs::write(dir.path().join("nested/a"), "a").unwrap();
         let files = changes::uncommitted_files(dir.path()).unwrap();
@@ -760,17 +781,23 @@ mod tests {
 
     #[test]
     fn a_new_mode_or_an_empty_file_does_not_change_the_text() {
-        let script = diff_of(Some((b"a\n", FILE)), Some((b"a\n", 0o100_755_i32)));
+        let script = diff_of(
+            Some(regular(b"a\n")),
+            Some(Version {
+                content: b"a\n",
+                mode: 0o100_755_i32,
+            }),
+        );
         assert_eq!(script, FileDiff::SameText);
-        assert_eq!(diff_of(None, Some((b"", FILE))), FileDiff::SameText);
+        assert_eq!(diff_of(None, Some(regular(b""))), FileDiff::SameText);
     }
 
     #[test]
     fn a_range_gives_one_diff_for_its_commits() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("a", b"1\n", FILE)], None);
-        let oldest = commit(&repo, &[("a", b"2\n", FILE)], Some(root));
-        let newest = commit(&repo, &[("a", b"3\n", FILE)], Some(oldest));
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[entry("a", b"1\n")], None);
+        let oldest = commit(&repo, &[entry("a", b"2\n")], Some(root));
+        let newest = commit(&repo, &[entry("a", b"3\n")], Some(oldest));
         let change_set = ChangeSet::Commits(CommitRange { newest, oldest });
         let diff = read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap();
         let changed: Vec<&str> = lines(&diff)
@@ -783,11 +810,11 @@ mod tests {
 
     #[test]
     fn a_renamed_file_is_compared_to_its_old_path() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let before = b"a text\nthat is long enough\nfor the search\nof the renamed files\n";
         let after = b"a text\nthat is long enough\nfor the search\nof the renamed files\nend\n";
-        let root = commit(&repo, &[("old", before, FILE)], None);
-        let next = commit(&repo, &[("new", after, FILE)], Some(root));
+        let root = commit(&repo, &[entry("old", before)], None);
+        let next = commit(&repo, &[entry("new", after)], Some(root));
         let diff = read(
             dir.path(),
             &ChangeSet::Commit(next),
@@ -801,8 +828,8 @@ mod tests {
 
     #[test]
     fn an_uncommitted_file_is_compared_to_the_last_commit() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("a", b"1\n", FILE), ("gone", b"1\n", FILE)], None);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[entry("a", b"1\n"), entry("gone", b"1\n")], None);
         let object = repo.find_object(root, None).unwrap();
         repo.reset(&object, ResetType::Hard, None).unwrap();
         fs::write(dir.path().join("a"), "2\n").unwrap();
@@ -823,11 +850,11 @@ mod tests {
         assert!(matches!(error, DiffError::NoChange), "{error}");
     }
 
-    fn commit(repo: &Repository, files: &[(&str, &[u8], i32)], parent: Option<Oid>) -> Oid {
+    fn commit(repo: &Repository, files: &[Entry<'_>], parent: Option<Oid>) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, content, mode) in files {
+        for Entry { name, version } in files {
             builder
-                .insert(name, repo.blob(content).unwrap(), *mode)
+                .insert(name, repo.blob(version.content).unwrap(), version.mode)
                 .unwrap();
         }
         let tree = repo.find_tree(builder.write().unwrap()).unwrap();
@@ -842,27 +869,35 @@ mod tests {
             .unwrap();
     }
 
-    /// The diff of the file `a` between two versions: its content and its mode.
-    fn diff_of(before: Option<(&[u8], i32)>, after: Option<(&[u8], i32)>) -> FileDiff {
+    /// The diff of the file `a` between two versions.
+    fn diff_of(before: Option<Version<'_>>, after: Option<Version<'_>>) -> FileDiff {
         return diff_with(before, after, View::default());
     }
 
     /// The diff of the file `a` from its version `before` to its version `after`.
-    fn diff_with(
-        before: Option<(&[u8], i32)>,
-        after: Option<(&[u8], i32)>,
-        view: View,
-    ) -> FileDiff {
-        let (dir, repo) = repository();
+    fn diff_with(before: Option<Version<'_>>, after: Option<Version<'_>>, view: View) -> FileDiff {
+        let TestRepository { dir, repo } = repository();
         let [old, new] = [before, after].map(|version| {
             return version
-                .iter()
-                .map(|(content, mode)| return ("a", *content, *mode))
+                .into_iter()
+                .map(|found| {
+                    return Entry {
+                        name: "a",
+                        version: found,
+                    };
+                })
                 .collect::<Vec<_>>();
         });
         let root = commit(&repo, &old, None);
         let next = commit(&repo, &new, Some(root));
         return read(dir.path(), &ChangeSet::Commit(next), &file(None, "a"), view).unwrap();
+    }
+
+    const fn entry<'file>(name: &'file str, content: &'file [u8]) -> Entry<'file> {
+        return Entry {
+            name,
+            version: regular(content),
+        };
     }
 
     fn file(old_path: Option<&str>, path: &str) -> ChangedFile {
@@ -885,10 +920,18 @@ mod tests {
         }
     }
 
-    fn repository() -> (TempDir, Repository) {
+    /// A normal file.
+    const fn regular(content: &[u8]) -> Version<'_> {
+        return Version {
+            content,
+            mode: FILE,
+        };
+    }
+
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     /// The lines as git writes them.

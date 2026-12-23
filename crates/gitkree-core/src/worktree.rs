@@ -142,9 +142,16 @@ mod tests {
 
     use super::*;
 
+    /// A repository with a linked worktree in `folder`.
+    struct Linked {
+        dir: TempDir,
+        folder: PathBuf,
+        repo: Repository,
+    }
+
     #[test]
     fn a_clean_worktree_is_removed_and_its_branch_stays() {
-        let (dir, repo, folder) = with_linked();
+        let Linked { dir, folder, repo } = with_linked();
         remove(dir.path(), &folder).unwrap();
         assert!(!folder.exists(), "the folder is deleted");
         assert!(repo.find_worktree("linked").is_err(), "git forgets it");
@@ -153,7 +160,7 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_pruned() {
-        let (dir, repo, folder) = with_linked();
+        let Linked { dir, folder, repo } = with_linked();
         assert_eq!(prune(dir.path()).unwrap(), 0, "a valid worktree stays");
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(prune(dir.path()).unwrap(), 1);
@@ -162,7 +169,7 @@ mod tests {
 
     #[test]
     fn a_worktree_with_a_submodule_stays() {
-        let (dir, _repo, folder) = with_linked();
+        let Linked { dir, folder, .. } = with_linked();
         let other = TempDir::new().unwrap();
         Repository::init(other.path()).unwrap();
         let linked = Repository::open(&folder).unwrap();
@@ -178,7 +185,7 @@ mod tests {
 
     #[test]
     fn an_unsafe_remove_is_refused() {
-        let (dir, repo, folder) = with_linked();
+        let Linked { dir, folder, repo } = with_linked();
         let main = remove(dir.path(), dir.path()).unwrap_err();
         assert!(matches!(main, Refusal::NotLinked(_)), "{main}");
         fs::write(folder.join("new"), "mine").unwrap();
@@ -198,7 +205,7 @@ mod tests {
     }
 
     /// A repository with one commit, and a linked worktree `linked` on the branch `feature`.
-    fn with_linked() -> (TempDir, Repository, PathBuf) {
+    fn with_linked() -> Linked {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         fs::write(dir.path().join("f"), "text").unwrap();
@@ -219,6 +226,6 @@ mod tests {
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
         drop(reference);
-        return (dir, repo, folder);
+        return Linked { dir, folder, repo };
     }
 }

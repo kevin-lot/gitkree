@@ -322,15 +322,22 @@ mod tests {
 
     use super::*;
     use crate::fetch;
+    use crate::fixture::TestRemote;
 
     const FEATURE: &str = "refs/heads/feature";
     const ORIGIN: &str = "origin";
     const REMOTE: &str = "refs/remotes/origin/feature";
 
+    /// The last commits of a branch, before and after its rewrite.
+    struct Rewritten {
+        new: Oid,
+        old: Oid,
+    }
+
     #[test]
     fn a_force_push_gives_the_refusal_of_a_server_that_forbids_it() {
-        let (dir, server, clone) = repositories();
-        let (old, _) = rewrite(&dir, &clone);
+        let TestRemote { clone, dir, server } = repositories();
+        let Rewritten { old, .. } = rewrite(&dir, &clone);
         let mut config = server.config().unwrap();
         config
             .set_bool("receive.denyNonFastForwards", true)
@@ -346,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_force_push_needs_a_commit_that_the_branch_had() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         let root = tip(&server, FEATURE);
         let theirs = commit(&server, FEATURE, "theirs", &[root]);
         commit(&clone, FEATURE, "mine", &[root]);
@@ -361,8 +368,8 @@ mod tests {
 
     #[test]
     fn a_force_push_replaces_the_commits_of_a_rebase() {
-        let (dir, server, clone) = repositories();
-        let (old, new) = rewrite(&dir, &clone);
+        let TestRemote { clone, dir, server } = repositories();
+        let Rewritten { new, old } = rewrite(&dir, &clone);
         assert!(is_rewritten(&clone, "feature"));
         let refused = branch(&project(&dir), "feature").unwrap_err();
         assert!(matches!(refused, Refusal::PullFirst), "{refused}");
@@ -387,8 +394,8 @@ mod tests {
 
     #[test]
     fn a_force_push_stops_when_the_server_has_an_unknown_commit() {
-        let (dir, server, clone) = repositories();
-        let (old, _) = rewrite(&dir, &clone);
+        let TestRemote { clone, dir, server } = repositories();
+        let Rewritten { old, .. } = rewrite(&dir, &clone);
         let confirmed = plan(&project(&dir), "feature").unwrap();
         let theirs = commit(&server, FEATURE, "theirs", &[old]);
         let refused = force(&project(&dir), &confirmed).unwrap_err();
@@ -398,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_push_gives_the_error_of_the_server() {
-        let (dir, _server, clone) = repositories();
+        let TestRemote { clone, dir, .. } = repositories();
         commit(&clone, FEATURE, "mine", &[tip(&clone, FEATURE)]);
         clone.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
         let failed = branch(&project(&dir), "feature").unwrap_err();
@@ -410,11 +417,11 @@ mod tests {
 
     #[test]
     fn a_push_goes_to_the_remote_of_the_upstream() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         clone.remote_rename(ORIGIN, "fork").unwrap();
         // The push does not need it
         clone.remote(ORIGIN, "/no/such/repository").unwrap();
-        let (_, new) = rewrite(&dir, &clone);
+        let Rewritten { new, .. } = rewrite(&dir, &clone);
         assert!(is_rewritten(&clone, "feature"));
         let confirmed = plan(&project(&dir), "feature").unwrap();
         assert_eq!(confirmed.remote, "fork");
@@ -438,7 +445,7 @@ mod tests {
         use std::fs::Permissions;
         use std::os::unix::fs::PermissionsExt as _;
 
-        let (dir, _server, clone) = repositories();
+        let TestRemote { clone, dir, .. } = repositories();
         let root = tip(&clone, FEATURE);
         commit(&clone, "refs/heads/main", "main", &[root]);
         clone.set_head("refs/heads/main").unwrap();
@@ -474,7 +481,7 @@ mod tests {
 
     #[test]
     fn a_push_sends_the_new_commits_only() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         assert_eq!(branch(&project(&dir), "feature").unwrap(), 0);
         let one = commit(&clone, FEATURE, "one", &[tip(&clone, FEATURE)]);
         let two = commit(&clone, FEATURE, "two", &[one]);
@@ -485,7 +492,7 @@ mod tests {
 
     #[test]
     fn a_push_stops_when_the_server_has_an_unknown_commit() {
-        let (dir, server, clone) = repositories();
+        let TestRemote { clone, dir, server } = repositories();
         let root = tip(&server, FEATURE);
         commit(&clone, FEATURE, "mine", &[root]);
         let theirs = commit(&server, FEATURE, "theirs", &[root]);
@@ -517,7 +524,7 @@ mod tests {
     }
 
     /// A bare server with one commit on `feature`, and a clone whose `feature` follows it.
-    fn repositories() -> (TempDir, Repository, Repository) {
+    fn repositories() -> TestRemote {
         let dir = TempDir::new().unwrap();
         let folder = dir.path().join("server");
         let server = Repository::init_bare(&folder).unwrap();
@@ -531,20 +538,23 @@ mod tests {
             .unwrap()
             .set_upstream(Some("origin/feature"))
             .unwrap();
-        return (dir, server, clone);
+        return TestRemote { clone, dir, server };
     }
 
     /// Pushes a commit, then writes it again. It gives the two commits.
-    fn rewrite(dir: &TempDir, clone: &Repository) -> (Oid, Oid) {
+    fn rewrite(dir: &TempDir, clone: &Repository) -> Rewritten {
         let root = tip(clone, FEATURE);
         let old = commit(clone, FEATURE, "old", &[root]);
         assert_eq!(branch(&project(dir), "feature").unwrap(), 1);
-        return (old, commit(clone, FEATURE, "new", &[root]));
+        return Rewritten {
+            new: commit(clone, FEATURE, "new", &[root]),
+            old,
+        };
     }
 
     #[test]
     fn the_main_branch_gets_no_force_push() {
-        let (dir, _server, clone) = repositories();
+        let TestRemote { clone, dir, .. } = repositories();
         rewrite(&dir, &clone);
         clone
             .reference_symbolic("refs/remotes/origin/HEAD", REMOTE, true, "test")
@@ -558,7 +568,7 @@ mod tests {
 
     #[test]
     fn the_upstream_must_be_the_same_branch_on_a_remote() {
-        let (dir, _server, clone) = repositories();
+        let TestRemote { clone, dir, .. } = repositories();
         let mut config = clone.config().unwrap();
         config
             .set_str("branch.feature.merge", "refs/heads/shop")

@@ -34,6 +34,7 @@ use crate::colors;
 use crate::graph::{
     self,
     Layout,
+    Node,
 };
 use crate::people::{
     self,
@@ -323,6 +324,36 @@ struct Branch {
     tip: Oid,
 }
 
+/// A worktree that has changes, and its last commit.
+#[derive(Debug, PartialEq, Eq)]
+struct ChangedWorktree {
+    head: Oid,
+    /// Its place in the list of the worktrees.
+    position: usize,
+}
+
+/// Where HEAD is. A repository without a commit has none of the two.
+#[derive(Default)]
+struct HeadInfo {
+    /// The name of the branch, or a text when HEAD has no branch.
+    branch: Option<String>,
+    oid: Option<Oid>,
+}
+
+/// The commits that the graph shows, the children before the parents.
+struct History {
+    commits: Vec<CommitRow>,
+    /// The repository has more commits.
+    is_truncated: bool,
+}
+
+/// The parts of the full name of a ref.
+#[derive(Debug, PartialEq, Eq)]
+struct RefName<'full> {
+    kind: RefKind,
+    name: &'full str,
+}
+
 /// The labels of the commits, and the branches.
 struct Refs {
     branches: Vec<Branch>,
@@ -364,7 +395,10 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         .map(|branch| return branch.tip)
         .chain(worktrees.iter().filter_map(|worktree| return worktree.head))
         .collect();
-    let (mut commits, truncated) = walk(&repo, &tips, refs.labels, max_commits)
+    let History {
+        mut commits,
+        is_truncated,
+    } = walk(&repo, &tips, refs.labels, max_commits)
         .map_err(LoadError::ReadHistory)
         .or_error()?;
     let origin_head = repo
@@ -381,29 +415,12 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         .map(|(row, commit)| return (commit.oid, row))
         .collect();
 
-    // --- Worktree membership
-    let heads: Vec<Option<Oid>> = worktrees
+    set_worktrees(&mut commits, &index, &worktrees);
+    let changed = changed_worktrees(&worktrees);
+    let heads_of_changes: Vec<Oid> = changed
         .iter()
         .map(|worktree| return worktree.head)
         .collect();
-    let masks = reach_masks(&commits, &index, &heads);
-    for (commit, mask) in commits.iter_mut().zip(masks) {
-        commit.wt_mask = mask;
-    }
-    for (position, head) in heads.iter().enumerate() {
-        match head
-            .and_then(|oid| return index.get(&oid))
-            .and_then(|&row| return commits.get_mut(row))
-        {
-            None => {}
-            Some(commit) => {
-                commit.heads_of.push(position);
-            }
-        }
-    }
-
-    let changed = changed_worktrees(&worktrees);
-    let heads_of_changes: Vec<Oid> = changed.iter().map(|(_, head)| return *head).collect();
     let main = first_parents(&commits, &index, main_tip);
     let owners = owners(&commits, &index, &items, &main);
     for (commit, owner) in commits.iter_mut().zip(owners) {
@@ -412,17 +429,20 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
     let graph = graph::layout(
         &heads_of_changes,
         &main,
-        commits
-            .iter()
-            .map(|commit| return (commit.oid, commit.parents.as_slice())),
+        commits.iter().map(|commit| {
+            return Node {
+                oid: commit.oid,
+                parents: &commit.parents,
+            };
+        }),
     );
     let uncommitted = changed
         .iter()
         .enumerate()
-        .map(|(row, (worktree, _))| {
+        .map(|(row, worktree)| {
             return Uncommitted {
                 line_end: graph::line_end(&graph.rows, row),
-                worktree: *worktree,
+                worktree: worktree.position,
             };
         })
         .collect();
@@ -443,7 +463,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
         name,
         path: root,
         settings,
-        truncated,
+        truncated: is_truncated,
         uncommitted,
         worktrees,
     });
@@ -522,28 +542,45 @@ pub fn short_id(oid: Oid) -> String {
 
 /// The worktrees that have changes, with their last commit. The changes before the first commit of a
 /// repository have no row: the graph has no commit to link them to.
-fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<(usize, Oid)> {
+fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
     return worktrees
         .iter()
         .enumerate()
         .filter(|(_, worktree)| return !worktree.changes.is_empty())
-        .filter_map(|(position, worktree)| return worktree.head.map(|head| return (position, head)))
+        .filter_map(|(position, worktree)| {
+            return worktree
+                .head
+                .map(|head| return ChangedWorktree { head, position });
+        })
         .collect();
 }
 
 /// The kind and the short name of a ref. The stash, the notes and the remote HEAD have none.
-fn classify_ref(full: &str) -> Option<(RefKind, &str)> {
+fn classify_ref(full: &str) -> Option<RefName<'_>> {
     match full.strip_prefix("refs/heads/") {
         None => {}
-        Some(name) => return Some((RefKind::LocalBranch, name)),
+        Some(name) => {
+            return Some(RefName {
+                kind: RefKind::LocalBranch,
+                name,
+            });
+        }
     }
     match full.strip_prefix("refs/remotes/") {
         None => {}
-        Some(name) => return (!name.ends_with("/HEAD")).then_some((RefKind::RemoteBranch, name)),
+        Some(name) => {
+            return (!name.ends_with("/HEAD")).then_some(RefName {
+                kind: RefKind::RemoteBranch,
+                name,
+            });
+        }
     }
-    return full
-        .strip_prefix("refs/tags/")
-        .map(|name| return (RefKind::Tag, name));
+    return full.strip_prefix("refs/tags/").map(|name| {
+        return RefName {
+            kind: RefKind::Tag,
+            name,
+        };
+    });
 }
 
 /// The selectable items: the local and the remote branches, and the worktrees without a branch.
@@ -608,7 +645,7 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
             Err(_) => continue,
             Ok(full) => full,
         };
-        let (kind, name) = match classify_ref(full) {
+        let RefName { kind, name } = match classify_ref(full) {
             None => continue,
             Some(found) => found,
         };
@@ -640,13 +677,13 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         .unwrap_or_else(|| return main.path())
         .components()
         .collect();
-    let (main_head, main_branch) = head_info(main);
+    let main_head = head_info(main);
     let mut out = vec![WorktreeInfo {
         name: "main".into(),
         changes: changes::uncommitted_files(&main_path).unwrap_or_default(),
         path: main_path,
-        branch: main_branch,
-        head: main_head,
+        branch: main_head.branch,
+        head: main_head.oid,
         locked: false,
         prunable: false,
         versus_main: None,
@@ -698,13 +735,16 @@ where
     return chain;
 }
 
-fn head_info(repo: &Repository) -> (Option<Oid>, Option<String>) {
+fn head_info(repo: &Repository) -> HeadInfo {
     match repo.head() {
         // Empty repository or branch with no commit
-        Err(_) => return (None, None),
+        Err(_) => return HeadInfo::default(),
         Ok(head) => {
             let oid = head.peel_to_commit().ok().map(|commit| return commit.id());
-            return (oid, head_name(&head));
+            return HeadInfo {
+                branch: head_name(&head),
+                oid,
+            };
         }
     }
 }
@@ -811,14 +851,40 @@ fn set_versus_main(repo: &Repository, worktrees: &mut [WorktreeInfo]) {
     }
 }
 
-/// Reads the history from the tips, the children before the parents. The flag is true when the
-/// history stops at `max_commits`.
+/// Gives each commit the worktrees that have it, and the ones whose last commit it is.
+fn set_worktrees(
+    commits: &mut [CommitRow],
+    index: &HashMap<Oid, usize>,
+    worktrees: &[WorktreeInfo],
+) {
+    let heads: Vec<Option<Oid>> = worktrees
+        .iter()
+        .map(|worktree| return worktree.head)
+        .collect();
+    let masks = reach_masks(commits, index, &heads);
+    for (commit, mask) in commits.iter_mut().zip(masks) {
+        commit.wt_mask = mask;
+    }
+    for (position, head) in heads.iter().enumerate() {
+        match head
+            .and_then(|oid| return index.get(&oid))
+            .and_then(|&row| return commits.get_mut(row))
+        {
+            None => {}
+            Some(commit) => {
+                commit.heads_of.push(position);
+            }
+        }
+    }
+}
+
+/// Reads the history from the tips, the children before the parents. It stops at `max_commits`.
 fn walk(
     repo: &Repository,
     tips: &[Oid],
     mut labels: HashMap<Oid, Vec<RefLabel>>,
     max_commits: usize,
-) -> Result<(Vec<CommitRow>, bool), git2::Error> {
+) -> Result<History, git2::Error> {
     let mut revwalk = repo.revwalk().or_error()?;
     revwalk
         .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
@@ -831,11 +897,17 @@ fn walk(
     for step in revwalk {
         let oid = step.or_error()?;
         if commits.len() >= max_commits {
-            return Ok((commits, true));
+            return Ok(History {
+                commits,
+                is_truncated: true,
+            });
         }
         let commit = repo.find_commit(oid).or_error()?;
         let author = commit.author();
-        let (co_authors, description) = people::split_co_authors(
+        let people::SplitBody {
+            co_authors,
+            description,
+        } = people::split_co_authors(
             commit.message().unwrap_or(""),
             commit.body().ok().flatten().unwrap_or(""),
         );
@@ -857,7 +929,10 @@ fn walk(
             wt_mask: 0,
         });
     }
-    return Ok((commits, false));
+    return Ok(History {
+        commits,
+        is_truncated: false,
+    });
 }
 
 fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
@@ -876,9 +951,9 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
         match Repository::open_from_worktree(worktree) {
             Err(_) => {}
             Ok(repo) => {
-                let (head, branch) = head_info(&repo);
-                info.head = head;
-                info.branch = branch;
+                let head = head_info(&repo);
+                info.head = head.oid;
+                info.branch = head.branch;
                 info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
             }
         }
@@ -900,7 +975,7 @@ mod tests {
     };
 
     fn branch(full: &str, tip: u8) -> Branch {
-        let (kind, name) = classify_ref(full).expect("the test gives a branch");
+        let RefName { kind, name } = classify_ref(full).expect("the test gives a branch");
         return Branch {
             full: full.to_owned(),
             kind,
@@ -924,14 +999,23 @@ mod tests {
         for changed in worktrees.iter_mut().skip(1) {
             changed.changes.unstaged.push(change.clone());
         }
-        assert_eq!(changed_worktrees(&worktrees), [(1, oid(2))]);
+        assert_eq!(
+            changed_worktrees(&worktrees),
+            [ChangedWorktree {
+                head: oid(2),
+                position: 1
+            }]
+        );
     }
 
     #[test]
     fn classify_ref_keeps_only_the_branches_and_the_tags() {
         assert_eq!(
             classify_ref("refs/tags/v1"),
-            Some((RefKind::Tag, "v1")),
+            Some(RefName {
+                kind: RefKind::Tag,
+                name: "v1"
+            }),
             "a tag"
         );
         assert_eq!(
@@ -1069,7 +1153,7 @@ mod tests {
             worktree("spike", Some("detached HEAD"), Some(3)),
         ];
         let items = collect_items(branches, &worktrees);
-        let got: Vec<(&str, ItemKind, Option<usize>)> = items
+        let got: Vec<_> = items
             .iter()
             .map(|item| return (item.name.as_str(), item.kind, item.worktree))
             .collect();

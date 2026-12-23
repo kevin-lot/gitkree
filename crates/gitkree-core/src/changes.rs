@@ -424,23 +424,28 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        TestFile,
+        TestRepository,
+        text_file,
+    };
 
     #[test]
     fn a_commit_gives_its_added_deleted_modified_and_renamed_files() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
         let before = [
-            ("gone", "gone"),
-            ("kept", "kept"),
-            ("old", text),
-            ("same", "same"),
+            text_file("gone", "gone"),
+            text_file("kept", "kept"),
+            text_file("old", text),
+            text_file("same", "same"),
         ];
         let root = commit(&repo, &before, &[]);
         let after = [
-            ("kept", "changed"),
-            ("new", text),
-            ("same", "same"),
-            ("start", "start"),
+            text_file("kept", "changed"),
+            text_file("new", text),
+            text_file("same", "same"),
+            text_file("start", "start"),
         ];
         let next = commit(&repo, &after, &[root]);
         assert_eq!(
@@ -456,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_huge_commit_gives_only_the_renamed_files_with_the_same_text() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
         let changed_text = format!("{text}one more line\n");
         let names = |side: &str| -> Vec<String> {
@@ -465,16 +470,25 @@ mod tests {
                 .collect();
         };
         let (old_names, new_names) = (names("old"), names("new"));
-        let with = |list: &[String], others: [(&str, &str); 2]| {
-            let files: Vec<(&str, &str)> = list
+        let with = |list: &[String], others: [TestFile<'_>; 2]| {
+            let files: Vec<TestFile<'_>> = list
                 .iter()
-                .map(|name| return (name.as_str(), name.as_str()))
+                .map(|name| return text_file(name, name))
                 .chain(others)
                 .collect();
             return files_tree(&repo, &files);
         };
-        let before = with(&old_names, [("a_same", "same"), ("a_text", text)]);
-        let after = with(&new_names, [("b_same", "same"), ("b_text", &changed_text)]);
+        let before = with(
+            &old_names,
+            [text_file("a_same", "same"), text_file("a_text", text)],
+        );
+        let after = with(
+            &new_names,
+            [
+                text_file("b_same", "same"),
+                text_file("b_text", &changed_text),
+            ],
+        );
         let root = commit_tree(&repo, before, &[]);
         let next = commit_tree(&repo, after, &[root]);
         let files = changed_files(dir.path(), CommitRange::one(next)).unwrap();
@@ -490,11 +504,23 @@ mod tests {
 
     #[test]
     fn a_merge_gives_the_changes_from_its_first_parent() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("base", "1")], &[]);
-        let ours = commit(&repo, &[("base", "1"), ("ours", "2")], &[root]);
-        let theirs = commit(&repo, &[("base", "1"), ("theirs", "3")], &[root]);
-        let all = [("base", "1"), ("ours", "2"), ("theirs", "3")];
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[text_file("base", "1")], &[]);
+        let ours = commit(
+            &repo,
+            &[text_file("base", "1"), text_file("ours", "2")],
+            &[root],
+        );
+        let theirs = commit(
+            &repo,
+            &[text_file("base", "1"), text_file("theirs", "3")],
+            &[root],
+        );
+        let all = [
+            text_file("base", "1"),
+            text_file("ours", "2"),
+            text_file("theirs", "3"),
+        ];
         let merge = commit(&repo, &all, &[ours, theirs]);
         assert_eq!(
             changed_files(dir.path(), CommitRange::one(merge)).unwrap(),
@@ -504,7 +530,7 @@ mod tests {
 
     #[test]
     fn a_missing_commit_is_an_error() {
-        let (dir, _repo) = repository();
+        let TestRepository { dir, .. } = repository();
         let error = changed_files(
             dir.path(),
             CommitRange::one(Oid::from_bytes(&[1; 20]).unwrap()),
@@ -515,9 +541,9 @@ mod tests {
 
     #[test]
     fn a_missing_parent_is_an_error() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("base", "1")], &[]);
-        let next = commit(&repo, &[("base", "2")], &[root]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[text_file("base", "1")], &[]);
+        let next = commit(&repo, &[text_file("base", "2")], &[root]);
         let root_id = root.to_string();
         let (folder, file) = root_id.split_at(2);
         fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
@@ -527,11 +553,35 @@ mod tests {
 
     #[test]
     fn a_range_gives_what_its_commits_change_together() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("a", "1"), ("b", "1")], &[]);
-        let oldest = commit(&repo, &[("a", "2"), ("b", "2"), ("c", "1")], &[root]);
-        let middle = commit(&repo, &[("a", "2"), ("b", "1"), ("c", "2")], &[oldest]);
-        let newest = commit(&repo, &[("a", "3"), ("b", "1"), ("c", "2")], &[middle]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[text_file("a", "1"), text_file("b", "1")], &[]);
+        let oldest = commit(
+            &repo,
+            &[
+                text_file("a", "2"),
+                text_file("b", "2"),
+                text_file("c", "1"),
+            ],
+            &[root],
+        );
+        let middle = commit(
+            &repo,
+            &[
+                text_file("a", "2"),
+                text_file("b", "1"),
+                text_file("c", "2"),
+            ],
+            &[oldest],
+        );
+        let newest = commit(
+            &repo,
+            &[
+                text_file("a", "3"),
+                text_file("b", "1"),
+                text_file("c", "2"),
+            ],
+            &[middle],
+        );
         let of = |first: Oid| {
             let range = CommitRange {
                 newest,
@@ -557,8 +607,12 @@ mod tests {
 
     #[test]
     fn a_sparse_checkout_has_no_deleted_file() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("gone", "1"), ("skipped", "1")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(
+            &repo,
+            &[text_file("gone", "1"), text_file("skipped", "1")],
+            &[],
+        );
         checkout(&repo, root);
         let mut index = repo.index().unwrap();
         let mut entry = index.get_path(Path::new("skipped"), 0).unwrap();
@@ -576,11 +630,16 @@ mod tests {
 
     #[test]
     fn a_worktree_gives_the_staged_files_then_the_changed_and_the_new_files() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
         let root = commit(
             &repo,
-            &[("gone", "1"), ("kept", "1"), ("old", text), ("same", "1")],
+            &[
+                text_file("gone", "1"),
+                text_file("kept", "1"),
+                text_file("old", text),
+                text_file("same", "1"),
+            ],
             &[],
         );
         checkout(&repo, root);
@@ -627,7 +686,7 @@ mod tests {
 
     #[test]
     fn a_worktree_without_a_commit_gives_its_files() {
-        let (dir, _repo) = repository();
+        let TestRepository { dir, .. } = repository();
         fs::write(dir.path().join("new"), "new").unwrap();
         assert_eq!(
             uncommitted_files(dir.path()).unwrap().unstaged,
@@ -641,7 +700,7 @@ mod tests {
         repo.reset(&object, ResetType::Hard, None).unwrap();
     }
 
-    fn commit(repo: &Repository, files: &[(&str, &str)], parents: &[Oid]) -> Oid {
+    fn commit(repo: &Repository, files: &[TestFile<'_>], parents: &[Oid]) -> Oid {
         return commit_tree(repo, files_tree(repo, files), parents);
     }
 
@@ -666,25 +725,25 @@ mod tests {
         };
     }
 
-    fn files_tree(repo: &Repository, files: &[(&str, &str)]) -> Oid {
+    fn files_tree(repo: &Repository, files: &[TestFile<'_>]) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
-        for (name, text) in files {
+        for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644).unwrap();
         }
         return builder.write().unwrap();
     }
 
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     #[test]
     fn the_first_commit_adds_all_its_files() {
-        let (dir, repo) = repository();
-        let root = commit(&repo, &[("a", "1"), ("b", "2")], &[]);
+        let TestRepository { dir, repo } = repository();
+        let root = commit(&repo, &[text_file("a", "1"), text_file("b", "2")], &[]);
         assert_eq!(
             changed_files(dir.path(), CommitRange::one(root)).unwrap(),
             [

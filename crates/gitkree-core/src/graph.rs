@@ -19,6 +19,13 @@ pub struct Layout {
     pub rows: Vec<Row>,
 }
 
+/// A commit of the history, and its parents.
+#[derive(Clone, Copy, Debug)]
+pub struct Node<'commit> {
+    pub oid: Oid,
+    pub parents: &'commit [Oid],
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     /// A line comes from the top into the lane of the node (a child waits for it).
@@ -100,7 +107,7 @@ pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64
 /// no other commit is. An empty `main` keeps no lane.
 pub fn layout<'commit, I, S>(uncommitted: &[Oid], main: &HashSet<Oid, S>, commits: I) -> Layout
 where
-    I: Iterator<Item = (Oid, &'commit [Oid])>,
+    I: Iterator<Item = Node<'commit>>,
     S: BuildHasher,
 {
     // The first lane that a branch other than the main branch can take
@@ -112,7 +119,7 @@ where
     let all_rows = uncommitted
         .iter()
         .map(|head| return (None, slice::from_ref(head)))
-        .chain(commits.map(|(oid, parents)| return (Some(oid), parents)));
+        .chain(commits.map(|commit| return (Some(commit.oid), commit.parents)));
     for (oid, parents) in all_rows {
         let matching = lanes_where(&lanes, |waiting| {
             return waiting.is_some_and(|found| return oid == Some(found.parent));
@@ -321,7 +328,7 @@ mod tests {
             &[],
             &HashSet::from([tip, parent]),
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(
             graph.rows[1].outgoing,
@@ -346,7 +353,7 @@ mod tests {
             &[],
             &HashSet::new(),
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let tops = lane_masks(&graph.rows, &[0b01, 0b10, 0b11, 0b11], 0);
         // The second branch joins lane 0 at its row: the lane keeps the mask of the first branch, down
@@ -367,7 +374,7 @@ mod tests {
             &[],
             &HashSet::new(),
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0], 0);
         assert_eq!(graph.rows[1].passing, [0]);
@@ -384,7 +391,7 @@ mod tests {
             &[head, head, oid(3)],
             &HashSet::new(),
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         // No edge joins the lanes of the changes
@@ -407,7 +414,7 @@ mod tests {
             &[],
             &HashSet::new(),
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(graph.max_lanes, 1);
         assert!(graph.rows.iter().all(|row| return row.lane == 0));
@@ -431,7 +438,7 @@ mod tests {
             &[feature],
             &main,
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         // The changes of the feature, the feature and the side are not in lane 0
@@ -462,7 +469,7 @@ mod tests {
             &[],
             &main,
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         assert_eq!(lanes, [1, 0, 0]);
@@ -484,7 +491,7 @@ mod tests {
             &[],
             &HashSet::new(),
             data.iter()
-                .map(|(id, parents)| return (*id, parents.as_slice())),
+                .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(graph.max_lanes, 2);
         assert_eq!(graph.rows[0].outgoing, vec![0, 1]);

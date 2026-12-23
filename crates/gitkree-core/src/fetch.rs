@@ -39,11 +39,18 @@ pub enum Refusal {
     Open(#[from] OpenError),
     /// The remotes whose fetch failed, and why. The others are up to date.
     #[error("{}", failures_text(.0))]
-    Remotes(Vec<(String, Self)>),
+    Remotes(Vec<RemoteFailure>),
     #[error(transparent)]
     Run(#[from] RunError),
     #[error("the project has no remote with the name {0}")]
     Unknown(String),
+}
+
+/// Why the fetch of the remote `name` fails.
+#[derive(Debug)]
+pub struct RemoteFailure {
+    pub name: String,
+    pub refusal: Refusal,
 }
 
 /// Fetches each remote, as `git fetch --all --prune`, and gives the number of their branches that changed.
@@ -66,7 +73,10 @@ pub fn all(project: &Path) -> Result<usize, Refusal> {
             continue;
         }
         match remote(project, name) {
-            Err(refusal) => failures.push((name.to_owned(), refusal)),
+            Err(refusal) => failures.push(RemoteFailure {
+                name: name.to_owned(),
+                refusal,
+            }),
             Ok(count) => changed = changed.saturating_add(count),
         }
     }
@@ -139,10 +149,10 @@ fn branches(repo: &Repository, remote: &str) -> Result<BTreeMap<String, Oid>, gi
 }
 
 /// One line for each remote that failed.
-fn failures_text(failures: &[(String, Refusal)]) -> String {
+fn failures_text(failures: &[RemoteFailure]) -> String {
     let lines: Vec<String> = failures
         .iter()
-        .map(|(name, refusal)| return format!("{name}: {refusal}"))
+        .map(|failure| return format!("{}: {}", failure.name, failure.refusal))
         .collect();
     return lines.join("\n");
 }
@@ -201,6 +211,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::TestRemote;
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
@@ -208,14 +219,18 @@ mod tests {
 
     #[test]
     fn all_fetches_each_remote_and_names_the_ones_that_fail() {
-        let (dir, server, repo) = repositories();
+        let TestRemote {
+            clone: repo,
+            dir,
+            server,
+        } = repositories();
         let project = dir.path().join("clone");
         repo.remote("backup", "/no/such/repository").unwrap();
         repo.remote("fork", server.path().to_str().unwrap())
             .unwrap();
         let failed = all(&project).unwrap_err();
         assert!(
-            matches!(&failed, Refusal::Remotes(names) if names.len() == 1 && names[0].0 == "backup"),
+            matches!(&failed, Refusal::Remotes(names) if names.len() == 1 && names[0].name == "backup"),
             "{failed}"
         );
         assert!(failed.to_string().starts_with("backup: "), "{failed}");
@@ -252,7 +267,11 @@ mod tests {
 
     #[test]
     fn remote_gives_the_error_of_git() {
-        let (dir, server, repo) = repositories();
+        let TestRemote {
+            clone: repo,
+            dir,
+            server,
+        } = repositories();
         repo.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
         let failed = remote(&dir.path().join("clone"), ORIGIN).unwrap_err();
         assert!(
@@ -264,7 +283,11 @@ mod tests {
 
     #[test]
     fn remote_keeps_the_local_tags_with_a_refspec_for_the_tags() {
-        let (dir, server, repo) = repositories();
+        let TestRemote {
+            clone: repo,
+            dir,
+            server,
+        } = repositories();
         repo.remote_add_fetch(ORIGIN, "+refs/tags/*:refs/tags/*")
             .unwrap();
         let own = commit(&repo, "refs/tags/draft", &[]);
@@ -283,7 +306,9 @@ mod tests {
 
     #[test]
     fn remote_refuses_a_mirror_and_an_unknown_name() {
-        let (dir, _server, repo) = repositories();
+        let TestRemote {
+            clone: repo, dir, ..
+        } = repositories();
         let project = dir.path().join("clone");
         repo.remote_add_fetch(ORIGIN, "+refs/*:refs/*").unwrap();
         let mirror = remote(&project, ORIGIN).unwrap_err();
@@ -300,7 +325,11 @@ mod tests {
 
     #[test]
     fn remote_updates_and_prunes_the_remote_branches_only() {
-        let (dir, server, repo) = repositories();
+        let TestRemote {
+            clone: repo,
+            dir,
+            server,
+        } = repositories();
         let project = dir.path().join("clone");
         let root = server.refname_to_id(MAIN).unwrap();
         server.reference(FEATURE, root, false, "test").unwrap();
@@ -331,13 +360,13 @@ mod tests {
     }
 
     /// A server with a commit on `main`, and an empty repository whose `origin` is this server.
-    fn repositories() -> (TempDir, Repository, Repository) {
+    fn repositories() -> TestRemote {
         let dir = TempDir::new().unwrap();
         let folder = dir.path().join("server");
         let server = Repository::init_bare(&folder).unwrap();
         commit(&server, MAIN, &[]);
         let clone = Repository::init(dir.path().join("clone")).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
-        return (dir, server, clone);
+        return TestRemote { clone, dir, server };
     }
 }

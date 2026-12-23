@@ -192,13 +192,14 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::TestRepository;
     use crate::reset;
 
     const MESSAGE: &str = "feat: add a\n\n#12 is \"done\"\n";
 
     #[test]
     fn an_amend_replaces_the_last_commit_only() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
         stage(&dir, &repo, "b");
         let mut amend = order("fix: a and b\n");
@@ -228,7 +229,7 @@ mod tests {
 
     #[test]
     fn create_commits_the_staged_files_only() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         fs::write(dir.path().join("b"), "not staged").unwrap();
         let created = create(dir.path(), &order(MESSAGE)).unwrap();
         let head = repo.head().unwrap();
@@ -250,7 +251,7 @@ mod tests {
     fn create_gives_all_the_messages_of_a_hook_that_fails() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let hook = repo.path().join("hooks").join("pre-commit");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(
@@ -266,7 +267,7 @@ mod tests {
 
     #[test]
     fn create_refuses_a_staged_submodule() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         let first = create(dir.path(), &order(MESSAGE)).unwrap().oid;
         stage(&dir, &repo, "c");
         let mut index = repo.index().unwrap();
@@ -285,7 +286,7 @@ mod tests {
 
     #[test]
     fn create_refuses_an_empty_message_a_free_head_and_a_merge() {
-        let (dir, repo) = repository();
+        let TestRepository { dir, repo } = repository();
         assert!(matches!(
             create(dir.path(), &order(" \n")),
             Err(Refusal::NoMessage)
@@ -314,7 +315,7 @@ mod tests {
     }
 
     /// A repository with the staged file `a` and no commit. No config of the user signs or adds a hook.
-    fn repository() -> (TempDir, Repository) {
+    fn repository() -> TestRepository {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let mut config = repo.config().unwrap();
@@ -327,7 +328,7 @@ mod tests {
             .set_str("core.hooksPath", hooks.to_str().unwrap())
             .unwrap();
         stage(&dir, &repo, "a");
-        return (dir, repo);
+        return TestRepository { dir, repo };
     }
 
     fn stage(dir: &TempDir, repo: &Repository, name: &str) {

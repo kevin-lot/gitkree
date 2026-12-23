@@ -30,11 +30,24 @@ impl Person {
     }
 }
 
-/// The co-authors of a message, each one time, and its body without their trailers. libgit2 finds
-/// the trailers: before a `---` line, and with their continuation lines.
-pub(crate) fn split_co_authors(message: &str, body: &str) -> (Vec<Person>, String) {
+/// The body of a message, and the co-authors that its trailers give.
+pub(crate) struct SplitBody {
+    /// Each one has only one place in the list.
+    pub co_authors: Vec<Person>,
+    /// The body without their trailers.
+    pub description: String,
+}
+
+/// Takes the co-authors out of the body of a message. libgit2 finds the trailers: before a `---` line,
+/// and with their continuation lines.
+pub(crate) fn split_co_authors(message: &str, body: &str) -> SplitBody {
     let trailers = match git2::message_trailers_bytes(message) {
-        Err(_) => return (Vec::new(), body.to_owned()),
+        Err(_) => {
+            return SplitBody {
+                co_authors: Vec::new(),
+                description: body.to_owned(),
+            };
+        }
         Ok(trailers) => trailers,
     };
     let values: Vec<String> = trailers
@@ -48,7 +61,10 @@ pub(crate) fn split_co_authors(message: &str, body: &str) -> (Vec<Person>, Strin
             people.push(person);
         }
     }
-    return (people, without_trailers(body, values.len()));
+    return SplitBody {
+        co_authors: people,
+        description: without_trailers(body, values.len()),
+    };
 }
 
 fn is_co_author(line: &str) -> bool {
@@ -109,8 +125,11 @@ mod tests {
     #[test]
     fn a_line_in_the_middle_of_a_message_is_not_a_co_author() {
         let body = "Co-authored-by: Ann <ann@e.com>\n\nThe end of the text.";
-        let (people, description) = split(body);
-        assert_eq!(people, []);
+        let SplitBody {
+            co_authors,
+            description,
+        } = split(body);
+        assert_eq!(co_authors, []);
         assert_eq!(description, body);
     }
 
@@ -118,8 +137,11 @@ mod tests {
     fn a_message_gives_each_co_author_one_time() {
         let message = "title\n\ntext\n\nCo-Authored-By: Ann Lee <ann@e.com>\nReviewed-by: Bob <b@e.com>\n\
                        co-authored-by: Zoé\nCo-authored-by: Ann Lee <ann@e.com>\n";
-        let (people, _) = split_co_authors(message, "");
-        assert_eq!(people, [person("Ann Lee", "ann@e.com"), person("Zoé", "")]);
+        let split = split_co_authors(message, "");
+        assert_eq!(
+            split.co_authors,
+            [person("Ann Lee", "ann@e.com"), person("Zoé", "")]
+        );
     }
 
     fn person(name: &str, email: &str) -> Person {
@@ -130,7 +152,7 @@ mod tests {
     }
 
     /// The co-authors and the description of a commit with this body.
-    fn split(body: &str) -> (Vec<Person>, String) {
+    fn split(body: &str) -> SplitBody {
         return split_co_authors(&format!("title\n\n{body}\n"), body);
     }
 
@@ -155,8 +177,11 @@ mod tests {
             ("Co-Authored-By: Ann <a@e.com>", "", "only the trailers"),
         ];
         for (body, expected, case) in cases {
-            let (people, description) = split(body);
-            assert!(!people.is_empty(), "{case}");
+            let SplitBody {
+                co_authors,
+                description,
+            } = split(body);
+            assert!(!co_authors.is_empty(), "{case}");
             assert_eq!(description, expected, "{case}");
         }
     }
