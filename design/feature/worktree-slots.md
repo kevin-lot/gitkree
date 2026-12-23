@@ -65,6 +65,7 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 | A branch of a remote | "delete branch" | The [confirmation](branch-delete-on-remote.md) with the name of the branch. | `git push <remote> --delete` |
 | A local branch | "rename" | The [rename](branch-rename.md) dialog. | `git branch --move` |
 | A local branch | "set upstream" | The [upstream](branch-upstream.md) dialog. | `git branch --set-upstream-to` |
+| The title of `origin` | "edit url" | The dialog of the [URL](remote-origin.md). | `git remote set-url` |
 | Commits of the graph | A local branch that does not have them | They are applied on the branch, the oldest first. | `git cherry-pick` |
 | One commit of the graph | "new branch", over the graph | A dialog for the name, empty. | `git branch` |
 | One commit of the graph | "new worktree", over the graph | A dialog for the name of a new branch, empty. The folder gets this name. | `git worktree add -b` |

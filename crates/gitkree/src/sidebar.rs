@@ -38,8 +38,10 @@ use crate::rebase_dialog::{
     commits_text,
     short_name,
 };
-use crate::settings_dialog::Field;
 use crate::theme;
+
+/// The remote whose section comes first.
+pub(crate) const ORIGIN: &str = "origin";
 
 /// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
@@ -50,6 +52,8 @@ const BADGE_GAP: f32 = theme::SMALL;
 /// The width of the place of a dot, and of the space after it.
 const DOT_PLACE_W: f32 = theme::MEDIUM;
 const DOT_R: f32 = 4.0;
+/// The word on the right of the thing that the user drags.
+const DRAGGED: &str = "dragged";
 /// The space on the right of a row.
 const END_GAP: f32 = theme::SMALL;
 /// The color of the word of a force push: it replaces commits.
@@ -62,8 +66,6 @@ const ITEM_ROW_H: f32 = theme::ROW_H;
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row.
 const NAME_LEFT: f32 = theme::SMALL;
-/// The remote whose section comes first.
-const ORIGIN: &str = "origin";
 /// The title of the local branches that no worktree has. The other ones are in their worktree.
 const SHELF_TITLE: &str = "local branches";
 /// How strong the background of a drop target is under the pointer.
@@ -440,19 +442,6 @@ fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Color
     return item_color(visuals, snap, item).unwrap_or_else(|| return visuals.weak_text_color());
 }
 
-/// The badge that changes the URL of `origin`.
-fn edit_badge() -> Badge {
-    return Badge {
-        button: Some(BadgeButton {
-            action: ItemAction::Open(Topic::Setting(Field::Origin)),
-            color: ACTION_COLOR,
-            hint: "Change the URL of origin".to_owned(),
-            word: "",
-        }),
-        text: "edit url".to_owned(),
-    };
-}
-
 /// What a click or a double-click on a row asks for. The double-click wins.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let is_switch =
@@ -553,6 +542,39 @@ const fn name_left(look: &RowLook) -> f32 {
         return NAME_LEFT + ICON_PLACE_W + look.dot_w;
     }
     return NAME_LEFT + look.dot_w;
+}
+
+/// Draws the title of `origin`. The user can drag it, to change its URL.
+fn origin_title(ui: &mut egui::Ui, snap: &RepoSnapshot) {
+    // Under the name: the background, when the pointer is on it or during its drag
+    let back = ui.painter().add(egui::Shape::Noop);
+    let title = section_title(ui, icons::REMOTE_BRANCH, ORIGIN);
+    // The full width of the section, as the rows
+    let rect = title.with_max_x(ui.max_rect().right());
+    let id = ui.scope_id().with("origin_title");
+    // With the click, a drag waits for a move: a press alone does not show the button
+    let response = ui
+        .interact(rect, id, egui::Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::Grab)
+        .on_hover_text("Drag it to change its URL");
+    drag::start(&response, snap, DragKind::Origin);
+    let is_moved =
+        drag::current(ui.ctx(), snap).is_some_and(|thing| return thing.kind == DragKind::Origin);
+    if !is_moved && !response.hovered() {
+        return;
+    }
+    let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+    let shape = egui::Shape::rect_filled(rect, theme::RADIUS, fill);
+    ui.painter().set(back, shape);
+    if is_moved {
+        ui.painter().text(
+            egui::pos2(rect.right() - END_GAP, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            DRAGGED,
+            egui::FontId::proportional(BADGE_FONT),
+            ui.visuals().weak_text_color(),
+        );
+    }
 }
 
 /// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
@@ -675,9 +697,13 @@ fn remote_content(
     snap: &RepoSnapshot,
     remote: &Remote<'_>,
 ) -> Option<ItemAction> {
-    let badge = (remote.name == ORIGIN).then(edit_badge);
-    let (end, mut action) = title_button(ui, remote.name, badge, true);
-    section_title(ui, icons::REMOTE_BRANCH, remote.name, end);
+    match remote.name {
+        ORIGIN => origin_title(ui, snap),
+        name => {
+            section_title(ui, icons::REMOTE_BRANCH, name);
+        }
+    }
+    let mut action = None;
     for branch in &remote.branches {
         action = remote_row(ui, snap, branch).or_else(|| return action.take());
     }
@@ -710,7 +736,7 @@ fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Ite
 }
 
 /// The remotes that have a branch: `origin`, then the others by name. `origin` is there also without a branch:
-/// its title changes its URL.
+/// the drag of its title changes its URL.
 fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
     let mut found: BTreeMap<(bool, &str), Vec<&Item>> = BTreeMap::new();
     if snap
@@ -739,7 +765,7 @@ fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> (Vec<
         RowDrag::Idle => return (look.badges.clone(), visuals.weak_text_color()),
         RowDrag::Moved => {
             return (
-                vec![Badge::text("dragged".to_owned())],
+                vec![Badge::text(DRAGGED.to_owned())],
                 visuals.weak_text_color(),
             );
         }
@@ -806,17 +832,18 @@ fn section_frame() -> egui::Frame {
     return egui::Frame::new().inner_margin(theme::SECTION_MARGIN);
 }
 
-/// The first line of a section of branches: its icon, then its name. `end` is the width that it leaves.
-fn section_title(ui: &mut egui::Ui, icon: &str, name: &str, end: f32) {
-    ui.horizontal(|line| {
-        line.set_max_width(line.available_width() - end);
+/// The first line of a section of branches: its icon, then its name. Gives its place.
+fn section_title(ui: &mut egui::Ui, icon: &str, name: &str) -> egui::Rect {
+    let title = ui.horizontal(|line| {
+        line.set_max_width(line.available_width() - END_GAP);
         title_name(line, Some(icon), name);
     });
+    return title.response.rect;
 }
 
 /// The inside of the section of the local branches that no worktree has.
 fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ItemAction> {
-    section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE, END_GAP);
+    section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE);
     let mut action = None;
     for item in items {
         action = shelf_row(ui, snap, item).or_else(|| return action.take());
@@ -856,7 +883,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         return drag::worktree_offer(snap, &worktree.path, &dragged.kind);
     });
     let folder = worktree.path.display().to_string();
-    let (button_w, asked) = title_button(ui, &folder, title_badge(snap, slot), false);
+    let (button_w, asked) = title_button(ui, &folder, title_badge(snap, slot));
     let end = title_end(ui, offer.as_ref(), button_w);
     let title = ui.horizontal(|line| {
         // The width comes first: it puts the next widget at the start of the line
@@ -981,14 +1008,8 @@ fn title_badge(snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<Badge> {
     });
 }
 
-/// Draws a badge at the end of the next line. `is_quiet` shows it only when the pointer is on the line. Gives the
-/// width that it takes, and its action after a click.
-fn title_button(
-    ui: &egui::Ui,
-    key: &str,
-    badge: Option<Badge>,
-    is_quiet: bool,
-) -> (f32, Option<ItemAction>) {
+/// Draws a badge at the end of the next line. Gives the width that it takes, and its action after a click.
+fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>) -> (f32, Option<ItemAction>) {
     let badge = match badge {
         // The name of a drop takes its place
         Some(badge) if !egui::DragAndDrop::has_any_payload(ui.ctx()) => badge,
@@ -998,9 +1019,6 @@ fn title_button(
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
     let id = ui.scope_id().with(("title_button", key));
     let line = ui.interact(rect, id, egui::Sense::hover());
-    if is_quiet && !line.contains_pointer() {
-        return (END_GAP, None);
-    }
     let right = rect.right() - END_GAP;
     let button = badge_button(ui, &line, &badge, right);
     let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
@@ -1717,56 +1735,6 @@ mod tests {
     }
 
     #[test]
-    fn title_buttons_prune_and_change_the_url_of_origin() {
-        let snap = snapshot();
-        let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (action, output.shapes.clone());
-        };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            return shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-        };
-        let click = |pos: egui::Pos2| {
-            let button = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            };
-            frame(vec![egui::Event::PointerMoved(pos)]);
-            frame(vec![button(true)]);
-            return frame(vec![button(false)]).0;
-        };
-        let (_, rest) = frame(Vec::new());
-        let prune = place(&rest, "prune 1").unwrap();
-        assert_eq!(place(&rest, "edit url"), None, "no pointer");
-        assert_eq!(click(prune), Some(ItemAction::Prune));
-        let origin = place(&rest, ORIGIN).unwrap();
-        frame(vec![egui::Event::PointerMoved(origin)]);
-        let (_, shown) = frame(Vec::new());
-        let edit = place(&shown, "edit url").unwrap();
-        assert_eq!(
-            click(edit),
-            Some(ItemAction::Open(Topic::Setting(Field::Origin)))
-        );
-    }
-
-    #[test]
     fn title_name_stops_before_the_name_of_the_drop() {
         let long = "a-worktree-with-a-name-that-is-very-long-for-a-sidebar";
         let mut snap = snapshot();
@@ -1806,6 +1774,65 @@ mod tests {
             name.right(),
             label.left()
         );
+    }
+
+    #[test]
+    fn title_of_the_main_worktree_prunes_and_the_one_of_origin_moves() {
+        let snap = snapshot();
+        let ctx = theme::tests::context();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (action, output.shapes.clone());
+        };
+        let place = |shapes: &[ClippedShape], wanted: &str| {
+            return shapes
+                .iter()
+                .find(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
+                })
+                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
+        };
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| {
+                return egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                };
+            };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(true)]);
+            return frame(vec![button(false)]).0;
+        };
+        let (_, rest) = frame(Vec::new());
+        let prune = place(&rest, "prune 1").unwrap();
+        assert_eq!(click(prune), Some(ItemAction::Prune));
+        let origin = place(&rest, ORIGIN).unwrap();
+        frame(vec![egui::Event::PointerMoved(origin)]);
+        assert_eq!(place(&frame(Vec::new()).1, "edit url"), None, "no word");
+        frame(vec![egui::Event::PointerButton {
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+            pos: origin,
+            pressed: true,
+        }]);
+        frame(Vec::new());
+        assert!(drag::current(&ctx, &snap).is_none(), "a press is no drag");
+        frame(vec![egui::Event::PointerMoved(
+            origin + egui::vec2(40.0, 40.0),
+        )]);
+        let (_, moved) = frame(Vec::new());
+        let kind = drag::current(&ctx, &snap).map(|thing| return thing.kind.clone());
+        assert_eq!(kind, Some(DragKind::Origin));
+        assert!(place(&moved, DRAGGED).is_some());
     }
 
     fn worktree(name: &str, prunable: bool) -> WorktreeInfo {

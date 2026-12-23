@@ -163,7 +163,7 @@ Drag a local branch of the sidebar onto a gray button under the branches:
 - "set upstream" chooses the remote branch that `git pull` and `git push` use. It can be a branch
   that does not exist yet, such as `origin/feat-x`. An empty field removes the upstream.
 
-Hover the title of `origin`, then click "edit url", to change its URL. A project without `origin` has the word
+Drag the title of `origin` onto "edit url", under the branches, to change its URL. A project without `origin` has the word
 "add origin" on its line. gitkree does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 then, to get the branches of the new repository.
 
