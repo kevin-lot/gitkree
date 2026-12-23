@@ -1,6 +1,6 @@
 //! The buttons of a drag. A branch or a commit gives a new branch or a new worktree. A branch can also go away, and
-//! a local branch gets a new name or a new upstream. The buttons of a branch are under the items of the sidebar, and
-//! the ones of a commit are in place of the titles of the graph.
+//! a local branch gets a new name or a new upstream. `origin` gets a new URL. The buttons of a commit are in place of
+//! the titles of the graph, and the others are under the items of the sidebar.
 
 use eframe::egui::{
     self,
@@ -60,11 +60,11 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
             };
             return Some(new_zones(Field::Create(at, None), Ok(start)));
         }
-        DragKind::Branch(_) | DragKind::Commits(_) => return None,
+        DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin => return None,
     }
 }
 
-/// The height of the buttons for the dragged branch, and of the line below them. None without a button.
+/// The height of the buttons for the dragged branch or `origin`, and of the line below them. None without a button.
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -81,7 +81,7 @@ pub(crate) fn pinned(place: egui::Rect, list: egui::Rect) -> egui::Rect {
     return place.translate(egui::vec2(0.0, top - place.top()));
 }
 
-/// Shows the buttons in `place` during the drag of a branch, and gives the dialog that a drop opens.
+/// Shows the buttons in `place` during the drag of a branch or of `origin`, and gives the dialog that a drop opens.
 pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) -> Option<Topic> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -109,12 +109,7 @@ pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 2]) 
     let mut found = None;
     let mut left = place.left();
     for shown in zones {
-        let font = egui::FontId::proportional(LABEL_FONT);
-        let text = shown.label.to_owned();
-        let galley = ui
-            .painter()
-            .layout_no_wrap(text, font, Color32::PLACEHOLDER);
-        let size = egui::vec2(galley.size().x + 2.0 * LABEL_PAD, ZONE_H);
+        let size = egui::vec2(label_width(ui, shown.label), ZONE_H);
         let rect = egui::Rect::from_min_size(egui::pos2(left, place.top()), size);
         left = rect.right() + GAP;
         let response = ui.allocate_rect(rect, egui::Sense::hover());
@@ -193,6 +188,15 @@ fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<To
     return Err(format!("The project has no remote {remote}"));
 }
 
+/// The width of a button that is as wide as its text.
+fn label_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::FontId::proportional(LABEL_FONT);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    return galley.size().x + 2.0 * LABEL_PAD;
+}
+
 /// The buttons that create a branch or a worktree. `start` is where the worktree starts, or why it cannot.
 fn new_zones(branch: Field, start: Result<Start, String>) -> [Zone; 2] {
     return [
@@ -246,10 +250,15 @@ fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Colo
     return (fill, theme::ink(visuals, shown.color));
 }
 
-/// Draws a line of buttons that share the width.
+/// Draws a line of buttons that share the width. A button alone is as wide as its text.
 fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String>> {
     let count: f32 = zones.iter().map(|_| return 1.0).sum();
-    let size = egui::vec2((ui.available_width() - (count - 1.0) * GAP) / count, ZONE_H);
+    let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
+    let width = match zones.as_slice() {
+        [alone] => label_width(ui, alone.label),
+        [] | [_, _, ..] => shared,
+    };
+    let size = egui::vec2(width, ZONE_H);
     let mut found = None;
     ui.horizontal(|line| {
         for shown in zones {
@@ -277,11 +286,18 @@ fn zone_lines(ui: &mut egui::Ui, lines: Vec<Vec<Zone>>) -> Option<Topic> {
     }
 }
 
-/// The lines of buttons of the sidebar for the dragged thing. Only a branch has some.
+/// The lines of buttons of the sidebar for the dragged thing. A commit has none.
 fn zones(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Zone>>> {
     match kind {
         DragKind::Branch(full) => return branch_zones(snap, full),
         DragKind::Commits(_) => return None,
+        DragKind::Origin => {
+            return Some(vec![vec![Zone {
+                color: NEUTRAL,
+                label: "edit url",
+                state: Ok(Topic::Setting(Field::Origin)),
+            }]]);
+        }
     }
 }
 
@@ -306,7 +322,7 @@ mod tests {
         return DragKind::Branch(full.to_owned());
     }
 
-    /// Drags a branch, drops it on each zone in turn, and gives what each drop opens.
+    /// Drags a thing, drops it on each zone in turn, and gives what each drop opens.
     fn drops(kind: &DragKind) -> Vec<Option<Topic>> {
         let snap = snapshot();
         let ctx = theme::tests::context();
@@ -340,7 +356,7 @@ mod tests {
             };
         };
         let labels: Vec<&str> = match kind {
-            DragKind::Branch(_) => {
+            DragKind::Branch(_) | DragKind::Origin => {
                 let shown = zones(&snap, kind).unwrap().into_iter().flatten();
                 shown.map(|zone| return zone.label).collect()
             }
@@ -448,6 +464,14 @@ mod tests {
                 versus_main: None,
             }],
         };
+    }
+
+    #[test]
+    fn zone_of_origin_opens_its_url() {
+        assert_eq!(
+            drops(&DragKind::Origin),
+            [Some(Topic::Setting(Field::Origin))]
+        );
     }
 
     #[test]

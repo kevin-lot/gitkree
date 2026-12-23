@@ -6,10 +6,12 @@
 A repository moves, or starts without a remote. The URL of `origin` needed a terminal.
 
 ## Feature
-The word "edit url" shows on the title of `origin`, in the sidebar, when the pointer is on it. Without `origin`, the
-line of the open project has the word "add origin". The two words open a dialog with the URL of `origin`:
-see [0004](../decision/0004-write-the-settings-of-the-branches.md).
+The user drags the title of `origin`, in the sidebar. The button "edit url" then shows under the remote branches: a drop
+on it opens a dialog with the URL of `origin` ([0035](../decision/0035-edit-the-url-of-origin-with-a-drag.md)). Without
+`origin`, the line of the open project has the word "add origin": a click opens the same dialog. See
+[0004](../decision/0004-write-the-settings-of-the-branches.md).
 
+- The title has a background under the pointer, as a branch. The other remotes cannot be dragged.
 - The field is empty when `origin` does not exist. "Save" then creates it.
 - A separate push URL (`remote.origin.pushurl`) stays the same, as with `git remote set-url`.
 - The app does not test the URL: it does not use the network.

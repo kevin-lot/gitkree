@@ -1,4 +1,4 @@
-//! The drag and drop of a branch or of a commit: what moves, what a place of the sidebar does with it, and
+//! The drag and drop of a branch, of a commit or of `origin`: what moves, what a place of the sidebar does with it, and
 //! the name that follows the pointer.
 
 use std::path::{
@@ -28,7 +28,10 @@ use crate::rebase_dialog::{
     commits_text,
     short_name,
 };
-use crate::sidebar::ItemAction;
+use crate::sidebar::{
+    ItemAction,
+    ORIGIN,
+};
 use crate::theme;
 
 /// The space between the pointer and the name that follows it.
@@ -47,6 +50,8 @@ pub(crate) enum DragKind {
     Branch(String),
     /// Commits of the graph, the oldest first.
     Commits(Vec<Oid>),
+    /// The title of `origin`.
+    Origin,
 }
 
 /// A thing that the user drags, and its project: a drop is possible only in its project.
@@ -100,6 +105,7 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
                 };
             });
         }
+        DragKind::Origin => return None,
     }
 }
 
@@ -177,7 +183,7 @@ pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind
                 };
             });
         }
-        DragKind::Commits(_) => return None,
+        DragKind::Commits(_) | DragKind::Origin => return None,
     }
 }
 
@@ -206,13 +212,14 @@ fn ghost_name(kind: &DragKind) -> String {
     match kind {
         DragKind::Branch(full) => return short_name(full).to_owned(),
         DragKind::Commits(commits) => return commits_name(commits),
+        DragKind::Origin => return ORIGIN.to_owned(),
     }
 }
 
 /// The full names of the branches that have one of the commits.
 fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<String> {
     match kind {
-        DragKind::Branch(_) => return Vec::new(),
+        DragKind::Branch(_) | DragKind::Origin => return Vec::new(),
         DragKind::Commits(commits) => {
             return commits
                 .iter()
