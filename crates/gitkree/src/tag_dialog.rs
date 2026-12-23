@@ -89,8 +89,8 @@ impl TagDialog {
             field.request_focus();
         }
         let mut answer = None;
-        ui.horizontal(|line| {
-            let create = line.add_enabled(order.is_some(), egui::Button::new("Create"));
+        theme::end_buttons(ui, |line| {
+            let create = line.add_enabled(order.is_some(), theme::main_button("Create"));
             if create.clicked() || is_entered {
                 answer = order.map(Answer::Create);
             }

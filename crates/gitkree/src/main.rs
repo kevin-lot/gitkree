@@ -31,6 +31,7 @@ mod time_marks;
 mod touchpad;
 mod worker;
 mod worktree_dialog;
+mod worktree_pattern;
 
 use std::env;
 use std::path::{

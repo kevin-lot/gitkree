@@ -90,7 +90,7 @@ impl PushDialog {
             .and_then(|plan| return plan.as_ref().ok());
         let mut answer = self.is_new.then_some(Answer::Plan);
         self.is_new = false;
-        ui.horizontal(|line| {
+        theme::end_buttons(ui, |line| {
             let push = line.add_enabled(plan.is_some(), egui::Button::new("Force push"));
             if push.clicked() {
                 answer = plan.cloned().map(Answer::Run);

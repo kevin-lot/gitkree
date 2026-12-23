@@ -1,22 +1,29 @@
 //! The options of the app, and their dialog.
 
-use std::env;
 use std::path::{
     Path,
     PathBuf,
 };
 
+use eframe::egui::text::{
+    CCursor,
+    CharIndex,
+};
+use eframe::egui::text_edit::TextEditState;
+use eframe::egui::text_selection::CCursorRange;
+use eframe::egui::text_selection::text_cursor_state::byte_index_from_char_index;
 use eframe::egui::{
     self,
     Button,
-    CornerRadius,
-    Frame,
     Key,
-    Margin,
     RichText,
     TextEdit,
-    Theme,
 };
+use gitkree_core::git::{
+    LOCAL_PREFIX,
+    RepoSnapshot,
+};
+use gitkree_exit::OrNone as _;
 use serde::{
     Deserialize,
     Serialize,
@@ -26,19 +33,22 @@ use crate::theme::{
     self,
     Choice,
 };
+use crate::worktree_pattern::{
+    self,
+    PatternError,
+};
 
-/// The themes that the user can choose, in two rows. The user set this order.
-const THEMES: [[(Choice, &str); 3]; 2] = [
-    [
-        (Choice::System, "Auto"),
-        (Choice::Light, "Light"),
-        (Choice::Dark, "Dark"),
-    ],
-    [
-        (Choice::SystemContrast, "Auto contrast"),
-        (Choice::LightContrast, "Light contrast"),
-        (Choice::DarkContrast, "Dark contrast"),
-    ],
+/// The width of the list of the themes.
+const LIST_W: f32 = 170.0;
+const PATTERN_FONT: f32 = 11.0;
+/// The themes that the user can choose. The user set this order.
+const THEMES: [(Choice, &str); 6] = [
+    (Choice::System, "Auto"),
+    (Choice::Light, "Light"),
+    (Choice::Dark, "Dark"),
+    (Choice::SystemContrast, "Auto contrast"),
+    (Choice::LightContrast, "Light contrast"),
+    (Choice::DarkContrast, "Dark contrast"),
 ];
 const WIDTH: f32 = 420.0;
 
@@ -49,44 +59,87 @@ pub(crate) enum Answer {
     Save(Options),
 }
 
+/// The branch that shows where a new worktree goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Example {
+    /// The short name of the branch.
+    pub branch: String,
+    pub project: PathBuf,
+}
+
+impl Example {
+    /// A local branch of the project, one without a worktree if possible.
+    pub(crate) fn of(snap: &RepoSnapshot) -> Self {
+        let branch = snap
+            .items
+            .iter()
+            .filter_map(|item| {
+                let name = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+                return Some((item.worktree.is_some(), name));
+            })
+            .min_by_key(|(has_worktree, _)| return *has_worktree)
+            .map_or_else(
+                || return Self::default().branch,
+                |(_, name)| return name.to_owned(),
+            );
+        return Self {
+            branch,
+            project: snap.path.clone(),
+        };
+    }
+}
+
+impl Default for Example {
+    fn default() -> Self {
+        return Self {
+            branch: "feat/cart".to_owned(),
+            project: PathBuf::from("/dev/shop"),
+        };
+    }
+}
+
 /// The choices of the user for all the projects. eframe saves them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Options {
     pub theme: Choice,
-    /// The folder of the new worktrees: each project has its own folder in it. None gives the folder
-    /// `.worktrees` next to the project.
-    pub worktrees: Option<PathBuf>,
+    /// The pattern of the folder of the new worktrees. None gives the pattern by default.
+    pub worktrees: Option<String>,
 }
 
 impl Options {
-    /// The folder of the new worktrees of a project.
-    pub(crate) fn worktrees_of(&self, project: &Path) -> PathBuf {
-        let parent = self
+    /// The pattern of the folder of the new worktrees. A saved one that is not correct is not used.
+    pub(crate) fn worktrees_pattern(&self) -> &str {
+        let is_correct = |text: &&str| {
+            return worktree_pattern::folder(text, Path::new("/project"), "branch").is_ok();
+        };
+        return self
             .worktrees
-            .clone()
-            .unwrap_or_else(|| return project.with_file_name(".worktrees"));
-        return parent.join(project.file_name().unwrap_or_default());
+            .as_deref()
+            .filter(is_correct)
+            .unwrap_or(worktree_pattern::DEFAULT);
     }
 }
 
 pub(crate) struct OptionsDialog {
+    example: Example,
     /// The text field takes the focus on the first frame.
     is_new: bool,
     theme: Choice,
-    /// The folder of the new worktrees. Empty: next to the project.
+    /// The pattern of the folder of the new worktrees. Empty: the one by default.
     worktrees: String,
 }
 
 impl OptionsDialog {
-    pub(crate) fn new(options: &Options) -> Self {
+    pub(crate) fn new(options: &Options, example: Example) -> Self {
         return Self {
+            example,
             is_new: true,
             theme: options.theme,
             worktrees: options
                 .worktrees
-                .as_ref()
-                .map_or_default(|folder| return folder.display().to_string()),
+                .clone()
+                .unwrap_or_else(|| return worktree_pattern::DEFAULT.to_owned()),
         };
     }
 
@@ -107,32 +160,34 @@ impl OptionsDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         ui.heading("Options");
-        ui.label("Theme");
+        ui.add_space(4.0);
         let is_theme_clicked = theme_choice(ui, &mut self.theme);
-        let system = ui.ctx().system_theme();
-        ui.label(RichText::new(theme_hint(self.theme, system)).weak());
-        ui.add_space(8.0);
-        ui.label("Folder of the new worktrees");
+        ui.separator();
+        let id = egui::Id::unique("worktrees pattern");
+        let is_inserted = pattern_line(ui, id, &mut self.worktrees);
         let field = ui.add(
             TextEdit::singleline(&mut self.worktrees)
-                .hint_text("Next to each project, in .worktrees")
-                .desired_width(f32::INFINITY),
+                .font(egui::TextStyle::Monospace)
+                .hint_text(worktree_pattern::DEFAULT)
+                .desired_width(f32::INFINITY)
+                .id(id),
         );
         // The click took the focus: Enter must still save
-        if self.is_new || is_theme_clicked {
+        if self.is_new || is_theme_clicked || is_inserted {
             field.request_focus();
             self.is_new = false;
         }
-        let options = self.options();
-        ui.label(RichText::new(hint(options.as_ref())).weak());
+        let folder = self.folder();
+        example_lines(ui, &self.example, folder.as_ref());
+        let options = folder.is_ok().then(|| return self.options());
         let is_entered =
             field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
         if is_entered && options.is_none() {
             field.request_focus();
         }
         let mut answer = None;
-        ui.horizontal(|line| {
-            let save = line.add_enabled(options.is_some(), Button::new("Save"));
+        theme::end_buttons(ui, |line| {
+            let save = line.add_enabled(options.is_some(), theme::main_button("Save"));
             if save.clicked() || is_entered {
                 answer = options.map(Answer::Save);
             }
@@ -143,97 +198,129 @@ impl OptionsDialog {
         return answer;
     }
 
-    /// The options to save. A folder that is not a full path gives none.
-    fn options(&self) -> Option<Options> {
+    /// The folder of the example, or why the pattern gives none.
+    fn folder(&self) -> Result<PathBuf, PatternError> {
+        let name = worktree_pattern::directory(&self.example.branch);
+        return worktree_pattern::folder(self.pattern(), &self.example.project, &name);
+    }
+
+    fn options(&self) -> Options {
+        let pattern = self.pattern();
+        return Options {
+            theme: self.theme,
+            worktrees: (pattern != worktree_pattern::DEFAULT).then(|| return pattern.to_owned()),
+        };
+    }
+
+    fn pattern(&self) -> &str {
         let text = self.worktrees.trim();
         if text.is_empty() {
-            return Some(Options {
-                theme: self.theme,
-                worktrees: None,
-            });
+            return worktree_pattern::DEFAULT;
         }
-        let folder = full_path(text, env::home_dir());
-        return folder.is_absolute().then(|| {
-            return Options {
-                theme: self.theme,
-                worktrees: Some(folder),
-            };
-        });
+        return text;
     }
 }
 
-/// A path with the home folder in place of `~`.
-fn full_path(text: &str, home: Option<PathBuf>) -> PathBuf {
-    let rest = match text {
-        "~" => Some(""),
-        _ => text.strip_prefix("~/"),
+/// Where the worktree of the example goes, or why the pattern is not correct. Always two lines: the dialog keeps
+/// its height.
+fn example_lines(ui: &mut egui::Ui, example: &Example, folder: Result<&PathBuf, &PatternError>) {
+    let (first, second) = match folder {
+        Err(error) => {
+            let color = ui.visuals().error_fg_color;
+            (
+                RichText::new(error.to_string()).color(color),
+                RichText::new(""),
+            )
+        }
+        Ok(path) => {
+            let project = example.project.file_name().unwrap_or_default();
+            let text = format!("{} of {} goes in", example.branch, project.display());
+            (
+                RichText::new(text).weak(),
+                RichText::new(worktree_pattern::short_path(path)),
+            )
+        }
     };
-    return rest.zip(home).map_or_else(
-        || return PathBuf::from(text),
-        |(end, start)| return start.join(end),
-    );
+    ui.scope(|lines| {
+        lines.spacing_mut().item_spacing.y = 2.0;
+        lines.add(egui::Label::new(first).truncate());
+        lines.add(egui::Label::new(second).truncate());
+    });
 }
 
-/// The place of a new worktree with these options.
-fn hint(options: Option<&Options>) -> String {
-    return options.map_or_else(
-        || return "A full path, such as ~/worktrees".to_owned(),
-        |chosen| {
-            let example = chosen.worktrees_of(Path::new("<parent>/<project>"));
-            return format!("A new worktree goes in {}/<name>", example.display());
-        },
-    );
+/// Puts a word at the cursor of a text field, in place of the selected text.
+fn insert(ctx: &egui::Context, id: egui::Id, text: &mut String, word: &str) {
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let end = CharIndex(text.chars().count());
+    let range = state.cursor.char_range().map_or(end..end, |cursors| {
+        return cursors.as_sorted_char_range();
+    });
+    let [from, to] = [range.start, range.end]
+        .map(|at| return byte_index_from_char_index(text, at).0.min(text.len()));
+    text.replace_range(from..to, word);
+    let after = range.start.0.saturating_add(word.chars().count());
+    let cursor = CCursorRange::one(CCursor::new(after));
+    state.cursor.set_char_range(Some(cursor));
+    state.store(ctx, id);
 }
 
-/// The buttons of the themes: they share the width. True after a click on one of them.
-fn theme_choice(ui: &mut egui::Ui, chosen: &mut Choice) -> bool {
-    let tray = Frame::new()
-        .fill(ui.visuals().widgets.inactive.weak_bg_fill)
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(3));
+/// The name of the field, and the names that a pattern can have: a click puts one in the field. True after a click.
+fn pattern_line(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> bool {
     let mut is_clicked = false;
-    tray.show(ui, |inside| {
-        for row in THEMES {
-            inside.columns(row.len(), |columns| {
-                for (column, (theme, name)) in columns.iter_mut().zip(row) {
-                    let button = Button::selectable(*chosen == theme, name);
-                    let shown =
-                        column.vertical_centered_justified(|center| return center.add(button));
-                    if shown.inner.clicked() {
+    ui.horizontal(|line| {
+        line.label("Worktrees folder");
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        line.with_layout(right, |names| {
+            names.spacing_mut().button_padding = egui::Vec2::ZERO;
+            // A quiet text, clearer under the pointer
+            let weak = names.visuals().weak_text_color();
+            names.visuals_mut().widgets.inactive.fg_stroke.color = weak;
+            for word in [worktree_pattern::BRANCH, worktree_pattern::PROJECT] {
+                let name = RichText::new(word).monospace().size(PATTERN_FONT);
+                if names.add(Button::new(name).frame(false)).clicked() {
+                    insert(names.ctx(), id, text, word);
+                    is_clicked = true;
+                }
+            }
+        });
+    });
+    return is_clicked;
+}
+
+/// The list of the themes, on the right of its name. True after a click on one of them.
+fn theme_choice(ui: &mut egui::Ui, chosen: &mut Choice) -> bool {
+    let mut is_clicked = false;
+    ui.horizontal_top(|line| {
+        // The name is on the line of the first theme
+        let size = egui::vec2(0.0, line.spacing().interact_size.y);
+        let center = egui::Layout::left_to_right(egui::Align::Center);
+        line.allocate_ui_with_layout(size, center, |name| return name.label("Theme"));
+        let right = egui::Layout::right_to_left(egui::Align::TOP);
+        line.with_layout(right, |end| {
+            let list = egui::Layout::top_down_justified(egui::Align::LEFT);
+            end.allocate_ui_with_layout(egui::vec2(LIST_W, 0.0), list, |rows| {
+                rows.spacing_mut().item_spacing.y = 2.0;
+                for (theme, name) in THEMES {
+                    if rows.selectable_label(*chosen == theme, name).clicked() {
                         *chosen = theme;
                         is_clicked = true;
                     }
                 }
             });
-        }
+        });
     });
     return is_clicked;
-}
-
-const fn theme_hint(chosen: Choice, system: Option<Theme>) -> &'static str {
-    match (chosen, system) {
-        (Choice::Dark | Choice::DarkContrast, _) => return "Always dark",
-        (Choice::Light | Choice::LightContrast, _) => return "Always light",
-        (Choice::System | Choice::SystemContrast, None) => {
-            return "The system gives no theme: dark";
-        }
-        (Choice::System | Choice::SystemContrast, Some(Theme::Dark)) => {
-            return "Same as the system: dark now";
-        }
-        (Choice::System | Choice::SystemContrast, Some(Theme::Light)) => {
-            return "Same as the system: light now";
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commit_menu;
 
     #[test]
     fn enter_saves_after_a_click_on_a_theme() {
         let ctx = theme::tests::context();
-        let mut shown = OptionsDialog::new(&Options::default());
+        let mut shown = OptionsDialog::new(&Options::default(), Example::default());
         let mut run = |events: Vec<egui::Event>| {
             let mut answer = None;
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
@@ -284,52 +371,63 @@ mod tests {
     }
 
     #[test]
-    fn full_path_knows_the_home_folder() {
-        let home = Some(PathBuf::from("/home/ann"));
-        for (text, expected) in [
-            ("~", "/home/ann/"),
-            ("~/trees", "/home/ann/trees"),
-            ("~bob/trees", "~bob/trees"),
-            ("/trees", "/trees"),
-        ] {
-            assert_eq!(full_path(text, home.clone()), Path::new(expected), "{text}");
-        }
-        assert_eq!(full_path("~/trees", None), Path::new("~/trees"));
+    fn insert_puts_the_word_at_the_cursor() {
+        let ctx = theme::tests::context();
+        let id = egui::Id::unique("field");
+        let mut text = "é/".to_owned();
+        insert(&ctx, id, &mut text, "{project}");
+        assert_eq!(text, "é/{project}", "at the end without a cursor");
+        insert(&ctx, id, &mut text, "-");
+        assert_eq!(text, "é/{project}-", "the cursor is after the word");
+        let mut state = TextEditState::load(&ctx, id).unwrap();
+        let selected = CCursorRange::two(CCursor::new(0), CCursor::new(1));
+        state.cursor.set_char_range(Some(selected));
+        state.store(&ctx, id);
+        insert(&ctx, id, &mut text, "~");
+        assert_eq!(text, "~/{project}-", "in place of the selection");
     }
 
     #[test]
     fn options_have_the_theme_that_the_dialog_shows() {
-        let mut shown = OptionsDialog::new(&Options {
-            theme: Choice::Dark,
-            worktrees: None,
-        });
+        let mut shown = OptionsDialog::new(
+            &Options {
+                theme: Choice::Dark,
+                worktrees: None,
+            },
+            Example::default(),
+        );
         assert_eq!(shown.theme(), Choice::Dark);
         shown.theme = Choice::Light;
-        let saved = shown.options().map(|options| return options.theme);
-        assert_eq!(saved, Some(Choice::Light));
+        assert_eq!(shown.options().theme, Choice::Light);
     }
 
     #[test]
-    fn options_refuse_a_path_that_is_not_full() {
-        let mut shown = OptionsDialog::new(&Options::default());
-        assert_eq!(shown.options(), Some(Options::default()), "empty");
-        "trees".clone_into(&mut shown.worktrees);
-        assert_eq!(shown.options(), None);
-        " /trees ".clone_into(&mut shown.worktrees);
-        let worktrees = Some(PathBuf::from("/trees"));
-        let theme = Choice::default();
-        assert_eq!(shown.options(), Some(Options { theme, worktrees }));
+    fn options_keep_a_pattern_that_is_not_the_one_by_default() {
+        let mut shown = OptionsDialog::new(&Options::default(), Example::default());
+        assert_eq!(shown.options(), Options::default());
+        shown.worktrees.clear();
+        assert_eq!(shown.options(), Options::default(), "empty");
+        " /trees/{branch} ".clone_into(&mut shown.worktrees);
+        assert_eq!(shown.folder(), Ok(PathBuf::from("/trees/feat-cart")));
+        assert_eq!(shown.options().worktrees_pattern(), "/trees/{branch}");
+        "/trees".clone_into(&mut shown.worktrees);
+        assert_eq!(shown.folder(), Err(PatternError::NoBranch));
     }
 
     #[test]
-    fn worktrees_of_gives_one_folder_for_each_project() {
-        let project = Path::new("/dev/shop");
-        let mut options = Options::default();
-        assert_eq!(
-            options.worktrees_of(project),
-            Path::new("/dev/.worktrees/shop")
-        );
-        options.worktrees = Some(PathBuf::from("/trees"));
-        assert_eq!(options.worktrees_of(project), Path::new("/trees/shop"));
+    fn the_example_is_a_branch_without_a_worktree() {
+        let snap = commit_menu::tests::snapshot();
+        let example = Example::of(&snap);
+        assert_eq!(example.project, snap.path);
+        assert_eq!(example.branch, "fix/typo");
+    }
+
+    #[test]
+    fn worktrees_pattern_ignores_a_folder_without_a_branch() {
+        let options = Options {
+            theme: Choice::default(),
+            worktrees: Some("/trees".to_owned()),
+        };
+        assert_eq!(options.worktrees_pattern(), worktree_pattern::DEFAULT);
     }
 }

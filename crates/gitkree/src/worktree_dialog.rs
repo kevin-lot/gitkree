@@ -19,6 +19,7 @@ use gitkree_core::git;
 use crate::drag::local_name;
 use crate::rebase_dialog::short_name;
 use crate::theme;
+use crate::worktree_pattern;
 
 const WIDTH: f32 = 420.0;
 
@@ -35,22 +36,22 @@ pub(crate) struct WorktreeDialog {
     is_new: bool,
     /// The name of the folder, or the name of the new branch at a commit.
     name: String,
-    /// The folder of the worktrees of the project.
-    parent: PathBuf,
+    /// The pattern of the folder of the new worktrees.
+    pattern: String,
     project: PathBuf,
     start: Start,
 }
 
 impl WorktreeDialog {
-    pub(crate) fn new(project: &Path, start: Start, parent: PathBuf) -> Self {
+    pub(crate) fn new(project: &Path, start: Start, pattern: &str) -> Self {
         let name = match &start {
-            Start::Branch(full) => directory(local_name(full)),
+            Start::Branch(full) => worktree_pattern::directory(local_name(full)),
             Start::Commit { name, .. } => name.clone(),
         };
         return Self {
             is_new: true,
             name,
-            parent,
+            pattern: pattern.to_owned(),
             project: project.to_path_buf(),
             start,
         };
@@ -87,13 +88,13 @@ impl WorktreeDialog {
         let (title, label, rule) = match &self.start {
             Start::Branch(full) => (
                 format!("New worktree for {}", short_name(full)),
-                "Directory name",
+                "Worktree name",
                 "One name, without /",
             ),
             Start::Commit { at, .. } => (
                 format!("New worktree at {}", git::short_id(*at)),
                 "Branch name",
-                "The directory gets the name of the branch",
+                "The worktree gets the name of the branch",
             ),
         };
         ui.heading(title);
@@ -115,8 +116,8 @@ impl WorktreeDialog {
             field.request_focus();
         }
         let mut answer = None;
-        ui.horizontal(|line| {
-            let create = line.add_enabled(folder.is_some(), egui::Button::new("Create"));
+        theme::end_buttons(ui, |line| {
+            let create = line.add_enabled(folder.is_some(), theme::main_button("Create"));
             if create.clicked() || is_entered {
                 answer = folder.map(|path| return Answer::Create(self.chosen_start(), path));
             }
@@ -132,17 +133,15 @@ impl WorktreeDialog {
         let written = self.name.trim();
         let name = match &self.start {
             Start::Branch(_) => written.to_owned(),
-            Start::Commit { .. } => directory(written),
+            Start::Commit { .. } => worktree_pattern::directory(written),
         };
         let is_name =
             !matches!(name.as_str(), "" | "." | "..") && !name.contains(['/', '\\', '\0']);
-        return is_name.then(|| return self.parent.join(name));
+        if !is_name {
+            return None;
+        }
+        return worktree_pattern::folder(&self.pattern, &self.project, &name).ok();
     }
-}
-
-/// The name of the directory of a branch.
-fn directory(branch: &str) -> String {
-    return branch.replace('/', "-");
 }
 
 #[cfg(test)]
@@ -150,6 +149,7 @@ mod tests {
     use git2::Oid;
 
     use super::*;
+    use crate::worktree_pattern::DEFAULT;
 
     #[test]
     fn a_commit_asks_for_the_branch_and_gives_the_folder() {
@@ -161,7 +161,7 @@ mod tests {
             };
         };
         let parent = PathBuf::from("/dev/.worktrees/shop");
-        let mut shown = WorktreeDialog::new(Path::new("/dev/shop"), start(""), parent.clone());
+        let mut shown = WorktreeDialog::new(Path::new("/dev/shop"), start(""), DEFAULT);
         assert_eq!(shown.name, "", "the app does not guess a name");
         assert_eq!(shown.folder(), None);
         " fix/typo ".clone_into(&mut shown.name);
@@ -175,7 +175,7 @@ mod tests {
         let mut shown = WorktreeDialog::new(
             Path::new("/dev/shop"),
             Start::Branch("refs/heads/feat/cart".to_owned()),
-            parent.clone(),
+            DEFAULT,
         );
         assert_eq!(shown.folder(), Some(parent.join("feat-cart")));
         for name in ["", " ", ".", "..", "a/b", "../a", "/a"] {
@@ -183,7 +183,7 @@ mod tests {
             assert_eq!(shown.folder(), None, "{name}");
         }
         let remote = Start::Branch("refs/remotes/origin/feat/cart".to_owned());
-        let from_remote = WorktreeDialog::new(Path::new("/dev/shop"), remote, parent.clone());
+        let from_remote = WorktreeDialog::new(Path::new("/dev/shop"), remote, DEFAULT);
         assert_eq!(from_remote.folder(), Some(parent.join("feat-cart")));
     }
 }

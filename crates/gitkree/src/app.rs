@@ -14,6 +14,10 @@ use std::path::{
     PathBuf,
 };
 
+use eframe::egui::text::{
+    LayoutJob,
+    TextFormat,
+};
 use eframe::egui::{
     self,
     Color32,
@@ -21,6 +25,7 @@ use eframe::egui::{
     Frame,
     Margin,
     RichText,
+    Stroke,
 };
 use git2::Oid;
 use jiff::{
@@ -74,6 +79,7 @@ use crate::notifications::{
     Notifications,
 };
 use crate::options_dialog::{
+    Example,
     Options,
     OptionsDialog,
 };
@@ -214,7 +220,8 @@ const SIDEBAR_MIN_W: f32 = 320.0;
 /// The first width of the sidebar.
 const SIDEBAR_W: f32 = 380.0;
 /// The width of a tool button: an icon with a margin.
-const TOOL_BUTTON_W: f32 = 30.0;
+const TOOL_BAR_H: f32 = 28.0;
+const TOOL_BUTTON: egui::Vec2 = egui::vec2(30.0, 26.0);
 const TOOL_ICON_SIZE: f32 = 16.0;
 
 pub(crate) struct GitkreeApp {
@@ -360,14 +367,16 @@ impl GitkreeApp {
             None => return,
             Some(commit) => commit,
         };
+        self.load_targets(snap, commit.oid);
         // The id on the left, and the ids of the parents on the right
         ui.horizontal(|line| {
             commit_id(line, commit);
+            self.edit_button(line, commit);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |parents| self.parent_links(parents, snap, commit));
         });
+        ui.separator();
         self.commit_message(ui, snap, commit);
-        ui.add_space(4.0);
         // The lines of the people and of the worktrees are close: they make one block
         ui.scope(|block| {
             let spacing = block.spacing_mut();
@@ -411,9 +420,8 @@ impl GitkreeApp {
         }
     }
 
-    /// Shows the message of a commit, with the button that changes it.
+    /// Shows the message of a commit, or its text field, with a line below it.
     fn commit_message(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
-        self.load_targets(snap, commit.oid);
         let targets = self
             .targets
             .as_ref()
@@ -424,16 +432,18 @@ impl GitkreeApp {
             .filter(|edit| return edit.commit() == commit.oid);
         let answer = match editing {
             None => {
-                if commit_title(ui, commit, !targets.is_empty()) {
-                    self.edit = Some(MessageEdit::new(commit));
+                ui.heading(&commit.summary);
+                if commit.description.is_empty() {
+                    ui.separator();
+                    return;
                 }
-                if !commit.description.is_empty() {
-                    description(ui, commit, &mut self.saved.description_h);
-                }
+                ui.add_space(4.0);
+                description(ui, commit, &mut self.saved.description_h);
                 return;
             }
             Some(edit) => edit.show(ui, targets, &commit.message),
         };
+        ui.separator();
         match answer {
             None => {}
             Some(Answer::Cancel) => self.edit = None,
@@ -482,6 +492,39 @@ impl GitkreeApp {
             Some(RepoState::Ready(snap)) => drop_zones::show(ctx, shown, snap),
         };
         self.open_dropped(&project, dropped);
+    }
+
+    /// The pencil that changes the message of a commit, when a branch can get it.
+    fn edit_button(&mut self, ui: &mut egui::Ui, commit: &CommitRow) {
+        let can_edit = self
+            .targets
+            .as_ref()
+            .is_some_and(|found| return !found.list.is_empty());
+        let is_open = self
+            .edit
+            .as_ref()
+            .is_some_and(|edit| return edit.commit() == commit.oid);
+        if !can_edit || is_open {
+            return;
+        }
+        ui.spacing_mut().button_padding.x = 4.0;
+        let pencil = quiet_button(ui, icons::EDIT.to_owned());
+        if ui.add(pencil).on_hover_text("Edit the message").clicked() {
+            self.edit = Some(MessageEdit::new(commit));
+        }
+    }
+
+    /// The branch and the project of the example in the options.
+    fn example(&self) -> Example {
+        let state = self
+            .saved
+            .active
+            .as_ref()
+            .and_then(|project| return self.repos.get(project));
+        match state {
+            None | Some(RepoState::Error(_) | RepoState::Loading) => return Example::default(),
+            Some(RepoState::Ready(snap)) => return Example::of(snap),
+        }
     }
 
     /// Ends the change of a message. A refused change keeps the text of the user.
@@ -1651,7 +1694,7 @@ impl GitkreeApp {
             line.with_layout(right, |end| {
                 let gear = quiet_button(end, icons::OPTIONS.to_owned());
                 if end.add(gear).on_hover_text("Options").clicked() {
-                    let dialog = OptionsDialog::new(&self.saved.options);
+                    let dialog = OptionsDialog::new(&self.saved.options, self.example());
                     self.dialog = Some(Dialog::Options(dialog));
                 }
             });
@@ -2335,29 +2378,6 @@ fn commit_place<'snap>(snap: &'snap RepoSnapshot, folder: &Path, is_amend: bool)
     };
 }
 
-/// Shows the summary of a commit, and tells if the user clicks "edit" on its right.
-fn commit_title(ui: &mut egui::Ui, commit: &CommitRow, can_edit: bool) -> bool {
-    let right = egui::Layout::right_to_left(egui::Align::TOP);
-    return ui
-        .horizontal(|line| {
-            return line
-                .with_layout(right, |title| {
-                    let color = title.visuals().selection.stroke.color;
-                    let edit = egui::Button::new(RichText::new("edit").color(color));
-                    let is_clicked = can_edit
-                        && title
-                            .add(edit.frame_when_inactive(false))
-                            .on_hover_text("Change the message")
-                            .clicked();
-                    let left = egui::Layout::top_down(egui::Align::LEFT);
-                    title.with_layout(left, |text| return text.heading(&commit.summary));
-                    return is_clicked;
-                })
-                .inner;
-        })
-        .inner;
-}
-
 /// The text of the result of a commit. The messages of a hook can be long: the form shows them all.
 fn committed_text(result: &Result<commit::Created, commit::Refusal>) -> String {
     match result {
@@ -2446,36 +2466,43 @@ fn deleted_text(branch: &str, result: &Result<Oid, delete::Refusal>) -> String {
 fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
     let max_height = (ui.available_height() - DESCRIPTION_REST_H).max(DESCRIPTION_MIN_H);
     let height = description_height(*chosen, max_height);
-    // A background shows where the description starts and stops
-    let visuals = ui.visuals();
-    Frame::new()
-        .fill(visuals.extreme_bg_color)
-        .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(6)
-        .inner_margin(Margin::symmetric(10, 8))
-        .show(ui, |frame| {
-            egui::ScrollArea::vertical()
-                .id_salt(commit.oid)
-                .auto_shrink([false, false])
-                .min_scrolled_height(height)
-                .max_height(height)
-                .show(frame, |area| return area.label(&commit.description));
-        });
-    let size = egui::vec2(ui.available_width(), HANDLE_H);
-    let (rect, handle) = ui.allocate_exact_size(size, egui::Sense::drag());
-    let handle = handle.on_hover_cursor(CursorIcon::ResizeVertical);
-    if handle.dragged() {
-        *chosen = Some(description_height(
-            Some(height + handle.drag_delta().y),
-            max_height,
-        ));
-    }
-    let widgets = &ui.visuals().widgets;
-    let stroke = match (handle.dragged(), handle.hovered()) {
-        (false, false) => widgets.noninteractive.bg_stroke,
-        (true, _) | (_, true) => widgets.active.bg_stroke,
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    let margin = Margin {
+        left: 12,
+        ..Margin::ZERO
     };
-    ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+    let shown = Frame::new().inner_margin(margin).show(ui, |frame| {
+        return egui::ScrollArea::vertical()
+            .id_salt(commit.oid)
+            .auto_shrink([false, true])
+            .min_scrolled_height(height)
+            .max_height(height)
+            .show(frame, |area| return area.label(&commit.description));
+    });
+    // The line on the left separates the description from the title
+    let rect = shown.response.rect;
+    let bar = Stroke::new(2.0, line.color);
+    ui.painter().vline(rect.left() + 1.0, rect.y_range(), bar);
+    let (shown_h, text_h) = (shown.inner.inner_rect.height(), shown.inner.content_size.y);
+    let size = egui::vec2(ui.available_width(), HANDLE_H);
+    // A short description has nothing to hide: its line does not move
+    if text_h <= DESCRIPTION_MIN_H {
+        ui.separator();
+        return;
+    }
+    let (place, handle) = ui.allocate_exact_size(size, egui::Sense::drag());
+    let handle = handle.on_hover_cursor(CursorIcon::ResizeVertical);
+    let moved = handle.drag_delta().y;
+    // The space after the text stays empty: the height that the user chose before stays
+    if moved < 0.0 || (moved > 0.0 && shown_h < text_h) {
+        *chosen = Some(description_height(Some(shown_h + moved), max_height));
+    }
+    let stroke = match (handle.dragged(), handle.hovered()) {
+        (false, false) => line,
+        (true, _) | (_, true) => ui.visuals().widgets.active.fg_stroke,
+    };
+    ui.painter()
+        .hline(place.x_range(), place.center().y, stroke);
 }
 
 /// The height of the description: the one that the user chose, in the space.
@@ -2505,57 +2532,24 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
 /// mode and the whitespace of the diffs in `saved`. `commits` is the number of the marked commits.
 fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Persisted) -> bool {
     let (icon, name, color) = change_label(ui.visuals(), diff.file.kind);
+    let size = egui::vec2(ui.available_width(), TOOL_BAR_H);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
     let is_closed = ui
-        .horizontal(|line| {
-            let layout = egui::Layout::right_to_left(egui::Align::Center);
-            return line.with_layout(layout, |right| {
-                let close = right.button(icons::CLOSE).on_hover_text("Close (Esc)");
-                // From the right: the whitespace, then all the file
-                tool_group(right, |group| {
-                    let file = tool_button(group, icons::FULL_FILE, saved.shows_file);
-                    if file.on_hover_text(context_hint(saved.shows_file)).clicked() {
-                        saved.shows_file = !saved.shows_file;
-                    }
-                    let toggle = tool_button(group, icons::WHITESPACE, saved.hides_whitespace);
-                    if toggle
-                        .on_hover_text(whitespace_hint(saved.hides_whitespace))
-                        .clicked()
-                    {
-                        saved.hides_whitespace = !saved.hides_whitespace;
-                    }
-                });
-                tool_group(right, |group| {
-                    let modes = [
-                        (
-                            DiffMode::Split,
-                            icons::SPLIT,
-                            "Split: the old text on the left",
-                        ),
-                        (DiffMode::Unified, icons::UNIFIED, "Unified: one column"),
-                    ];
-                    for (mode, mode_icon, hint) in modes {
-                        let button = tool_button(group, mode_icon, saved.diff_mode == mode);
-                        if button.on_hover_text(hint).clicked() {
-                            saved.diff_mode = mode;
-                        }
-                    }
-                });
-                // The path takes the space that is left
-                let left = egui::Layout::left_to_right(egui::Align::Center);
-                right.with_layout(left, |title| {
-                    title
-                        .label(RichText::new(icon).color(color))
-                        .on_hover_text(name);
-                    let path = RichText::new(file_text(&diff.file)).strong();
-                    if commits > 1 {
-                        title.label(RichText::new(commits_text(commits)).weak());
-                    }
-                    title.add(egui::Label::new(path).truncate());
-                });
-                return close.clicked();
+        .allocate_ui_with_layout(size, layout, |right| {
+            let is_closed = diff_tools(right, saved);
+            // The path takes the space that is left
+            let left = egui::Layout::left_to_right(egui::Align::Center);
+            right.with_layout(left, |title| {
+                title
+                    .label(RichText::new(icon).color(color))
+                    .on_hover_text(name);
+                if commits > 1 {
+                    title.label(RichText::new(commits_text(commits)).weak());
+                }
+                title.add(egui::Label::new(path_text(title, &diff.file)).truncate());
             });
+            return is_closed;
         })
-        .inner
         .inner;
     ui.separator();
     match &diff.state {
@@ -2572,6 +2566,44 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Pe
             });
         }
     }
+    return is_closed;
+}
+
+/// The buttons of a diff, from the right: they have the same height, and a line between two groups. Tells if the
+/// user closes the diff.
+fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
+    ui.spacing_mut().item_spacing.x = 4.0;
+    ui.spacing_mut().button_padding.x = 6.0;
+    let is_closed = tool_button(ui, icons::CLOSE, false)
+        .on_hover_text("Close (Esc)")
+        .clicked();
+    tool_line(ui);
+    let file = tool_button(ui, icons::FULL_FILE, saved.shows_file);
+    if file.on_hover_text(context_hint(saved.shows_file)).clicked() {
+        saved.shows_file = !saved.shows_file;
+    }
+    let toggle = tool_button(ui, icons::WHITESPACE, saved.hides_whitespace);
+    if toggle
+        .on_hover_text(whitespace_hint(saved.hides_whitespace))
+        .clicked()
+    {
+        saved.hides_whitespace = !saved.hides_whitespace;
+    }
+    tool_line(ui);
+    for (mode, icon, hint) in [
+        (
+            DiffMode::Split,
+            icons::SPLIT,
+            "Split: the old text on the left",
+        ),
+        (DiffMode::Unified, icons::UNIFIED, "Unified: one column"),
+    ] {
+        let button = tool_button(ui, icon, saved.diff_mode == mode);
+        if button.on_hover_text(hint).clicked() {
+            saved.diff_mode = mode;
+        }
+    }
+    ui.add_space(8.0);
     return is_closed;
 }
 
@@ -2758,7 +2790,7 @@ fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
     if response.hovered() {
         // The line under the text tells that it is a link
         let rect = response.rect;
-        let stroke = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+        let stroke = Stroke::new(1.0, ui.visuals().weak_text_color());
         ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
     }
     let mut action = response.clicked().then_some(FolderAction::Open);
@@ -2998,6 +3030,25 @@ fn parent_hint(rank: usize, count: usize) -> String {
     }
 }
 
+/// The path of a file: its name stands out from its folder.
+fn path_text(ui: &egui::Ui, file: &ChangedFile) -> LayoutJob {
+    let text = file_text(file);
+    let name_at = text
+        .rfind('/')
+        .map_or(0, |slash| return slash.saturating_add(1));
+    let (folder, name) = text.split_at_checked(name_at).unwrap_or(("", &text));
+    let mut job = LayoutJob::default();
+    let visuals = ui.visuals();
+    for (part, color) in [
+        (folder, visuals.weak_text_color()),
+        (name, visuals.strong_text_color()),
+    ] {
+        let format = TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), color);
+        job.append(part, 0.0, format);
+    }
+    return job;
+}
+
 /// The name of a person on the left, and the date on the right.
 fn person_and_date(ui: &mut egui::Ui, person: &Person, seconds: i64) {
     let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -3135,7 +3186,7 @@ fn project_header(
     let button = egui::Button::selectable(is_active, text)
         .corner_radius(0)
         .right_text("")
-        .stroke(egui::Stroke::NONE)
+        .stroke(Stroke::NONE)
         .truncate();
     // Its own id: the words before it come and go
     let response = ui
@@ -3392,25 +3443,20 @@ fn title_word(ui: &mut egui::Ui, word: &str, hint: &str) -> bool {
 
 /// A tool button with an icon. A button that is on has the background of a selection.
 fn tool_button(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
-    let button = egui::Button::new(RichText::new(icon).size(TOOL_ICON_SIZE))
+    let mut text = RichText::new(icon).size(TOOL_ICON_SIZE);
+    if !is_on {
+        text = text.color(ui.visuals().weak_text_color());
+    }
+    let button = egui::Button::new(text)
         .selected(is_on)
         .frame_when_inactive(is_on)
-        .min_size(egui::vec2(TOOL_BUTTON_W, 0.0));
+        .min_size(TOOL_BUTTON);
     return ui.add(button);
 }
 
-/// Draws a group of tool buttons on a background, so that the user sees them as one control.
-fn tool_group(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    let visuals = ui.visuals();
-    Frame::new()
-        .fill(visuals.extreme_bg_color)
-        .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(6)
-        .inner_margin(2)
-        .show(ui, |group| {
-            group.spacing_mut().item_spacing.x = 2.0;
-            group.horizontal(content);
-        });
+/// The line between two groups of tool buttons.
+fn tool_line(ui: &mut egui::Ui) {
+    ui.add(egui::Separator::default().vertical().shrink(6.0));
 }
 
 /// The rows of the worktrees with changes, with the name of their items and the color of their last

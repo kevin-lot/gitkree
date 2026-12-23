@@ -192,9 +192,11 @@ impl SettingsDialog {
             field.request_focus();
         }
         let mut answer = None;
-        ui.horizontal(|line| {
-            let save =
-                line.add_enabled(change.is_some(), egui::Button::new(save_label(&self.field)));
+        theme::end_buttons(ui, |line| {
+            let save = line.add_enabled(
+                change.is_some(),
+                theme::main_button(save_label(&self.field)),
+            );
             if save.clicked() || is_entered {
                 answer = change.map(Answer::Write);
             }

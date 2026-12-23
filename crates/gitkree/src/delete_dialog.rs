@@ -97,7 +97,7 @@ impl DeleteDialog {
         self.is_read = tip.is_some();
         let mut answer = self.is_new.then_some(Answer::Plan);
         self.is_new = false;
-        ui.horizontal(|line| {
+        theme::end_buttons(ui, |line| {
             let delete = line.add_enabled(tip.is_some(), egui::Button::new("Delete"));
             if delete.clicked() || is_entered {
                 answer = tip.map(Answer::Run);

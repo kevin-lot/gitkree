@@ -109,7 +109,7 @@ impl DeleteRemoteBranchDialog {
             self.is_new = false;
         }
         let confirmed = self.confirmed();
-        ui.horizontal(|line| {
+        theme::end_buttons(ui, |line| {
             let text = RichText::new(format!("Delete on {}", self.target.remote))
                 .color(line.visuals().error_fg_color);
             let delete = line.add_enabled(confirmed.is_some(), egui::Button::new(text));

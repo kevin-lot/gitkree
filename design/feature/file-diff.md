@@ -40,9 +40,11 @@ A message takes the place of the text in these cases:
 | An error of the repository | The error. |
 
 ### Modes
+All the buttons of the diff are on one line, with the same height. A thin line separates two groups, and only a button
+that is on has a background.
+
 Two icon buttons, at the top on the right, change the mode: rows for "Unified" and columns for
-"Split". They are in one group on a background, and the button of the mode has the background of a
-selection. The app keeps the mode for the other files and after a restart.
+"Split". The button of the mode has the background of a selection. The app keeps the mode for the other files and after a restart.
 
 - Unified, the default: the deleted lines are above the added ones.
 - Split: the old text is on the left, and the new one on the right. The added lines are on the right of
