@@ -16,7 +16,6 @@ use eframe::egui::{
     self,
     Button,
     RichText,
-    TextEdit,
     ThemePreference,
 };
 use gitkree_core::git::RepoSnapshot;
@@ -26,6 +25,7 @@ use serde::{
     Serialize,
 };
 
+use crate::name_field::NameField;
 use crate::theme::{
     self,
     Choice,
@@ -136,23 +136,19 @@ impl Options {
 
 pub(crate) struct OptionsDialog {
     example: Example,
-    /// The text field takes the focus on the first frame.
-    is_new: bool,
     theme: Choice,
     /// The pattern of the folder of the new worktrees. Empty: the one by default.
-    worktrees: String,
+    worktrees: NameField,
 }
 
 impl OptionsDialog {
     pub(crate) fn new(options: &Options, example: Example) -> Self {
         return Self {
             example,
-            is_new: true,
             theme: options.theme,
-            worktrees: options
-                .worktrees
-                .clone()
-                .unwrap_or_else(|| return worktree_pattern::DEFAULT.to_owned()),
+            worktrees: NameField::new(options.worktrees.clone().unwrap_or_else(|| {
+                return worktree_pattern::DEFAULT.to_owned();
+            })),
         };
     }
 
@@ -176,7 +172,7 @@ impl OptionsDialog {
     }
 
     fn pattern(&self) -> &str {
-        let text = self.worktrees.trim();
+        let text = self.worktrees.written();
         if text.is_empty() {
             return worktree_pattern::DEFAULT;
         }
@@ -202,19 +198,16 @@ impl Content for OptionsDialog {
         self.theme = Choice::new(mode, has_contrast);
         theme::separator(ui);
         let id = egui::Id::unique("worktrees pattern");
-        let is_inserted = pattern_line(ui, id, &mut self.worktrees);
-        let field = ui.add(
-            TextEdit::singleline(&mut self.worktrees)
+        let is_inserted = pattern_line(ui, id, self.worktrees.text_mut());
+        if is_mode_clicked || is_contrast_clicked || is_inserted {
+            self.worktrees.focus();
+        }
+        let field = self.worktrees.show_with(ui, |edit| {
+            return edit
                 .font(egui::TextStyle::Monospace)
                 .hint_text(worktree_pattern::DEFAULT)
-                .desired_width(f32::INFINITY)
-                .id(id),
-        );
-        // The click took the focus: Enter must still save
-        if self.is_new || is_mode_clicked || is_contrast_clicked || is_inserted {
-            field.request_focus();
-            self.is_new = false;
-        }
+                .id(id);
+        });
         let folder = self.folder();
         example_lines(ui, &self.example, folder.as_ref());
         return Body {
@@ -393,12 +386,12 @@ mod tests {
     fn options_keep_a_pattern_that_is_not_the_one_by_default() {
         let mut shown = OptionsDialog::new(&Options::default(), Example::default());
         assert_eq!(shown.options(), Options::default());
-        shown.worktrees.clear();
+        shown.worktrees.text_mut().clear();
         assert_eq!(shown.options(), Options::default(), "empty");
-        " /trees/{branch} ".clone_into(&mut shown.worktrees);
+        " /trees/{branch} ".clone_into(shown.worktrees.text_mut());
         assert_eq!(shown.folder(), Ok(PathBuf::from("/trees/feat-cart")));
         assert_eq!(shown.options().worktrees_pattern(), "/trees/{branch}");
-        "/trees".clone_into(&mut shown.worktrees);
+        "/trees".clone_into(shown.worktrees.text_mut());
         assert_eq!(shown.folder(), Err(PatternError::NoBranch));
     }
 

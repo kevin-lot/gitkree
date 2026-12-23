@@ -6,16 +6,14 @@ use std::path::{
     PathBuf,
 };
 
-use eframe::egui::{
-    self,
-    TextEdit,
-};
+use eframe::egui;
 use gitkree_core::delete_remote_branch::{
     Plan,
     Refusal,
     Target,
 };
 
+use crate::name_field::NameField;
 use crate::planned::Planned;
 use crate::rebase_dialog::commits_text;
 use crate::window::{
@@ -29,24 +27,21 @@ use crate::window::{
 use crate::worker::Request;
 
 pub(crate) struct DeleteRemoteBranchDialog {
-    /// The text field takes the focus on the first frame.
-    is_new: bool,
     /// What the deletion loses, or why it is refused.
     plan: Planned<Plan, Refusal>,
     project: PathBuf,
     target: Target,
     /// The name that the user types to confirm.
-    typed: String,
+    typed: NameField,
 }
 
 impl DeleteRemoteBranchDialog {
     pub(crate) fn new(project: &Path, target: Target) -> Self {
         return Self {
-            is_new: true,
             plan: Planned::new(),
             project: project.to_path_buf(),
             target,
-            typed: String::new(),
+            typed: NameField::new(String::new()),
         };
     }
 
@@ -62,7 +57,7 @@ impl DeleteRemoteBranchDialog {
         return self
             .plan
             .ready()
-            .filter(|_| return self.typed.trim() == self.target.branch.as_str());
+            .filter(|_| return self.typed.written() == self.target.branch.as_str());
     }
 }
 
@@ -90,17 +85,9 @@ impl Content for DeleteRemoteBranchDialog {
         });
         let label = ui.label(format!("Type {} to confirm", self.target.branch));
         // Its own id: the lines above change with the plan, and the field must keep the focus
-        let field = ui
-            .add(
-                TextEdit::singleline(&mut self.typed)
-                    .id_salt("typed")
-                    .desired_width(f32::INFINITY),
-            )
+        self.typed
+            .show_with(ui, |edit| return edit.id_salt("typed"))
             .labelled_by(label.id);
-        if self.is_new {
-            field.request_focus();
-            self.is_new = false;
-        }
         let answer = self.confirmed().map(|plan| {
             return Answer::Run(Request::DeleteOnRemote(self.project.clone(), plan.clone()));
         });
@@ -183,7 +170,7 @@ mod tests {
     fn the_name_and_the_plan_are_necessary_to_confirm() {
         let project = Path::new("/project");
         let mut shown = DeleteRemoteBranchDialog::new(project, target("feature"));
-        "feature".clone_into(&mut shown.typed);
+        "feature".clone_into(shown.typed.text_mut());
         assert_eq!(shown.confirmed(), None, "no plan");
         shown.receive(project, &target("other"), Ok(plan()));
         assert_eq!(shown.confirmed(), None, "the plan of an other branch");
@@ -192,7 +179,7 @@ mod tests {
         shown.receive(project, &target("feature"), Ok(plan()));
         assert_eq!(shown.confirmed(), Some(&plan()));
         for typed in ["", "feat", "Feature", "origin/feature"] {
-            typed.clone_into(&mut shown.typed);
+            typed.clone_into(shown.typed.text_mut());
             assert_eq!(shown.confirmed(), None, "{typed}");
         }
     }
@@ -211,7 +198,7 @@ mod tests {
             .receive(project, &target("feature"), Ok(plan()));
         window.event(egui::Event::Text("feature".to_owned()));
         window.run();
-        let typed = &window.state().data.content().typed;
+        let typed = window.state().data.content().typed.written();
         assert_eq!(typed, "feature", "the field has the focus");
         window.press(egui::Key::Enter);
         assert_eq!(window.state_mut().answers(), []);

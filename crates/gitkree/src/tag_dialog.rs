@@ -5,6 +5,7 @@ use std::path::{
     PathBuf,
 };
 
+use crate::name_field::NameField;
 use crate::window::{
     self,
     Answer,
@@ -14,10 +15,7 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
-use eframe::egui::{
-    self,
-    TextEdit,
-};
+use eframe::egui;
 use git2::Oid;
 use gitkree_core::git::{
     self,
@@ -35,9 +33,7 @@ use gitkree_core::tag::{
 
 pub(crate) struct TagDialog {
     at: Oid,
-    /// The text field takes the focus on the first frame.
-    is_new: bool,
-    name: String,
+    name: NameField,
     project: PathBuf,
     /// The remote that gets the tag.
     remote: Option<RemoteName>,
@@ -48,8 +44,7 @@ impl TagDialog {
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, at: Oid) -> Self {
         return Self {
             at,
-            is_new: true,
-            name: String::new(),
+            name: NameField::new(String::new()),
             project: project.to_path_buf(),
             remote: None,
             remotes: snap.settings.remotes.clone(),
@@ -58,7 +53,7 @@ impl TagDialog {
 
     /// The tag to create, or why the app refuses its name. An empty name gives none.
     fn order(&self) -> Option<Result<Order, String>> {
-        let written = self.name.trim();
+        let written = self.name.written();
         if written.is_empty() {
             return None;
         }
@@ -90,13 +85,7 @@ impl Content for TagDialog {
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
         let label = ui.label("Tag name");
-        let field = ui
-            .add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY))
-            .labelled_by(label.id);
-        if self.is_new {
-            field.request_focus();
-            self.is_new = false;
-        }
+        let field = self.name.show(ui).labelled_by(label.id);
         for remote in &self.remotes {
             let mut is_chosen = self.remote.as_ref() == Some(remote);
             if ui
@@ -130,7 +119,7 @@ mod tests {
     fn order_needs_a_name() {
         let mut shown = TagDialog::new(Path::new("/wt/shop"), &snapshot(), oid(4));
         assert_eq!(shown.order(), None);
-        " v1.0 ".clone_into(&mut shown.name);
+        " v1.0 ".clone_into(shown.name.text_mut());
         shown.remote = Some(remote_name("origin"));
         let expected = Order {
             at: oid(4),
@@ -138,7 +127,7 @@ mod tests {
             remote: Some(remote_name("origin")),
         };
         assert_eq!(shown.order(), Some(Ok(expected)));
-        "a b".clone_into(&mut shown.name);
+        "a b".clone_into(shown.name.text_mut());
         let refused = "Tag a b: a b is not a valid name for a tag".to_owned();
         assert_eq!(shown.order(), Some(Err(refused)));
     }

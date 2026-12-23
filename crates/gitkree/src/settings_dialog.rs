@@ -6,6 +6,7 @@ use std::path::{
     PathBuf,
 };
 
+use crate::name_field::NameField;
 use crate::window::{
     self,
     Answer,
@@ -18,7 +19,6 @@ use crate::worker::Request;
 use eframe::egui::{
     self,
     RichText,
-    TextEdit,
 };
 use git2::Oid;
 use gitkree_core::git::{
@@ -54,11 +54,9 @@ pub(crate) struct SettingsDialog {
     field: Field,
     /// The value that the repository has.
     initial: String,
-    /// The text field takes the focus on the first frame.
-    is_new: bool,
     /// The project, as the app knows it.
     project: PathBuf,
-    text: String,
+    text: NameField,
 }
 
 impl SettingsDialog {
@@ -89,16 +87,15 @@ impl SettingsDialog {
             choices,
             field,
             initial,
-            is_new: true,
             project: project.to_path_buf(),
-            text,
+            text: NameField::new(text),
         };
     }
 
     /// The change to write, or why the app refuses the name. A value that does not change, or an empty name or
     /// URL, gives none. An empty upstream removes it.
     fn change(&self) -> Option<Result<Change, String>> {
-        let text = self.text.trim();
+        let text = self.text.written();
         if text == self.initial {
             return None;
         }
@@ -138,10 +135,10 @@ impl SettingsDialog {
             .show(ui, |list| {
                 for choice in &self.choices {
                     if list
-                        .selectable_label(self.text == *choice, choice)
+                        .selectable_label(self.text.written() == choice, choice)
                         .clicked()
                     {
-                        self.text.clone_from(choice);
+                        self.text.text_mut().clone_from(choice);
                         field.request_focus();
                     }
                 }
@@ -184,13 +181,7 @@ impl Content for SettingsDialog {
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
         let Texts { hint, title } = self.texts();
         ui.label(RichText::new(hint).weak());
-        let field = ui
-            .add(TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY))
-            .accessible_name(title);
-        if self.is_new {
-            field.request_focus();
-            self.is_new = false;
-        }
+        let field = self.text.show(ui).accessible_name(title);
         if !self.choices.is_empty() {
             self.choice_list(ui, &field);
         }
@@ -288,12 +279,16 @@ mod tests {
 
     #[test]
     fn a_dialog_starts_with_the_value_of_the_repository() {
-        let text = |field: Field| return dialog(field).text;
+        let text = |field: Field| return dialog(field).text.written().to_owned();
         assert_eq!(text(Field::Origin), URL);
         assert_eq!(text(Field::Rename(branch_name("main"))), "main");
         assert_eq!(text(Field::Upstream(branch_name("main"))), "origin/main");
         let free = dialog(Field::Upstream(branch_name("feature")));
-        assert_eq!(free.text, "origin/feature", "the same name on origin");
+        assert_eq!(
+            free.text.written(),
+            "origin/feature",
+            "the same name on origin"
+        );
         assert_eq!(free.choices, ["origin/feature", "origin/main"]);
         assert!(free.change().is_some(), "a new upstream");
     }
@@ -302,7 +297,7 @@ mod tests {
     fn change_is_none_without_a_new_value_and_refuses_a_name() {
         let written = |field: Field, text: &str| {
             let mut shown = dialog(field);
-            text.clone_into(&mut shown.text);
+            text.clone_into(shown.text.text_mut());
             return shown.change();
         };
         let (rename, upstream) = (

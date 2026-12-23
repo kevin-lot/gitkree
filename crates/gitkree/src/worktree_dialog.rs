@@ -9,7 +9,6 @@ use std::path::{
 use eframe::egui::{
     self,
     RichText,
-    TextEdit,
 };
 
 use git2::Oid;
@@ -25,6 +24,7 @@ use gitkree_core::names::{
 };
 
 use crate::drag::local_name;
+use crate::name_field::NameField;
 use crate::window::{
     self,
     Answer,
@@ -46,10 +46,8 @@ pub(crate) enum Place {
 }
 
 pub(crate) struct WorktreeDialog {
-    /// The text field takes the focus on the first frame.
-    is_new: bool,
     /// The name of the folder, or the name of the new branch at a commit.
-    name: String,
+    name: NameField,
     /// The pattern of the folder of the new worktrees.
     pattern: String,
     place: Place,
@@ -63,8 +61,7 @@ impl WorktreeDialog {
             Place::Commit(_) => String::new(),
         };
         return Self {
-            is_new: true,
-            name,
+            name: NameField::new(name),
             pattern: pattern.to_owned(),
             place,
             project: project.to_path_buf(),
@@ -73,7 +70,7 @@ impl WorktreeDialog {
 
     /// The folder of the worktree. A name that is empty, or that is a path, gives none.
     fn folder(&self) -> Option<PathBuf> {
-        let written = self.name.trim();
+        let written = self.name.written();
         let name = match &self.place {
             Place::Branch(_) => written.to_owned(),
             Place::Commit(_) => worktree_pattern::directory(written),
@@ -91,7 +88,7 @@ impl WorktreeDialog {
         match &self.place {
             Place::Branch(full) => return Ok(Start::Branch(full.clone())),
             Place::Commit(at) => {
-                return BranchName::new(self.name.trim()).map_or_else(
+                return BranchName::new(self.name.written()).map_or_else(
                     |InvalidName(name)| {
                         return Err(format!("No worktree: {}", SwitchError::InvalidName(name)));
                     },
@@ -122,13 +119,7 @@ impl Content for WorktreeDialog {
             Place::Commit(_) => ("Branch name", "The worktree gets the name of the branch"),
         };
         let name = ui.label(label);
-        let field = ui
-            .add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY))
-            .labelled_by(name.id);
-        if self.is_new {
-            field.request_focus();
-            self.is_new = false;
-        }
+        let field = self.name.show(ui).labelled_by(name.id);
         let folder = self.folder();
         let hint = folder.as_ref().map_or_else(
             || return rule.to_owned(),
@@ -164,16 +155,16 @@ mod tests {
         let at = Oid::from_bytes(&[1; 20]).unwrap();
         let parent = PathBuf::from("/dev/.worktrees/shop");
         let mut shown = WorktreeDialog::new(Path::new("/dev/shop"), Place::Commit(at), DEFAULT);
-        assert_eq!(shown.name, "", "the app does not guess a name");
+        assert_eq!(shown.name.written(), "", "the app does not guess a name");
         assert_eq!(shown.folder(), None);
-        " fix/typo ".clone_into(&mut shown.name);
+        " fix/typo ".clone_into(shown.name.text_mut());
         assert_eq!(shown.folder(), Some(parent.join("fix-typo")));
         let start = Start::Commit {
             at,
             name: branch_name("fix/typo"),
         };
         assert_eq!(shown.start(), Ok(start));
-        "a b".clone_into(&mut shown.name);
+        "a b".clone_into(shown.name.text_mut());
         let refused = "No worktree: a b is not a valid name for a branch".to_owned();
         assert_eq!(shown.start(), Err(refused));
     }
@@ -188,7 +179,7 @@ mod tests {
         );
         assert_eq!(shown.folder(), Some(parent.join("feat-cart")));
         for name in ["", " ", ".", "..", "a/b", "../a", "/a"] {
-            name.clone_into(&mut shown.name);
+            name.clone_into(shown.name.text_mut());
             assert_eq!(shown.folder(), None, "{name}");
         }
         let remote = Place::Branch(ref_name("refs/remotes/origin/feat/cart"));
