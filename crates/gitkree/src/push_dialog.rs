@@ -145,7 +145,10 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     fn plan() -> ForcePlan {
         return ForcePlan {
@@ -153,7 +156,7 @@ mod tests {
             commits: 3,
             lost: 1,
             old: Oid::from_bytes(&[1; 20]).unwrap(),
-            remote: "fork".to_owned(),
+            remote: remote_name("fork"),
             tip: Oid::from_bytes(&[2; 20]).unwrap(),
         };
     }

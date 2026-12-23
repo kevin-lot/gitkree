@@ -22,6 +22,10 @@ use crate::git_program::{
     self,
     RunError,
 };
+use crate::names::{
+    InvalidName,
+    RemoteName,
+};
 
 /// Why a fetch fails.
 #[derive(Debug, thiserror::Error)]
@@ -46,9 +50,10 @@ pub enum Refusal {
     Unknown(String),
 }
 
-/// Why the fetch of the remote `name` fails.
+/// Why the fetch of a remote fails.
 #[derive(Debug)]
 pub struct RemoteFailure {
+    /// The name as the config has it: git can refuse it.
     pub name: String,
     pub refusal: Refusal,
 }
@@ -72,7 +77,10 @@ pub fn all(project: &Path) -> Result<usize, Refusal> {
         if is_skipped(&config, name) {
             continue;
         }
-        match remote(project, name) {
+        let fetched = RemoteName::new(name)
+            .map_err(|InvalidName(unknown)| return Refusal::Unknown(unknown))
+            .and_then(|known| return remote(project, &known));
+        match fetched {
             Err(refusal) => failures.push(RemoteFailure {
                 name: name.to_owned(),
                 refusal,
@@ -90,12 +98,12 @@ pub fn all(project: &Path) -> Result<usize, Refusal> {
 ///
 /// # Errors
 /// When the remote is a mirror, or when the fetch fails, for example without the network.
-pub fn remote(project: &Path, name: &str) -> Result<usize, Refusal> {
+pub fn remote(project: &Path, name: &RemoteName) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let remote = match repo.find_remote(name) {
+    let remote = match repo.find_remote(name.as_str()) {
         // The config can also give a URL in place of a name
         Err(error) if matches!(error.code(), ErrorCode::InvalidSpec | ErrorCode::NotFound) => {
-            return Err(Refusal::Unknown(name.to_owned()));
+            return Err(Refusal::Unknown(name.to_string()));
         }
         Err(error) => return Err(Refusal::Git(error)),
         Ok(remote) => remote,
@@ -126,7 +134,7 @@ pub fn remote(project: &Path, name: &str) -> Result<usize, Refusal> {
 }
 
 /// The branches of a remote and their last commits. `origin/HEAD` is not a branch.
-fn branches(repo: &Repository, remote: &str) -> Result<BTreeMap<String, Oid>, git2::Error> {
+fn branches(repo: &Repository, remote: &RemoteName) -> Result<BTreeMap<String, Oid>, git2::Error> {
     let references = repo
         .references_glob(&format!("refs/remotes/{remote}/*"))
         .or_error()?;
@@ -165,13 +173,13 @@ fn is_skipped(config: &Config, name: &str) -> bool {
 }
 
 /// Runs `git fetch` and waits for its end.
-fn run(repo: &Repository, remote: &str, prunes: bool) -> Result<(), Refusal> {
+fn run(repo: &Repository, remote: &RemoteName, prunes: bool) -> Result<(), Refusal> {
     let mut command = git_program::network_command(repo);
     command
         .args(["fetch", "--quiet"])
         .args(prunes.then_some("--prune"))
         // The name cannot be read as an option
-        .args(["--", remote]);
+        .args(["--", remote.as_str()]);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());
@@ -209,7 +217,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::TestRemote;
+    use crate::fixture::{
+        TestRemote,
+        remote_name,
+    };
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
@@ -271,7 +282,7 @@ mod tests {
             server,
         } = repositories();
         repo.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
-        let failed = remote(&dir.path().join("clone"), ORIGIN).unwrap_err();
+        let failed = remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap_err();
         assert!(
             matches!(&failed, Refusal::Failed(text) if text.contains("/no/such/repository")),
             "{failed}"
@@ -297,7 +308,7 @@ mod tests {
                 "test",
             )
             .unwrap();
-        remote(&dir.path().join("clone"), ORIGIN).unwrap();
+        remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap();
         assert_eq!(repo.refname_to_id("refs/tags/draft").unwrap(), own);
         repo.find_reference("refs/tags/v1").unwrap();
     }
@@ -309,10 +320,10 @@ mod tests {
         } = repositories();
         let project = dir.path().join("clone");
         repo.remote_add_fetch(ORIGIN, "+refs/*:refs/*").unwrap();
-        let mirror = remote(&project, ORIGIN).unwrap_err();
+        let mirror = remote(&project, &remote_name(ORIGIN)).unwrap_err();
         assert!(matches!(mirror, Refusal::Mirror), "{mirror}");
         repo.remote_delete(ORIGIN).unwrap();
-        let none = remote(&project, ORIGIN).unwrap_err();
+        let none = remote(&project, &remote_name(ORIGIN)).unwrap_err();
         assert!(
             matches!(&none, Refusal::Unknown(name) if name == ORIGIN),
             "{none}"
@@ -332,16 +343,20 @@ mod tests {
         let root = server.refname_to_id(MAIN).unwrap();
         server.reference(FEATURE, root, false, "test").unwrap();
         assert_eq!(
-            remote(&project, ORIGIN).unwrap(),
+            remote(&project, &remote_name(ORIGIN)).unwrap(),
             2,
             "main and feature are new"
         );
-        assert_eq!(remote(&project, ORIGIN).unwrap(), 0, "nothing new");
+        assert_eq!(
+            remote(&project, &remote_name(ORIGIN)).unwrap(),
+            0,
+            "nothing new"
+        );
         repo.reference(FEATURE, root, false, "test").unwrap();
         let next = commit(&server, MAIN, &[root]);
         server.find_reference(FEATURE).unwrap().delete().unwrap();
         assert_eq!(
-            remote(&project, ORIGIN).unwrap(),
+            remote(&project, &remote_name(ORIGIN)).unwrap(),
             2,
             "main moved, feature is gone"
         );

@@ -30,11 +30,14 @@ use crate::git::{
     LOCAL_PREFIX,
     OpenError,
 };
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    InvalidName,
+    RemoteName,
+};
 
 /// The name that git gives to the remote of an upstream that is a local branch.
-pub(crate) const LOCAL_REMOTE: &str = ".";
-
+const LOCAL_REMOTE: &str = ".";
 /// The remote whose URL the user can change.
 const ORIGIN: &str = "origin";
 /// The key of the URL of `origin` in the config.
@@ -54,6 +57,15 @@ pub enum Change {
         branch: BranchName,
         upstream: Option<String>,
     },
+}
+
+/// Where the upstream of a local branch is.
+pub(crate) enum UpstreamRemote {
+    /// The upstream is a local branch.
+    Local,
+    Remote(RemoteName),
+    /// A text of the config that is not the name of a remote, such as a URL.
+    Unknown(String),
 }
 
 /// Why a setting is not written.
@@ -80,7 +92,7 @@ pub struct Settings {
     /// The URL of `origin`, as it is in the config.
     pub origin: Option<String>,
     /// The names of the remotes, such as `origin`. A name can have a `/`.
-    pub remotes: Vec<String>,
+    pub remotes: Vec<RemoteName>,
     /// local branch -> its upstream, such as `origin/main`. The upstream can be missing.
     pub upstreams: HashMap<BranchName, String>,
 }
@@ -89,7 +101,7 @@ pub struct Settings {
 pub(crate) struct UpstreamName<'name> {
     /// The user can write a name that is not valid.
     pub branch: &'name str,
-    pub remote: String,
+    pub remote: RemoteName,
 }
 
 /// A variable of the config of a branch: `merge` for the key `branch.main.merge`.
@@ -147,17 +159,15 @@ pub(crate) fn parse_upstream<'name>(
     return remotes
         .iter()
         .flatten()
+        .filter_map(|text| return RemoteName::new(text).ok())
         .filter_map(|remote| {
             let branch = name
-                .strip_prefix(remote)
+                .strip_prefix(remote.as_str())
                 .and_then(|rest| return rest.strip_prefix('/'))
                 .or_none()?;
-            return Some(UpstreamName {
-                branch,
-                remote: remote.to_owned(),
-            });
+            return Some(UpstreamName { branch, remote });
         })
-        .max_by_key(|found| return found.remote.len());
+        .max_by_key(|found| return found.remote.as_str().len());
 }
 
 /// Reads the settings. A config that cannot be read gives none.
@@ -165,11 +175,17 @@ pub(crate) fn read(repo: &Repository) -> Settings {
     return read_config(repo).unwrap_or_default();
 }
 
-/// The name of the remote of the upstream of a local branch. An upstream that is a local branch
-/// has the remote [`LOCAL_REMOTE`].
-pub(crate) fn upstream_remote(repo: &Repository, branch: &BranchName) -> Option<String> {
+/// The remote of the upstream of a local branch. None without an upstream.
+pub(crate) fn upstream_remote(repo: &Repository, branch: &BranchName) -> Option<UpstreamRemote> {
     let name = repo.branch_upstream_remote(&branch.full()).ok().or_none()?;
-    return name.as_str().ok().map(str::to_owned);
+    let text = name.as_str().ok().or_none()?;
+    if text == LOCAL_REMOTE {
+        return Some(UpstreamRemote::Local);
+    }
+    return Some(RemoteName::new(text).map_or_else(
+        |InvalidName(unknown)| return UpstreamRemote::Unknown(unknown),
+        UpstreamRemote::Remote,
+    ));
 }
 
 /// Creates a local branch at a commit. A branch with this name stays as it is.
@@ -313,7 +329,11 @@ fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
         .collect();
     return Ok(Settings {
         origin: config.get_string(ORIGIN_URL).ok(),
-        remotes: names.iter().flatten().map(str::to_owned).collect(),
+        remotes: names
+            .iter()
+            .flatten()
+            .filter_map(|name| return RemoteName::new(name).ok())
+            .collect(),
         upstreams,
     });
 }
@@ -428,7 +448,7 @@ fn set_upstream(
         &[
             ConfigEntry {
                 key: &format!("branch.{name}.remote"),
-                value: &remote,
+                value: remote.as_str(),
             },
             ConfigEntry {
                 key: &format!("branch.{name}.merge"),
@@ -459,6 +479,7 @@ mod tests {
     use crate::fixture::{
         TestRepository,
         branch_name,
+        remote_name,
     };
 
     const URL: &str = "git@example.invalid:me/repo.git";
@@ -657,7 +678,7 @@ mod tests {
         assert_eq!(read(&repo).origin, None);
         repo.remote("team/shop", "https://example.invalid/shop.git")
             .unwrap();
-        assert_eq!(read(&repo).remotes, ["team/shop"]);
+        assert_eq!(read(&repo).remotes, [remote_name("team/shop")]);
         for url in [URL, "https://example.invalid/new.git"] {
             apply(dir.path(), &Change::Origin(url.to_owned())).unwrap();
             assert_eq!(read(&repo).origin.as_deref(), Some(url));

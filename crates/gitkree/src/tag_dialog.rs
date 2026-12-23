@@ -15,6 +15,7 @@ use gitkree_core::git::{
     self,
     RepoSnapshot,
 };
+use gitkree_core::names::RemoteName;
 use gitkree_core::tag::Order;
 
 use crate::theme;
@@ -35,8 +36,8 @@ pub(crate) struct TagDialog {
     name: String,
     project: PathBuf,
     /// The remote that gets the tag.
-    remote: Option<String>,
-    remotes: Vec<String>,
+    remote: Option<RemoteName>,
+    remotes: Vec<RemoteName>,
 }
 
 impl TagDialog {
@@ -119,6 +120,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         oid,
+        remote_name,
         snapshot,
     };
 
@@ -127,11 +129,11 @@ mod tests {
         let mut shown = TagDialog::new(Path::new("/wt/shop"), &snapshot(), oid(4));
         assert_eq!(shown.order(), None);
         " v1.0 ".clone_into(&mut shown.name);
-        shown.remote = Some("origin".to_owned());
+        shown.remote = Some(remote_name("origin"));
         let expected = Order {
             at: oid(4),
             name: "v1.0".to_owned(),
-            remote: Some("origin".to_owned()),
+            remote: Some(remote_name("origin")),
         };
         assert_eq!(shown.order(), Some(expected));
     }

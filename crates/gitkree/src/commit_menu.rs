@@ -323,6 +323,7 @@ pub(crate) mod tests {
         WorktreeInfo,
     };
     use gitkree_core::graph::Layout;
+    use gitkree_core::names::RemoteName;
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
 
@@ -358,6 +359,10 @@ pub(crate) mod tests {
 
     /// `shop-cart` is at 4, after 3, 2 and 1. `shop` is at 6, a merge of 2 and 5. `fix/typo` is free at 5.
     /// `origin/shop` is at 2.
+    pub(crate) fn remote_name(name: &str) -> RemoteName {
+        return RemoteName::new(name).unwrap();
+    }
+
     pub(crate) fn snapshot() -> RepoSnapshot {
         let commits = vec![
             commit(6, &[2, 5]),

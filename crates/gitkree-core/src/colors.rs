@@ -10,6 +10,7 @@ use crate::git::{
     Item,
     LOCAL_PREFIX,
 };
+use crate::names::RemoteName;
 use crate::settings::Settings;
 
 /// The number of the colors of the branches.
@@ -80,7 +81,7 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
 
 /// The name that gives the color: a branch of a remote loses the name of the remote. The upstream does not
 /// count: it can be the branch that a new one starts from.
-fn shared_name<'name>(item: &'name Item, remotes: &[String]) -> &'name str {
+fn shared_name<'name>(item: &'name Item, remotes: &[RemoteName]) -> &'name str {
     let full = match item.key.strip_prefix(REMOTE_PREFIX) {
         None => return item.key.strip_prefix(LOCAL_PREFIX).unwrap_or(&item.key),
         Some(full) => full,
@@ -99,7 +100,10 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::fixture::branch_name;
+    use crate::fixture::{
+        branch_name,
+        remote_name,
+    };
     use crate::git::ItemKind;
 
     #[test]
@@ -113,7 +117,7 @@ mod tests {
         ]
         .map(item);
         let settings = Settings {
-            remotes: vec!["my/fork".to_owned(), "origin".to_owned()],
+            remotes: vec![remote_name("my/fork"), remote_name("origin")],
             upstreams: HashMap::from([(branch_name("mine"), "origin/theirs".to_owned())]),
             ..Settings::default()
         };

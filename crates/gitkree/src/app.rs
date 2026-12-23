@@ -3317,8 +3317,9 @@ fn project_title(
             let has_remote = remotes.is_some_and(|names| return !names.is_empty());
             let fetch = (has_remote && fetch_button(line, is_fetching))
                 .then(|| return ProjectAction::Fetch(project.to_path_buf()));
-            let has_no_origin = remotes
-                .is_some_and(|names| return !names.iter().any(|name| return name == "origin"));
+            let has_no_origin = remotes.is_some_and(|names| {
+                return !names.iter().any(|name| return name.as_str() == "origin");
+            });
             let add = (has_no_origin && title_word(line, "add origin", "Give the URL of origin"))
                 .then(|| {
                     let topic = Topic::Setting(Field::Origin);
@@ -3693,7 +3694,10 @@ mod tests {
     use std::slice;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     /// A frame of the title of a project, and the center of its fetch button.
     struct ButtonFrame {
@@ -3966,7 +3970,7 @@ mod tests {
             let tag = tag::Order {
                 at: Oid::from_bytes(&[1; 20]).unwrap(),
                 name: "v1".to_owned(),
-                remote: remote.map(str::to_owned),
+                remote: remote.map(remote_name),
             };
             return Some(Request::Tag(project.clone(), tag));
         };
@@ -4882,7 +4886,7 @@ mod tests {
         };
         let local = RepoState::Ready(empty_snapshot(&project));
         let mut snap = empty_snapshot(&project);
-        snap.settings.remotes = vec!["fork".to_owned()];
+        snap.settings.remotes = vec![remote_name("fork")];
         let remote = RepoState::Ready(snap);
         // Each frame gives the place of "fetch"
         assert!(
@@ -4942,7 +4946,7 @@ mod tests {
         };
         let mut snap = empty_snapshot(&project);
         let without = RepoState::Ready(empty_snapshot(&project));
-        snap.settings.remotes = vec!["origin".to_owned()];
+        snap.settings.remotes = vec![remote_name("origin")];
         let with = RepoState::Ready(snap);
         assert_eq!(
             texts(&frame(&without, true, Vec::new()).words),
@@ -5043,7 +5047,7 @@ mod tests {
             commits: 2,
             lost: 1,
             old: oid,
-            remote: "origin".to_owned(),
+            remote: remote_name("origin"),
             tip: oid,
         };
         app.fetching.insert(project.clone());
@@ -5146,7 +5150,7 @@ mod tests {
     fn remote_branch(branch: &str) -> delete_remote_branch::Target {
         return delete_remote_branch::Target {
             branch: branch_name(branch),
-            remote: "fork".to_owned(),
+            remote: remote_name("fork"),
         };
     }
 
@@ -5375,7 +5379,7 @@ mod tests {
             tagged_text(&order, &Ok(())),
             "Created the tag v1 at 01010101"
         );
-        order.remote = Some("origin".to_owned());
+        order.remote = Some(remote_name("origin"));
         assert_eq!(
             tagged_text(&order, &Ok(())),
             "Created the tag v1, and pushed it to origin"

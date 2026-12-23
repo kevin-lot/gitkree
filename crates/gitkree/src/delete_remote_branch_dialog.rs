@@ -162,7 +162,10 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     #[test]
     fn loss_text_tells_who_keeps_the_commits() {
@@ -196,7 +199,7 @@ mod tests {
     fn target(branch: &str) -> Target {
         return Target {
             branch: branch_name(branch),
-            remote: "fork".to_owned(),
+            remote: remote_name("fork"),
         };
     }
 

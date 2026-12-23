@@ -25,7 +25,10 @@ use crate::git::{
     LOCAL_PREFIX,
 };
 use crate::git_program::without_password;
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    RemoteName,
+};
 use crate::rebase::Plan;
 use crate::reset;
 use crate::rewrite::{
@@ -102,7 +105,7 @@ impl GitCommand {
 struct MissingUpstream {
     /// The full name of the branch on the remote.
     merge: String,
-    remote: String,
+    remote: RemoteName,
 }
 
 /// The equivalent of [`checkout::add_worktree`].
@@ -451,7 +454,7 @@ fn set_upstream(project: &Path, branch: &BranchName, name: &str) -> Vec<GitComma
         |MissingUpstream { merge, remote }| {
             let [remote_key, merge_key] =
                 ["remote", "merge"].map(|key| return format!("branch.{branch}.{key}"));
-            let mut commands = equivalent(project, &["config", &remote_key], &[&remote]);
+            let mut commands = equivalent(project, &["config", &remote_key], &[remote.as_str()]);
             commands.extend(equivalent(project, &["config", &merge_key], &[&merge]));
             return commands;
         },

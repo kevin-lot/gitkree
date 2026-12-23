@@ -24,7 +24,10 @@ use crate::git::{
     self,
     OpenError,
 };
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    RemoteName,
+};
 use crate::push;
 use crate::settings;
 
@@ -67,7 +70,7 @@ pub struct Target {
     /// The branch, without the remote.
     pub branch: BranchName,
     /// The name of the remote, such as `origin`.
-    pub remote: String,
+    pub remote: RemoteName,
 }
 
 impl Target {
@@ -207,6 +210,7 @@ mod tests {
     use crate::fixture::{
         TestRemote,
         branch_name,
+        remote_name,
     };
 
     const FEATURE: &str = "refs/heads/feature";
@@ -248,7 +252,7 @@ mod tests {
         let unknown = branch(&project(&dir), &confirmed).unwrap_err();
         assert!(matches!(unknown, Refusal::Moved), "{unknown}");
         assert_eq!(server.refname_to_id(FEATURE).unwrap(), theirs);
-        fetch::remote(&project(&dir), ORIGIN).unwrap();
+        fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         let fetched = branch(&project(&dir), &confirmed).unwrap_err();
         assert!(matches!(fetched, Refusal::Moved), "{fetched}");
         assert_eq!(server.refname_to_id(FEATURE).unwrap(), theirs);
@@ -261,10 +265,10 @@ mod tests {
         clone
             .remote("team/eu", server.path().to_str().unwrap())
             .unwrap();
-        fetch::remote(&project(&dir), "team/eu").unwrap();
+        fetch::remote(&project(&dir), &remote_name("team/eu")).unwrap();
         let target = Target {
             branch: branch_name("feature"),
-            remote: "team".to_owned(),
+            remote: remote_name("team"),
         };
         let confirmed = plan(&project(&dir), &target).unwrap();
         assert_eq!(confirmed.lost, 1, "team/eu/feature is on an other remote");
@@ -292,7 +296,7 @@ mod tests {
     fn on_origin(branch: &str) -> Target {
         return Target {
             branch: branch_name(branch),
-            remote: ORIGIN.to_owned(),
+            remote: remote_name(ORIGIN),
         };
     }
 
@@ -326,7 +330,7 @@ mod tests {
         commit(&server, FEATURE, "feature", &[root]);
         let clone = Repository::init(project(&dir)).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
-        fetch::remote(&project(&dir), ORIGIN).unwrap();
+        fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         return TestRemote { clone, dir, server };
     }
 

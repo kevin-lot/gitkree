@@ -190,19 +190,19 @@ fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<To
         }
     }
     let RemoteParts { branch, remote } = remote_parts(snap, short_name(full));
-    let is_known = snap
+    let known = snap
         .settings
         .remotes
         .iter()
-        .any(|name| return name == remote);
-    match BranchName::new(branch) {
-        Ok(found) if is_known => {
+        .find(|name| return name.as_str() == remote);
+    match (BranchName::new(branch), known) {
+        (Ok(found), Some(name)) => {
             return Ok(Topic::DeleteOnRemote(Target {
                 branch: found,
-                remote: remote.to_owned(),
+                remote: name.clone(),
             }));
         }
-        Err(_) | Ok(_) => return Err(format!("The project has no remote {remote}")),
+        (Err(_), _) | (_, None) => return Err(format!("The project has no remote {remote}")),
     }
 }
 
@@ -353,7 +353,10 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     #[test]
     fn a_button_alone_is_in_the_middle() {
@@ -470,7 +473,7 @@ mod tests {
     fn on_remote(remote: &str, branch: &str) -> Topic {
         return Topic::DeleteOnRemote(Target {
             branch: branch_name(branch),
-            remote: remote.to_owned(),
+            remote: remote_name(remote),
         });
     }
 
@@ -517,7 +520,7 @@ mod tests {
             name: String::new(),
             path: PathBuf::from("/wt/shop"),
             settings: Settings {
-                remotes: vec!["fork".to_owned(), "origin".to_owned()],
+                remotes: vec![remote_name("fork"), remote_name("origin")],
                 ..Settings::default()
             },
             truncated: false,

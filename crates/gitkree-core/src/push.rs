@@ -22,8 +22,14 @@ use crate::git_program::{
     self,
     RunError,
 };
-use crate::names::BranchName;
-use crate::settings;
+use crate::names::{
+    BranchName,
+    RemoteName,
+};
+use crate::settings::{
+    self,
+    UpstreamRemote,
+};
 
 /// Why a push is refused.
 #[derive(Debug, thiserror::Error)]
@@ -68,7 +74,7 @@ pub struct ForcePlan {
     /// The last commit of the branch of the remote, before the push.
     pub old: Oid,
     /// The remote of the upstream, such as `origin`.
-    pub remote: String,
+    pub remote: RemoteName,
     /// The last commit of the branch.
     pub tip: Oid,
 }
@@ -80,7 +86,7 @@ struct Target {
     /// The last commit of the upstream, as the last fetch or push saw it.
     old: Oid,
     /// The remote of the upstream.
-    remote: String,
+    remote: RemoteName,
     tip: Oid,
 }
 
@@ -154,7 +160,7 @@ pub fn plan(project: &Path, branch: &BranchName) -> Result<ForcePlan, Refusal> {
 /// It runs in the worktree of the branch: the hook `pre-push` can test its files.
 pub(crate) fn run(
     repo: &Repository,
-    remote: &str,
+    remote: &RemoteName,
     branch: &BranchName,
     options: &[&str],
     source: &str,
@@ -167,7 +173,7 @@ pub(crate) fn run(
 /// Pushes a refspec to a remote, and waits for the end.
 pub(crate) fn send(
     repo: &Repository,
-    remote: &str,
+    remote: &RemoteName,
     options: &[&str],
     spec: &str,
 ) -> Result<(), Refusal> {
@@ -176,7 +182,7 @@ pub(crate) fn send(
         .args(["push", "--quiet"])
         .args(options)
         // The name cannot be read as an option
-        .args(["--", remote, spec]);
+        .args(["--", remote.as_str(), spec]);
     let ended = git_program::run(&mut command).or_error()?;
     if ended.is_success {
         return Ok(());
@@ -204,8 +210,11 @@ fn had_commit(repo: &Repository, branch: &BranchName, commit: Oid) -> bool {
 /// one of `origin` also protects the branch of a fork.
 fn is_default(repo: &Repository, branch: &BranchName) -> bool {
     return repo.remotes().is_ok_and(|names| {
-        return names.iter().flatten().any(|remote| {
-            return remote_default(repo, remote).is_some_and(|name| return name == *branch);
+        return names.iter().flatten().any(|text| {
+            return RemoteName::new(text)
+                .ok()
+                .and_then(|remote| return remote_default(repo, &remote))
+                .is_some_and(|name| return name == *branch);
         });
     });
 }
@@ -238,7 +247,7 @@ fn make_plan(repo: &Repository, branch: &BranchName) -> Result<ForcePlan, Refusa
 }
 
 /// The default branch of a remote.
-fn remote_default(repo: &Repository, remote: &str) -> Option<BranchName> {
+fn remote_default(repo: &Repository, remote: &RemoteName) -> Option<BranchName> {
     let head = repo
         .find_reference(&format!("refs/remotes/{remote}/HEAD"))
         .ok()
@@ -251,12 +260,11 @@ fn remote_default(repo: &Repository, remote: &str) -> Option<BranchName> {
 
 fn target(repo: &Repository, branch: &BranchName) -> Result<Target, Refusal> {
     let full = branch.full();
-    let remote = settings::upstream_remote(repo, branch)
-        .ok_or(Refusal::NoUpstream)
-        .or_error()?;
-    if remote == settings::LOCAL_REMOTE {
-        return Err(Refusal::LocalUpstream);
-    }
+    let remote = match settings::upstream_remote(repo, branch) {
+        None | Some(UpstreamRemote::Unknown(_)) => return Err(Refusal::NoUpstream),
+        Some(UpstreamRemote::Local) => return Err(Refusal::LocalUpstream),
+        Some(UpstreamRemote::Remote(remote)) => remote,
+    };
     let merge = repo
         .branch_upstream_merge(&full)
         .map_err(|_none| return Refusal::NoUpstream)
@@ -316,6 +324,7 @@ mod tests {
     use crate::fixture::{
         TestRemote,
         branch_name,
+        remote_name,
     };
 
     const FEATURE: &str = "refs/heads/feature";
@@ -351,7 +360,7 @@ mod tests {
         let root = tip(&server, FEATURE);
         let theirs = commit(&server, FEATURE, "theirs", &[root]);
         commit(&clone, FEATURE, "mine", &[root]);
-        fetch::remote(&project(&dir), ORIGIN).unwrap();
+        fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         assert!(!is_rewritten(&clone, &branch_name("feature")));
         let first = plan(&project(&dir), &branch_name("feature")).unwrap_err();
         assert!(matches!(first, Refusal::PullFirst), "{first}");
@@ -375,7 +384,7 @@ mod tests {
                 commits: 1,
                 lost: 1,
                 old,
-                remote: ORIGIN.to_owned(),
+                remote: remote_name(ORIGIN),
                 tip: new,
             }
         );
@@ -418,7 +427,7 @@ mod tests {
         let Rewritten { new, .. } = rewrite(&dir, &clone);
         assert!(is_rewritten(&clone, &branch_name("feature")));
         let confirmed = plan(&project(&dir), &branch_name("feature")).unwrap();
-        assert_eq!(confirmed.remote, "fork");
+        assert_eq!(confirmed.remote, remote_name("fork"));
         force(&project(&dir), &confirmed).unwrap();
         assert_eq!(tip(&server, FEATURE), new);
         assert_eq!(tip(&clone, "refs/remotes/fork/feature"), new);
@@ -525,7 +534,7 @@ mod tests {
         let root = commit(&server, FEATURE, "root", &[]);
         let clone = Repository::init(project(&dir)).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
-        fetch::remote(&project(&dir), ORIGIN).unwrap();
+        fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         clone.reference(FEATURE, root, false, "clone").unwrap();
         clone
             .find_branch("feature", BranchType::Local)

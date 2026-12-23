@@ -1024,7 +1024,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     /// Long enough for a reload: the debounce, then the load.
     const QUIET: Duration = Duration::from_secs(2);
@@ -1298,7 +1301,7 @@ mod tests {
         project.wait_for(|snap| return snap.items.iter().any(|item| return item.key == remote));
         let target = delete_remote_branch::Target {
             branch: branch_name("fix"),
-            remote: "origin".to_owned(),
+            remote: remote_name("origin"),
         };
         let plan = delete_remote_branch::plan(&project.path(), &target).unwrap();
         project
@@ -1676,7 +1679,7 @@ mod tests {
         let order = tag::Order {
             at,
             name: "v1".to_owned(),
-            remote: Some("origin".to_owned()),
+            remote: Some(remote_name("origin")),
         };
         project
             .worker

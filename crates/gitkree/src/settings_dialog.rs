@@ -261,7 +261,10 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     const URL: &str = "git@example.invalid:me/repo.git";
 
@@ -389,7 +392,7 @@ mod tests {
             path: PathBuf::new(),
             settings: Settings {
                 origin: Some(URL.to_owned()),
-                remotes: vec!["origin".to_owned()],
+                remotes: vec![remote_name("origin")],
                 upstreams: HashMap::from([(branch_name("main"), "origin/main".to_owned())]),
             },
             truncated: false,

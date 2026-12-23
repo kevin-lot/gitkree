@@ -20,7 +20,10 @@ use crate::rebase::{
     self,
     Plan,
 };
-use crate::settings;
+use crate::settings::{
+    self,
+    UpstreamRemote,
+};
 
 /// Why a pull is refused.
 #[derive(Debug, thiserror::Error)]
@@ -55,14 +58,15 @@ pub struct Pulled {
 /// When the branch has no upstream, or when the fetch fails.
 pub fn fetch(project: &Path, branch: &BranchName) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let remote = settings::upstream_remote(&repo, branch)
-        .ok_or(Refusal::NoUpstream)
-        .or_error()?;
-    if remote == settings::LOCAL_REMOTE {
-        return Ok(());
+    match settings::upstream_remote(&repo, branch) {
+        None => return Err(Refusal::NoUpstream),
+        Some(UpstreamRemote::Local) => return Ok(()),
+        Some(UpstreamRemote::Remote(remote)) => {
+            fetch::remote(project, &remote).or_error()?;
+            return Ok(());
+        }
+        Some(UpstreamRemote::Unknown(text)) => return Err(fetch::Refusal::Unknown(text).into()),
     }
-    fetch::remote(project, &remote).or_error()?;
-    return Ok(());
 }
 
 /// Moves a local branch forward to its upstream. The changes that are not committed stay.
@@ -145,6 +149,7 @@ mod tests {
         TestFile,
         TestRemote,
         branch_name,
+        remote_name,
         text_file,
     };
 
@@ -382,7 +387,7 @@ mod tests {
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         let mut config = clone.config().unwrap();
         config.set_bool("commit.gpgsign", false).unwrap();
-        fetch::remote(&dir.path().join("clone"), ORIGIN).unwrap();
+        fetch::remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap();
         clone.reference(MAIN, root, false, "clone").unwrap();
         clone
             .checkout_head(Some(CheckoutBuilder::new().force()))

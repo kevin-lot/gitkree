@@ -325,7 +325,7 @@ pub(crate) fn remote_parts<'snap>(
             let rest = full.strip_prefix(remote.as_str()).or_none()?;
             return Some(RemoteParts {
                 branch: rest.strip_prefix('/').or_none()?,
-                remote,
+                remote: remote.as_str(),
             });
         })
         .max_by_key(|parts| return parts.remote.len())
@@ -770,7 +770,7 @@ fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
         .settings
         .remotes
         .iter()
-        .any(|remote| return remote == ORIGIN)
+        .any(|remote| return remote.as_str() == ORIGIN)
     {
         found.insert(ORIGIN, Vec::new());
     }
@@ -1222,7 +1222,10 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
@@ -1654,7 +1657,7 @@ mod tests {
     fn remotes_give_a_section_to_each_remote_with_a_branch_and_to_origin() {
         let mut snap = snapshot();
         snap.settings.remotes = ["empty", "fork", "origin", "team/shop"]
-            .map(str::to_owned)
+            .map(remote_name)
             .to_vec();
         snap.items = [
             "deleted/dev",
