@@ -190,7 +190,10 @@ mod tests {
         shown
             .data
             .receive(project, &branch_name("feature"), Ok(plan()));
-        window.press(egui::Key::Enter);
-        assert_eq!(window.state_mut().answers(), []);
+        // The first frame with the plan, then the next ones
+        for _ in 0..2_u8 {
+            window.press(egui::Key::Enter);
+            assert_eq!(window.state_mut().answers(), []);
+        }
     }
 }
