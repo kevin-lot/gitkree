@@ -20,4 +20,5 @@ This replaces the frame of the open project and the bottom of the sidebar of [00
 
 ## Consequences
 - A text of the sidebar starts at 16 from the side, as the text of "Add repository…".
+- The scroll bar keeps a space of 4 before the border: the border would take the pointer in its place.
 - A width that the user chose stays: the names get the space.

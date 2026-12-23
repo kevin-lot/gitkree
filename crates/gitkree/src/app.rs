@@ -209,6 +209,8 @@ const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
 const MARKED_ROWS: f32 = 8.0;
 const MAX_COMMITS: usize = 20_000;
+/// The space after the scroll bar of the sidebar: the border that changes the width would cover the bar.
+const SCROLL_GAP: f32 = theme::TINY;
 /// The name of the panel of the projects.
 const SIDEBAR: &str = "projects";
 /// The largest width that the sidebar takes by itself. The user can make it larger.
@@ -1644,6 +1646,7 @@ impl GitkreeApp {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         // The rows touch each other, and the sides of the panel
         ui.spacing_mut().item_spacing.y = 0.0;
+        ui.spacing_mut().scroll.bar_outer_margin = SCROLL_GAP;
         self.sidebar_header(ui);
         if self.saved.projects.is_empty() {
             Frame::new()
@@ -1779,7 +1782,7 @@ impl GitkreeApp {
             None | Some(RepoState::Error(_) | RepoState::Loading) => 0.0,
             Some(RepoState::Ready(snap)) => sidebar::content_width(ui, snap),
         };
-        let sides = ui.spacing().scroll.allocated_width();
+        let sides = ui.spacing().scroll.allocated_width() + SCROLL_GAP;
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
@@ -5398,6 +5401,60 @@ mod tests {
         frame();
         let width = frame();
         assert!((width - SIDEBAR_W).abs() < 2.0, "{width}");
+    }
+
+    #[test]
+    fn sidebar_panel_keeps_its_width_when_the_user_drags_the_scroll_bar() {
+        let mut app = empty_app();
+        app.saved.projects = (0..40_u8)
+            .map(|name| return PathBuf::from(format!("/project-{name}")))
+            .collect();
+        let ctx = theme::tests::context();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 500.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.sidebar_panel(ui, Frame::new());
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (output.shapes.clone(), app.saved.sidebar_w);
+        };
+        let first_title = |shapes: &[ClippedShape]| {
+            return shapes
+                .iter()
+                .filter_map(|clipped| return text_place(&clipped.shape))
+                .find(|place| return place.text == "project-10")
+                .map(|place| return place.center.y)
+                .unwrap();
+        };
+        frame(Vec::new());
+        let (before, _) = frame(Vec::new());
+        // The side of the bar that is near the border
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
+        let start = egui::pos2(SIDEBAR_W - SCROLL_GAP - 1.0, list + 10.0);
+        let end = start + egui::vec2(30.0, 40.0);
+        let button = |pos, pressed| {
+            return egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+                pos,
+                pressed,
+            };
+        };
+        frame(vec![egui::Event::PointerMoved(start)]);
+        frame(vec![button(start, true)]);
+        frame(vec![egui::Event::PointerMoved(end)]);
+        frame(vec![button(end, false)]);
+        let (after, chosen) = frame(Vec::new());
+        assert_eq!(chosen, None, "the panel keeps its width");
+        assert!(first_title(&after) < first_title(&before), "the list moves");
     }
 
     #[test]
