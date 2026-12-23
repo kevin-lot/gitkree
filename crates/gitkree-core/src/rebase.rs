@@ -31,7 +31,10 @@ use crate::git::{
     self,
     OpenError,
 };
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    RefName,
+};
 use crate::settings;
 use crate::squash::{
     self,
@@ -77,7 +80,7 @@ pub enum Refusal {
 pub struct Plan {
     pub branch: BranchName,
     /// The full name of the branch that gets the commits.
-    pub onto: String,
+    pub onto: RefName,
     pub onto_tip: Oid,
     /// The number of the commits of the branch that a remote branch has.
     pub pushed: usize,
@@ -203,10 +206,10 @@ pub(crate) fn finish(
 /// Locks a ref: git cannot move it until the transaction ends.
 pub(crate) fn lock_ref<'repo>(
     repo: &'repo Repository,
-    full: &str,
+    full: &RefName,
 ) -> Result<Transaction<'repo>, git2::Error> {
     let mut lock = repo.transaction().or_error()?;
-    lock.lock_ref(full).or_error()?;
+    lock.lock_ref(full.as_str()).or_error()?;
     return Ok(lock);
 }
 
@@ -248,7 +251,7 @@ pub(crate) fn pick<'repo>(
 ///
 /// # Errors
 /// When the rebase is not possible, or not safe: see [`Refusal`].
-pub fn plan(project: &Path, branch: &BranchName, onto: &str) -> Result<Plan, Refusal> {
+pub fn plan(project: &Path, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch, onto);
 }
@@ -265,10 +268,10 @@ pub(crate) fn signs(repo: &Repository) -> bool {
 pub(crate) fn tips(
     repo: &Repository,
     branch: &BranchName,
-    onto: &str,
+    onto: &RefName,
 ) -> Result<[Oid; 2], git2::Error> {
-    let local = repo.find_reference(&branch.full()).or_error()?;
-    let other = repo.find_reference(onto).or_error()?;
+    let local = repo.find_reference(branch.full().as_str()).or_error()?;
+    let other = repo.find_reference(onto.as_str()).or_error()?;
     return Ok([
         local.peel_to_commit().or_error()?.id(),
         other.peel_to_commit().or_error()?.id(),
@@ -303,14 +306,17 @@ fn lock_branch<'repo>(
 ) -> Result<Transaction<'repo>, Refusal> {
     let full = branch.full();
     let lock = lock_ref(repo, &full).map_err(Refusal::Git).or_error()?;
-    let current = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
+    let current = repo
+        .refname_to_id(full.as_str())
+        .map_err(Refusal::Git)
+        .or_error()?;
     if current != tip {
         return Err(Refusal::Moved);
     }
     return Ok(lock);
 }
 
-fn make_plan(repo: &Repository, branch: &BranchName, onto: &str) -> Result<Plan, Refusal> {
+fn make_plan(repo: &Repository, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     if settings::is_in_progress(repo, branch) {
         return Err(Refusal::InProgress("rebase or a bisect"));
     }
@@ -343,7 +349,7 @@ fn make_plan(repo: &Repository, branch: &BranchName, onto: &str) -> Result<Plan,
         .or_error()?;
     return Ok(Plan {
         branch: branch.clone(),
-        onto: onto.to_owned(),
+        onto: onto.clone(),
         onto_tip,
         pushed: commits.len().saturating_sub(local.len()),
         skipped,
@@ -359,7 +365,7 @@ fn move_branch(
     new_tip: Oid,
     message: &str,
 ) -> Result<(), git2::Error> {
-    lock.set_target(&branch.full(), new_tip, None, message)
+    lock.set_target(branch.full().as_str(), new_tip, None, message)
         .or_error()?;
     return lock.commit();
 }
@@ -462,6 +468,7 @@ mod tests {
         TestFile,
         TestRepository,
         branch_name,
+        ref_name,
         text_file,
     };
 
@@ -581,26 +588,26 @@ mod tests {
         let (folder, file) = tree.split_at(2);
         fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
         drop(repo);
-        let found = plan(dir.path(), &branch_name("feature"), MAIN).unwrap();
+        let found = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
         assert_eq!((found.skipped.len(), found.written.len()), (0, 1));
     }
 
     #[test]
     fn a_plan_counts_the_commits_that_a_remote_branch_has() {
         let TestRepository { dir, repo } = diverged();
-        let found = plan(dir.path(), &branch_name("feature"), MAIN).unwrap();
+        let found = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
         assert_eq!((found.written.len(), found.pushed), (2, 0));
         let first = repo.find_commit(found.tip).unwrap().parent_id(0).unwrap();
         repo.reference("refs/remotes/origin/feat/x", first, false, "test")
             .unwrap();
-        let pushed = plan(dir.path(), &branch_name("feature"), MAIN).unwrap();
+        let pushed = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
         assert_eq!((pushed.written.len(), pushed.pushed), (2, 1));
     }
 
     #[test]
     fn a_plan_that_is_old_is_refused() {
         let TestRepository { dir, repo } = diverged();
-        let old = plan(dir.path(), &branch_name("feature"), MAIN).unwrap();
+        let old = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
         let files = [text_file("a", "1"), text_file("f", "3")];
         let next = commit(&repo, FEATURE, "next", &files, &[old.tip]);
         let error = apply(dir.path(), &old).unwrap_err();
@@ -677,7 +684,7 @@ mod tests {
             text_file("m", "main"),
         ];
         commit(&repo, cart, "cart", &files, &[login]);
-        let found = plan(dir.path(), &branch_name("cart"), MAIN).unwrap();
+        let found = plan(dir.path(), &branch_name("cart"), &ref_name(MAIN)).unwrap();
         let skipped: Vec<&str> = found
             .skipped
             .iter()
@@ -695,7 +702,7 @@ mod tests {
         // No signature: there is no new commit
         let mut config = repo.config().unwrap();
         config.set_bool("commit.gpgsign", true).unwrap();
-        let found = plan(dir.path(), &branch_name("feature"), MAIN).unwrap();
+        let found = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
         assert_eq!((found.skipped.len(), found.written.len()), (2, 0));
         let squash = repo.find_commit(tip(&repo, MAIN)).unwrap().parent_id(0);
         assert_eq!(found.skipped[0].into, squash.unwrap());
@@ -707,7 +714,7 @@ mod tests {
     fn an_impossible_rebase_is_refused() {
         let TestRepository { dir, repo } = diverged();
         let refused = |branch: &str, onto: &str| {
-            return plan(dir.path(), &branch_name(branch), onto).unwrap_err();
+            return plan(dir.path(), &branch_name(branch), &ref_name(onto)).unwrap_err();
         };
         let [main, feature] = [MAIN, FEATURE].map(|name| return tip(&repo, name));
         let root = repo.find_commit(main).unwrap().parent_id(0).unwrap();
@@ -749,9 +756,9 @@ mod tests {
             format!("{}\n", tip(&repo, FEATURE)),
         )
         .unwrap();
-        let error = plan(dir.path(), &branch_name("main"), FEATURE).unwrap_err();
+        let error = plan(dir.path(), &branch_name("main"), &ref_name(FEATURE)).unwrap_err();
         assert!(matches!(error, Refusal::InProgress("merge")), "{error}");
-        plan(dir.path(), &branch_name("feature"), MAIN).unwrap();
+        plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
     }
 
     fn commit(
@@ -823,7 +830,7 @@ mod tests {
     }
 
     fn rebase(dir: &TempDir, branch: &str, onto: &str) -> Result<usize, Refusal> {
-        let confirmed = plan(dir.path(), &branch_name(branch), onto).or_error()?;
+        let confirmed = plan(dir.path(), &branch_name(branch), &ref_name(onto)).or_error()?;
         return apply(dir.path(), &confirmed).map(|done| return done.commits);
     }
 

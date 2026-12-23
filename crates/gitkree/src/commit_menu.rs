@@ -324,6 +324,7 @@ pub(crate) mod tests {
     };
     use gitkree_core::graph::Layout;
     use gitkree_core::names::{
+        RefName,
         RemoteName,
         TagName,
     };
@@ -362,6 +363,10 @@ pub(crate) mod tests {
 
     /// `shop-cart` is at 4, after 3, 2 and 1. `shop` is at 6, a merge of 2 and 5. `fix/typo` is free at 5.
     /// `origin/shop` is at 2.
+    pub(crate) fn ref_name(full: &str) -> RefName {
+        return RefName::new(full).unwrap();
+    }
+
     pub(crate) fn remote_name(name: &str) -> RemoteName {
         return RemoteName::new(name).unwrap();
     }

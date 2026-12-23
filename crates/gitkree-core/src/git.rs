@@ -35,7 +35,10 @@ use crate::graph::{
     Layout,
     Node,
 };
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    RefName,
+};
 use crate::people::{
     self,
     Person,
@@ -46,8 +49,6 @@ use crate::settings::{
     Settings,
 };
 
-/// The prefix of the local branches.
-pub const LOCAL_PREFIX: &str = "refs/heads/";
 /// The names of the main branch, after the default branch of `origin`.
 pub(crate) const MAIN_NAMES: [&str; 2] = ["main", "master"];
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
@@ -141,11 +142,16 @@ pub struct Item {
 }
 
 impl Item {
+    /// The full name of the branch of the item. None for a worktree without a branch.
+    #[must_use]
+    pub fn full_name(&self) -> Option<RefName> {
+        return RefName::new(&self.key).ok();
+    }
+
     /// The local branch of the item, also when a worktree has it.
     #[must_use]
     pub fn local_branch(&self) -> Option<BranchName> {
-        let name = self.key.strip_prefix(LOCAL_PREFIX).or_none()?;
-        return BranchName::new(name).ok();
+        return self.full_name().or_none()?.local_branch();
     }
 }
 
@@ -157,7 +163,7 @@ pub struct OpenError(#[source] git2::Error);
 #[derive(Clone, Debug)]
 pub struct RefLabel {
     pub kind: RefKind,
-    pub name: String,
+    pub name: RefName,
 }
 
 #[derive(Debug)]
@@ -340,9 +346,8 @@ impl WorktreeInfo {
 /// A local or a remote branch.
 struct Branch {
     /// The full ref name.
-    full: String,
+    full: RefName,
     kind: RefKind,
-    name: String,
     tip: Oid,
 }
 
@@ -366,13 +371,6 @@ struct History {
     commits: Vec<CommitRow>,
     /// The repository has more commits.
     is_truncated: bool,
-}
-
-/// The parts of the full name of a ref.
-#[derive(Debug, PartialEq, Eq)]
-struct RefName<'full> {
-    kind: RefKind,
-    name: &'full str,
 }
 
 /// The labels of the commits, and the branches.
@@ -574,34 +572,6 @@ fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
         .collect();
 }
 
-/// The kind and the short name of a ref. The stash, the notes and the remote HEAD have none.
-fn classify_ref(full: &str) -> Option<RefName<'_>> {
-    match full.strip_prefix("refs/heads/") {
-        None => {}
-        Some(name) => {
-            return Some(RefName {
-                kind: RefKind::LocalBranch,
-                name,
-            });
-        }
-    }
-    match full.strip_prefix("refs/remotes/") {
-        None => {}
-        Some(name) => {
-            return (!name.ends_with("/HEAD")).then_some(RefName {
-                kind: RefKind::RemoteBranch,
-                name,
-            });
-        }
-    }
-    return full.strip_prefix("refs/tags/").map(|name| {
-        return RefName {
-            kind: RefKind::Tag,
-            name,
-        };
-    });
-}
-
 /// The selectable items: the local and the remote branches, and the worktrees without a branch.
 /// A local branch that a worktree has is a worktree item.
 fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item> {
@@ -612,7 +582,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
                 RefKind::LocalBranch => worktrees.iter().position(|worktree| {
                     return worktree.head.is_some()
                         && worktree.branch.as_ref().map(BranchName::as_str)
-                            == Some(branch.name.as_str());
+                            == Some(branch.full.short());
                 }),
                 RefKind::RemoteBranch | RefKind::Tag => None,
             };
@@ -624,9 +594,9 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: branch.full,
+                key: branch.full.to_string(),
                 kind,
-                name: branch.name,
+                name: branch.full.short().to_owned(),
                 tip: branch.tip,
                 worktree,
             };
@@ -661,11 +631,11 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
     let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
     let mut branches = Vec::new();
     for reference in references.flatten() {
-        let full = match reference.name() {
-            Err(_) => continue,
-            Ok(full) => full,
+        let full = match reference.name().ok().map(RefName::new) {
+            None | Some(Err(_)) => continue,
+            Some(Ok(full)) => full,
         };
-        let RefName { kind, name } = match classify_ref(full) {
+        let kind = match ref_kind(&full) {
             None => continue,
             Some(found) => found,
         };
@@ -675,16 +645,15 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
         };
         if kind != RefKind::Tag {
             branches.push(Branch {
-                full: full.to_owned(),
+                full: full.clone(),
                 kind,
-                name: name.to_owned(),
                 tip,
             });
         }
-        labels.entry(tip).or_default().push(RefLabel {
-            kind,
-            name: name.to_owned(),
-        });
+        labels
+            .entry(tip)
+            .or_default()
+            .push(RefLabel { kind, name: full });
     }
     return Ok(Refs { branches, labels });
 }
@@ -794,7 +763,7 @@ fn main_tip(branches: &[Branch], origin_head: Option<&str>) -> Option<Oid> {
     let mut found = fulls.filter_map(|full| {
         return branches
             .iter()
-            .find(|branch| return branch.full == full)
+            .find(|branch| return branch.full.as_str() == full)
             .map(|branch| return branch.tip);
     });
     return found.next();
@@ -840,6 +809,17 @@ where
         }
     }
     return owners;
+}
+
+/// The kind of a ref. The stash, the notes and the remote HEAD have none.
+fn ref_kind(full: &RefName) -> Option<RefKind> {
+    if full.local_branch().is_some() {
+        return Some(RefKind::LocalBranch);
+    }
+    return full.remote_branch().map_or_else(
+        || return full.is_tag().then_some(RefKind::Tag),
+        |name| return (!name.ends_with("/HEAD")).then_some(RefKind::RemoteBranch),
+    );
 }
 
 /// Gives each local branch its distance to its upstream.
@@ -991,14 +971,16 @@ mod tests {
         ChangeKind,
         ChangedFile,
     };
-    use crate::fixture::branch_name;
+    use crate::fixture::{
+        branch_name,
+        ref_name,
+    };
 
     fn branch(full: &str, tip: u8) -> Branch {
-        let RefName { kind, name } = classify_ref(full).expect("the test gives a branch");
+        let full = ref_name(full);
         return Branch {
-            full: full.to_owned(),
-            kind,
-            name: name.to_owned(),
+            kind: ref_kind(&full).expect("the test gives a branch"),
+            full,
             tip: oid(tip),
         };
     }
@@ -1025,24 +1007,6 @@ mod tests {
                 position: 1
             }]
         );
-    }
-
-    #[test]
-    fn classify_ref_keeps_only_the_branches_and_the_tags() {
-        assert_eq!(
-            classify_ref("refs/tags/v1"),
-            Some(RefName {
-                kind: RefKind::Tag,
-                name: "v1"
-            }),
-            "a tag"
-        );
-        assert_eq!(
-            classify_ref("refs/remotes/origin/HEAD"),
-            None,
-            "remote HEAD"
-        );
-        assert_eq!(classify_ref("refs/stash"), None, "stash");
     }
 
     fn commit(id: u8, parents: &[u8]) -> CommitRow {
@@ -1483,6 +1447,19 @@ mod tests {
             .collect();
         let masks = reach_masks(&commits, &index, &[Some(oid(3)), Some(oid(4)), None]);
         assert_eq!(masks, [0b10, 0b01, 0b11, 0b11]);
+    }
+
+    #[test]
+    fn ref_kind_keeps_only_the_branches_and_the_tags() {
+        for (full, kind) in [
+            ("refs/heads/main", Some(RefKind::LocalBranch)),
+            ("refs/remotes/origin/HEAD", None),
+            ("refs/remotes/origin/main", Some(RefKind::RemoteBranch)),
+            ("refs/stash", None),
+            ("refs/tags/v1", Some(RefKind::Tag)),
+        ] {
+            assert_eq!(ref_kind(&ref_name(full)), kind, "{full}");
+        }
     }
 
     fn worktree(name: &str, branch: Option<&str>, head: Option<u8>) -> WorktreeInfo {

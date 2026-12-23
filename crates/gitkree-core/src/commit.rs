@@ -30,7 +30,10 @@ use crate::git_program::{
     self,
     RunError,
 };
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    RefName,
+};
 
 /// Why there is no commit.
 #[derive(Debug, thiserror::Error)]
@@ -131,8 +134,8 @@ fn head_branch(repo: &Repository) -> Result<BranchName, Refusal> {
         .map(|name| return String::from_utf8_lossy(name).into_owned());
     match target
         .as_deref()
-        .and_then(|name| return name.strip_prefix(git::LOCAL_PREFIX))
-        .and_then(|name| return BranchName::new(name).ok())
+        .and_then(|name| return RefName::new(name).ok())
+        .and_then(|full| return full.local_branch())
     {
         None => return Err(Refusal::NoBranch),
         Some(name) => return Ok(name),

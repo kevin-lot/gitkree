@@ -103,7 +103,7 @@ fn deletable(repo: &Repository, branch: &BranchName) -> Result<Oid, Refusal> {
     if settings::is_in_progress(repo, branch) {
         return Err(Refusal::InProgress);
     }
-    return repo.refname_to_id(&full).map_err(Refusal::Git);
+    return repo.refname_to_id(full.as_str()).map_err(Refusal::Git);
 }
 
 /// The commits of the branch that the HEAD of the main worktree and the upstream do not have.

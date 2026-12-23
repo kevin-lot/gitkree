@@ -22,10 +22,10 @@ use gitkree_core::git;
 use gitkree_core::names::{
     BranchName,
     InvalidName,
+    RefName,
 };
 
 use crate::drag::local_name;
-use crate::rebase_dialog::short_name;
 use crate::theme;
 use crate::worktree_pattern;
 
@@ -44,8 +44,8 @@ pub(crate) enum Answer {
 /// What the new worktree has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
-    /// A local or a remote branch: its full name.
-    Branch(String),
+    /// A local or a remote branch.
+    Branch(RefName),
     /// A new branch at a commit.
     Commit(Oid),
 }
@@ -109,7 +109,7 @@ impl WorktreeDialog {
         ui.set_width(WIDTH);
         let (title, label, rule) = match &self.place {
             Place::Branch(full) => (
-                format!("New worktree for {}", short_name(full)),
+                format!("New worktree for {}", full.short()),
                 "Worktree name",
                 "One name, without /",
             ),
@@ -171,7 +171,10 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        ref_name,
+    };
     use crate::worktree_pattern::DEFAULT;
 
     #[test]
@@ -202,7 +205,7 @@ mod tests {
         let parent = PathBuf::from("/dev/.worktrees/shop");
         let mut shown = WorktreeDialog::new(
             Path::new("/dev/shop"),
-            Place::Branch("refs/heads/feat/cart".to_owned()),
+            Place::Branch(ref_name("refs/heads/feat/cart")),
             DEFAULT,
         );
         assert_eq!(shown.folder(), Some(parent.join("feat-cart")));
@@ -210,7 +213,7 @@ mod tests {
             name.clone_into(&mut shown.name);
             assert_eq!(shown.folder(), None, "{name}");
         }
-        let remote = Place::Branch("refs/remotes/origin/feat/cart".to_owned());
+        let remote = Place::Branch(ref_name("refs/remotes/origin/feat/cart"));
         let from_remote = WorktreeDialog::new(Path::new("/dev/shop"), remote, DEFAULT);
         assert_eq!(from_remote.folder(), Some(parent.join("feat-cart")));
     }

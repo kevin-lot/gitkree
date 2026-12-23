@@ -20,14 +20,15 @@ use crate::checkout::{
     Start,
     Target,
 };
-use crate::git::{
-    self,
-    LOCAL_PREFIX,
-};
+use crate::git;
 use crate::git_program::without_password;
 use crate::names::{
     BranchName,
+    LOCAL_PREFIX,
+    REMOTE_PREFIX,
+    RefName,
     RemoteName,
+    TAG_PREFIX,
 };
 use crate::rebase::Plan;
 use crate::reset;
@@ -45,13 +46,8 @@ use crate::stage::{
     Action,
     Files,
 };
-use crate::tag::{
-    self,
-    TAG_PREFIX,
-};
+use crate::tag;
 use crate::undo;
-
-const REMOTES_PREFIX: &str = "refs/remotes/";
 
 thread_local! {
     /// The commands that ran in this thread: each action of the network has its own thread.
@@ -104,7 +100,7 @@ impl GitCommand {
 /// An upstream that does not exist yet.
 struct MissingUpstream {
     /// The full name of the branch on the remote.
-    merge: String,
+    merge: RefName,
     remote: RemoteName,
 }
 
@@ -126,10 +122,10 @@ pub fn add_worktree(project: &Path, start: &Start, folder: &Path) -> Vec<GitComm
         let Target { create, local } = found;
         return match create {
             None => equivalent(project, &["worktree", "add", &path], &[local.as_str()]),
-            Some(remote) => equivalent(
+            Some(upstream) => equivalent(
                 project,
                 &["worktree", "add", "--track", "-b"],
-                &[local.as_str(), &path, &remote],
+                &[local.as_str(), &path, upstream.short()],
             ),
         };
     });
@@ -145,10 +141,10 @@ pub fn delete_branch(project: &Path, branch: &BranchName) -> Vec<GitCommand> {
 #[must_use]
 pub fn forward(project: &Path, branch: &BranchName) -> Vec<GitCommand> {
     let full = branch.full();
-    return upstream(project, &full).map_or_default(|onto| {
+    return upstream(project, branch).map_or_default(|onto| {
         return match holder(project, branch) {
             None => equivalent(project, &["fetch", "."], &[&format!("{onto}:{full}")]),
-            Some(folder) => equivalent(&folder, &["merge", "--ff-only"], &[short_ref(&onto)]),
+            Some(folder) => equivalent(&folder, &["merge", "--ff-only"], &[onto.short()]),
         };
     });
 }
@@ -178,7 +174,7 @@ pub fn prune(project: &Path) -> Vec<GitCommand> {
 #[must_use]
 pub fn rebase(project: &Path, plan: &Plan) -> Vec<GitCommand> {
     let folder = holder(project, &plan.branch).unwrap_or_else(|| return project.to_path_buf());
-    let onto = short_ref(&plan.onto);
+    let onto = plan.onto.short();
     match plan.skipped.last() {
         None => return equivalent(&folder, &["rebase"], &[onto, plan.branch.as_str()]),
         // git does not see a squash merge: the command leaves out the commits up to the last skipped one
@@ -310,15 +306,15 @@ pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
 
 /// The equivalent of [`checkout::switch`].
 #[must_use]
-pub fn switch(project: &Path, worktree: &Path, full: &str) -> Vec<GitCommand> {
+pub fn switch(project: &Path, worktree: &Path, full: &RefName) -> Vec<GitCommand> {
     return target(project, full).map_or_default(|found| {
         let Target { create, local } = found;
         return match create {
             None => equivalent(worktree, &["switch"], &[local.as_str()]),
-            Some(remote) => equivalent(
+            Some(upstream) => equivalent(
                 worktree,
                 &["switch", "--track", "-c"],
-                &[local.as_str(), &remote],
+                &[local.as_str(), upstream.short()],
             ),
         };
     });
@@ -459,7 +455,11 @@ fn set_upstream(project: &Path, branch: &BranchName, name: &str) -> Vec<GitComma
             let [remote_key, merge_key] =
                 ["remote", "merge"].map(|key| return format!("branch.{branch}.{key}"));
             let mut commands = equivalent(project, &["config", &remote_key], &[remote.as_str()]);
-            commands.extend(equivalent(project, &["config", &merge_key], &[&merge]));
+            commands.extend(equivalent(
+                project,
+                &["config", &merge_key],
+                &[merge.as_str()],
+            ));
             return commands;
         },
     );
@@ -469,7 +469,7 @@ fn set_upstream(project: &Path, branch: &BranchName, name: &str) -> Vec<GitComma
 fn short_ref(full: &str) -> &str {
     return full
         .strip_prefix(LOCAL_PREFIX)
-        .or_else(|| return full.strip_prefix(REMOTES_PREFIX))
+        .or_else(|| return full.strip_prefix(REMOTE_PREFIX))
         .or_else(|| return full.strip_prefix(TAG_PREFIX))
         .unwrap_or(full);
 }
@@ -505,7 +505,7 @@ fn short_word(word: &str) -> String {
 }
 
 /// The branch of a switch, and the remote branch that creates it.
-fn target(project: &Path, full: &str) -> Option<Target> {
+fn target(project: &Path, full: &RefName) -> Option<Target> {
     let repo = git::open_main(project).ok().or_none()?;
     return checkout::target(&repo, full).ok();
 }
@@ -519,10 +519,13 @@ const fn undo_mode(is_soft: bool) -> &'static str {
 }
 
 /// The full name of the upstream of a local branch.
-fn upstream(project: &Path, full: &str) -> Option<String> {
+fn upstream(project: &Path, branch: &BranchName) -> Option<RefName> {
     let repo = git::open_main(project).ok().or_none()?;
-    let name = repo.branch_upstream_name(full).ok().or_none()?;
-    return name.as_str().ok().map(str::to_owned);
+    let name = repo
+        .branch_upstream_name(branch.full().as_str())
+        .ok()
+        .or_none()?;
+    return RefName::new(name.as_str().ok().or_none()?).ok();
 }
 
 /// The URL without its password. The user of an SSH URL stays: the URL does not work without it.
@@ -550,6 +553,7 @@ mod tests {
     };
     use crate::fixture::{
         branch_name,
+        ref_name,
         tag_name,
     };
     use crate::squash::Skipped;
@@ -634,7 +638,7 @@ mod tests {
         let id = Oid::from_bytes(&[1; 20]).unwrap();
         let mut plan = Plan {
             branch: branch_name("feat/cart"),
-            onto: "refs/heads/shop".to_owned(),
+            onto: ref_name("refs/heads/shop"),
             onto_tip: id,
             pushed: 0,
             skipped: Vec::new(),
@@ -756,17 +760,17 @@ mod tests {
             folder: shop,
         } = shop();
         let cart = Path::new("/shop cart");
-        let branch = |full: &str| return Start::Branch(full.to_owned());
+        let branch = |full: &str| return Start::Branch(ref_name(full));
         assert_eq!(
-            fulls(&switch(&shop, cart, "refs/heads/fix")),
+            fulls(&switch(&shop, cart, &ref_name("refs/heads/fix"))),
             ["git -C '/shop cart' switch fix"]
         );
         assert_eq!(
-            shorts(&switch(&shop, cart, "refs/remotes/origin/fix")),
+            shorts(&switch(&shop, cart, &ref_name("refs/remotes/origin/fix"))),
             ["git switch fix"]
         );
         assert_eq!(
-            shorts(&switch(&shop, cart, "refs/remotes/origin/new")),
+            shorts(&switch(&shop, cart, &ref_name("refs/remotes/origin/new"))),
             ["git switch --track -c new origin/new"]
         );
         assert_eq!(

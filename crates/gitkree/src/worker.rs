@@ -66,7 +66,10 @@ use gitkree_core::git_command::{
     GitCommand,
 };
 use gitkree_core::git_program::RunError;
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
 use gitkree_core::pick::{
     self,
     Picked,
@@ -142,10 +145,10 @@ pub(crate) enum Request {
     PlanForce(PathBuf, BranchName),
     /// Fetch the remote of the upstream, then tell what the rebase of a local branch onto its upstream
     /// does: the short name of the branch, and the full name of the upstream.
-    PlanPull(PathBuf, BranchName, String),
+    PlanPull(PathBuf, BranchName, RefName),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
-    PlanRebase(PathBuf, BranchName, String),
+    PlanRebase(PathBuf, BranchName, RefName),
     /// Forget the linked worktrees of this repository whose folder is missing.
     Prune(PathBuf),
     /// Fetch the remote of the upstream, then move a local branch of this repository forward to it: its short
@@ -167,7 +170,7 @@ pub(crate) enum Request {
     Stage(PathBuf, stage::Order),
     /// Switch a worktree of this repository to a branch: the folder of the worktree, and the full
     /// name of the branch.
-    Switch(PathBuf, PathBuf, String),
+    Switch(PathBuf, PathBuf, RefName),
     /// Create a tag, and push it when it has a remote.
     Tag(PathBuf, tag::Order),
     /// Put a local branch back where it was before an action.
@@ -226,12 +229,12 @@ pub(crate) enum Response {
     /// The cherry-pick of commits of this repository on a branch: its short name, and the result.
     Picked(PathBuf, Vec<Oid>, BranchName, Result<Picked, pick::Refusal>),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
-    Planned(PathBuf, BranchName, String, Result<Plan, Refusal>),
+    Planned(PathBuf, BranchName, RefName, Result<Plan, Refusal>),
     /// The prune of the worktrees of this repository: their number, or the refusal.
     Pruned(PathBuf, Result<usize, worktree::Refusal>),
     /// The plan of a pull with a rebase: the project, the branch, its upstream, and the plan or the
     /// refusal.
-    PullPlanned(PathBuf, BranchName, String, Result<Plan, pull::Refusal>),
+    PullPlanned(PathBuf, BranchName, RefName, Result<Plan, pull::Refusal>),
     /// The pull of a local branch of this repository: its short name, and what it did or the refusal.
     Pulled(PathBuf, BranchName, Result<pull::Pulled, pull::Refusal>),
     /// The push of a local branch of this repository: its short name, and the number of the pushed commits
@@ -346,7 +349,7 @@ enum Msg {
     ),
     /// The fetch and the plan of a pull with a rebase are at their end: the project, the branch, its
     /// upstream and the plan.
-    PullPlanned(PathBuf, BranchName, String, Result<Plan, pull::Refusal>),
+    PullPlanned(PathBuf, BranchName, RefName, Result<Plan, pull::Refusal>),
     /// A push is at its end: the project, the branch and the result.
     Pushed(PathBuf, BranchName, Result<usize, push::Refusal>),
     /// The `git` commands that a thread ran for this project.
@@ -554,7 +557,7 @@ impl State {
     }
 
     /// Reads the plan of a pull in the thread of its fetch: it writes only the remote branches.
-    fn fetch_and_plan(&self, project: PathBuf, branch: BranchName, onto: String) {
+    fn fetch_and_plan(&self, project: PathBuf, branch: BranchName, onto: RefName) {
         let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
         self.start(
             project.clone(),
@@ -1026,6 +1029,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        ref_name,
         remote_name,
         tag_name,
     };
@@ -1502,7 +1506,7 @@ mod tests {
         let root = project.repo.head().unwrap().peel_to_commit().unwrap();
         project.repo.branch("late", &root, false).unwrap();
         commit(&project.repo, &[root.id()]);
-        let main = project.repo.head().unwrap().name().unwrap().to_owned();
+        let main = ref_name(project.repo.head().unwrap().name().unwrap());
         project.wait_until_quiet();
         let request = Request::PlanRebase(project.path(), branch_name("late"), main.clone());
         project.worker.send(request);
@@ -1656,7 +1660,7 @@ mod tests {
         project.worker.send(Request::Switch(
             project.path(),
             project.path(),
-            "refs/heads/other".to_owned(),
+            ref_name("refs/heads/other"),
         ));
         let commands = project.wait_for_commands();
         assert_eq!(commands.len(), 1);

@@ -20,11 +20,13 @@ use gitkree_core::git::{
     Divergence,
     Item,
     ItemKind,
-    LOCAL_PREFIX,
     RepoSnapshot,
     WorktreeInfo,
 };
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
@@ -35,10 +37,7 @@ use crate::drag::{
 };
 use crate::graph_view::branch_color;
 use crate::icons;
-use crate::rebase_dialog::{
-    commits_text,
-    short_name,
-};
+use crate::rebase_dialog::commits_text;
 use crate::theme;
 
 /// The remote whose section comes first.
@@ -87,10 +86,10 @@ pub(crate) enum ItemAction {
     Push(BranchName),
     /// Show its last commit.
     Show(Oid),
-    /// Switch the main worktree to the branch: its full name.
-    Switch(String),
+    /// Switch the main worktree to the branch.
+    Switch(RefName),
     /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
-    SwitchIn(PathBuf, String),
+    SwitchIn(PathBuf, RefName),
 }
 
 /// The pull of a local branch.
@@ -98,7 +97,7 @@ pub(crate) enum ItemAction {
 pub(crate) struct PullOrder {
     pub branch: BranchName,
     /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
-    pub rebase_onto: Option<String>,
+    pub rebase_onto: Option<RefName>,
 }
 
 /// The parts of a name such as `origin/feat/x`.
@@ -401,8 +400,9 @@ fn branch_row(
     let shown = item_row(ui, look, &state);
     let response = shown.row.on_hover_text(hint);
     // A detached HEAD has no branch to drag
-    if item.key.starts_with("refs/") {
-        drag::start(&response, snap, DragKind::Branch(item.key.clone()));
+    match item.full_name() {
+        None => {}
+        Some(full) => drag::start(&response, snap, DragKind::Branch(full)),
     }
     return drag::accept(&response, offer)
         .or(shown.action)
@@ -490,9 +490,11 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
 
 /// What a click or a double-click on a row asks for. The double-click wins.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
-    let is_switch =
-        response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/");
-    let switch = is_switch.then(|| return ItemAction::Switch(item.key.clone()));
+    let is_switch = response.double_clicked() && item.worktree != Some(0);
+    let switch = item
+        .full_name()
+        .filter(|_| return is_switch)
+        .map(ItemAction::Switch);
     let show = response
         .clicked()
         .then(|| return ItemAction::Show(item.tip));
@@ -622,8 +624,7 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
             };
         })
         .collect();
-    let is_free =
-        |item: &&Item| return item.worktree.is_none() && item.key.starts_with(LOCAL_PREFIX);
+    let is_free = |item: &&Item| return item.worktree.is_none() && item.local_branch().is_some();
     return Parts {
         remotes: remotes(snap),
         shelf: snap.items.iter().filter(is_free).collect(),
@@ -653,7 +654,7 @@ fn pull_hint(order: &PullOrder) -> String {
         |onto| {
             return format!(
                 "Fetch, then rebase the branch onto {}, after a confirmation",
-                short_name(onto)
+                onto.short()
             );
         },
     );
@@ -676,11 +677,11 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
     let onto = snap
         .items
         .iter()
-        .find(|other| return other.key.starts_with("refs/") && other.name == *upstream)
+        .find_map(|other| return other.full_name().filter(|_| return other.name == *upstream))
         .or_none()?;
     return Some(PullOrder {
         branch,
-        rebase_onto: Some(onto.key.clone()),
+        rebase_onto: Some(onto),
     });
 }
 
@@ -834,7 +835,8 @@ fn row_colors(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> RowCo
 
 /// What the row of an item does during the drag of a thing.
 fn row_drag(item: &Item, dragged: Option<&DragKind>, offer: Option<&Offer>) -> RowDrag {
-    let is_moved = matches!(dragged, Some(DragKind::Branch(full)) if *full == item.key);
+    let is_moved =
+        matches!(dragged, Some(DragKind::Branch(full)) if item.full_name().as_ref() == Some(full));
     if is_moved {
         return RowDrag::Moved;
     }
@@ -1014,7 +1016,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 name: "no commit".to_owned(),
             };
         }
-        Some(item) if item.key.starts_with(LOCAL_PREFIX) => {
+        Some(item) if item.local_branch().is_some() => {
             return RowLook {
                 badges,
                 dot: Some(dot_color(visuals, snap, item)),
@@ -1224,6 +1226,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        ref_name,
         remote_name,
     };
 
@@ -1279,12 +1282,12 @@ mod tests {
         let rebase = |branch: &str, onto: &str| {
             return Some(ItemAction::Open(Topic::Rebase {
                 branch: branch_name(branch),
-                onto: onto.to_owned(),
+                onto: ref_name(onto),
             }));
         };
         let switch = |to: &str| {
             let full = "refs/heads/fix".to_owned();
-            return Some(ItemAction::SwitchIn(PathBuf::from(to), full));
+            return Some(ItemAction::SwitchIn(PathBuf::from(to), ref_name(&full)));
         };
         let of_fix = [2, 2, 1];
         assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
@@ -1425,7 +1428,7 @@ mod tests {
         let pull = |rebase_onto: Option<&str>| {
             return ItemAction::Pull(PullOrder {
                 branch: branch_name("fix"),
-                rebase_onto: rebase_onto.map(str::to_owned),
+                rebase_onto: rebase_onto.map(ref_name),
             });
         };
         let rebase = pull(Some("refs/remotes/origin/main"));
@@ -1467,7 +1470,7 @@ mod tests {
 
     fn item_name(key: &str) -> &str {
         return key
-            .strip_prefix(LOCAL_PREFIX)
+            .strip_prefix("refs/heads/")
             .or_else(|| return key.strip_prefix("refs/remotes/"))
             .unwrap_or(key);
     }
@@ -1572,7 +1575,7 @@ mod tests {
         };
         assert_eq!(order(2, 0), None, "nothing to pull");
         assert_eq!(order(0, 5), Some(None));
-        let upstream = "refs/remotes/origin/main".to_owned();
+        let upstream = ref_name("refs/remotes/origin/main");
         assert_eq!(order(2, 5), Some(Some(upstream)));
         assert_eq!(pull_order(&snap, &snap.items[2]), None, "a remote branch");
     }
@@ -1833,7 +1836,7 @@ mod tests {
         let mut snap = snapshot();
         snap.worktrees[1].path = PathBuf::from(format!("/wt/{long}"));
         let ctx = theme::tests::context();
-        let kind = DragKind::Branch("refs/heads/fix".to_owned());
+        let kind = DragKind::Branch(ref_name("refs/heads/fix"));
         egui::DragAndDrop::set_payload(
             &ctx,
             drag::Dragged {

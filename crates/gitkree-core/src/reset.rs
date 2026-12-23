@@ -62,7 +62,12 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
     let mut lock = rebase::lock_ref(&repo, &full)
         .map_err(Refusal::Git)
         .or_error()?;
-    if repo.refname_to_id(&full).map_err(Refusal::Git).or_error()? != *tip {
+    if repo
+        .refname_to_id(full.as_str())
+        .map_err(Refusal::Git)
+        .or_error()?
+        != *tip
+    {
         return Err(Refusal::Moved);
     }
     repo.find_commit(*target).map_err(Refusal::Git).or_error()?;
@@ -71,7 +76,7 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
         Some(folder) => check_worktree(&folder).or_error()?,
     }
     let message = format!("reset: moving to {target}");
-    lock.set_target(&full, *target, None, &message)
+    lock.set_target(full.as_str(), *target, None, &message)
         .map_err(Refusal::Git)
         .or_error()?;
     return lock.commit().map_err(Refusal::Git);

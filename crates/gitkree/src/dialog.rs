@@ -9,7 +9,10 @@ use eframe::egui;
 use git2::Oid;
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::RepoSnapshot;
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
 use gitkree_core::{
     reset,
     rewrite,
@@ -167,12 +170,12 @@ pub(crate) enum Topic {
     /// The pull of a local branch that has commits of its own, and the full name of its upstream.
     Pull {
         branch: BranchName,
-        onto: String,
+        onto: RefName,
     },
     /// The rebase of a local branch, and the full name of the other branch.
     Rebase {
         branch: BranchName,
-        onto: String,
+        onto: RefName,
     },
     /// The removal of a linked worktree: its folder.
     RemoveWorktree(PathBuf),

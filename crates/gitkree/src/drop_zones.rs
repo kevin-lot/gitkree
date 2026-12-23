@@ -7,11 +7,11 @@ use eframe::egui::{
     RichText,
 };
 use gitkree_core::delete_remote_branch::Target;
-use gitkree_core::git::{
-    LOCAL_PREFIX,
-    RepoSnapshot,
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
 };
-use gitkree_core::names::BranchName;
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
@@ -20,7 +20,6 @@ use crate::drag::{
     DragKind,
     Dragged,
 };
-use crate::rebase_dialog::short_name;
 use crate::settings_dialog::Field;
 use crate::sidebar::{
     RemoteParts,
@@ -134,11 +133,11 @@ pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) 
 }
 
 /// The buttons for a branch: its full name. None when the snapshot does not have it any more.
-fn branch_zones(snap: &RepoSnapshot, full: &str) -> Option<Vec<Vec<Zone>>> {
+fn branch_zones(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Zone>>> {
     let item = snap
         .items
         .iter()
-        .find(|item| return item.key == full)
+        .find(|item| return item.full_name().as_ref() == Some(full))
         .or_none()?;
     let taken = drag::holder(snap, full).map(|worktree| {
         return format!(
@@ -148,10 +147,10 @@ fn branch_zones(snap: &RepoSnapshot, full: &str) -> Option<Vec<Vec<Zone>>> {
         );
     });
     let new = new_zones(
-        Field::Create(item.tip, Some(short_name(full).to_owned())),
+        Field::Create(item.tip, Some(full.short().to_owned())),
         taken
             .clone()
-            .map_or_else(|| return Ok(Place::Branch(full.to_owned())), Err),
+            .map_or_else(|| return Ok(Place::Branch(full.clone())), Err),
     );
     let delete = Zone {
         color: theme::RED,
@@ -179,17 +178,14 @@ fn branch_zones(snap: &RepoSnapshot, full: &str) -> Option<Vec<Vec<Zone>>> {
 
 /// What deletes the branch, or why nothing can. `taken` tells which worktree has a local branch: a branch of a
 /// remote can go away also then.
-fn deletion(snap: &RepoSnapshot, full: &str, taken: Option<String>) -> Result<Topic, String> {
-    match full
-        .strip_prefix(LOCAL_PREFIX)
-        .and_then(|name| return BranchName::new(name).ok())
-    {
+fn deletion(snap: &RepoSnapshot, full: &RefName, taken: Option<String>) -> Result<Topic, String> {
+    match full.local_branch() {
         None => {}
         Some(branch) => {
             return taken.map_or(Ok(Topic::DeleteBranch(branch)), Err);
         }
     }
-    let RemoteParts { branch, remote } = remote_parts(snap, short_name(full));
+    let RemoteParts { branch, remote } = remote_parts(snap, full.short());
     let known = snap
         .settings
         .remotes
@@ -355,6 +351,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        ref_name,
         remote_name,
     };
 
@@ -391,7 +388,7 @@ mod tests {
     }
 
     fn branch(full: &str) -> DragKind {
-        return DragKind::Branch(full.to_owned());
+        return DragKind::Branch(ref_name(full));
     }
 
     /// Drags a thing, drops it on each zone in turn, and gives what each drop opens.
@@ -498,7 +495,7 @@ mod tests {
                 is_rewritten: false,
                 key: key.to_owned(),
                 kind: ItemKind::LocalBranch,
-                name: short_name(key).to_owned(),
+                name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
                 worktree,
             };
@@ -562,7 +559,7 @@ mod tests {
             drops(&branch(free)),
             [
                 Some(new_branch("fix")),
-                Some(Topic::NewWorktree(Place::Branch(free.to_owned()))),
+                Some(Topic::NewWorktree(Place::Branch(ref_name(free)))),
                 Some(Topic::Setting(Field::Rename(branch_name("fix")))),
                 Some(Topic::Setting(Field::Upstream(branch_name("fix")))),
                 Some(Topic::DeleteBranch(branch_name("fix"))),
@@ -584,7 +581,7 @@ mod tests {
             drops(&branch(remote)),
             [
                 Some(new_branch("origin/new")),
-                Some(Topic::NewWorktree(Place::Branch(remote.to_owned()))),
+                Some(Topic::NewWorktree(Place::Branch(ref_name(remote)))),
                 Some(on_remote("origin", "new")),
             ]
         );

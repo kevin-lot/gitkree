@@ -85,10 +85,7 @@ use crate::options_dialog::{
     OptionsDialog,
 };
 use crate::project_order;
-use crate::rebase_dialog::{
-    commits_text,
-    short_name,
-};
+use crate::rebase_dialog::commits_text;
 use crate::settings_dialog::Field;
 use crate::side_panel::SidePanel;
 use crate::sidebar::{
@@ -136,7 +133,10 @@ use gitkree_core::git::{
 };
 use gitkree_core::git_command::GitCommand;
 use gitkree_core::graph;
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
 use gitkree_core::people::Person;
 use gitkree_core::pick::{
     self,
@@ -1185,7 +1185,7 @@ impl GitkreeApp {
         &mut self,
         project: &Path,
         branch: &BranchName,
-        onto: &str,
+        onto: &RefName,
         plan: Result<Plan, pull::Refusal>,
     ) {
         match &mut self.dialog {
@@ -1778,7 +1778,7 @@ impl GitkreeApp {
 
     /// Asks the worker to switch the main worktree to a branch. The branch of the main worktree needs
     /// no switch.
-    fn switch_branch(&self, snap: &RepoSnapshot, full: String) {
+    fn switch_branch(&self, snap: &RepoSnapshot, full: RefName) {
         let main_branch = snap
             .worktrees
             .first()
@@ -1795,7 +1795,7 @@ impl GitkreeApp {
     }
 
     /// Switches the main worktree of a loaded project to a branch.
-    fn switch_in(&mut self, project: PathBuf, full: String) {
+    fn switch_in(&mut self, project: PathBuf, full: RefName) {
         let snap = match self.repos.remove(&project) {
             None => return,
             Some(RepoState::Ready(snap)) => snap,
@@ -2113,11 +2113,11 @@ enum ProjectAction {
     Retry(PathBuf),
     /// Show the last commit of a branch or of a worktree of a project.
     Show(PathBuf, Oid),
-    /// Switch the main worktree of a project to a branch: its full name.
-    Switch(PathBuf, String),
+    /// Switch the main worktree of a project to a branch.
+    Switch(PathBuf, RefName),
     /// Switch a worktree of a project to a branch: the folder of the worktree, and the full name of
     /// the branch.
-    SwitchIn(PathBuf, PathBuf, String),
+    SwitchIn(PathBuf, PathBuf, RefName),
 }
 
 enum RepoState {
@@ -3382,7 +3382,7 @@ fn rebase_text(plan: &Plan, result: &Result<Rebased, Refusal>) -> String {
             return format!(
                 "Rebased {} onto {}: {}. It was at {}",
                 plan.branch,
-                short_name(&plan.onto),
+                plan.onto.short(),
                 commits_text(done.commits),
                 git::short_id(plan.tip)
             );
@@ -3696,6 +3696,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        ref_name,
         remote_name,
         tag_name,
     };
@@ -4985,7 +4986,7 @@ mod tests {
         let order = |rebase_onto: Option<&str>| {
             return PullOrder {
                 branch: branch_name("feature"),
-                rebase_onto: rebase_onto.map(str::to_owned),
+                rebase_onto: rebase_onto.map(ref_name),
             };
         };
         app.pull(project.clone(), order(None));
@@ -5006,7 +5007,7 @@ mod tests {
         app.receive(Response::PullPlanned(
             project,
             branch_name("feature"),
-            upstream.to_owned(),
+            ref_name(upstream),
             Err(pull::Refusal::NoUpstream),
         ));
         assert!(app.fetching.is_empty(), "also after a refusal");
@@ -5080,7 +5081,7 @@ mod tests {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let plan = Plan {
             branch: branch_name("feature"),
-            onto: "refs/remotes/origin/main".to_owned(),
+            onto: ref_name("refs/remotes/origin/main"),
             onto_tip: tip,
             pushed: 0,
             skipped: Vec::new(),

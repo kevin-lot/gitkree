@@ -26,12 +26,12 @@ use crate::git::{
 };
 use crate::names::{
     BranchName,
+    REMOTE_PREFIX,
+    RefName,
     RemoteName,
 };
 use crate::push;
 use crate::settings;
-
-const REMOTES_PREFIX: &str = "refs/remotes/";
 
 /// Why a branch of a remote stays.
 #[derive(Debug, thiserror::Error)]
@@ -75,8 +75,8 @@ pub struct Target {
 
 impl Target {
     /// The full name of the local copy of the branch.
-    fn full(&self) -> String {
-        return format!("{REMOTES_PREFIX}{self}");
+    fn full(&self) -> RefName {
+        return RefName::on_remote(&self.remote, &self.branch);
     }
 }
 
@@ -132,7 +132,7 @@ fn deletable(repo: &Repository, target: &Target) -> Result<Oid, Refusal> {
     if push::is_main(repo, &target.branch) {
         return Err(Refusal::MainBranch);
     }
-    match repo.refname_to_id(&target.full()) {
+    match repo.refname_to_id(target.full().as_str()) {
         Err(error) if error.code() == ErrorCode::NotFound => return Err(Refusal::Gone),
         Err(error) => return Err(Refusal::Git(error)),
         Ok(tip) => return Ok(tip),
@@ -141,7 +141,7 @@ fn deletable(repo: &Repository, target: &Target) -> Result<Oid, Refusal> {
 
 /// True when the local branch has the commit.
 fn has_commit(repo: &Repository, local: &BranchName, commit: Oid) -> bool {
-    return repo.refname_to_id(&local.full()).is_ok_and(|tip| {
+    return repo.refname_to_id(local.full().as_str()).is_ok_and(|tip| {
         return tip == commit || repo.graph_descendant_of(tip, commit).unwrap_or(false);
     });
 }
@@ -150,7 +150,7 @@ fn has_commit(repo: &Repository, local: &BranchName, commit: Oid) -> bool {
 /// when `team/shop` is a remote too.
 fn is_other_branch(repo: &Repository, target: &Target, full: &str) -> bool {
     return full
-        .strip_prefix(REMOTES_PREFIX)
+        .strip_prefix(REMOTE_PREFIX)
         .and_then(|name| return settings::parse_upstream(repo, name))
         .is_some_and(|found| {
             return found.remote == target.remote && found.branch != target.branch.as_str();
@@ -174,7 +174,7 @@ fn lost(repo: &Repository, target: &Target, tip: Oid) -> Result<usize, git2::Err
     let mut walk = repo.revwalk().or_error()?;
     walk.push(tip).or_error()?;
     for reference in repo
-        .references_glob(&format!("{REMOTES_PREFIX}{}/*", target.remote))
+        .references_glob(&format!("{REMOTE_PREFIX}{}/*", target.remote))
         .or_error()?
     {
         let reference = reference.or_error()?;

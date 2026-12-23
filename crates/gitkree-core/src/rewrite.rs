@@ -98,7 +98,7 @@ struct Written {
 pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = repo
-        .refname_to_id(&order.branch.full())
+        .refname_to_id(order.branch.full().as_str())
         .map_err(Refusal::Git)
         .or_error()?;
     if tip != order.tip {

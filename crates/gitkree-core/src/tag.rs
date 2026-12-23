@@ -17,8 +17,6 @@ use crate::names::RemoteName;
 use crate::names::TagName;
 use crate::push;
 
-pub(crate) const TAG_PREFIX: &str = "refs/tags/";
-
 /// Why a tag is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {

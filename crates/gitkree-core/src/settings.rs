@@ -27,12 +27,12 @@ use gitkree_exit::{
 
 use crate::git::{
     self,
-    LOCAL_PREFIX,
     OpenError,
 };
 use crate::names::{
     BranchName,
     InvalidName,
+    LOCAL_PREFIX,
     RemoteName,
 };
 
@@ -146,7 +146,7 @@ pub(crate) fn is_in_progress(repo: &Repository, branch: &BranchName) -> bool {
         ]
         .iter()
         .filter_map(|file| return fs::read_to_string(folder.join(file)).ok())
-        .any(|text| return text.trim() == full || text.trim() == branch.as_str());
+        .any(|text| return text.trim() == full.as_str() || text.trim() == branch.as_str());
     });
 }
 
@@ -177,7 +177,10 @@ pub(crate) fn read(repo: &Repository) -> Settings {
 
 /// The remote of the upstream of a local branch. None without an upstream.
 pub(crate) fn upstream_remote(repo: &Repository, branch: &BranchName) -> Option<UpstreamRemote> {
-    let name = repo.branch_upstream_remote(&branch.full()).ok().or_none()?;
+    let name = repo
+        .branch_upstream_remote(branch.full().as_str())
+        .ok()
+        .or_none()?;
     let text = name.as_str().ok().or_none()?;
     if text == LOCAL_REMOTE {
         return Some(UpstreamRemote::Local);
@@ -239,7 +242,7 @@ fn move_missing_worktrees(
         if has_old {
             let linked = Repository::open(&folder).or_error()?;
             linked
-                .reference_symbolic("HEAD", &to.full(), true, "rename")
+                .reference_symbolic("HEAD", to.full().as_str(), true, "rename")
                 .or_error()?;
         }
     }
@@ -351,7 +354,7 @@ fn rename(repo: &Repository, from: &BranchName, to: &BranchName) -> Result<(), W
     let tip = branch.target();
     let renamed = branch
         .rename(
-            &to.full(),
+            to.full().as_str(),
             false,
             &format!("branch: renamed {from} to {to}"),
         )
@@ -382,7 +385,7 @@ fn restore(
     match tip {
         Some(oid) if !is_there => {
             return repo
-                .reference(&from.full(), oid, false, "branch: restored")
+                .reference(from.full().as_str(), oid, false, "branch: restored")
                 .map(drop);
         }
         None | Some(_) => return Ok(()),
@@ -452,7 +455,7 @@ fn set_upstream(
             },
             ConfigEntry {
                 key: &format!("branch.{name}.merge"),
-                value: &remote_branch.full(),
+                value: remote_branch.full().as_str(),
             },
         ],
     );

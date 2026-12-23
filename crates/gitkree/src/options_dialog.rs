@@ -20,10 +20,7 @@ use eframe::egui::{
     TextEdit,
     ThemePreference,
 };
-use gitkree_core::git::{
-    LOCAL_PREFIX,
-    RepoSnapshot,
-};
+use gitkree_core::git::RepoSnapshot;
 use gitkree_exit::OrNone as _;
 use serde::{
     Deserialize,
@@ -91,13 +88,13 @@ impl Example {
             .items
             .iter()
             .filter_map(|item| {
-                let name = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
-                return Some((item.worktree.is_some(), name));
+                let branch = item.local_branch().or_none()?;
+                return Some((item.worktree.is_some(), branch));
             })
             .min_by_key(|(has_worktree, _)| return *has_worktree)
             .map_or_else(
                 || return Self::default().branch,
-                |(_, name)| return name.to_owned(),
+                |(_, branch)| return branch.to_string(),
             );
         return Self {
             branch,

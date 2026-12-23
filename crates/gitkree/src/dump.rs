@@ -55,7 +55,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
         let refs: Vec<&str> = commit
             .refs
             .iter()
-            .map(|label| return label.name.as_str())
+            .map(|label| return label.name.short())
             .collect();
         writeln!(
             out,

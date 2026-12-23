@@ -44,7 +44,10 @@ use gitkree_core::graph::{
     Row,
     edge_mask,
 };
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
 
 use gitkree_exit::OrNone as _;
 
@@ -169,7 +172,7 @@ pub(crate) struct ViewState<'view> {
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
     /// The full name of the branch that the user double-clicks.
-    pub switch: &'view mut Option<String>,
+    pub switch: &'view mut Option<RefName>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
@@ -342,7 +345,7 @@ impl<'view> Scene<'view> {
         return Chip {
             color: ref_color(visuals, label.kind, color),
             is_framed: label.kind == RefKind::LocalBranch
-                && self.active_branches.contains(label.name.as_str()),
+                && self.active_branches.contains(label.name.short()),
             is_underlined: label.kind == RefKind::Tag,
             left: 0.0,
             middle: 0.0,
@@ -389,7 +392,7 @@ impl<'view> Scene<'view> {
             middle,
             ..self.chip(painter, first, self.mask_color(view.mask))
         };
-        chip.draw(painter, &first.name);
+        chip.draw(painter, first.name.short());
         match count_text(refs) {
             None => {}
             Some(count) => {
@@ -473,7 +476,7 @@ impl<'view> Scene<'view> {
                 middle: middle + px(position) * (CHIP_H + CHIP_GAP),
                 ..self.chip(&self.popup, label, color)
             };
-            chip.draw(&self.popup, &label.name);
+            chip.draw(&self.popup, label.name.short());
         }
     }
 
@@ -896,14 +899,13 @@ fn acted_on(oid: Oid, marked: &[Oid]) -> Vec<Oid> {
 
 /// The full name of the branch whose label is at this distance from the left of the row: the first
 /// label. `width` is the width of this label.
-fn branch_at(branches: &[&RefLabel], width: f32, x: f32) -> Option<String> {
+fn branch_at(branches: &[&RefLabel], width: f32, x: f32) -> Option<RefName> {
     let first = branches.first().or_none()?;
     if !(0.0..=width).contains(&x) {
         return None;
     }
     match first.kind {
-        RefKind::LocalBranch => return Some(format!("refs/heads/{}", first.name)),
-        RefKind::RemoteBranch => return Some(format!("refs/remotes/{}", first.name)),
+        RefKind::LocalBranch | RefKind::RemoteBranch => return Some(first.name.clone()),
         RefKind::Tag => return None,
     }
 }
@@ -1020,7 +1022,7 @@ fn ref_color(visuals: &egui::Visuals, kind: RefKind, color: Color32) -> Color32 
 
 /// The width of a label: the one of its text, up to a limit.
 fn ref_w(painter: &egui::Painter, label: &RefLabel) -> f32 {
-    return text_w(painter, &label.name).min(label_w(label.kind));
+    return text_w(painter, label.name.short()).min(label_w(label.kind));
 }
 
 /// What a row shows: the uncommitted changes are before the commits.
@@ -1101,7 +1103,7 @@ fn split_refs<'refs>(refs: &'refs [RefLabel], active_branches: &HashSet<&str>) -
         .collect();
     branches.sort_by_key(|label| {
         let is_local = label.kind == RefKind::LocalBranch;
-        let is_active = is_local && active_branches.contains(label.name.as_str());
+        let is_active = is_local && active_branches.contains(label.name.short());
         return (!is_active, !is_local);
     });
     let tags = refs
@@ -1146,6 +1148,7 @@ mod tests {
         branch_name,
         commit,
         oid,
+        ref_name,
         snapshot,
     };
     use crate::theme::tests::ThemeCase;
@@ -1274,16 +1277,16 @@ mod tests {
     #[test]
     fn branch_at_gives_the_full_name_of_the_first_label() {
         let (local, remote) = (
-            label("main", RefKind::LocalBranch),
-            label("origin/main", RefKind::RemoteBranch),
+            label("refs/heads/main", RefKind::LocalBranch),
+            label("refs/remotes/origin/main", RefKind::RemoteBranch),
         );
         assert_eq!(
-            branch_at(&[&local, &remote], 50.0, 10.0).as_deref(),
-            Some("refs/heads/main")
+            branch_at(&[&local, &remote], 50.0, 10.0),
+            Some(ref_name("refs/heads/main"))
         );
         assert_eq!(
-            branch_at(&[&remote], 50.0, 10.0).as_deref(),
-            Some("refs/remotes/origin/main")
+            branch_at(&[&remote], 50.0, 10.0),
+            Some(ref_name("refs/remotes/origin/main"))
         );
         assert_eq!(branch_at(&[&local], 50.0, 51.0), None, "after the label");
         assert_eq!(branch_at(&[], 0.0, 10.0), None, "no branch");
@@ -1307,9 +1310,9 @@ mod tests {
 
     #[test]
     fn count_text_counts_the_labels_after_the_first_one() {
-        let main = label("main", RefKind::LocalBranch);
-        let remote = label("origin/main", RefKind::RemoteBranch);
-        let other = label("origin/dev", RefKind::RemoteBranch);
+        let main = label("refs/heads/main", RefKind::LocalBranch);
+        let remote = label("refs/remotes/origin/main", RefKind::RemoteBranch);
+        let other = label("refs/remotes/origin/dev", RefKind::RemoteBranch);
         assert_eq!(count_text(&[]), None);
         assert_eq!(count_text(&[&main]), None);
         assert_eq!(count_text(&[&main, &remote, &other]).as_deref(), Some("+2"));
@@ -1362,9 +1365,9 @@ mod tests {
         assert_eq!(first_words(&"a ".repeat(100)).len(), 79);
     }
 
-    fn label(name: &str, kind: RefKind) -> RefLabel {
+    fn label(full: &str, kind: RefKind) -> RefLabel {
         return RefLabel {
-            name: name.to_owned(),
+            name: ref_name(full),
             kind,
         };
     }
@@ -1372,9 +1375,9 @@ mod tests {
     #[test]
     fn labels_have_a_frame_for_the_branches_of_the_worktrees_only() {
         let mut snap = laid_out(snapshot());
-        snap.commits[0].refs = vec![label("shop", RefKind::LocalBranch)];
-        snap.commits[1].refs = vec![label("fix/typo", RefKind::LocalBranch)];
-        snap.commits[4].refs = vec![label("origin/shop", RefKind::RemoteBranch)];
+        snap.commits[0].refs = vec![label("refs/heads/shop", RefKind::LocalBranch)];
+        snap.commits[1].refs = vec![label("refs/heads/fix/typo", RefKind::LocalBranch)];
+        snap.commits[4].refs = vec![label("refs/remotes/origin/shop", RefKind::RemoteBranch)];
         let framed: Vec<f32> = shapes(&snap, 600.0)
             .iter()
             .filter(|clipped| {
@@ -1402,7 +1405,7 @@ mod tests {
     #[test]
     fn messages_are_aligned_and_the_age_is_in_a_narrow_view() {
         let mut snap = laid_out(snapshot());
-        snap.commits[1].refs = vec![label("v1.0.0", RefKind::Tag)];
+        snap.commits[1].refs = vec![label("refs/tags/v1.0.0", RefKind::Tag)];
         let width = 420.0;
         let shown = shapes(&snap, width);
         let rect = |text: &str| return text_rect(&shown, text).unwrap();
@@ -1424,9 +1427,12 @@ mod tests {
     #[test]
     fn messages_keep_their_width_before_long_tags() {
         let mut snap = laid_out(snapshot());
-        snap.commits[1].refs = ["release-2026.12.01", "release-2026.12.01-rc.1"]
-            .map(|name| return label(name, RefKind::Tag))
-            .to_vec();
+        snap.commits[1].refs = [
+            "refs/tags/release-2026.12.01",
+            "refs/tags/release-2026.12.01-rc.1",
+        ]
+        .map(|name| return label(name, RefKind::Tag))
+        .to_vec();
         let shown = shapes(&snap, 200.0);
         let is_whole = shown.iter().any(|clipped| {
             return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "message 5" && !text.galley.elided);
@@ -1482,19 +1488,19 @@ mod tests {
     #[test]
     fn split_refs_puts_active_then_local_branches_first_and_tags_apart() {
         let refs = vec![
-            label("origin/main", RefKind::RemoteBranch),
-            label("v1.0", RefKind::Tag),
-            label("dev", RefKind::LocalBranch),
-            label("main", RefKind::LocalBranch),
+            label("refs/remotes/origin/main", RefKind::RemoteBranch),
+            label("refs/tags/v1.0", RefKind::Tag),
+            label("refs/heads/dev", RefKind::LocalBranch),
+            label("refs/heads/main", RefKind::LocalBranch),
         ];
         let SplitRefs { branches, tags } = split_refs(&refs, &HashSet::from(["main"]));
         let names: Vec<&str> = branches
             .iter()
-            .map(|branch| return branch.name.as_str())
+            .map(|branch| return branch.name.short())
             .collect();
         assert_eq!(names, ["main", "dev", "origin/main"]);
         assert_eq!(tags.len(), 1);
-        assert_eq!(tags[0].name, "v1.0");
+        assert_eq!(tags[0].name, ref_name("refs/tags/v1.0"));
     }
 
     fn text_rect(shapes: &[ClippedShape], wanted: &str) -> Option<Rect> {
@@ -1511,7 +1517,7 @@ mod tests {
         let mut snap = laid_out(snapshot());
         let without_tag = shapes(&snap, 600.0);
         assert!(text_rect(&without_tag, TITLE_TAG).is_none(), "no tag");
-        snap.commits[1].refs = vec![label("v1.0.0", RefKind::Tag)];
+        snap.commits[1].refs = vec![label("refs/tags/v1.0.0", RefKind::Tag)];
         let shown = shapes(&snap, 600.0);
         let rect = |text: &str| return text_rect(&shown, text).unwrap();
         let (title, message) = (rect(TITLE_MESSAGE), rect("message 6"));
@@ -1537,8 +1543,8 @@ mod tests {
         let mut widths = [0.0; 3];
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let (short, long) = (
-                label("dev", RefKind::LocalBranch),
-                label("origin/feat/search", RefKind::RemoteBranch),
+                label("refs/heads/dev", RefKind::LocalBranch),
+                label("refs/remotes/origin/feat/search", RefKind::RemoteBranch),
             );
             widths = [vec![&short], vec![&long], vec![&short, &long]]
                 .map(|refs| return widest_w(ui.painter(), &refs));

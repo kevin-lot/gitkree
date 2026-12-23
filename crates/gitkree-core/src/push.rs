@@ -24,6 +24,8 @@ use crate::git_program::{
 };
 use crate::names::{
     BranchName,
+    LOCAL_PREFIX,
+    RefName,
     RemoteName,
 };
 use crate::settings::{
@@ -199,7 +201,7 @@ pub(crate) fn send(
 
 /// True when the reflog of the branch has the commit.
 fn had_commit(repo: &Repository, branch: &BranchName, commit: Oid) -> bool {
-    return repo.reflog(&branch.full()).is_ok_and(|log| {
+    return repo.reflog(branch.full().as_str()).is_ok_and(|log| {
         return log
             .iter()
             .any(|entry| return entry.id_new() == commit || entry.id_old() == commit);
@@ -266,17 +268,18 @@ fn target(repo: &Repository, branch: &BranchName) -> Result<Target, Refusal> {
         Some(UpstreamRemote::Remote(remote)) => remote,
     };
     let merge = repo
-        .branch_upstream_merge(&full)
+        .branch_upstream_merge(full.as_str())
         .map_err(|_none| return Refusal::NoUpstream)
         .or_error()?;
     let on_server = merge.as_str().unwrap_or_default();
-    if on_server != full {
-        let name = on_server
-            .strip_prefix(git::LOCAL_PREFIX)
-            .unwrap_or(on_server);
+    if on_server != full.as_str() {
+        let name = on_server.strip_prefix(LOCAL_PREFIX).unwrap_or(on_server);
         return Err(Refusal::OtherName(name.to_owned()));
     }
-    let tip = repo.refname_to_id(&full).map_err(Refusal::Git).or_error()?;
+    let tip = repo
+        .refname_to_id(full.as_str())
+        .map_err(Refusal::Git)
+        .or_error()?;
     let old = upstream_tip(repo, &full).or_error()?;
     let (ahead, behind) = repo
         .graph_ahead_behind(tip, old)
@@ -292,9 +295,9 @@ fn target(repo: &Repository, branch: &BranchName) -> Result<Target, Refusal> {
 }
 
 /// The last commit of the upstream of a local branch: its full name.
-fn upstream_tip(repo: &Repository, full: &str) -> Result<Oid, Refusal> {
+fn upstream_tip(repo: &Repository, full: &RefName) -> Result<Oid, Refusal> {
     let name = repo
-        .branch_upstream_name(full)
+        .branch_upstream_name(full.as_str())
         .map_err(|_none| return Refusal::NoUpstream)
         .or_error()?;
     match repo.refname_to_id(name.as_str().unwrap_or_default()) {

@@ -15,7 +15,10 @@ use crate::git::{
     self,
     OpenError,
 };
-use crate::names::BranchName;
+use crate::names::{
+    BranchName,
+    RefName,
+};
 use crate::rebase::{
     self,
     Plan,
@@ -108,26 +111,28 @@ pub fn forward(project: &Path, branch: &BranchName) -> Result<Pulled, Refusal> {
 ///
 /// # Errors
 /// When the fetch or the rebase is not possible.
-pub fn plan(project: &Path, branch: &BranchName, onto: &str) -> Result<Plan, Refusal> {
+pub fn plan(project: &Path, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     fetch(project, branch).or_error()?;
     return rebase::plan(project, branch, onto).map_err(Refusal::Rebase);
 }
 
 /// The full name of the upstream of a local branch.
-fn upstream(repo: &Repository, branch: &BranchName) -> Result<String, Refusal> {
+fn upstream(repo: &Repository, branch: &BranchName) -> Result<RefName, Refusal> {
     let name = repo
-        .branch_upstream_name(&branch.full())
+        .branch_upstream_name(branch.full().as_str())
         .map_err(|_none| return Refusal::NoUpstream)
         .or_error()?;
     let full = name
         .as_str()
-        .map_err(|_not_utf8| return Refusal::NoUpstream)
+        .ok()
+        .and_then(|text| return RefName::new(text).ok())
+        .ok_or(Refusal::NoUpstream)
         .or_error()?;
     // The fetch deletes a branch that the server does not have any more
-    repo.find_reference(full)
+    repo.find_reference(full.as_str())
         .map_err(|_gone| return Refusal::NoUpstream)
         .or_error()?;
-    return Ok(full.to_owned());
+    return Ok(full);
 }
 
 #[cfg(test)]
@@ -149,6 +154,7 @@ mod tests {
         TestFile,
         TestRemote,
         branch_name,
+        ref_name,
         remote_name,
         text_file,
     };
@@ -303,7 +309,12 @@ mod tests {
             &[text_file("a", "3"), text_file("b", "1")],
             &[tip(&server, MAIN)],
         );
-        let found = plan(&dir.path().join("clone"), &branch_name("main"), REMOTE).unwrap();
+        let found = plan(
+            &dir.path().join("clone"),
+            &branch_name("main"),
+            &ref_name(REMOTE),
+        )
+        .unwrap();
         assert_eq!(
             (found.written.len(), found.onto_tip),
             (1, third),

@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 use crate::names::{
     BranchName,
+    RefName,
     RemoteName,
     TagName,
 };
@@ -30,6 +31,10 @@ pub(crate) struct TestRepository {
 
 pub(crate) fn branch_name(name: &str) -> BranchName {
     return BranchName::new(name).unwrap();
+}
+
+pub(crate) fn ref_name(full: &str) -> RefName {
+    return RefName::new(full).unwrap();
 }
 
 pub(crate) fn remote_name(name: &str) -> RemoteName {

@@ -16,19 +16,18 @@ use git2::Oid;
 use gitkree_core::git::{
     self,
     Item,
-    LOCAL_PREFIX,
     RepoSnapshot,
     WorktreeInfo,
 };
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
 use gitkree_exit::OrNone as _;
 
 use crate::dialog::Topic;
 use crate::project_order;
-use crate::rebase_dialog::{
-    commits_text,
-    short_name,
-};
+use crate::rebase_dialog::commits_text;
 use crate::sidebar::{
     ItemAction,
     ORIGIN,
@@ -42,14 +41,13 @@ const GHOST_OFFSET: egui::Vec2 = egui::vec2(theme::LARGE, theme::MEDIUM);
 const GHOST_PADDING: egui::Vec2 = egui::vec2(theme::SMALL, theme::TINY);
 const PICK_COLOR: Color32 = theme::BLUE;
 const REBASE_COLOR: Color32 = Color32::from_rgb(127, 119, 221);
-const REMOTE_PREFIX: &str = "refs/remotes/";
 const SWITCH_COLOR: Color32 = theme::GREEN;
 
 /// What the user drags.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DragKind {
-    /// A local or a remote branch: its full name.
-    Branch(String),
+    /// A local or a remote branch.
+    Branch(RefName),
     /// Commits of the graph, the oldest first.
     Commits(Vec<Oid>),
     /// The title of `origin`.
@@ -61,7 +59,7 @@ pub(crate) enum DragKind {
 /// A thing that the user drags, and its project: a drop is possible only in its project.
 pub(crate) struct Dragged {
     /// The full names of the branches that have one of the commits: they do not get it again.
-    pub holders: Vec<String>,
+    pub holders: Vec<RefName>,
     pub kind: DragKind,
     pub project: PathBuf,
 }
@@ -86,24 +84,20 @@ pub(crate) fn accept(response: &egui::Response, offer: Option<Offer>) -> Option<
 pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
     match &dragged.kind {
         DragKind::Branch(full) => {
-            let branch = BranchName::new(full.strip_prefix(LOCAL_PREFIX).or_none()?)
-                .ok()
+            let branch = full.local_branch().or_none()?;
+            let onto = item
+                .full_name()
+                .filter(|other| return other != full)
                 .or_none()?;
-            let is_other = item.key.starts_with("refs/") && item.key != *full;
-            return is_other.then(|| {
-                return Offer {
-                    action: ItemAction::Open(Topic::Rebase {
-                        branch,
-                        onto: item.key.clone(),
-                    }),
-                    color: REBASE_COLOR,
-                    label: "rebase onto",
-                };
+            return Some(Offer {
+                action: ItemAction::Open(Topic::Rebase { branch, onto }),
+                color: REBASE_COLOR,
+                label: "rebase onto",
             });
         }
         DragKind::Commits(commits) => {
             let branch = item.local_branch().or_none()?;
-            return (!dragged.holders.contains(&item.key)).then(|| {
+            return (!dragged.holders.contains(&branch.full())).then(|| {
                 return Offer {
                     action: ItemAction::Pick(commits.clone(), branch),
                     color: PICK_COLOR,
@@ -144,23 +138,26 @@ pub(crate) fn ghost(ctx: &egui::Context) {
 
 /// The worktree that has the branch, or the local branch of a remote branch: git keeps a branch in one
 /// worktree only.
-pub(crate) fn holder<'snap>(snap: &'snap RepoSnapshot, full: &str) -> Option<&'snap WorktreeInfo> {
-    let key = format!("{LOCAL_PREFIX}{}", local_name(full));
+pub(crate) fn holder<'snap>(
+    snap: &'snap RepoSnapshot,
+    full: &RefName,
+) -> Option<&'snap WorktreeInfo> {
+    let local = BranchName::new(local_name(full)).ok();
     let position = snap
         .items
         .iter()
-        .find(|item| return item.key == key)
+        .find(|item| return local.is_some() && item.local_branch() == local)
         .and_then(|item| return item.worktree)
         .or_none()?;
     return snap.worktrees.get(position);
 }
 
 /// The short name of a local branch, or of the local branch that a remote branch gives.
-pub(crate) fn local_name(full: &str) -> &str {
+pub(crate) fn local_name(full: &RefName) -> &str {
     return full
-        .strip_prefix(REMOTE_PREFIX)
+        .remote_branch()
         .and_then(|remote| return remote.split_once('/'))
-        .map_or_else(|| return short_name(full), |(_, branch)| return branch);
+        .map_or_else(|| return full.short(), |(_, branch)| return branch);
 }
 
 /// Starts the drag of a thing of a project.
@@ -216,7 +213,7 @@ fn ghost_at(ctx: &egui::Context, name: String, pos: egui::Pos2) {
 /// The name of the thing that follows the pointer.
 fn ghost_name(kind: &DragKind) -> String {
     match kind {
-        DragKind::Branch(full) => return short_name(full).to_owned(),
+        DragKind::Branch(full) => return full.short().to_owned(),
         DragKind::Commits(commits) => return commits_name(commits),
         DragKind::Origin => return ORIGIN.to_owned(),
         DragKind::Worktree(folder) => return folder_name(folder),
@@ -224,14 +221,14 @@ fn ghost_name(kind: &DragKind) -> String {
 }
 
 /// The full names of the branches that have one of the commits.
-fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<String> {
+fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<RefName> {
     match kind {
         DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => return Vec::new(),
         DragKind::Commits(commits) => {
             return commits
                 .iter()
                 .flat_map(|oid| return snap.items_with(*oid))
-                .map(|item| return item.key.clone())
+                .filter_map(Item::full_name)
                 .collect();
         }
     }
@@ -247,7 +244,10 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::{
+        branch_name,
+        ref_name,
+    };
 
     #[test]
     fn a_commit_goes_on_a_local_branch_that_does_not_have_it() {
@@ -268,7 +268,7 @@ mod tests {
         let mut remote = snap.items[1].clone();
         remote.key = "refs/remotes/origin/fix".to_owned();
         assert_eq!(on(&remote, &dragged), None, "a remote branch");
-        dragged.holders = vec!["refs/heads/fix".to_owned()];
+        dragged.holders = vec![ref_name("refs/heads/fix")];
         assert_eq!(on(&snap.items[1], &dragged), None, "it has the commit");
         let on_title = worktree_offer(&snap, Path::new("/wt/cart"), &dragged.kind);
         assert_eq!(on_title, None, "the name of a worktree");
@@ -278,7 +278,7 @@ mod tests {
     fn a_drag_of_a_different_project_is_ignored() {
         let snap = snapshot();
         let ctx = theme::tests::context();
-        let kind = DragKind::Branch("refs/heads/fix".to_owned());
+        let kind = DragKind::Branch(ref_name("refs/heads/fix"));
         for (project, expected) in [("/wt/shop", Some(kind.clone())), ("/other", None)] {
             egui::DragAndDrop::set_payload(
                 &ctx,
@@ -297,7 +297,7 @@ mod tests {
     fn holder_also_knows_the_local_branch_of_a_remote_one() {
         let snap = snapshot();
         let folder = |full: &str| {
-            return holder(&snap, full).map(|worktree| return worktree.path.clone());
+            return holder(&snap, &ref_name(full)).map(|worktree| return worktree.path.clone());
         };
         let cart = Some(PathBuf::from("/wt/cart"));
         assert_eq!(folder("refs/heads/feat/cart"), cart);
@@ -313,7 +313,7 @@ mod tests {
                 is_rewritten: false,
                 key: key.to_owned(),
                 kind: ItemKind::LocalBranch,
-                name: short_name(key).to_owned(),
+                name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
                 worktree,
             };

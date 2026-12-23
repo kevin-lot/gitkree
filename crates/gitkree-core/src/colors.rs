@@ -6,17 +6,16 @@ use std::collections::{
     HashSet,
 };
 
-use crate::git::{
-    Item,
+use crate::git::Item;
+use crate::names::{
     LOCAL_PREFIX,
+    REMOTE_PREFIX,
+    RemoteName,
 };
-use crate::names::RemoteName;
 use crate::settings::Settings;
 
 /// The number of the colors of the branches.
 pub const COLOR_COUNT: usize = 12;
-
-const REMOTE_PREFIX: &str = "refs/remotes/";
 
 /// For each item, the number of its color. An item that owns no commit has none: it takes no color from the
 /// others. `owners` has the positions of the items that own a commit.
