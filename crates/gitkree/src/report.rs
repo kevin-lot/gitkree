@@ -1,0 +1,622 @@
+//! The report of an action: its text, if it is an error, and what puts things back.
+
+use std::path::Path;
+
+use git2::Oid;
+
+use crate::drag::commits_name;
+use crate::rebase_dialog::commits_text;
+use crate::worker::AddedWorktree;
+use gitkree_core::checkout::SwitchError;
+use gitkree_core::commit;
+use gitkree_core::delete;
+use gitkree_core::delete_remote_branch;
+use gitkree_core::fetch;
+use gitkree_core::git;
+use gitkree_core::names::BranchName;
+use gitkree_core::pick::{
+    self,
+    Picked,
+};
+use gitkree_core::pull;
+use gitkree_core::push::{
+    self,
+    ForcePlan,
+};
+use gitkree_core::rebase::{
+    Plan,
+    Rebased,
+    Refusal,
+};
+use gitkree_core::reset::{
+    self,
+    Order,
+};
+use gitkree_core::rewrite::{
+    self,
+    Edit,
+};
+use gitkree_core::settings::{
+    Change,
+    WriteError,
+};
+use gitkree_core::{
+    tag,
+    undo,
+    worktree,
+};
+
+pub(crate) enum Kind {
+    Error,
+    Info,
+}
+
+pub(crate) struct Report {
+    pub kind: Kind,
+    pub text: String,
+    /// What puts the branch back: the card then has a button.
+    pub undo: Option<undo::Order>,
+}
+
+impl Report {
+    pub(crate) const fn done(text: String) -> Self {
+        return Self {
+            kind: Kind::Info,
+            text,
+            undo: None,
+        };
+    }
+
+    pub(crate) const fn failed(text: String) -> Self {
+        return Self {
+            kind: Kind::Error,
+            text,
+            undo: None,
+        };
+    }
+
+    pub(crate) fn with_undo(mut self, undo: undo::Order) -> Self {
+        self.undo = Some(undo);
+        return self;
+    }
+}
+
+pub(crate) fn added(result: &Result<AddedWorktree, SwitchError>) -> Report {
+    match result {
+        Err(error) => return Report::failed(format!("No worktree: {error}")),
+        Ok(added) => {
+            let folder = added.folder.display();
+            return Report::done(format!(
+                "Created the worktree {folder} for {}",
+                added.branch
+            ));
+        }
+    }
+}
+
+pub(crate) fn committed(result: &Result<commit::Created, commit::Refusal>) -> Report {
+    match result {
+        Err(refusal) => {
+            let messages = refusal.to_string();
+            let last = messages.lines().last().unwrap_or_default();
+            return Report::failed(format!("No commit: {last}"));
+        }
+        Ok(commit::Created {
+            amended: None,
+            branch,
+            oid,
+        }) => {
+            let id = git::short_id(*oid);
+            return Report::done(format!("Committed {id} on {branch}"));
+        }
+        Ok(commit::Created {
+            amended: Some(old),
+            branch,
+            oid,
+        }) => {
+            let id = git::short_id(*oid);
+            let back = undo::Order {
+                branch: branch.clone(),
+                from: *oid,
+                is_soft: true,
+                to: *old,
+            };
+            return Report::done(format!("Amended the last commit of {branch}: {id}"))
+                .with_undo(back);
+        }
+    }
+}
+
+pub(crate) fn deleted(branch: &BranchName, result: &Result<Oid, delete::Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No deletion of {branch}: {refusal}")),
+        Ok(tip) => {
+            let id = git::short_id(*tip);
+            return Report::done(format!(
+                "Deleted {branch}. It was at {id}: git branch {branch} {id} brings it back"
+            ));
+        }
+    }
+}
+
+pub(crate) fn deleted_on_remote(
+    plan: &delete_remote_branch::Plan,
+    result: &Result<(), delete_remote_branch::Refusal>,
+) -> Report {
+    let target = &plan.target;
+    match result {
+        Err(refusal) => return Report::failed(format!("No deletion of {target}: {refusal}")),
+        Ok(()) => {
+            let id = git::short_id(plan.tip);
+            return Report::done(format!(
+                "Deleted {target}. It was at {id}: git push {} {id}:refs/heads/{} brings it back",
+                target.remote, target.branch
+            ));
+        }
+    }
+}
+
+pub(crate) fn fetched(result: &Result<usize, fetch::Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("Fetch failed: {refusal}")),
+        Ok(0) => return Report::done("Fetched: nothing new".to_owned()),
+        Ok(1) => return Report::done("Fetched: 1 branch changed".to_owned()),
+        Ok(count) => return Report::done(format!("Fetched: {count} branches changed")),
+    }
+}
+
+pub(crate) fn forced(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> Report {
+    match result {
+        Err(refusal) => {
+            return Report::failed(format!("No force push of {}: {refusal}", plan.branch));
+        }
+        Ok(()) => {
+            return Report::done(format!(
+                "Force pushed {}: {}. {} was at {}",
+                plan.branch,
+                commits_text(plan.commits),
+                plan.remote,
+                git::short_id(plan.old)
+            ));
+        }
+    }
+}
+
+pub(crate) fn picked(
+    commits: &[Oid],
+    branch: &BranchName,
+    result: &Result<Picked, pick::Refusal>,
+) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No cherry-pick on {branch}: {refusal}")),
+        Ok(done) => {
+            let text = format!(
+                "Applied {} on {branch}. It was at {}",
+                commits_name(commits),
+                git::short_id(done.old_tip)
+            );
+            return Report::done(text).with_undo(back(branch, [done.new_tip, done.old_tip]));
+        }
+    }
+}
+
+pub(crate) fn pruned(result: &Result<usize, worktree::Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No prune: {refusal}")),
+        Ok(count) => return Report::done(format!("Pruned {count} missing worktrees")),
+    }
+}
+
+pub(crate) fn pulled(branch: &BranchName, result: &Result<pull::Pulled, pull::Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No pull of {branch}: {refusal}")),
+        Ok(done) if done.commits == 0 => {
+            return Report::done(format!("Pulled {branch}: nothing new"));
+        }
+        Ok(done) => {
+            return Report::done(format!(
+                "Pulled {branch}: {}. It was at {}",
+                commits_text(done.commits),
+                git::short_id(done.old)
+            ));
+        }
+    }
+}
+
+pub(crate) fn pushed(branch: &BranchName, result: &Result<usize, push::Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No push of {branch}: {refusal}")),
+        Ok(0) => return Report::done(format!("Pushed {branch}: nothing new")),
+        Ok(count) => return Report::done(format!("Pushed {branch}: {}", commits_text(*count))),
+    }
+}
+
+pub(crate) fn rebased(plan: &Plan, result: &Result<Rebased, Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No rebase of {}: {refusal}", plan.branch)),
+        Ok(done) => {
+            let text = format!(
+                "Rebased {} onto {}: {}. It was at {}",
+                plan.branch,
+                plan.onto.short(),
+                commits_text(done.commits),
+                git::short_id(plan.tip)
+            );
+            return Report::done(text).with_undo(back(&plan.branch, [done.new_tip, plan.tip]));
+        }
+    }
+}
+
+pub(crate) fn removed(folder: &Path, result: &Result<(), worktree::Refusal>) -> Report {
+    let path = folder.display();
+    match result {
+        Err(refusal) => return Report::failed(format!("No removal of {path}: {refusal}")),
+        Ok(()) => return Report::done(format!("Removed the worktree {path}")),
+    }
+}
+
+pub(crate) fn reset(order: &Order, result: &Result<(), reset::Refusal>) -> Report {
+    match result {
+        Err(refusal) => return Report::failed(format!("No reset of {}: {refusal}", order.branch)),
+        Ok(()) => {
+            let text = format!(
+                "Reset {} to {}. It was at {}",
+                order.branch,
+                git::short_id(order.target),
+                git::short_id(order.tip)
+            );
+            let undo = undo::Order {
+                branch: order.branch.clone(),
+                from: order.target,
+                is_soft: true,
+                to: order.tip,
+            };
+            return Report::done(text).with_undo(undo);
+        }
+    }
+}
+
+pub(crate) fn rewritten(order: &rewrite::Order, result: &Result<Oid, rewrite::Refusal>) -> Report {
+    let branch = &order.branch;
+    let (done, name) = match &order.edit {
+        Edit::Message { commit, .. } => (
+            format!("Changed the message of {}", git::short_id(*commit)),
+            "new message",
+        ),
+        Edit::MoveDown(commit) => (format!("Moved {} down", git::short_id(*commit)), "move"),
+        Edit::MoveUp(commit) => (format!("Moved {} up", git::short_id(*commit)), "move"),
+        Edit::Revert { commit, .. } => (format!("Reverted {}", git::short_id(*commit)), "revert"),
+        Edit::Squash { newest, oldest, .. } => (
+            format!(
+                "Squashed {} to {}",
+                git::short_id(*oldest),
+                git::short_id(*newest)
+            ),
+            "squash",
+        ),
+    };
+    match result {
+        Err(refusal) => return Report::failed(format!("No {name} on {branch}: {refusal}")),
+        Ok(new_tip) => {
+            let old = git::short_id(order.tip);
+            return Report::done(format!("{done} on {branch}. It was at {old}"))
+                .with_undo(back(branch, [*new_tip, order.tip]));
+        }
+    }
+}
+
+pub(crate) fn set(change: &Change, result: &Result<(), WriteError>) -> Report {
+    match (result, change) {
+        (Err(error), _) => return Report::failed(error.to_string()),
+        (Ok(()), Change::Create { at, name }) => {
+            return Report::done(format!("Created {name} at {}", git::short_id(*at)));
+        }
+        (Ok(()), Change::Origin(_)) => {
+            return Report::done("Changed the URL of origin".to_owned());
+        }
+        (Ok(()), Change::Rename { from, to }) => {
+            return Report::done(format!("Renamed {from} to {to}"));
+        }
+        (Ok(()), Change::Upstream { branch, upstream }) => {
+            let text = upstream.as_ref().map_or_else(
+                || return format!("{branch} has no upstream"),
+                |name| return format!("The upstream of {branch} is {name}"),
+            );
+            return Report::done(text);
+        }
+    }
+}
+
+pub(crate) fn switched(result: &Result<BranchName, SwitchError>) -> Report {
+    match result {
+        Err(error) => return Report::failed(format!("No switch: {error}")),
+        Ok(local) => return Report::done(format!("Switched to {local}")),
+    }
+}
+
+pub(crate) fn tagged(order: &tag::Order, result: &Result<(), tag::Refusal>) -> Report {
+    let name = &order.name;
+    match (result, &order.remote) {
+        (Err(refusal), _) => return Report::failed(format!("Tag {name}: {refusal}")),
+        (Ok(()), None) => {
+            let id = git::short_id(order.at);
+            return Report::done(format!("Created the tag {name} at {id}"));
+        }
+        (Ok(()), Some(remote)) => {
+            return Report::done(format!("Created the tag {name}, and pushed it to {remote}"));
+        }
+    }
+}
+
+pub(crate) fn undone(order: &undo::Order, result: &Result<(), undo::Refusal>) -> Report {
+    let branch = &order.branch;
+    match result {
+        Err(refusal) => return Report::failed(format!("No undo on {branch}: {refusal}")),
+        Ok(()) => {
+            let id = git::short_id(order.to);
+            return Report::done(format!("{branch} is back at {id}"));
+        }
+    }
+}
+
+/// The order that moves a branch back, with its files.
+fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
+    return undo::Order {
+        branch: branch.clone(),
+        from,
+        is_soft: false,
+        to,
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commit_menu::tests::{
+        branch_name,
+        ref_name,
+        remote_name,
+        tag_name,
+    };
+
+    #[test]
+    fn committed_gives_the_last_line_of_a_hook() {
+        let failed = commit::Refusal::Failed("a: bad format\nfailed".to_owned());
+        let refused = committed(&Err(failed));
+        assert_eq!(refused.text, "No commit: failed");
+        assert!(matches!(refused.kind, Kind::Error));
+    }
+
+    #[test]
+    fn committed_has_an_undo_only_for_an_amend() {
+        let [oid, old] = [0xab, 1].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let mut created = commit::Created {
+            amended: None,
+            branch: branch_name("shop"),
+            oid,
+        };
+        let first = committed(&Ok(created.clone()));
+        assert_eq!(first.text, "Committed abababab on shop");
+        assert_eq!(first.undo, None);
+        assert!(matches!(first.kind, Kind::Info));
+        created.amended = Some(old);
+        let amended = committed(&Ok(created));
+        assert_eq!(amended.text, "Amended the last commit of shop: abababab");
+        let soft = undo::Order {
+            branch: branch_name("shop"),
+            from: oid,
+            is_soft: true,
+            to: old,
+        };
+        assert_eq!(amended.undo, Some(soft));
+    }
+
+    #[test]
+    fn deleted_gives_the_command_that_brings_the_branch_back() {
+        let tip = Oid::from_bytes(&[1; 20]).unwrap();
+        assert_eq!(
+            deleted(&branch_name("feature"), &Ok(tip)).text,
+            "Deleted feature. It was at 01010101: git branch feature 01010101 brings it back"
+        );
+        assert_eq!(
+            deleted(&branch_name("feature"), &Err(delete::Refusal::Head)).text,
+            "No deletion of feature: it is the HEAD of the repository"
+        );
+    }
+
+    #[test]
+    fn deleted_on_remote_gives_the_command_that_brings_the_branch_back() {
+        let plan = delete_remote_branch::Plan {
+            keeper: None,
+            lost: 1,
+            target: delete_remote_branch::Target {
+                branch: branch_name("feat/cart"),
+                remote: remote_name("fork"),
+            },
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+        };
+        assert_eq!(
+            deleted_on_remote(&plan, &Ok(())).text,
+            "Deleted fork/feat/cart. It was at 01010101: git push fork \
+             01010101:refs/heads/feat/cart brings it back"
+        );
+        assert_eq!(
+            deleted_on_remote(&plan, &Err(delete_remote_branch::Refusal::MainBranch)).text,
+            "No deletion of fork/feat/cart: gitkree never deletes the main branch"
+        );
+    }
+
+    #[test]
+    fn fetched_gives_the_number_of_the_branches() {
+        assert_eq!(fetched(&Ok(0)).text, "Fetched: nothing new");
+        assert_eq!(fetched(&Ok(1)).text, "Fetched: 1 branch changed");
+        assert_eq!(fetched(&Ok(3)).text, "Fetched: 3 branches changed");
+        assert_eq!(
+            fetched(&Err(fetch::Refusal::NoRemote)).text,
+            "Fetch failed: the project has no remote"
+        );
+    }
+
+    #[test]
+    fn picked_gives_the_old_commit() {
+        let [old_tip, new_tip, oid] =
+            [1, 2, 3].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let branch = branch_name("feature");
+        let applied = picked(&[oid], &branch, &Ok(Picked { new_tip, old_tip }));
+        assert_eq!(
+            applied.text,
+            "Applied 03030303 on feature. It was at 01010101"
+        );
+        assert_eq!(applied.undo, Some(back(&branch, [new_tip, old_tip])));
+        let refused = picked(&[oid], &branch, &Err(pick::Refusal::Merge));
+        assert_eq!(
+            refused.text,
+            "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
+        );
+        assert_eq!(refused.undo, None);
+    }
+
+    #[test]
+    fn pulled_gives_the_count_and_the_old_commit() {
+        let old = Oid::from_bytes(&[1; 20]).unwrap();
+        let text = |commits: usize| {
+            return pulled(&branch_name("feature"), &Ok(pull::Pulled { commits, old })).text;
+        };
+        assert_eq!(text(0), "Pulled feature: nothing new");
+        assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
+        let refused = pulled(
+            &branch_name("feature"),
+            &Err(fetch::Refusal::Unknown("fork".to_owned()).into()),
+        )
+        .text;
+        assert_eq!(
+            refused,
+            "No pull of feature: the project has no remote with the name fork"
+        );
+    }
+
+    #[test]
+    fn pushed_gives_the_count_or_the_refusal() {
+        assert_eq!(
+            pushed(&branch_name("feature"), &Ok(0)).text,
+            "Pushed feature: nothing new"
+        );
+        assert_eq!(
+            pushed(&branch_name("feature"), &Ok(1)).text,
+            "Pushed feature: 1 commit"
+        );
+        assert_eq!(
+            pushed(
+                &branch_name("feature"),
+                &Err(push::Refusal::OtherName("shop".to_owned()))
+            )
+            .text,
+            "No push of feature: its upstream has an other name, shop: push it with git"
+        );
+    }
+
+    #[test]
+    fn rebased_gives_the_old_commit() {
+        let [tip, new_tip] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let plan = Plan {
+            branch: branch_name("feature"),
+            onto: ref_name("refs/remotes/origin/main"),
+            onto_tip: tip,
+            pushed: 0,
+            skipped: Vec::new(),
+            tip,
+            written: vec!["one".to_owned(), "two".to_owned()],
+        };
+        let done = Rebased {
+            commits: 1,
+            new_tip,
+        };
+        let moved = rebased(&plan, &Ok(done));
+        assert_eq!(
+            moved.text,
+            "Rebased feature onto origin/main: 1 commit. It was at 01010101"
+        );
+        assert_eq!(moved.undo, Some(back(&plan.branch, [new_tip, tip])));
+        let refused = rebased(&plan, &Err(Refusal::Moved)).text;
+        assert!(refused.starts_with("No rebase of feature: "), "{refused}");
+    }
+
+    #[test]
+    fn removed_and_pruned_give_the_folder_and_the_count() {
+        let folder = Path::new("/dev/.worktrees/project-feature");
+        assert_eq!(
+            removed(folder, &Ok(())).text,
+            "Removed the worktree /dev/.worktrees/project-feature"
+        );
+        let locked = removed(folder, &Err(worktree::Refusal::Locked)).text;
+        assert_eq!(
+            locked,
+            "No removal of /dev/.worktrees/project-feature: the worktree is locked: unlock it with \
+             git worktree unlock"
+        );
+        assert_eq!(pruned(&Ok(2)).text, "Pruned 2 missing worktrees");
+    }
+
+    #[test]
+    fn reset_gives_the_old_commit() {
+        let order = Order {
+            branch: branch_name("feature"),
+            target: Oid::from_bytes(&[2; 20]).unwrap(),
+            tip: Oid::from_bytes(&[1; 20]).unwrap(),
+        };
+        let moved = reset(&order, &Ok(()));
+        assert_eq!(moved.text, "Reset feature to 02020202. It was at 01010101");
+        let soft = undo::Order {
+            branch: branch_name("feature"),
+            from: order.target,
+            is_soft: true,
+            to: order.tip,
+        };
+        assert_eq!(moved.undo, Some(soft));
+        let refused = reset(&order, &Err(reset::Refusal::Moved)).text;
+        assert!(refused.starts_with("No reset of feature: "), "{refused}");
+    }
+
+    #[test]
+    fn rewritten_gives_the_old_commit() {
+        let [at, new_tip] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let order = rewrite::Order {
+            branch: branch_name("shop"),
+            edit: Edit::MoveUp(at),
+            tip: at,
+        };
+        let moved = rewritten(&order, &Ok(new_tip));
+        assert_eq!(moved.text, "Moved 01010101 up on shop. It was at 01010101");
+        assert_eq!(moved.undo, Some(back(&order.branch, [new_tip, at])));
+        assert_eq!(
+            rewritten(&order, &Err(rewrite::Refusal::SameLines)).text,
+            "No move on shop: the two commits change the same lines"
+        );
+    }
+
+    #[test]
+    fn set_does_not_show_the_url() {
+        let change = Change::Origin("https://me:secret@example.invalid/a.git".to_owned());
+        assert_eq!(set(&change, &Ok(())).text, "Changed the URL of origin");
+        let refused = set(&change, &Err(WriteError::InvalidUrl)).text;
+        assert!(!refused.contains("secret"), "{refused}");
+    }
+
+    #[test]
+    fn tagged_tells_if_the_tag_is_pushed() {
+        let mut order = tag::Order {
+            at: Oid::from_bytes(&[1; 20]).unwrap(),
+            name: tag_name("v1"),
+            remote: None,
+        };
+        assert_eq!(
+            tagged(&order, &Ok(())).text,
+            "Created the tag v1 at 01010101"
+        );
+        order.remote = Some(remote_name("origin"));
+        assert_eq!(
+            tagged(&order, &Ok(())).text,
+            "Created the tag v1, and pushed it to origin"
+        );
+    }
+}

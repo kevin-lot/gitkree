@@ -11,8 +11,8 @@ data **and** a behaviour. One pull request for each item, and no change of the b
 2. **Screen of a test** ([0044](decision/0044-egui-kittest-for-the-tests-of-the-ui.md)): `egui_kittest`, the library of
    egui, shows the frames and plays the mouse and the keyboard. `screen.rs` adds what the app needs. The code is
    written. The tests of the next items do not depend on the structure of the code.
-3. **Report of an action**: the project, success or error, the text and the undo. Now 16 functions `receive_…` of
-   `app.rs` each make it from a result.
+3. **Report of an action**: success or error, the text and the undo. `report.rs` has the type and one function for each
+   action, which reads the result one time. The code is written.
 4. **Dialog**: the window, Esc, and the rule for Enter. The line of its buttons is done
    ([0042](decision/0042-one-line-of-buttons-to-confirm.md)). Now 11 files have the same
    `show`, and `dialog.rs` has one more function for each of them. Two parts have their own type:
@@ -32,7 +32,7 @@ data **and** a behaviour. One pull request for each item, and no change of the b
 
 Do not group these. They look the same, but they have no common behaviour:
 - the `Refusal` enums of the core: each one lists the errors of its own function;
-- the `…_text` functions: each one is a sentence;
+- the functions of `report.rs`: each one is a different sentence;
 - the functions of `git_command.rs`: each one is a different command;
 - two lines that are the same in some places, such as a weak label or a red text.
 
