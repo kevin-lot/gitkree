@@ -16,6 +16,7 @@ How gitkree is built, and the rules for new code.
 |---|---|
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
+| `gitkree-core/src/names.rs` | The types of the names of git: a branch, a remote, a tag, a full name. Each `new` checks the name. |
 | `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch. |
 | `gitkree-core/src/delete_remote_branch.rs` | Deletes a branch of a remote: the plan, then the push. |
 | `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
