@@ -25,6 +25,7 @@ use gitkree_core::tag::{
     Refusal,
 };
 
+use crate::button;
 use crate::theme;
 
 const WIDTH: f32 = 420.0;
@@ -121,11 +122,11 @@ impl TagDialog {
         }
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let create = line.add_enabled(answered.is_some(), theme::main_button("Create"));
+            let create = line.add_enabled(answered.is_some(), button::main("Create"));
             if create.clicked() || is_entered {
                 answer = answered;
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

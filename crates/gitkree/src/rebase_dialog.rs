@@ -19,6 +19,7 @@ use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 use gitkree_core::squash::Skipped;
 
+use crate::button;
 use crate::theme;
 
 /// The most height of the list of the commits: a longer one scrolls.
@@ -108,11 +109,11 @@ impl RebaseDialog {
             .and_then(|plan| return plan.as_ref().ok());
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let run = line.add_enabled(plan.is_some(), theme::main_button("Rebase"));
+            let run = line.add_enabled(plan.is_some(), button::main("Rebase"));
             if run.clicked() {
                 answer = plan.cloned().map(Answer::Run);
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

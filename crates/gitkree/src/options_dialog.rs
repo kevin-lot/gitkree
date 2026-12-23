@@ -27,6 +27,7 @@ use serde::{
     Serialize,
 };
 
+use crate::button;
 use crate::theme::{
     self,
     Choice,
@@ -204,11 +205,11 @@ impl OptionsDialog {
         }
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let save = line.add_enabled(options.is_some(), theme::main_button("Save"));
+            let save = line.add_enabled(options.is_some(), button::main("Save"));
             if save.clicked() || is_entered {
                 answer = options.map(Answer::Save);
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

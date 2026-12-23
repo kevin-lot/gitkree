@@ -19,6 +19,7 @@ use gitkree_core::delete::{
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
 
+use crate::button;
 use crate::rebase_dialog::{
     changes_places,
     commits_text,
@@ -102,11 +103,11 @@ impl DeleteDialog {
         let mut answer = self.is_new.then_some(Answer::Plan);
         self.is_new = false;
         theme::end_buttons(ui, |line| {
-            let delete = line.add_enabled(tip.is_some(), egui::Button::new("Delete"));
+            let delete = line.add_enabled(tip.is_some(), button::normal("Delete"));
             if delete.clicked() || is_entered {
                 answer = tip.map(Answer::Run);
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

@@ -24,6 +24,7 @@ use gitkree_core::settings::{
     WriteError,
 };
 
+use crate::button;
 use crate::theme;
 
 /// The height of the list of the remote branches.
@@ -203,12 +204,11 @@ impl SettingsDialog {
         }
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let save =
-                line.add_enabled(saved.is_some(), theme::main_button(save_label(&self.field)));
+            let save = line.add_enabled(saved.is_some(), button::main(save_label(&self.field)));
             if save.clicked() || is_entered {
                 answer = saved;
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

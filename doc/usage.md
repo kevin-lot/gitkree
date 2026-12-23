@@ -13,7 +13,7 @@ gitkree --version            # no UI: writes the version
 
 To start it from the sources without an install, use `cargo run --` in place of `gitkree`.
 
-To add a repository, click "Add repository…" at the bottom of the sidebar, or drag a folder into the
+To add a repository, click "Add repository…" at the top of the sidebar, or drag a folder into the
 window. If the folder is a linked worktree, gitkree finds its main repository.
 
 The app saves the projects every 30 seconds, and when it stops.
@@ -54,7 +54,7 @@ The sidebar becomes wider by itself to show the names of the active project, up 
 border to make it wider. The app keeps the width of the sidebar and of the details.
 
 ### Theme
-Click the gear at the bottom of the sidebar, then choose a `Theme`: `Auto`, `Light` or `Dark`. `Auto` follows the theme
+Click the gear at the top of the sidebar, then choose a `Theme`: `Auto`, `Light` or `Dark`. `Auto` follows the theme
 of the system. For stronger lines and texts, put `Contrast` on `High`. A click shows the theme at once: click `Save` to
 keep it. On Linux, `Auto` needs the XDG desktop portal, which GNOME and KDE have. Without it, the app is dark.
 
@@ -99,7 +99,7 @@ Drag a branch onto "new worktree", and write the name of the worktree. The dialo
 refused when the folder exists.
 
 The folder is `../.worktrees/{project}/{branch}`, from the folder of the project. To change it for all the projects,
-click the gear at the bottom of the sidebar, and write a different pattern in "Worktrees folder":
+click the gear at the top of the sidebar, and write a different pattern in "Worktrees folder":
 
 | Pattern | Folder for `feat/cart` of `~/dev/shop` |
 |---|---|

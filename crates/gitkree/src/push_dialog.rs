@@ -17,6 +17,7 @@ use gitkree_core::push::{
     Refusal,
 };
 
+use crate::button;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 
@@ -92,11 +93,11 @@ impl PushDialog {
         let mut answer = self.is_new.then_some(Answer::Plan);
         self.is_new = false;
         theme::end_buttons(ui, |line| {
-            let push = line.add_enabled(plan.is_some(), egui::Button::new("Force push"));
+            let push = line.add_enabled(plan.is_some(), button::normal("Force push"));
             if push.clicked() {
                 answer = plan.cloned().map(Answer::Run);
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

@@ -139,7 +139,7 @@ const TITLE_AGE: &str = "age";
 const TITLE_BRANCH: &str = "branch";
 const TITLE_GRAPH: &str = "graph";
 /// The height of the row of the titles, with its line: the line of the first row of the details is at the same height.
-const TITLE_H: f32 = theme::ROW_H + theme::MEDIUM;
+const TITLE_H: f32 = theme::HEADER_H;
 const TITLE_MESSAGE: &str = "message";
 const TITLE_TAG: &str = "tag";
 

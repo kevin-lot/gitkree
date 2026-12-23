@@ -25,7 +25,9 @@ it active, and closes the others. A click on the title of the open project does 
 - A drag of the title of a project changes the order of the projects. A blue line shows its new place, and the name
   follows the pointer. A drop out of the sidebar, or `Esc`, changes nothing. Near the top or the bottom of a long list,
   the list scrolls.
-- The button "Add repository…" is at the bottom of the sidebar, and stays there when the list scrolls.
+- The button "Add repository…" and the gear are at the top of the sidebar, and stay there when the list scrolls. The line
+  below them is at the height of the one of the [titles of the graph](graph-titles.md).
+- The projects touch the two sides of the sidebar: lines divide the sections.
   The window has no toolbar.
 
 ### Items

@@ -17,6 +17,7 @@ use gitkree_core::delete_remote_branch::{
     Target,
 };
 
+use crate::button;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 
@@ -112,11 +113,11 @@ impl DeleteRemoteBranchDialog {
         theme::end_buttons(ui, |line| {
             let text = RichText::new(format!("Delete on {}", self.target.remote))
                 .color(line.visuals().error_fg_color);
-            let delete = line.add_enabled(confirmed.is_some(), egui::Button::new(text));
+            let delete = line.add_enabled(confirmed.is_some(), button::normal(text));
             if delete.clicked() {
                 answer = confirmed.cloned().map(Answer::Run);
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

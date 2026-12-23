@@ -22,7 +22,7 @@ A thin line at the bottom of the window, over its full width, shows the active p
 - With a command, the folder takes half of the free space at most.
 - The text is gray, with the size of the other texts.
 - Without a project that is ready, the line is empty and keeps its height.
-- The button "Add repository…" is not here: it is at the bottom of the [sidebar](sidebar-items.md).
+- The button "Add repository…" is not here: it is at the top of the [sidebar](sidebar-items.md).
 
 ### Last git command
 The footer shows the last command of the active project, such as `git push origin feat/cart`. The reason is in

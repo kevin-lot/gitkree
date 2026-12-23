@@ -32,6 +32,8 @@ pub(crate) const FIELD_MARGIN: Margin = Margin::same(8);
 /// The space around the content of the footer: it is a thin line.
 pub(crate) const FOOTER_MARGIN: Margin = Margin::symmetric(16, 4);
 pub(crate) const GREEN: Color32 = Color32::from_rgb(29, 158, 117);
+/// The height of the first line of a panel, with the space above its line: the lines of the panels are aligned.
+pub(crate) const HEADER_H: f32 = ROW_H + MEDIUM;
 /// The space around the content of a dialog.
 pub(crate) const LARGE: f32 = 24.0;
 /// The space between two blocks.
@@ -221,11 +223,6 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
         return color.lerp_to_gamma(Color32::WHITE, INK);
     }
     return color.lerp_to_gamma(Color32::BLACK, INK);
-}
-
-/// The button of the main action of a dialog or of a form. An action that deletes something has a normal one.
-pub(crate) fn main_button(text: &str) -> egui::Button<'_> {
-    return egui::Button::new(text).selected(true);
 }
 
 /// A dialog over the window, with space around its content.
