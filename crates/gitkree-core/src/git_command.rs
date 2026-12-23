@@ -166,7 +166,19 @@ pub fn prune(project: &Path) -> Vec<GitCommand> {
 #[must_use]
 pub fn rebase(project: &Path, plan: &Plan) -> Vec<GitCommand> {
     let folder = holder(project, &plan.branch).unwrap_or_else(|| return project.to_path_buf());
-    return equivalent(&folder, &["rebase"], &[short_ref(&plan.onto), &plan.branch]);
+    let onto = short_ref(&plan.onto);
+    match plan.skipped.last() {
+        None => return equivalent(&folder, &["rebase"], &[onto, &plan.branch]),
+        // git does not see a squash merge: the command leaves out the commits up to the last skipped one
+        Some(last) => {
+            let start = last.oid.to_string();
+            return equivalent(
+                &folder,
+                &["rebase", "--onto", onto],
+                &[&start, &plan.branch],
+            );
+        }
+    }
 }
 
 /// Keeps a command that ran, with the words that the user sees. [`take`] gives it.
@@ -491,6 +503,7 @@ mod tests {
         ChangeKind,
         ChangedFile,
     };
+    use crate::squash::Skipped;
 
     const ID: &str = "0101010101010101010101010101010101010101";
 
@@ -557,6 +570,31 @@ mod tests {
     #[test]
     fn a_name_that_looks_like_an_option_gives_no_command() {
         assert_eq!(delete_branch(Path::new("/shop"), "--all"), Vec::new());
+    }
+
+    #[test]
+    fn a_rebase_leaves_out_the_skipped_commits() {
+        let id = Oid::from_bytes(&[1; 20]).unwrap();
+        let mut plan = Plan {
+            branch: "feat/cart".to_owned(),
+            onto: "refs/heads/shop".to_owned(),
+            onto_tip: id,
+            pushed: 0,
+            skipped: Vec::new(),
+            tip: id,
+            written: vec!["cart".to_owned()],
+        };
+        let shop = Path::new("/shop");
+        assert_eq!(rebase(shop, &plan)[0].short(), "git rebase shop feat/cart");
+        plan.skipped = vec![Skipped {
+            into: id,
+            oid: id,
+            summary: "login form".to_owned(),
+        }];
+        assert_eq!(
+            rebase(shop, &plan)[0].full(),
+            format!("git -C /shop rebase --onto shop {ID} feat/cart")
+        );
     }
 
     fn fulls(commands: &[GitCommand]) -> Vec<String> {

@@ -34,6 +34,10 @@ use crate::git::{
     OpenError,
 };
 use crate::settings;
+use crate::squash::{
+    self,
+    Skipped,
+};
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
@@ -42,15 +46,17 @@ const LOCAL_PREFIX: &str = "refs/heads/";
 pub struct Plan {
     /// The short name of the branch.
     pub branch: String,
-    /// The number of the commits to write again. 0 when the branch only moves forward.
-    pub commits: usize,
     /// The full name of the branch that gets the commits.
     pub onto: String,
     pub onto_tip: Oid,
-    /// The number of these commits that a remote branch has.
+    /// The number of the commits of the branch that a remote branch has.
     pub pushed: usize,
+    /// The first commits of the branch, when `onto` already has their changes: the rebase leaves them out.
+    pub skipped: Vec<Skipped>,
     /// The last commit of the branch before the rebase.
     pub tip: Oid,
+    /// The summaries of the commits to write again, the oldest first. Empty when the branch only moves forward.
+    pub written: Vec<String>,
 }
 
 /// What a rebase did.
@@ -204,6 +210,25 @@ pub(crate) fn lock_ref<'repo>(
     return Ok(lock);
 }
 
+/// The commits that the branch has and that `onto` does not have, the oldest first. `is_local` leaves
+/// out the ones that a remote branch has.
+pub(crate) fn own_commits(
+    repo: &Repository,
+    tip: Oid,
+    onto: Oid,
+    is_local: bool,
+) -> Result<Vec<Oid>, git2::Error> {
+    let mut walk = repo.revwalk().or_error()?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .or_error()?;
+    walk.push(tip).or_error()?;
+    walk.hide(onto).or_error()?;
+    if is_local {
+        walk.hide_glob("refs/remotes/*").or_error()?;
+    }
+    return walk.collect();
+}
+
 /// Writes a commit again after `parent`. It gives none when its changes are already there.
 pub(crate) fn pick<'repo>(
     repo: &'repo Repository,
@@ -305,11 +330,14 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
     let commits = own_commits(repo, tip, onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
+    let skipped = squash::skipped(repo, &commits, onto_tip);
+    let left = commits.get(skipped.len()..).unwrap_or_default();
+    let written = summaries(repo, left).map_err(Refusal::Git).or_error()?;
     // A branch that only moves forward gets no new commit to sign
-    if !commits.is_empty() && signs(repo) {
+    if !written.is_empty() && signs(repo) {
         return Err(Refusal::Signed);
     }
-    if has_merge(repo, &commits).map_err(Refusal::Git).or_error()? {
+    if has_merge(repo, left).map_err(Refusal::Git).or_error()? {
         return Err(Refusal::Merges);
     }
     let local = own_commits(repo, tip, onto_tip, true)
@@ -317,11 +345,12 @@ fn make_plan(repo: &Repository, branch: &str, onto: &str) -> Result<Plan, Refusa
         .or_error()?;
     return Ok(Plan {
         branch: branch.to_owned(),
-        commits: commits.len(),
         onto: onto.to_owned(),
         onto_tip,
         pushed: commits.len().saturating_sub(local.len()),
+        skipped,
         tip,
+        written,
     });
 }
 
@@ -337,30 +366,12 @@ fn move_branch(
     return lock.commit();
 }
 
-/// The commits that the branch has and that `onto` does not have, the oldest first. `is_local` leaves
-/// out the ones that a remote branch has.
-fn own_commits(
-    repo: &Repository,
-    tip: Oid,
-    onto: Oid,
-    is_local: bool,
-) -> Result<Vec<Oid>, git2::Error> {
-    let mut walk = repo.revwalk().or_error()?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-        .or_error()?;
-    walk.push(tip).or_error()?;
-    walk.hide(onto).or_error()?;
-    if is_local {
-        walk.hide_glob("refs/remotes/*").or_error()?;
-    }
-    return walk.collect();
-}
-
-/// Writes all the commits of the plan again. It gives the last new commit, and their number.
+/// Writes the commits of the plan again, without the skipped ones. It gives the last new commit, and their number.
 fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
-    let commits = own_commits(repo, plan.tip, plan.onto_tip, false)
+    let own = own_commits(repo, plan.tip, plan.onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
+    let commits = own.get(plan.skipped.len()..).unwrap_or_default();
     // No commit to write: git needs no user name to move a branch forward
     if commits.is_empty() {
         return Ok((plan.onto_tip, 0));
@@ -372,7 +383,7 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
         .or_error()?;
     let mut count = 0_usize;
     for oid in commits {
-        let commit = repo.find_commit(oid).map_err(Refusal::Git).or_error()?;
+        let commit = repo.find_commit(*oid).map_err(Refusal::Git).or_error()?;
         match pick(repo, &commit, &last, &committer).or_error()? {
             None => {}
             Some(new) => {
@@ -384,10 +395,23 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<(Oid, usize), Refusal> {
     return Ok((last.id(), count));
 }
 
+fn summaries(repo: &Repository, commits: &[Oid]) -> Result<Vec<String>, git2::Error> {
+    return commits
+        .iter()
+        .map(|oid| {
+            let commit = repo.find_commit(*oid).or_error()?;
+            return Ok(squash::summary(&commit));
+        })
+        .collect();
+}
+
 /// The short id and the summary of a commit.
 fn title(commit: &Commit<'_>) -> String {
-    let summary = commit.summary().ok().flatten().unwrap_or("");
-    return format!("{} \"{summary}\"", git::short_id(commit.id()));
+    return format!(
+        "{} \"{}\"",
+        git::short_id(commit.id()),
+        squash::summary(commit)
+    );
 }
 
 /// Writes the new commit: it keeps the author and the message. A commit that was empty stays.
@@ -518,15 +542,37 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_old_file_does_not_prevent_the_rebase() {
+        let (dir, repo) = repository();
+        let root = tip(&repo, MAIN);
+        commit(
+            &repo,
+            FEATURE,
+            "own",
+            &[("a", "ten\n"), ("b", "b")],
+            &[root],
+        );
+        // Only this commit has the file with "old"
+        let old = commit(&repo, MAIN, "old", &[("a", "old\n"), ("b", "c")], &[root]);
+        commit(&repo, MAIN, "new", &[("m", "main")], &[old]);
+        let tree = repo.find_commit(old).unwrap().tree_id().to_string();
+        let (folder, file) = tree.split_at(2);
+        fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
+        drop(repo);
+        let found = plan(dir.path(), "feature", MAIN).unwrap();
+        assert_eq!((found.skipped.len(), found.written.len()), (0, 1));
+    }
+
+    #[test]
     fn a_plan_counts_the_commits_that_a_remote_branch_has() {
         let (dir, repo) = diverged();
         let found = plan(dir.path(), "feature", MAIN).unwrap();
-        assert_eq!((found.commits, found.pushed), (2, 0));
+        assert_eq!((found.written.len(), found.pushed), (2, 0));
         let first = repo.find_commit(found.tip).unwrap().parent_id(0).unwrap();
         repo.reference("refs/remotes/origin/feat/x", first, false, "test")
             .unwrap();
         let pushed = plan(dir.path(), "feature", MAIN).unwrap();
-        assert_eq!((pushed.commits, pushed.pushed), (2, 1));
+        assert_eq!((pushed.written.len(), pushed.pushed), (2, 1));
     }
 
     #[test]
@@ -596,6 +642,39 @@ mod tests {
         assert!(changes::uncommitted_files(&folder).unwrap().is_empty());
         assert!(!dir.path().join("f").exists(), "the main worktree stays");
         assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_squash_merge_of_the_first_commits_is_skipped() {
+        let (dir, repo) = squashed();
+        let login = tip(&repo, FEATURE);
+        let cart = "refs/heads/cart";
+        let files = [("a", "TEN\n"), ("c", "cart"), ("m", "main")];
+        commit(&repo, cart, "cart", &files, &[login]);
+        let found = plan(dir.path(), "cart", MAIN).unwrap();
+        let skipped: Vec<&str> = found
+            .skipped
+            .iter()
+            .map(|commit| return commit.summary.as_str())
+            .collect();
+        assert_eq!(skipped, ["login", "fix"]);
+        assert_eq!(found.written, ["cart"]);
+        assert_eq!(apply(dir.path(), &found).unwrap().commits, 1);
+        assert_eq!(messages(&repo, cart), ["cart", "after", "squash", "root"]);
+    }
+
+    #[test]
+    fn a_squash_merge_of_the_whole_branch_moves_it_forward() {
+        let (dir, repo) = squashed();
+        // No signature: there is no new commit
+        let mut config = repo.config().unwrap();
+        config.set_bool("commit.gpgsign", true).unwrap();
+        let found = plan(dir.path(), "feature", MAIN).unwrap();
+        assert_eq!((found.skipped.len(), found.written.len()), (2, 0));
+        let squash = repo.find_commit(tip(&repo, MAIN)).unwrap().parent_id(0);
+        assert_eq!(found.skipped[0].into, squash.unwrap());
+        assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 0);
+        assert_eq!(tip(&repo, FEATURE), tip(&repo, MAIN));
     }
 
     #[test]
@@ -713,6 +792,23 @@ mod tests {
         assert!(
             repo.find_branch("main", BranchType::Local)
                 .is_ok_and(|main| return main.is_head())
+        );
+        return (dir, repo);
+    }
+
+    /// `feature` has two commits, and `main` has them as one commit, then changes the same file.
+    fn squashed() -> (TempDir, Repository) {
+        let (dir, repo) = repository();
+        let root = tip(&repo, MAIN);
+        let first = commit(&repo, FEATURE, "login", &[("a", "ten\n")], &[root]);
+        commit(&repo, FEATURE, "fix", &[("a", "TEN\n")], &[first]);
+        let squash = commit(&repo, MAIN, "squash", &[("a", "TEN\n")], &[root]);
+        commit(
+            &repo,
+            MAIN,
+            "after",
+            &[("a", "TEN\n"), ("m", "main")],
+            &[squash],
         );
         return (dir, repo);
     }

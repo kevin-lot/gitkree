@@ -10,11 +10,15 @@ use eframe::egui::{
     self,
     RichText,
 };
+use gitkree_core::git;
 use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
+use gitkree_core::squash::Skipped;
 
 use crate::theme;
 
+/// The most height of the list of the commits: a longer one scrolls.
+const LIST_H: f32 = 160.0;
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
@@ -139,9 +143,23 @@ impl RebaseDialog {
                 let color = ui.visuals().error_fg_color;
                 ui.label(RichText::new(refusal.to_string()).color(color))
             }
-            Some(Ok(plan)) => ui.label(plan_text(plan)),
+            Some(Ok(plan)) => {
+                let text = ui.label(plan_text(plan));
+                commit_list(ui, plan);
+                text
+            }
         };
     }
+}
+
+/// The short ids of the commits that have the changes of the skipped ones, without a double.
+pub(crate) fn changes_places(skipped: &[Skipped]) -> String {
+    let mut places: Vec<String> = skipped
+        .iter()
+        .map(|commit| return git::short_id(commit.into))
+        .collect();
+    places.dedup();
+    return places.join(", ");
 }
 
 /// The number of commits as a text.
@@ -168,20 +186,44 @@ pub(crate) fn short_name(full: &str) -> &str {
         .unwrap_or(full);
 }
 
+/// The skipped commits, then the ones to write again. Without a skipped commit, the text is sufficient.
+fn commit_list(ui: &mut egui::Ui, plan: &Plan) {
+    if plan.skipped.is_empty() {
+        return;
+    }
+    let skipped = plan.skipped.iter().map(|commit| {
+        return RichText::new(&commit.summary).weak().strikethrough();
+    });
+    let written = plan.written.iter().map(RichText::new);
+    egui::ScrollArea::vertical()
+        .max_height(LIST_H)
+        .show(ui, |list| {
+            for text in skipped.chain(written) {
+                list.add(egui::Label::new(text).truncate());
+            }
+        });
+}
+
 /// What the rebase of a plan does. It warns when a remote has the commits.
 fn plan_text(plan: &Plan) -> String {
     let onto = short_name(&plan.onto);
-    if plan.commits == 0 {
-        return format!(
-            "{} has no commit of its own: it moves forward to {onto}.",
-            plan.branch
-        );
-    }
-    let text = format!(
-        "{} of {} will be written again after {onto}, with new ids.",
-        commits_text(plan.commits),
-        plan.branch
-    );
+    let branch = &plan.branch;
+    let places = changes_places(&plan.skipped);
+    let written = commits_text(plan.written.len());
+    let text = match (plan.skipped.len(), plan.written.len()) {
+        (0, 0) => return format!("{branch} has no commit of its own: it moves forward to {onto}."),
+        (0, _) => {
+            format!("{written} of {branch} will be written again after {onto}, with new ids.")
+        }
+        (_, 0) => format!(
+            "{onto} already has all the changes of {branch}, in {places}. The branch moves forward to {onto}."
+        ),
+        (skipped, _) => format!(
+            "{written} of {branch} will be written again after {onto}, with new ids.\n\nSkipped: {}. {onto} \
+             already has the changes, in {places}.",
+            commits_text(skipped)
+        ),
+    };
     if plan.pushed == 0 {
         return text;
     }
@@ -224,12 +266,42 @@ mod tests {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         return Plan {
             branch: "feature".to_owned(),
-            commits,
             onto: MAIN.to_owned(),
             onto_tip: tip,
             pushed,
+            skipped: Vec::new(),
             tip,
+            written: vec!["commit".to_owned(); commits],
         };
+    }
+
+    #[test]
+    fn plan_text_tells_the_skipped_commits() {
+        let skipped = |place: u8| {
+            return Skipped {
+                into: Oid::from_bytes(&[place; 20]).unwrap(),
+                oid: Oid::from_bytes(&[9; 20]).unwrap(),
+                summary: "login form".to_owned(),
+            };
+        };
+        let mut shown = plan(0, 2);
+        shown.skipped = vec![skipped(2), skipped(2)];
+        let all = plan_text(&shown);
+        assert!(
+            all.starts_with("main already has all the changes of feature, in 02020202."),
+            "{all}"
+        );
+        assert!(all.contains("Warning: 2 commits"), "{all}");
+        shown.written = vec!["cart".to_owned()];
+        shown.skipped.push(skipped(3));
+        let some = plan_text(&shown);
+        assert!(some.starts_with("1 commit of feature"), "{some}");
+        assert!(
+            some.contains(
+                "Skipped: 3 commits. main already has the changes, in 02020202, 03030303."
+            ),
+            "{some}"
+        );
     }
 
     #[test]

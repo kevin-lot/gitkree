@@ -18,7 +18,10 @@ use gitkree_core::delete::{
 };
 use gitkree_core::git;
 
-use crate::rebase_dialog::commits_text;
+use crate::rebase_dialog::{
+    changes_places,
+    commits_text,
+};
 use crate::theme;
 
 const WIDTH: f32 = 420.0;
@@ -129,18 +132,37 @@ impl DeleteDialog {
 
 /// What the deletion loses: the commits that only the branch has.
 fn loss_text(unmerged: &Unmerged) -> String {
-    if unmerged.count == 0 {
-        return format!(
-            "No commit is lost: all of them are in {} or in the upstream of the branch.",
-            unmerged.main
-        );
-    }
-    return format!(
-        "{} of the branch are not in {} or in its upstream. Only the reflog keeps them after the \
+    let main = &unmerged.main;
+    let places = changes_places(&unmerged.skipped);
+    let lost = format!(
+        "{} of the branch are not in {main} or in its upstream. Only the reflog keeps them after the \
          deletion.",
-        commits_text(unmerged.count),
-        unmerged.main
+        commits_text(unmerged.count)
     );
+    match (unmerged.count, unmerged.skipped.len()) {
+        (0, 0) => {
+            return format!(
+                "No commit is lost: all of them are in {main} or in the upstream of the branch."
+            );
+        }
+        (0, _) if unmerged.is_in_main => {
+            return format!("No change is lost: {main} has the ones of the branch, in {places}.");
+        }
+        (0, skipped) => {
+            return format!(
+                "No change is lost: {main} has the ones of {}, in {places}. Only the upstream of the \
+                 branch has the others.",
+                commits_text(skipped)
+            );
+        }
+        (_, 0) => return lost,
+        (_, skipped) => {
+            return format!(
+                "{lost}\n\n{main} already has the changes of {}, in {places}.",
+                commits_text(skipped)
+            );
+        }
+    }
 }
 
 /// How the user brings the branch back.
@@ -153,6 +175,8 @@ fn undo_text(branch: &str, tip: Oid) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::squash::Skipped;
+
     use super::*;
 
     #[test]
@@ -198,12 +222,36 @@ mod tests {
             "2 commits of the branch are not in main or in its upstream. Only the reflog keeps them \
              after the deletion."
         );
+        let mut squashed = unmerged();
+        squashed.skipped = vec![Skipped {
+            into: Oid::from_bytes(&[2; 20]).unwrap(),
+            oid: squashed.tip,
+            summary: "login form".to_owned(),
+        }];
+        let some = loss_text(&squashed);
+        assert!(
+            some.ends_with("main already has the changes of 1 commit, in 02020202."),
+            "{some}"
+        );
+        squashed.count = 0;
+        assert_eq!(
+            loss_text(&squashed),
+            "No change is lost: main has the ones of 1 commit, in 02020202. Only the upstream of the \
+             branch has the others."
+        );
+        squashed.is_in_main = true;
+        assert_eq!(
+            loss_text(&squashed),
+            "No change is lost: main has the ones of the branch, in 02020202."
+        );
     }
 
     fn unmerged() -> Unmerged {
         return Unmerged {
             count: 2,
+            is_in_main: false,
             main: "main".to_owned(),
+            skipped: Vec::new(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
     }

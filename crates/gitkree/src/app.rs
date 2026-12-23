@@ -4908,11 +4908,12 @@ mod tests {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let plan = Plan {
             branch: "feature".to_owned(),
-            commits: 2,
             onto: "refs/remotes/origin/main".to_owned(),
             onto_tip: tip,
             pushed: 0,
+            skipped: Vec::new(),
             tip,
+            written: vec!["one".to_owned(), "two".to_owned()],
         };
         assert_eq!(
             rebase_text(
