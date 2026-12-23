@@ -33,8 +33,6 @@ pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
 /// The split mode of a diff: the old text on the left, the new text on the right.
 pub(crate) const SPLIT: &str = regular::COLUMNS;
-/// The removal of a worktree, and the deletion of a branch.
-pub(crate) const TRASH: &str = regular::TRASH;
 /// The unified mode of a diff: the old and the new lines in one column.
 pub(crate) const UNIFIED: &str = regular::ROWS;
 /// The whitespace of a diff: a pilcrow.

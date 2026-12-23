@@ -1,4 +1,4 @@
-//! The drag and drop of a branch, of a commit or of `origin`: what moves, what a place of the sidebar does with it, and
+//! The drag and drop of a branch, of a commit, of `origin` or of a worktree: what moves, what a place of the sidebar does with it, and
 //! the name that follows the pointer.
 
 use std::path::{
@@ -31,6 +31,7 @@ use crate::rebase_dialog::{
 use crate::sidebar::{
     ItemAction,
     ORIGIN,
+    folder_name,
 };
 use crate::theme;
 
@@ -44,7 +45,7 @@ const REMOTE_PREFIX: &str = "refs/remotes/";
 const SWITCH_COLOR: Color32 = theme::GREEN;
 
 /// What the user drags.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DragKind {
     /// A local or a remote branch: its full name.
     Branch(String),
@@ -52,6 +53,8 @@ pub(crate) enum DragKind {
     Commits(Vec<Oid>),
     /// The title of `origin`.
     Origin,
+    /// A linked worktree: its folder.
+    Worktree(PathBuf),
 }
 
 /// A thing that the user drags, and its project: a drop is possible only in its project.
@@ -105,7 +108,7 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
                 };
             });
         }
-        DragKind::Origin => return None,
+        DragKind::Origin | DragKind::Worktree(_) => return None,
     }
 }
 
@@ -183,7 +186,7 @@ pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind
                 };
             });
         }
-        DragKind::Commits(_) | DragKind::Origin => return None,
+        DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => return None,
     }
 }
 
@@ -213,13 +216,14 @@ fn ghost_name(kind: &DragKind) -> String {
         DragKind::Branch(full) => return short_name(full).to_owned(),
         DragKind::Commits(commits) => return commits_name(commits),
         DragKind::Origin => return ORIGIN.to_owned(),
+        DragKind::Worktree(folder) => return folder_name(folder),
     }
 }
 
 /// The full names of the branches that have one of the commits.
 fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<String> {
     match kind {
-        DragKind::Branch(_) | DragKind::Origin => return Vec::new(),
+        DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => return Vec::new(),
         DragKind::Commits(commits) => {
             return commits
                 .iter()

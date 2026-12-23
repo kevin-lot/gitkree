@@ -1,5 +1,5 @@
 //! The buttons of a drag. A branch or a commit gives a new branch or a new worktree. A branch can also go away, and
-//! a local branch gets a new name or a new upstream. `origin` gets a new URL. The buttons of a commit are in place of
+//! a local branch gets a new name or a new upstream. `origin` gets a new URL, and a worktree goes away. The buttons of a commit are in place of
 //! the titles of the graph, and the others are under the items of the sidebar.
 
 use eframe::egui::{
@@ -60,11 +60,13 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
             };
             return Some(new_zones(Field::Create(at, None), Ok(start)));
         }
-        DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin => return None,
+        DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => {
+            return None;
+        }
     }
 }
 
-/// The height of the buttons for the dragged branch or `origin`, and of the line below them. None without a button.
+/// The height of the buttons for the dragged thing, and of the line below them. None without a button.
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -81,7 +83,7 @@ pub(crate) fn pinned(place: egui::Rect, list: egui::Rect) -> egui::Rect {
     return place.translate(egui::vec2(0.0, top - place.top()));
 }
 
-/// Shows the buttons in `place` during the drag of a branch or of `origin`, and gives the dialog that a drop opens.
+/// Shows the buttons in `place` during a drag, and gives the dialog that a drop opens.
 pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) -> Option<Topic> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
@@ -250,7 +252,7 @@ fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> (Colo
     return (fill, theme::ink(visuals, shown.color));
 }
 
-/// Draws a line of buttons that share the width. A button alone is as wide as its text.
+/// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
 fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String>> {
     let count: f32 = zones.iter().map(|_| return 1.0).sum();
     let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
@@ -261,6 +263,8 @@ fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String
     let size = egui::vec2(width, ZONE_H);
     let mut found = None;
     ui.horizontal(|line| {
+        let used = count * width + (count - 1.0) * GAP;
+        line.add_space((line.available_width() - used) / 2.0);
         for shown in zones {
             let response = line.allocate_exact_size(size, egui::Sense::hover()).1;
             found = zone(line, shown, &response).or_else(|| return found.take());
@@ -298,6 +302,13 @@ fn zones(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Zone>>> {
                 state: Ok(Topic::Setting(Field::Origin)),
             }]]);
         }
+        DragKind::Worktree(folder) => {
+            return Some(vec![vec![Zone {
+                color: theme::RED,
+                label: "remove worktree",
+                state: Ok(Topic::RemoveWorktree(folder.clone())),
+            }]]);
+        }
     }
 }
 
@@ -317,6 +328,38 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+
+    #[test]
+    fn a_button_alone_is_in_the_middle() {
+        let snap = snapshot();
+        let ctx = theme::tests::context();
+        let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(400.0, 100.0));
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Origin,
+                project: snap.path.clone(),
+            },
+        );
+        let frame = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui.ctx(), place, &snap);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return output.shapes.clone();
+        };
+        // The first frame of an area only measures it
+        frame();
+        let shapes = frame();
+        let label = shapes
+            .iter()
+            .find(|clipped| return matches!(&clipped.shape, egui::Shape::Text(_)))
+            .map(|clipped| return clipped.shape.visual_bounding_rect().center().x)
+            .unwrap();
+        assert!((label - place.center().x).abs() < 2.0, "{label}");
+    }
 
     fn branch(full: &str) -> DragKind {
         return DragKind::Branch(full.to_owned());
@@ -356,7 +399,7 @@ mod tests {
             };
         };
         let labels: Vec<&str> = match kind {
-            DragKind::Branch(_) | DragKind::Origin => {
+            DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => {
                 let shown = zones(&snap, kind).unwrap().into_iter().flatten();
                 shown.map(|zone| return zone.label).collect()
             }
@@ -464,6 +507,15 @@ mod tests {
                 versus_main: None,
             }],
         };
+    }
+
+    #[test]
+    fn zone_of_a_worktree_asks_for_its_removal() {
+        let folder = PathBuf::from("/wt/cart");
+        assert_eq!(
+            drops(&DragKind::Worktree(folder.clone())),
+            [Some(Topic::RemoveWorktree(folder))]
+        );
     }
 
     #[test]

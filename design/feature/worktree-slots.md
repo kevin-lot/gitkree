@@ -34,9 +34,9 @@ slots: the rule of git becomes visible, and needs no text.
 - The object gives the branch, the number of the changes, and the distance of the branch to its
   upstream ([sidebar items](sidebar-items.md)). The tooltip gives the distance to the branch of the
   main worktree.
-- A gray trash icon (Phosphor `trash`) is on the right of the name of a linked worktree. Under the pointer,
-  it becomes "remove…" in red, as the arrow of a [push](branch-push.md). A click opens the confirmation of the removal
-  ([0010](../decision/0010-remove-a-worktree.md)). The main worktree has no icon.
+- The name of a linked worktree can be dragged: the red button "remove worktree" then shows under the remote branches
+  ([0036](../decision/0036-remove-a-worktree-with-a-drag.md)). A drop opens the confirmation of the removal
+  ([0010](../decision/0010-remove-a-worktree.md)). The name of the main worktree cannot be dragged.
 - "prune 2" is on the right of the name of the main worktree when the folders of two worktrees are missing. A
   click forgets these worktrees.
 - A click on a slot shows its last commit, as a click on a row does today.
@@ -65,6 +65,7 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 | A branch of a remote | "delete branch" | The [confirmation](branch-delete-on-remote.md) with the name of the branch. | `git push <remote> --delete` |
 | A local branch | "rename" | The [rename](branch-rename.md) dialog. | `git branch --move` |
 | A local branch | "set upstream" | The [upstream](branch-upstream.md) dialog. | `git branch --set-upstream-to` |
+| The name of a linked worktree | "remove worktree" | The confirmation of the removal. | `git worktree remove` |
 | The title of `origin` | "edit url" | The dialog of the [URL](remote-origin.md). | `git remote set-url` |
 | Commits of the graph | A local branch that does not have them | They are applied on the branch, the oldest first. | `git cherry-pick` |
 | One commit of the graph | "new branch", over the graph | A dialog for the name, empty. | `git branch` |
@@ -109,4 +110,4 @@ Bad: the user drags `main`, and the name of the worktree `gitkree-search` shows 
 the main worktree. A second checkout of `main` would get files that do not match it after the next
 commit.
 
-Bad: the trash icon is red at all times. The user looks at a thing that they almost never use.
+Bad: each worktree has a red icon at all times. The user looks at a thing that they almost never use.

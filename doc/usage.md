@@ -113,7 +113,7 @@ You can also drag a commit of the graph onto "new worktree", over the graph. Wri
 and the folder gets its name, with `-` in place of `/`.
 
 ### Remove a worktree
-Hover the trash icon next to the name of a linked worktree: it becomes "remove…". Click it, and confirm. gitkree
+Drag the name of a linked worktree onto "remove worktree", under the branches, and confirm. gitkree
 deletes the folder of the worktree, as `git worktree remove`. Its branch stays, with the local branches.
 The main worktree cannot be removed.
 

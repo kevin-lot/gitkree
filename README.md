@@ -24,7 +24,8 @@ gitkree shows the git history of more than one project in one window, with their
   force push.
 - **Delete a remote branch**: a drop of a branch of `origin` or of a different remote deletes it, after you type its name.
 - **Switch**: a double-click on a branch switches the main worktree to it. Drag a branch on a
-  worktree to switch this worktree. The trash icon next to its name removes a linked worktree.
+  worktree to switch this worktree. Drag the name of a linked
+  worktree onto "remove worktree" to remove it.
 - **Drag a branch**: onto a different branch to rebase it, or to move it forward when it has no commit
   of its own. Buttons in the sidebar create a branch or a worktree from it, rename it, set its upstream, or
   delete it.

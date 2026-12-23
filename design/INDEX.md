@@ -36,6 +36,7 @@
 - [decision/0033-skip-the-commits-of-a-squash-merge.md](decision/0033-skip-the-commits-of-a-squash-merge.md)
 - [decision/0034-put-the-buttons-of-a-commit-over-the-graph.md](decision/0034-put-the-buttons-of-a-commit-over-the-graph.md)
 - [decision/0035-edit-the-url-of-origin-with-a-drag.md](decision/0035-edit-the-url-of-origin-with-a-drag.md)
+- [decision/0036-remove-a-worktree-with-a-drag.md](decision/0036-remove-a-worktree-with-a-drag.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)
