@@ -1147,6 +1147,7 @@ mod tests {
     use crate::commit_menu::tests::{
         branch_name,
         commit,
+        item_key,
         oid,
         ref_name,
         snapshot,
@@ -1202,6 +1203,75 @@ mod tests {
         };
         assert!(is_open_after("message 3"));
         assert!(!is_open_after("message 6"), "a merge at the end of shop");
+    }
+
+    #[test]
+    fn a_submenu_acts_on_its_branch() {
+        let mut both = snapshot();
+        // 2 is in the two branches
+        both.items[2].key = item_key("refs/heads/main");
+        let snap = laid_out(both);
+        let ctx = theme::tests::context();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                show(
+                    ui,
+                    &snap,
+                    ViewState {
+                        action: &mut action,
+                        dropped: &mut None,
+                        lane_masks: &[],
+                        marked: &mut Vec::new(),
+                        masks: &[],
+                        reveal: &mut None,
+                        scroll_to: &mut None,
+                        selected: &mut None,
+                        switch: &mut None,
+                        uncommitted: &[],
+                    },
+                );
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            return (action, output.shapes.clone());
+        };
+        let click = |pos: Pos2, button: egui::PointerButton| {
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            let [pressed, released] = [true, false].map(|pressed| {
+                return frame(vec![egui::Event::PointerButton {
+                    button,
+                    modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                }]);
+            });
+            return pressed.0.or(released.0);
+        };
+        frame(Vec::new());
+        let row = text_rect(&frame(Vec::new()).1, "message 2").unwrap();
+        click(row.center(), egui::PointerButton::Secondary);
+        let menu = frame(Vec::new()).1;
+        assert!(text_rect(&menu, "Revert…").is_some(), "main at once");
+        assert_eq!(text_rect(&menu, "Move up…"), None, "in the submenu");
+        let title = text_rect(&menu, "shop-cart").unwrap().center();
+        frame(vec![egui::Event::PointerMoved(title)]);
+        frame(Vec::new());
+        let submenu = frame(Vec::new()).1;
+        let up = text_rect(&submenu, "Move up…").unwrap().center();
+        assert!(up.x > title.x, "on the right");
+        let action = click(up, egui::PointerButton::Primary);
+        let branch = match action {
+            Some(CommitAction::Open(Topic::Rewrite(order))) => Some(order.branch),
+            None | Some(CommitAction::Open(_) | CommitAction::Run(_)) => None,
+        };
+        assert_eq!(branch, Some(branch_name("shop-cart")));
+        frame(Vec::new());
+        assert!(!egui::Popup::is_any_open(&ctx), "the menu closes");
     }
 
     #[test]
