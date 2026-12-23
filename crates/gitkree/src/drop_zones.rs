@@ -111,15 +111,18 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
         .inner;
 }
 
-/// Shows the buttons of a commit from the left of `place`, each one as wide as its text, and gives the dialog that a
-/// drop opens.
+/// Shows the buttons of a commit from the left of `place`, each one as wide as its text. A button without space goes on
+/// the next line, over the rows. It gives the dialog that a drop opens.
 pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) -> Option<Topic> {
     let mut found = None;
-    let mut left = place.left();
+    let mut start = place.min;
     for shown in zones {
         let size = egui::vec2(label_width(ui, shown.label), ZONE_H);
-        let rect = egui::Rect::from_min_size(egui::pos2(left, place.top()), size);
-        left = rect.right() + GAP;
+        if start.x > place.left() && start.x + size.x > place.right() {
+            start = egui::pos2(place.left(), start.y + ZONE_H + GAP);
+        }
+        let rect = egui::Rect::from_min_size(start, size);
+        start.x = rect.right() + GAP;
         let response = ui.allocate_rect(rect, egui::Sense::hover());
         found = zone(ui, shown, &response)
             .and_then(Result::ok)

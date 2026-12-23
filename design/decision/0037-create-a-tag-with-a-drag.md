@@ -9,6 +9,7 @@ worktree" also create a thing at a commit, and they are buttons over the graph d
 
 ## Decision
 - "new tag" is the third button over the graph. A drop opens the same dialog as before.
+- In a small window, a button without space goes on the next line, over the rows. The details do not cover it.
 - "Create tag…" goes away from the menu: one gesture for one action.
 - A commit without an action has no menu. The right-click only selects it.
 

@@ -1333,6 +1333,12 @@ mod tests {
             text_rect(&still, "message 6"),
             "the rows stay at their place"
         );
+        let narrow = shapes_in(&ctx, &snap, 240.0);
+        let [first, second, last] = ["new branch", "new worktree", "new tag"]
+            .map(|label| return text_rect(&narrow, label).unwrap());
+        assert!((first.center().y - second.center().y).abs() < 1.0);
+        assert!(last.top() > first.bottom(), "no space: on the next line");
+        assert!((last.left() - first.left()).abs() < 1.0);
         let several = drag(vec![oid, oid]);
         assert!(text_rect(&several, TITLE_BRANCH).is_some(), "no button");
     }
