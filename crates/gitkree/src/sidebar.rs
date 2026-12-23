@@ -552,8 +552,9 @@ fn origin_title(ui: &mut egui::Ui, snap: &RepoSnapshot) {
     // The full width of the section, as the rows
     let rect = title.with_max_x(ui.max_rect().right());
     let id = ui.scope_id().with("origin_title");
+    // With the click, a drag waits for a move: a press alone does not show the button
     let response = ui
-        .interact(rect, id, egui::Sense::drag())
+        .interact(rect, id, egui::Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::Grab)
         .on_hover_text("Drag it to change its URL");
     drag::start(&response, snap, DragKind::Origin);
@@ -1823,6 +1824,8 @@ mod tests {
             pos: origin,
             pressed: true,
         }]);
+        frame(Vec::new());
+        assert!(drag::current(&ctx, &snap).is_none(), "a press is no drag");
         frame(vec![egui::Event::PointerMoved(
             origin + egui::vec2(40.0, 40.0),
         )]);
