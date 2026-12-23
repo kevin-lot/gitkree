@@ -1027,6 +1027,7 @@ mod tests {
     use crate::commit_menu::tests::{
         branch_name,
         remote_name,
+        tag_name,
     };
 
     /// Long enough for a reload: the debounce, then the load.
@@ -1678,7 +1679,7 @@ mod tests {
         project.wait_until_quiet();
         let order = tag::Order {
             at,
-            name: "v1".to_owned(),
+            name: tag_name("v1"),
             remote: Some(remote_name("origin")),
         };
         project

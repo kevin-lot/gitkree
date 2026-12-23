@@ -433,6 +433,7 @@ fn show_tag(dialog: &mut TagDialog, ctx: &egui::Context) -> Outcome {
         tag_dialog::Answer::Create(order) => {
             Some(Request::Tag(dialog.project().to_path_buf(), order))
         }
+        tag_dialog::Answer::Refuse(text) => return refused(dialog.project(), text),
     };
     return Outcome {
         closes: true,

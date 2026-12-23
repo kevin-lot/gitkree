@@ -3697,6 +3697,7 @@ mod tests {
     use crate::commit_menu::tests::{
         branch_name,
         remote_name,
+        tag_name,
     };
 
     /// A frame of the title of a project, and the center of its fetch button.
@@ -3969,7 +3970,7 @@ mod tests {
         let order = |remote: Option<&str>| {
             let tag = tag::Order {
                 at: Oid::from_bytes(&[1; 20]).unwrap(),
-                name: "v1".to_owned(),
+                name: tag_name("v1"),
                 remote: remote.map(remote_name),
             };
             return Some(Request::Tag(project.clone(), tag));
@@ -5372,7 +5373,7 @@ mod tests {
     fn tagged_text_tells_if_the_tag_is_pushed() {
         let mut order = tag::Order {
             at: Oid::from_bytes(&[1; 20]).unwrap(),
-            name: "v1".to_owned(),
+            name: tag_name("v1"),
             remote: None,
         };
         assert_eq!(

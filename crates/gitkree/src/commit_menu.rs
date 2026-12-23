@@ -323,7 +323,10 @@ pub(crate) mod tests {
         WorktreeInfo,
     };
     use gitkree_core::graph::Layout;
-    use gitkree_core::names::RemoteName;
+    use gitkree_core::names::{
+        RemoteName,
+        TagName,
+    };
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
 
@@ -418,6 +421,10 @@ pub(crate) mod tests {
             uncommitted: Vec::new(),
             worktrees: vec![worktree("shop", 6), worktree("shop-cart", 4)],
         };
+    }
+
+    pub(crate) fn tag_name(name: &str) -> TagName {
+        return TagName::new(name).unwrap();
     }
 
     #[test]

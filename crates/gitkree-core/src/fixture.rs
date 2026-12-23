@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use crate::names::{
     BranchName,
     RemoteName,
+    TagName,
 };
 
 /// A file of a commit.
@@ -33,6 +34,10 @@ pub(crate) fn branch_name(name: &str) -> BranchName {
 
 pub(crate) fn remote_name(name: &str) -> RemoteName {
     return RemoteName::new(name).unwrap();
+}
+
+pub(crate) fn tag_name(name: &str) -> TagName {
+    return TagName::new(name).unwrap();
 }
 
 pub(crate) const fn text_file<'text>(name: &'text str, text: &'text str) -> TestFile<'text> {

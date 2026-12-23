@@ -327,7 +327,11 @@ pub fn switch(project: &Path, worktree: &Path, full: &str) -> Vec<GitCommand> {
 /// The equivalent of [`tag::create`].
 #[must_use]
 pub fn tag(project: &Path, order: &tag::Order) -> Vec<GitCommand> {
-    return equivalent(project, &["tag"], &[&order.name, &order.at.to_string()]);
+    return equivalent(
+        project,
+        &["tag"],
+        &[order.name.as_str(), &order.at.to_string()],
+    );
 }
 
 /// Gives the commands that ran in this thread since the last call.
@@ -544,7 +548,10 @@ mod tests {
         ChangeKind,
         ChangedFile,
     };
-    use crate::fixture::branch_name;
+    use crate::fixture::{
+        branch_name,
+        tag_name,
+    };
     use crate::squash::Skipped;
 
     const ID: &str = "0101010101010101010101010101010101010101";
@@ -803,7 +810,7 @@ mod tests {
         );
         let order = tag::Order {
             at: id(),
-            name: "v1".to_owned(),
+            name: tag_name("v1"),
             remote: None,
         };
         assert_eq!(shorts(&tag(&shop, &order)), ["git tag v1 01010101"]);
