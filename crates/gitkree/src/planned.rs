@@ -67,6 +67,13 @@ mod tests {
     };
 
     #[test]
+    fn it_starts_one_time() {
+        let mut planned: Planned<(), &str> = Planned::new();
+        assert!(planned.starts());
+        assert!(!planned.starts());
+    }
+
+    #[test]
     fn it_waits_then_shows_the_refusal_or_the_plan() {
         let planned: Planned<&str, &str> = Planned::new();
         let mut window = paint(WINDOW, planned, |ui, shown| {
@@ -84,12 +91,5 @@ mod tests {
         window.run();
         assert!(window.has_text("2 commits") && !window.has_text("refused"));
         assert_eq!(window.state().data.ready(), Some(&"2 commits"));
-    }
-
-    #[test]
-    fn it_starts_one_time() {
-        let mut planned: Planned<(), &str> = Planned::new();
-        assert!(planned.starts());
-        assert!(!planned.starts());
     }
 }

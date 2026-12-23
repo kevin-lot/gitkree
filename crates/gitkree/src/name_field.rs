@@ -14,16 +14,16 @@ pub(crate) struct NameField {
 }
 
 impl NameField {
+    /// Gives the focus to the field in its next frame: a click took it, and Enter must still confirm.
+    pub(crate) const fn focus(&mut self) {
+        self.takes_focus = true;
+    }
+
     pub(crate) const fn new(text: String) -> Self {
         return Self {
             takes_focus: true,
             text,
         };
-    }
-
-    /// Gives the focus to the field in its next frame: a click took it, and Enter must still confirm.
-    pub(crate) const fn focus(&mut self) {
-        self.takes_focus = true;
     }
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> egui::Response {

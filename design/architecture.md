@@ -52,7 +52,9 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/dialog.rs` | The dialog that is open. |
 | `gitkree/src/drag.rs` | The drag of a branch, of commits, of `origin` or of a worktree: what a drop does in each place of the sidebar. |
 | `gitkree/src/drop_zones.rs` | The buttons of a drag: over the graph for a commit, under the sidebar for the others. |
+| `gitkree/src/name_field.rs` | The text field of a dialog, and its focus. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
+| `gitkree/src/planned.rs` | What a dialog waits for before the user can confirm: it waits, it is refused, or it is ready. |
 | `gitkree/src/project_order.rs` | The drag of a project to another place of the sidebar. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
@@ -62,6 +64,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/screen.rs` | Only for the tests: a window without a screen, with [egui_kittest](decision/0044-egui-kittest-for-the-tests-of-the-ui.md). |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
 | `gitkree/src/tag_dialog.rs` | The dialog of a new tag. |
+| `gitkree/src/window.rs` | The [window](decision/0045-one-window-for-the-dialogs.md) of all the dialogs: title, buttons, Enter, Esc, and the answer to the app. |
 | `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: its name, or the name of its new branch. |
 | `gitkree/src/worktree_pattern.rs` | Gives the folder of a new worktree from the pattern of the options. |
 | `gitkree/src/side_panel.rs` | The panels on the two sides, with the [widths](decision/0032-save-the-widths-of-the-panels.md) that the user chose. |
