@@ -13,9 +13,9 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::names::RemoteName;
+use crate::names::TagName;
 use crate::push;
-
-pub(crate) const TAG_PREFIX: &str = "refs/tags/";
 
 /// Why a tag is refused.
 #[derive(Debug, thiserror::Error)]
@@ -32,16 +32,16 @@ pub enum Refusal {
     #[error(
         "the tag is created, but not pushed: {0} has a tag with this name at a different commit"
     )]
-    Taken(String),
+    Taken(RemoteName),
 }
 
 /// A tag to create.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
     pub at: Oid,
-    pub name: String,
+    pub name: TagName,
     /// The remote that gets the tag.
-    pub remote: Option<String>,
+    pub remote: Option<RemoteName>,
 }
 
 /// Creates a lightweight tag. A tag with this name stays as it is.
@@ -50,15 +50,15 @@ pub struct Order {
 /// When the name is not valid, when the tag exists, or when the commit does not exist.
 pub fn create(project: &Path, order: &Order) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    if !Tag::is_valid_name(&order.name) {
-        return Err(Refusal::InvalidName(order.name.clone()));
+    if !Tag::is_valid_name(order.name.as_str()) {
+        return Err(Refusal::InvalidName(order.name.to_string()));
     }
     let commit = repo
         .find_object(order.at, Some(ObjectType::Commit))
         .map_err(Refusal::Git)
         .or_error()?;
     return repo
-        .tag_lightweight(&order.name, &commit, false)
+        .tag_lightweight(order.name.as_str(), &commit, false)
         .map(drop)
         .map_err(Refusal::Git);
 }
@@ -67,12 +67,12 @@ pub fn create(project: &Path, order: &Order) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When `git`, a hook or the server refuses.
-pub fn push(project: &Path, name: &str, remote: &str) -> Result<(), Refusal> {
+pub fn push(project: &Path, name: &TagName, remote: &RemoteName) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let full = format!("{TAG_PREFIX}{name}");
+    let full = name.full();
     match push::send(&repo, remote, &[], &format!("{full}:{full}")) {
         // For a tag, git refuses only a name that the remote has
-        Err(push::Refusal::Rejected) => return Err(Refusal::Taken(remote.to_owned())),
+        Err(push::Refusal::Rejected) => return Err(Refusal::Taken(remote.clone())),
         Err(refusal) => return Err(refusal.into()),
         Ok(()) => return Ok(()),
     }
@@ -87,6 +87,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::fixture::{
+        remote_name,
+        tag_name,
+    };
 
     #[test]
     fn a_tag_is_created_then_pushed_and_never_moved() {
@@ -106,7 +110,7 @@ mod tests {
         let order = |name: &str| {
             return Order {
                 at,
-                name: name.to_owned(),
+                name: tag_name(name),
                 remote: None,
             };
         };
@@ -114,18 +118,16 @@ mod tests {
         assert_eq!(repo.refname_to_id("refs/tags/v1").unwrap(), at);
         let again = create(&project, &order("v1")).unwrap_err();
         assert!(matches!(again, Refusal::Git(_)), "{again}");
-        for name in ["a b", "-d", ""] {
-            let invalid = create(&project, &order(name)).unwrap_err();
-            assert!(matches!(invalid, Refusal::InvalidName(_)), "{invalid}");
-        }
-        push(&project, "v1", "origin").unwrap();
+        let invalid = create(&project, &order("-d")).unwrap_err();
+        assert!(matches!(invalid, Refusal::InvalidName(_)), "{invalid}");
+        push(&project, &tag_name("v1"), &remote_name("origin")).unwrap();
         assert_eq!(server.refname_to_id("refs/tags/v1").unwrap(), at);
-        let refused = push(&project, "v2", "origin").unwrap_err();
+        let refused = push(&project, &tag_name("v2"), &remote_name("origin")).unwrap_err();
         assert!(matches!(refused, Refusal::Push(_)), "{refused}");
         let next = repo.commit(None, &ann, &ann, "two", &tree, &[]).unwrap();
         let other = repo.find_object(next, None).unwrap();
         repo.tag_lightweight("v1", &other, true).unwrap();
-        let taken = push(&project, "v1", "origin").unwrap_err();
+        let taken = push(&project, &tag_name("v1"), &remote_name("origin")).unwrap_err();
         assert!(matches!(taken, Refusal::Taken(_)), "{taken}");
         assert_eq!(server.refname_to_id("refs/tags/v1").unwrap(), at);
     }

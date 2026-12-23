@@ -18,7 +18,11 @@ use gitkree_core::git::{
     ItemKind,
     RepoSnapshot,
 };
-use gitkree_core::settings::Change;
+use gitkree_core::names::BranchName;
+use gitkree_core::settings::{
+    Change,
+    WriteError,
+};
 
 use crate::theme;
 
@@ -30,6 +34,8 @@ const WIDTH: f32 = 420.0;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Close,
+    /// The app refuses the text: why.
+    Refuse(String),
     Write(Change),
 }
 
@@ -41,9 +47,9 @@ pub(crate) enum Field {
     Create(Oid, Option<String>),
     Origin,
     /// The name of a local branch.
-    Rename(String),
+    Rename(BranchName),
     /// The upstream of a local branch.
-    Upstream(String),
+    Upstream(BranchName),
 }
 
 pub(crate) struct SettingsDialog {
@@ -64,7 +70,7 @@ impl SettingsDialog {
         let initial = match &field {
             Field::Create(..) => String::new(),
             Field::Origin => snap.settings.origin.clone().unwrap_or_default(),
-            Field::Rename(branch) => branch.clone(),
+            Field::Rename(branch) => branch.to_string(),
             Field::Upstream(branch) => snap
                 .settings
                 .upstreams
@@ -106,9 +112,9 @@ impl SettingsDialog {
             .or_else(|| return closes.then_some(Answer::Close));
     }
 
-    /// The change to write. A value that does not change, or an empty name or URL, gives none. An
+    /// The answer of the button that writes. A value that does not change, or an empty name or URL, gives none. An
     /// empty upstream removes it.
-    fn change(&self) -> Option<Change> {
+    fn answer(&self) -> Option<Answer> {
         let text = self.text.trim();
         if text == self.initial {
             return None;
@@ -116,22 +122,26 @@ impl SettingsDialog {
         let filled = (!text.is_empty()).then(|| return text.to_owned());
         match &self.field {
             Field::Create(at, _) => {
-                return filled.map(|name| return Change::Create { at: *at, name });
+                return filled.map(|written| {
+                    return with_name(written, |name| return Change::Create { at: *at, name });
+                });
             }
-            Field::Origin => return filled.map(Change::Origin),
+            Field::Origin => return filled.map(|url| return Answer::Write(Change::Origin(url))),
             Field::Rename(from) => {
-                return filled.map(|to| {
-                    return Change::Rename {
-                        from: from.clone(),
-                        to,
-                    };
+                return filled.map(|written| {
+                    return with_name(written, |to| {
+                        return Change::Rename {
+                            from: from.clone(),
+                            to,
+                        };
+                    });
                 });
             }
             Field::Upstream(branch) => {
-                return Some(Change::Upstream {
+                return Some(Answer::Write(Change::Upstream {
                     branch: branch.clone(),
                     upstream: filled,
-                });
+                }));
             }
         }
     }
@@ -187,18 +197,16 @@ impl SettingsDialog {
         if !self.choices.is_empty() {
             self.choice_list(ui, &field);
         }
-        let change = self.change();
-        if is_entered && change.is_none() {
+        let saved = self.answer();
+        if is_entered && saved.is_none() {
             field.request_focus();
         }
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let save = line.add_enabled(
-                change.is_some(),
-                theme::main_button(save_label(&self.field)),
-            );
+            let save =
+                line.add_enabled(saved.is_some(), theme::main_button(save_label(&self.field)));
             if save.clicked() || is_entered {
-                answer = change.map(Answer::Write);
+                answer = saved;
             }
             if line.button("Cancel").clicked() {
                 answer = Some(Answer::Close);
@@ -235,6 +243,14 @@ const fn save_label(field: &Field) -> &'static str {
     }
 }
 
+/// The change with the name that the user wrote.
+fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Answer {
+    match BranchName::new(&written) {
+        Err(_) => return Answer::Refuse(WriteError::InvalidName(written).to_string()),
+        Ok(name) => return Answer::Write(change(name)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -245,13 +261,18 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::{
+        branch_name,
+        item_key,
+        remote_name,
+    };
 
     const URL: &str = "git@example.invalid:me/repo.git";
 
     #[test]
     fn a_click_on_a_choice_keeps_the_focus_of_the_field() {
         let ctx = theme::tests::context();
-        let mut shown = dialog(Field::Upstream("feature".to_owned()));
+        let mut shown = dialog(Field::Upstream(branch_name("feature")));
         let mut frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
@@ -296,7 +317,7 @@ mod tests {
             repeat: false,
         }]);
         let expected = Change::Upstream {
-            branch: "feature".to_owned(),
+            branch: branch_name("feature"),
             upstream: Some("origin/main".to_owned()),
         };
         assert_eq!(answer, Some(Answer::Write(expected)));
@@ -306,24 +327,24 @@ mod tests {
     fn a_dialog_starts_with_the_value_of_the_repository() {
         let text = |field: Field| return dialog(field).text;
         assert_eq!(text(Field::Origin), URL);
-        assert_eq!(text(Field::Rename("main".to_owned())), "main");
-        assert_eq!(text(Field::Upstream("main".to_owned())), "origin/main");
-        let free = dialog(Field::Upstream("feature".to_owned()));
+        assert_eq!(text(Field::Rename(branch_name("main"))), "main");
+        assert_eq!(text(Field::Upstream(branch_name("main"))), "origin/main");
+        let free = dialog(Field::Upstream(branch_name("feature")));
         assert_eq!(free.text, "origin/feature", "the same name on origin");
         assert_eq!(free.choices, ["origin/feature", "origin/main"]);
-        assert!(free.change().is_some(), "a new upstream");
+        assert!(free.answer().is_some(), "a new upstream");
     }
 
     #[test]
-    fn change_is_none_without_a_new_value() {
+    fn answer_is_none_without_a_new_value_and_refuses_a_name() {
         let written = |field: Field, text: &str| {
             let mut shown = dialog(field);
             text.clone_into(&mut shown.text);
-            return shown.change();
+            return shown.answer();
         };
         let (rename, upstream) = (
-            Field::Rename("main".to_owned()),
-            Field::Upstream("main".to_owned()),
+            Field::Rename(branch_name("main")),
+            Field::Upstream(branch_name("main")),
         );
         assert_eq!(written(rename.clone(), " main "), None);
         assert_eq!(written(rename, " "), None);
@@ -332,16 +353,21 @@ mod tests {
         assert_eq!(written(Field::Create(at, None), " "), None);
         let created = Change::Create {
             at,
-            name: "fix".to_owned(),
+            name: branch_name("fix"),
         };
-        assert_eq!(written(Field::Create(at, None), " fix "), Some(created));
+        assert_eq!(
+            written(Field::Create(at, None), " fix "),
+            Some(Answer::Write(created))
+        );
+        let refused = Answer::Refuse("\"a b\" is not a valid branch name".to_owned());
+        assert_eq!(written(Field::Create(at, None), "a b"), Some(refused));
         assert_eq!(written(Field::Origin, ""), None);
         assert_eq!(written(upstream.clone(), "origin/main"), None);
         let removed = Change::Upstream {
-            branch: "main".to_owned(),
+            branch: branch_name("main"),
             upstream: None,
         };
-        assert_eq!(written(upstream, ""), Some(removed));
+        assert_eq!(written(upstream, ""), Some(Answer::Write(removed)));
     }
 
     fn dialog(field: Field) -> SettingsDialog {
@@ -349,7 +375,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: format!("refs/remotes/{name}"),
+                key: item_key(&format!("refs/remotes/{name}")),
                 kind: ItemKind::RemoteBranch,
                 name: name.to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
@@ -367,8 +393,8 @@ mod tests {
             path: PathBuf::new(),
             settings: Settings {
                 origin: Some(URL.to_owned()),
-                remotes: vec!["origin".to_owned()],
-                upstreams: HashMap::from([("main".to_owned(), "origin/main".to_owned())]),
+                remotes: vec![remote_name("origin")],
+                upstreams: HashMap::from([(branch_name("main"), "origin/main".to_owned())]),
             },
             truncated: false,
             uncommitted: Vec::new(),
@@ -390,7 +416,7 @@ mod tests {
         };
         let answer = |events: &[egui::Event]| {
             let ctx = theme::tests::context();
-            let mut shown = dialog(Field::Rename("main".to_owned()));
+            let mut shown = dialog(Field::Rename(branch_name("main")));
             let mut last = None;
             // The first frames measure the dialog and give the focus to the field
             let frames = [None, None].into_iter().chain(events.iter().map(Some));
@@ -410,7 +436,7 @@ mod tests {
         let typed = egui::Event::Text("x".to_owned());
         match answer(&[typed, press(Key::Enter)]) {
             Some(Answer::Write(Change::Rename { from, to })) => {
-                assert_eq!((from.as_str(), to.len()), ("main", 5));
+                assert_eq!((from.as_str(), to.as_str().len()), ("main", 5));
             }
             other => assert_eq!(other, None, "a rename"),
         }

@@ -35,6 +35,10 @@ use crate::graph::{
     Layout,
     Node,
 };
+use crate::names::{
+    BranchName,
+    RefName,
+};
 use crate::people::{
     self,
     Person,
@@ -45,8 +49,6 @@ use crate::settings::{
     Settings,
 };
 
-/// The prefix of the local branches.
-pub const LOCAL_PREFIX: &str = "refs/heads/";
 /// The names of the main branch, after the default branch of `origin`.
 pub(crate) const MAIN_NAMES: [&str; 2] = ["main", "master"];
 /// The membership mask is a u64: 64 worktrees maximum for each repository.
@@ -54,6 +56,15 @@ pub const MAX_WORKTREES: usize = 64;
 
 /// The prefix of the branches of `origin`.
 const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
+
+/// What tells an item from the others: it stays the same between two loads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemKey {
+    /// A branch, also when a worktree has it.
+    Ref(RefName),
+    /// A worktree without a branch: its folder.
+    Worktree(PathBuf),
+}
 
 /// What a selectable item of the sidebar is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,14 +140,29 @@ pub struct Item {
     pub divergence: Option<Divergence>,
     /// true when only a force push can send the local branch: its pushed commits were written again.
     pub is_rewritten: bool,
-    /// The key that stays the same between two loads: the full ref name, or
-    /// "worktree:<path>" for a worktree without a branch.
-    pub key: String,
+    pub key: ItemKey,
     pub kind: ItemKind,
     pub name: String,
     pub tip: Oid,
     /// The worktree that has this item, if one has it.
     pub worktree: Option<usize>,
+}
+
+impl Item {
+    /// The full name of the branch of the item. None for a worktree without a branch.
+    #[must_use]
+    pub const fn full_name(&self) -> Option<&RefName> {
+        match &self.key {
+            ItemKey::Ref(full) => return Some(full),
+            ItemKey::Worktree(_) => return None,
+        }
+    }
+
+    /// The local branch of the item, also when a worktree has it.
+    #[must_use]
+    pub fn local_branch(&self) -> Option<BranchName> {
+        return self.full_name().or_none()?.local_branch();
+    }
 }
 
 /// Why a repository cannot open.
@@ -147,7 +173,7 @@ pub struct OpenError(#[source] git2::Error);
 #[derive(Clone, Debug)]
 pub struct RefLabel {
     pub kind: RefKind,
-    pub name: String,
+    pub name: RefName,
 }
 
 #[derive(Debug)]
@@ -300,7 +326,8 @@ pub struct Uncommitted {
 
 #[derive(Clone, Debug)]
 pub struct WorktreeInfo {
-    pub branch: Option<String>,
+    /// None for a detached HEAD, and in a repository without a commit.
+    pub branch: Option<BranchName>,
     /// The files that are not committed. Empty when the worktree cannot be read.
     pub changes: WorktreeStatus,
     pub head: Option<Oid>,
@@ -314,12 +341,23 @@ pub struct WorktreeInfo {
     pub versus_main: Option<Divergence>,
 }
 
+impl WorktreeInfo {
+    /// The branch of the worktree, or "detached HEAD". None in a repository without a commit.
+    #[must_use]
+    pub fn head_text(&self) -> Option<&str> {
+        return self
+            .branch
+            .as_ref()
+            .map(BranchName::as_str)
+            .or_else(|| return self.head.map(|_| return "detached HEAD"));
+    }
+}
+
 /// A local or a remote branch.
 struct Branch {
     /// The full ref name.
-    full: String,
+    full: RefName,
     kind: RefKind,
-    name: String,
     tip: Oid,
 }
 
@@ -331,11 +369,10 @@ struct ChangedWorktree {
     position: usize,
 }
 
-/// Where HEAD is. A repository without a commit has none of the two.
+/// Where HEAD is. A repository without a commit has none of the two, and a detached HEAD has no branch.
 #[derive(Default)]
 struct HeadInfo {
-    /// The name of the branch, or a text when HEAD has no branch.
-    branch: Option<String>,
+    branch: Option<BranchName>,
     oid: Option<Oid>,
 }
 
@@ -344,13 +381,6 @@ struct History {
     commits: Vec<CommitRow>,
     /// The repository has more commits.
     is_truncated: bool,
-}
-
-/// The parts of the full name of a ref.
-#[derive(Debug, PartialEq, Eq)]
-struct RefName<'full> {
-    kind: RefKind,
-    name: &'full str,
 }
 
 /// The labels of the commits, and the branches.
@@ -552,34 +582,6 @@ fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
         .collect();
 }
 
-/// The kind and the short name of a ref. The stash, the notes and the remote HEAD have none.
-fn classify_ref(full: &str) -> Option<RefName<'_>> {
-    match full.strip_prefix("refs/heads/") {
-        None => {}
-        Some(name) => {
-            return Some(RefName {
-                kind: RefKind::LocalBranch,
-                name,
-            });
-        }
-    }
-    match full.strip_prefix("refs/remotes/") {
-        None => {}
-        Some(name) => {
-            return (!name.ends_with("/HEAD")).then_some(RefName {
-                kind: RefKind::RemoteBranch,
-                name,
-            });
-        }
-    }
-    return full.strip_prefix("refs/tags/").map(|name| {
-        return RefName {
-            kind: RefKind::Tag,
-            name,
-        };
-    });
-}
-
 /// The selectable items: the local and the remote branches, and the worktrees without a branch.
 /// A local branch that a worktree has is a worktree item.
 fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item> {
@@ -589,7 +591,8 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             let worktree = match branch.kind {
                 RefKind::LocalBranch => worktrees.iter().position(|worktree| {
                     return worktree.head.is_some()
-                        && worktree.branch.as_deref() == Some(branch.name.as_str());
+                        && worktree.branch.as_ref().map(BranchName::as_str)
+                            == Some(branch.full.short());
                 }),
                 RefKind::RemoteBranch | RefKind::Tag => None,
             };
@@ -601,9 +604,9 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: branch.full,
+                name: branch.full.short().to_owned(),
+                key: ItemKey::Ref(branch.full),
                 kind,
-                name: branch.name,
                 tip: branch.tip,
                 worktree,
             };
@@ -619,7 +622,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
                 items.push(Item {
                     divergence: None,
                     is_rewritten: false,
-                    key: format!("worktree:{}", worktree.path.display()),
+                    key: ItemKey::Worktree(worktree.path.clone()),
                     name: format!("{} (detached)", worktree.name),
                     kind: ItemKind::Worktree,
                     tip,
@@ -638,11 +641,11 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
     let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
     let mut branches = Vec::new();
     for reference in references.flatten() {
-        let full = match reference.name() {
-            Err(_) => continue,
-            Ok(full) => full,
+        let full = match reference.name().ok().map(RefName::new) {
+            None | Some(Err(_)) => continue,
+            Some(Ok(full)) => full,
         };
-        let RefName { kind, name } = match classify_ref(full) {
+        let kind = match ref_kind(&full) {
             None => continue,
             Some(found) => found,
         };
@@ -652,16 +655,15 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
         };
         if kind != RefKind::Tag {
             branches.push(Branch {
-                full: full.to_owned(),
+                full: full.clone(),
                 kind,
-                name: name.to_owned(),
                 tip,
             });
         }
-        labels.entry(tip).or_default().push(RefLabel {
-            kind,
-            name: name.to_owned(),
-        });
+        labels
+            .entry(tip)
+            .or_default()
+            .push(RefLabel { kind, name: full });
     }
     return Ok(Refs { branches, labels });
 }
@@ -701,8 +703,11 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
 }
 
 /// The distance of a local branch to its upstream, when the upstream branch exists.
-fn divergence(repo: &Repository, name: &str, tip: Oid) -> Option<Divergence> {
-    let branch = repo.find_branch(name, BranchType::Local).ok().or_none()?;
+fn divergence(repo: &Repository, name: &BranchName, tip: Oid) -> Option<Divergence> {
+    let branch = repo
+        .find_branch(name.as_str(), BranchType::Local)
+        .ok()
+        .or_none()?;
     let upstream = branch.upstream().ok().or_none()?;
     let target = upstream.get().target().or_none()?;
     let (ahead, behind) = repo.graph_ahead_behind(tip, target).ok().or_none()?;
@@ -732,6 +737,14 @@ where
     return chain;
 }
 
+/// The branch of HEAD. A detached HEAD has none.
+fn head_branch(head: &Reference<'_>) -> Option<BranchName> {
+    if !head.is_branch() {
+        return None;
+    }
+    return BranchName::new(head.shorthand().ok().or_none()?).ok();
+}
+
 fn head_info(repo: &Repository) -> HeadInfo {
     match repo.head() {
         // Empty repository or branch with no commit
@@ -739,19 +752,11 @@ fn head_info(repo: &Repository) -> HeadInfo {
         Ok(head) => {
             let oid = head.peel_to_commit().ok().map(|commit| return commit.id());
             return HeadInfo {
-                branch: head_name(&head),
+                branch: head_branch(&head),
                 oid,
             };
         }
     }
-}
-
-/// The name of the branch of HEAD, or a text when HEAD has no branch.
-fn head_name(head: &Reference<'_>) -> Option<String> {
-    if head.is_branch() {
-        return head.shorthand().ok().map(str::to_owned);
-    }
-    return Some("detached HEAD".to_owned());
 }
 
 /// The tip of the main branch: the default branch of `origin` (`origin_head` is its full name), else
@@ -768,7 +773,7 @@ fn main_tip(branches: &[Branch], origin_head: Option<&str>) -> Option<Oid> {
     let mut found = fulls.filter_map(|full| {
         return branches
             .iter()
-            .find(|branch| return branch.full == full)
+            .find(|branch| return branch.full.as_str() == full)
             .map(|branch| return branch.tip);
     });
     return found.next();
@@ -816,21 +821,29 @@ where
     return owners;
 }
 
+/// The kind of a ref. The stash, the notes and the remote HEAD have none.
+fn ref_kind(full: &RefName) -> Option<RefKind> {
+    if full.local_branch().is_some() {
+        return Some(RefKind::LocalBranch);
+    }
+    return full.remote_branch().map_or_else(
+        || return full.is_tag().then_some(RefKind::Tag),
+        |name| return (!name.ends_with("/HEAD")).then_some(RefKind::RemoteBranch),
+    );
+}
+
 /// Gives each local branch its distance to its upstream.
 fn set_divergences(repo: &Repository, items: &mut [Item]) {
     for item in items {
-        item.divergence = item
-            .key
-            .strip_prefix(LOCAL_PREFIX)
-            .and_then(|branch| return divergence(repo, branch, item.tip));
+        let branch = match item.local_branch() {
+            None => continue,
+            Some(branch) => branch,
+        };
+        item.divergence = divergence(repo, &branch, item.tip);
         let is_split = item
             .divergence
             .is_some_and(|distance| return distance.ahead > 0 && distance.behind > 0);
-        item.is_rewritten = is_split
-            && item
-                .key
-                .strip_prefix(LOCAL_PREFIX)
-                .is_some_and(|branch| return push::is_rewritten(repo, branch));
+        item.is_rewritten = is_split && push::is_rewritten(repo, &branch);
     }
 }
 
@@ -968,13 +981,16 @@ mod tests {
         ChangeKind,
         ChangedFile,
     };
+    use crate::fixture::{
+        branch_name,
+        ref_name,
+    };
 
     fn branch(full: &str, tip: u8) -> Branch {
-        let RefName { kind, name } = classify_ref(full).expect("the test gives a branch");
+        let full = ref_name(full);
         return Branch {
-            full: full.to_owned(),
-            kind,
-            name: name.to_owned(),
+            kind: ref_kind(&full).expect("the test gives a branch"),
+            full,
             tip: oid(tip),
         };
     }
@@ -1001,24 +1017,6 @@ mod tests {
                 position: 1
             }]
         );
-    }
-
-    #[test]
-    fn classify_ref_keeps_only_the_branches_and_the_tags() {
-        assert_eq!(
-            classify_ref("refs/tags/v1"),
-            Some(RefName {
-                kind: RefKind::Tag,
-                name: "v1"
-            }),
-            "a tag"
-        );
-        assert_eq!(
-            classify_ref("refs/remotes/origin/HEAD"),
-            None,
-            "remote HEAD"
-        );
-        assert_eq!(classify_ref("refs/stash"), None, "stash");
     }
 
     fn commit(id: u8, parents: &[u8]) -> CommitRow {
@@ -1109,7 +1107,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: key.to_owned(),
+                key: ItemKey::Ref(ref_name(key)),
                 kind,
                 name: key.to_owned(),
                 tip: oid(tip),
@@ -1145,7 +1143,7 @@ mod tests {
         ];
         let worktrees = [
             worktree("main", Some("main"), Some(1)),
-            worktree("spike", Some("detached HEAD"), Some(3)),
+            worktree("spike", None, Some(3)),
         ];
         let items = collect_items(branches, &worktrees);
         let got: Vec<_> = items
@@ -1161,7 +1159,7 @@ mod tests {
                 ("spike (detached)", ItemKind::Worktree, Some(1)),
             ]
         );
-        assert_eq!(items[3].key, "worktree:/wt/spike");
+        assert_eq!(items[3].key, ItemKey::Worktree(PathBuf::from("/wt/spike")));
     }
 
     #[test]
@@ -1426,7 +1424,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: format!("refs/heads/{name}"),
+                key: ItemKey::Ref(branch_name(name).full()),
                 kind: ItemKind::LocalBranch,
                 name: name.to_owned(),
                 tip: oid(id),
@@ -1461,11 +1459,24 @@ mod tests {
         assert_eq!(masks, [0b10, 0b01, 0b11, 0b11]);
     }
 
+    #[test]
+    fn ref_kind_keeps_only_the_branches_and_the_tags() {
+        for (full, kind) in [
+            ("refs/heads/main", Some(RefKind::LocalBranch)),
+            ("refs/remotes/origin/HEAD", None),
+            ("refs/remotes/origin/main", Some(RefKind::RemoteBranch)),
+            ("refs/stash", None),
+            ("refs/tags/v1", Some(RefKind::Tag)),
+        ] {
+            assert_eq!(ref_kind(&ref_name(full)), kind, "{full}");
+        }
+    }
+
     fn worktree(name: &str, branch: Option<&str>, head: Option<u8>) -> WorktreeInfo {
         return WorktreeInfo {
             name: name.to_owned(),
             path: PathBuf::from(format!("/wt/{name}")),
-            branch: branch.map(str::to_owned),
+            branch: branch.map(branch_name),
             changes: WorktreeStatus::default(),
             head: head.map(oid),
             locked: false,

@@ -172,13 +172,14 @@ fn texts(edit: &Edit) -> Texts {
 mod tests {
     use super::*;
     use crate::commit_menu::tests::{
+        branch_name,
         oid,
         snapshot,
     };
 
     fn order(edit: Edit) -> Order {
         return Order {
-            branch: "shop-cart".to_owned(),
+            branch: branch_name("shop-cart"),
             edit,
             tip: oid(4),
         };

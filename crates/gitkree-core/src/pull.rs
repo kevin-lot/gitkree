@@ -15,13 +15,18 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::names::{
+    BranchName,
+    RefName,
+};
 use crate::rebase::{
     self,
     Plan,
 };
-use crate::settings;
-
-const LOCAL_PREFIX: &str = "refs/heads/";
+use crate::settings::{
+    self,
+    UpstreamRemote,
+};
 
 /// Why a pull is refused.
 #[derive(Debug, thiserror::Error)]
@@ -54,23 +59,24 @@ pub struct Pulled {
 ///
 /// # Errors
 /// When the branch has no upstream, or when the fetch fails.
-pub fn fetch(project: &Path, branch: &str) -> Result<(), Refusal> {
+pub fn fetch(project: &Path, branch: &BranchName) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let remote = settings::upstream_remote(&repo, branch)
-        .ok_or(Refusal::NoUpstream)
-        .or_error()?;
-    if remote == settings::LOCAL_REMOTE {
-        return Ok(());
+    match settings::upstream_remote(&repo, branch) {
+        None => return Err(Refusal::NoUpstream),
+        Some(UpstreamRemote::Local) => return Ok(()),
+        Some(UpstreamRemote::Remote(remote)) => {
+            fetch::remote(project, &remote).or_error()?;
+            return Ok(());
+        }
+        Some(UpstreamRemote::Unknown(text)) => return Err(fetch::Refusal::Unknown(text).into()),
     }
-    fetch::remote(project, &remote).or_error()?;
-    return Ok(());
 }
 
 /// Moves a local branch forward to its upstream. The changes that are not committed stay.
 ///
 /// # Errors
 /// When the branch has commits of its own, or when a change would be lost. Nothing changes then.
-pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
+pub fn forward(project: &Path, branch: &BranchName) -> Result<Pulled, Refusal> {
     let repo = git::open_main(project).or_error()?;
     if settings::is_in_progress(&repo, branch) {
         return Err(rebase::Refusal::InProgress("rebase or a bisect").into());
@@ -105,26 +111,28 @@ pub fn forward(project: &Path, branch: &str) -> Result<Pulled, Refusal> {
 ///
 /// # Errors
 /// When the fetch or the rebase is not possible.
-pub fn plan(project: &Path, branch: &str, onto: &str) -> Result<Plan, Refusal> {
+pub fn plan(project: &Path, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     fetch(project, branch).or_error()?;
     return rebase::plan(project, branch, onto).map_err(Refusal::Rebase);
 }
 
 /// The full name of the upstream of a local branch.
-fn upstream(repo: &Repository, branch: &str) -> Result<String, Refusal> {
+fn upstream(repo: &Repository, branch: &BranchName) -> Result<RefName, Refusal> {
     let name = repo
-        .branch_upstream_name(&format!("{LOCAL_PREFIX}{branch}"))
+        .branch_upstream_name(branch.full().as_str())
         .map_err(|_none| return Refusal::NoUpstream)
         .or_error()?;
     let full = name
         .as_str()
-        .map_err(|_not_utf8| return Refusal::NoUpstream)
+        .ok()
+        .and_then(|text| return RefName::new(text).ok())
+        .ok_or(Refusal::NoUpstream)
         .or_error()?;
     // The fetch deletes a branch that the server does not have any more
-    repo.find_reference(full)
+    repo.find_reference(full.as_str())
         .map_err(|_gone| return Refusal::NoUpstream)
         .or_error()?;
-    return Ok(full.to_owned());
+    return Ok(full);
 }
 
 #[cfg(test)]
@@ -145,6 +153,9 @@ mod tests {
     use crate::fixture::{
         TestFile,
         TestRemote,
+        branch_name,
+        ref_name,
+        remote_name,
         text_file,
     };
 
@@ -298,7 +309,12 @@ mod tests {
             &[text_file("a", "3"), text_file("b", "1")],
             &[tip(&server, MAIN)],
         );
-        let found = plan(&dir.path().join("clone"), "main", REMOTE).unwrap();
+        let found = plan(
+            &dir.path().join("clone"),
+            &branch_name("main"),
+            &ref_name(REMOTE),
+        )
+        .unwrap();
         assert_eq!(
             (found.written.len(), found.onto_tip),
             (1, third),
@@ -361,8 +377,8 @@ mod tests {
     /// The two steps of a pull, as the worker does them.
     fn pull(dir: &TempDir, branch: &str) -> Result<Pulled, Refusal> {
         let project = dir.path().join("clone");
-        fetch(&project, branch).or_error()?;
-        return forward(&project, branch);
+        fetch(&project, &branch_name(branch)).or_error()?;
+        return forward(&project, &branch_name(branch));
     }
 
     /// A bare server with one commit, and a clone whose `main` follows `origin/main`.
@@ -382,7 +398,7 @@ mod tests {
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         let mut config = clone.config().unwrap();
         config.set_bool("commit.gpgsign", false).unwrap();
-        fetch::remote(&dir.path().join("clone"), ORIGIN).unwrap();
+        fetch::remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap();
         clone.reference(MAIN, root, false, "clone").unwrap();
         clone
             .checkout_head(Some(CheckoutBuilder::new().force()))

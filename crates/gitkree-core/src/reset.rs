@@ -12,9 +12,9 @@ use gitkree_exit::OrError as _;
 use crate::checkout;
 use crate::git::{
     self,
-    LOCAL_PREFIX,
     OpenError,
 };
+use crate::names::BranchName;
 use crate::rebase;
 
 /// Why a reset is refused.
@@ -36,8 +36,7 @@ pub enum Refusal {
 /// A reset that the user confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
-    /// The short name of the local branch.
-    pub branch: String,
+    pub branch: BranchName,
     /// The commit that the branch moves to.
     pub target: Oid,
     /// The last commit of the branch when the user confirmed.
@@ -58,12 +57,17 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
         return Err(Refusal::UpToDate);
     }
     let repo = git::open_main(project).or_error()?;
-    let full = format!("{LOCAL_PREFIX}{branch}");
+    let full = branch.full();
     // The lock first: git cannot move the branch between the check and the write
     let mut lock = rebase::lock_ref(&repo, &full)
         .map_err(Refusal::Git)
         .or_error()?;
-    if repo.refname_to_id(&full).map_err(Refusal::Git).or_error()? != *tip {
+    if repo
+        .refname_to_id(full.as_str())
+        .map_err(Refusal::Git)
+        .or_error()?
+        != *tip
+    {
         return Err(Refusal::Moved);
     }
     repo.find_commit(*target).map_err(Refusal::Git).or_error()?;
@@ -72,7 +76,7 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
         Some(folder) => check_worktree(&folder).or_error()?,
     }
     let message = format!("reset: moving to {target}");
-    lock.set_target(&full, *target, None, &message)
+    lock.set_target(full.as_str(), *target, None, &message)
         .map_err(Refusal::Git)
         .or_error()?;
     return lock.commit().map_err(Refusal::Git);
@@ -102,6 +106,7 @@ mod tests {
         self,
         ChangedFile,
     };
+    use crate::fixture::branch_name;
 
     /// A repository with its two commits, the oldest one first.
     struct History {
@@ -233,7 +238,7 @@ mod tests {
 
     fn order(branch: &str, tip: Oid, target: Oid) -> Order {
         return Order {
-            branch: branch.to_owned(),
+            branch: branch_name(branch),
             target,
             tip,
         };

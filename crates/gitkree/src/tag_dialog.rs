@@ -15,7 +15,15 @@ use gitkree_core::git::{
     self,
     RepoSnapshot,
 };
-use gitkree_core::tag::Order;
+use gitkree_core::names::{
+    InvalidName,
+    RemoteName,
+    TagName,
+};
+use gitkree_core::tag::{
+    Order,
+    Refusal,
+};
 
 use crate::theme;
 
@@ -26,6 +34,8 @@ const WIDTH: f32 = 420.0;
 pub(crate) enum Answer {
     Close,
     Create(Order),
+    /// The app refuses the name: why.
+    Refuse(String),
 }
 
 pub(crate) struct TagDialog {
@@ -35,8 +45,8 @@ pub(crate) struct TagDialog {
     name: String,
     project: PathBuf,
     /// The remote that gets the tag.
-    remote: Option<String>,
-    remotes: Vec<String>,
+    remote: Option<RemoteName>,
+    remotes: Vec<RemoteName>,
 }
 
 impl TagDialog {
@@ -64,6 +74,27 @@ impl TagDialog {
             .or_else(|| return closes.then_some(Answer::Close));
     }
 
+    /// The answer of the button that creates the tag. An empty name gives none.
+    fn answer(&self) -> Option<Answer> {
+        let written = self.name.trim();
+        if written.is_empty() {
+            return None;
+        }
+        return Some(TagName::new(written).map_or_else(
+            |InvalidName(name)| {
+                let refusal = Refusal::InvalidName(name.clone());
+                return Answer::Refuse(format!("Tag {name}: {refusal}"));
+            },
+            |name| {
+                return Answer::Create(Order {
+                    at: self.at,
+                    name,
+                    remote: self.remote.clone(),
+                });
+            },
+        ));
+    }
+
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         theme::title(ui, format!("New tag at {}", git::short_id(self.at)));
@@ -82,35 +113,23 @@ impl TagDialog {
                 self.remote = is_chosen.then(|| return remote.clone());
             }
         }
-        let order = self.order();
+        let answered = self.answer();
         let is_entered =
             field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
-        if is_entered && order.is_none() {
+        if is_entered && answered.is_none() {
             field.request_focus();
         }
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let create = line.add_enabled(order.is_some(), theme::main_button("Create"));
+            let create = line.add_enabled(answered.is_some(), theme::main_button("Create"));
             if create.clicked() || is_entered {
-                answer = order.map(Answer::Create);
+                answer = answered;
             }
             if line.button("Cancel").clicked() {
                 answer = Some(Answer::Close);
             }
         });
         return answer;
-    }
-
-    /// The tag to create. An empty name gives none.
-    fn order(&self) -> Option<Order> {
-        let name = self.name.trim();
-        return (!name.is_empty()).then(|| {
-            return Order {
-                at: self.at,
-                name: name.to_owned(),
-                remote: self.remote.clone(),
-            };
-        });
     }
 }
 
@@ -119,20 +138,24 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         oid,
+        remote_name,
         snapshot,
     };
 
     #[test]
-    fn order_needs_a_name() {
+    fn answer_needs_a_name() {
         let mut shown = TagDialog::new(Path::new("/wt/shop"), &snapshot(), oid(4));
-        assert_eq!(shown.order(), None);
+        assert_eq!(shown.answer(), None);
         " v1.0 ".clone_into(&mut shown.name);
-        shown.remote = Some("origin".to_owned());
+        shown.remote = Some(remote_name("origin"));
         let expected = Order {
             at: oid(4),
-            name: "v1.0".to_owned(),
-            remote: Some("origin".to_owned()),
+            name: TagName::new("v1.0").unwrap(),
+            remote: Some(remote_name("origin")),
         };
-        assert_eq!(shown.order(), Some(expected));
+        assert_eq!(shown.answer(), Some(Answer::Create(expected)));
+        "a b".clone_into(&mut shown.name);
+        let refused = "Tag a b: a b is not a valid name for a tag".to_owned();
+        assert_eq!(shown.answer(), Some(Answer::Refuse(refused)));
     }
 }

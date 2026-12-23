@@ -20,9 +20,12 @@ use gitkree_core::git::{
     Divergence,
     Item,
     ItemKind,
-    LOCAL_PREFIX,
     RepoSnapshot,
     WorktreeInfo,
+};
+use gitkree_core::names::{
+    BranchName,
+    RefName,
 };
 use gitkree_exit::OrNone as _;
 
@@ -34,10 +37,7 @@ use crate::drag::{
 };
 use crate::graph_view::branch_color;
 use crate::icons;
-use crate::rebase_dialog::{
-    commits_text,
-    short_name,
-};
+use crate::rebase_dialog::commits_text;
 use crate::theme;
 
 /// The remote whose section comes first.
@@ -76,29 +76,28 @@ const TARGET_STRENGTH: f32 = 0.3;
 pub(crate) enum ItemAction {
     /// Open a dialog for the branch or the worktree.
     Open(Topic),
-    /// Apply commits on a local branch, the oldest first: its short name.
-    Pick(Vec<Oid>, String),
+    /// Apply commits on a local branch, the oldest first.
+    Pick(Vec<Oid>, BranchName),
     /// Forget the worktrees whose folder is missing.
     Prune,
     /// Bring the new commits of the upstream of a branch.
     Pull(PullOrder),
-    /// Send the new commits of a branch to its upstream: its short name.
-    Push(String),
+    /// Send the new commits of a branch to its upstream.
+    Push(BranchName),
     /// Show its last commit.
     Show(Oid),
-    /// Switch the main worktree to the branch: its full name.
-    Switch(String),
+    /// Switch the main worktree to the branch.
+    Switch(RefName),
     /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
-    SwitchIn(PathBuf, String),
+    SwitchIn(PathBuf, RefName),
 }
 
 /// The pull of a local branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PullOrder {
-    /// The short name of the branch.
-    pub branch: String,
+    pub branch: BranchName,
     /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
-    pub rebase_onto: Option<String>,
+    pub rebase_onto: Option<RefName>,
 }
 
 /// The parts of a name such as `origin/feat/x`.
@@ -325,7 +324,7 @@ pub(crate) fn remote_parts<'snap>(
             let rest = full.strip_prefix(remote.as_str()).or_none()?;
             return Some(RemoteParts {
                 branch: rest.strip_prefix('/').or_none()?,
-                remote,
+                remote: remote.as_str(),
             });
         })
         .max_by_key(|parts| return parts.remote.len())
@@ -401,8 +400,9 @@ fn branch_row(
     let shown = item_row(ui, look, &state);
     let response = shown.row.on_hover_text(hint);
     // A detached HEAD has no branch to drag
-    if item.key.starts_with("refs/") {
-        drag::start(&response, snap, DragKind::Branch(item.key.clone()));
+    match item.full_name() {
+        None => {}
+        Some(full) => drag::start(&response, snap, DragKind::Branch(full.clone())),
     }
     return drag::accept(&response, offer)
         .or(shown.action)
@@ -490,9 +490,12 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
 
 /// What a click or a double-click on a row asks for. The double-click wins.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
-    let is_switch =
-        response.double_clicked() && item.worktree != Some(0) && item.key.starts_with("refs/");
-    let switch = is_switch.then(|| return ItemAction::Switch(item.key.clone()));
+    let is_switch = response.double_clicked() && item.worktree != Some(0);
+    let switch = item
+        .full_name()
+        .filter(|_| return is_switch)
+        .cloned()
+        .map(ItemAction::Switch);
     let show = response
         .clicked()
         .then(|| return ItemAction::Show(item.tip));
@@ -622,8 +625,7 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
             };
         })
         .collect();
-    let is_free =
-        |item: &&Item| return item.worktree.is_none() && item.key.starts_with(LOCAL_PREFIX);
+    let is_free = |item: &&Item| return item.worktree.is_none() && item.local_branch().is_some();
     return Parts {
         remotes: remotes(snap),
         shelf: snap.items.iter().filter(is_free).collect(),
@@ -653,7 +655,7 @@ fn pull_hint(order: &PullOrder) -> String {
         |onto| {
             return format!(
                 "Fetch, then rebase the branch onto {}, after a confirmation",
-                short_name(onto)
+                onto.short()
             );
         },
     );
@@ -661,40 +663,40 @@ fn pull_hint(order: &PullOrder) -> String {
 
 /// The pull of a local branch, when its upstream has commits that it does not have.
 fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
-    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let branch = item.local_branch().or_none()?;
     let divergence = item
         .divergence
         .filter(|distance| return distance.behind > 0)
         .or_none()?;
     if divergence.ahead == 0 {
         return Some(PullOrder {
-            branch: branch.to_owned(),
+            branch,
             rebase_onto: None,
         });
     }
-    let upstream = snap.settings.upstreams.get(branch).or_none()?;
+    let upstream = snap.settings.upstreams.get(&branch).or_none()?;
     let onto = snap
         .items
         .iter()
-        .find(|other| return other.key.starts_with("refs/") && other.name == *upstream)
+        .find_map(|other| return other.full_name().filter(|_| return other.name == *upstream))
         .or_none()?;
     return Some(PullOrder {
-        branch: branch.to_owned(),
-        rebase_onto: Some(onto.key.clone()),
+        branch,
+        rebase_onto: Some(onto.clone()),
     });
 }
 
 /// The button of the commits to push. With commits to pull too, it pulls first, or replaces the commits
 /// that a rebase wrote again.
 fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
-    let branch = item.key.strip_prefix(LOCAL_PREFIX).or_none()?;
+    let branch = item.local_branch().or_none()?;
     let distance = item
         .divergence
         .filter(|found| return found.ahead > 0)
         .or_none()?;
     if item.is_rewritten {
         return Some(BadgeButton {
-            action: ItemAction::Open(Topic::ForcePush(branch.to_owned())),
+            action: ItemAction::Open(Topic::ForcePush(branch)),
             color: FORCE_COLOR,
             hint: "The pushed commits were written again: replace them, after a confirmation"
                 .to_owned(),
@@ -703,7 +705,7 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     }
     if distance.behind == 0 {
         return Some(BadgeButton {
-            action: ItemAction::Push(branch.to_owned()),
+            action: ItemAction::Push(branch),
             color: ACTION_COLOR,
             hint: "Push the commits to the upstream of the branch".to_owned(),
             word: "push",
@@ -770,7 +772,7 @@ fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
         .settings
         .remotes
         .iter()
-        .any(|remote| return remote == ORIGIN)
+        .any(|remote| return remote.as_str() == ORIGIN)
     {
         found.insert(ORIGIN, Vec::new());
     }
@@ -834,7 +836,8 @@ fn row_colors(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> RowCo
 
 /// What the row of an item does during the drag of a thing.
 fn row_drag(item: &Item, dragged: Option<&DragKind>, offer: Option<&Offer>) -> RowDrag {
-    let is_moved = matches!(dragged, Some(DragKind::Branch(full)) if *full == item.key);
+    let is_moved =
+        matches!(dragged, Some(DragKind::Branch(full)) if item.full_name() == Some(full));
     if is_moved {
         return RowDrag::Moved;
     }
@@ -1014,7 +1017,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 name: "no commit".to_owned(),
             };
         }
-        Some(item) if item.key.starts_with(LOCAL_PREFIX) => {
+        Some(item) if item.local_branch().is_some() => {
             return RowLook {
                 badges,
                 dot: Some(dot_color(visuals, snap, item)),
@@ -1222,6 +1225,12 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::{
+        branch_name,
+        item_key,
+        ref_name,
+        remote_name,
+    };
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
@@ -1274,13 +1283,13 @@ mod tests {
         };
         let rebase = |branch: &str, onto: &str| {
             return Some(ItemAction::Open(Topic::Rebase {
-                branch: branch.to_owned(),
-                onto: onto.to_owned(),
+                branch: branch_name(branch),
+                onto: ref_name(onto),
             }));
         };
         let switch = |to: &str| {
             let full = "refs/heads/fix".to_owned();
-            return Some(ItemAction::SwitchIn(PathBuf::from(to), full));
+            return Some(ItemAction::SwitchIn(PathBuf::from(to), ref_name(&full)));
         };
         let of_fix = [2, 2, 1];
         assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
@@ -1405,7 +1414,7 @@ mod tests {
         let mut snap = snapshot();
         snap.settings
             .upstreams
-            .insert("fix".to_owned(), "origin/main".to_owned());
+            .insert(branch_name("fix"), "origin/main".to_owned());
         let mut badges = |ahead: usize, behind: usize, is_rewritten: bool| {
             snap.items[0].divergence = Some(Divergence { ahead, behind });
             snap.items[0].is_rewritten = is_rewritten;
@@ -1420,13 +1429,13 @@ mod tests {
         let (up, down) = (icons::AHEAD, icons::BEHIND);
         let pull = |rebase_onto: Option<&str>| {
             return ItemAction::Pull(PullOrder {
-                branch: "fix".to_owned(),
-                rebase_onto: rebase_onto.map(str::to_owned),
+                branch: branch_name("fix"),
+                rebase_onto: rebase_onto.map(ref_name),
             });
         };
         let rebase = pull(Some("refs/remotes/origin/main"));
         assert_eq!(badges(0, 0, false), [], "up to date");
-        let push = ItemAction::Push("fix".to_owned());
+        let push = ItemAction::Push(branch_name("fix"));
         assert_eq!(badges(2, 0, false), [(format!("push {up} 2"), push)]);
         assert_eq!(
             badges(0, 5, false),
@@ -1439,7 +1448,7 @@ mod tests {
                 (format!("pull {down} 5"), rebase.clone()),
             ]
         );
-        let force = ItemAction::Open(Topic::ForcePush("fix".to_owned()));
+        let force = ItemAction::Open(Topic::ForcePush(branch_name("fix")));
         assert_eq!(
             badges(2, 5, true),
             [
@@ -1453,7 +1462,7 @@ mod tests {
         return Item {
             divergence: None,
             is_rewritten: false,
-            key: key.to_owned(),
+            key: item_key(key),
             kind,
             name: item_name(key).to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
@@ -1463,7 +1472,7 @@ mod tests {
 
     fn item_name(key: &str) -> &str {
         return key
-            .strip_prefix(LOCAL_PREFIX)
+            .strip_prefix("refs/heads/")
             .or_else(|| return key.strip_prefix("refs/remotes/"))
             .unwrap_or(key);
     }
@@ -1486,21 +1495,21 @@ mod tests {
         assert_eq!(
             slots,
             [
-                (0, Some("refs/heads/main".to_owned())),
-                (1, Some("worktree:/wt/spike".to_owned())),
+                (0, Some(item_key("refs/heads/main"))),
+                (1, Some(item_key("/wt/spike"))),
             ],
             "a missing worktree has no slot"
         );
         assert_eq!(
             keys(&found.shelf),
-            ["refs/heads/fix"],
+            [item_key("refs/heads/fix")],
             "a branch of a worktree is only in its slot"
         );
         assert_eq!(found.remotes.len(), 1);
         assert_eq!(found.remotes[0].name, "origin");
         assert_eq!(
             keys(&found.remotes[0].branches),
-            ["refs/remotes/origin/main"]
+            [item_key("refs/remotes/origin/main")]
         );
     }
 
@@ -1515,7 +1524,7 @@ mod tests {
             ahead: 1,
             behind: 2,
         });
-        snap.worktrees[1].branch = Some("detached HEAD".to_owned());
+        snap.worktrees[1].branch = None;
         snap.worktrees[1].changes.unstaged = vec![ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
@@ -1559,7 +1568,7 @@ mod tests {
         let mut snap = snapshot();
         let main = Some("origin/main".to_owned());
         snap.settings.upstreams = main
-            .map(|upstream| return ("fix".to_owned(), upstream))
+            .map(|upstream| return (branch_name("fix"), upstream))
             .into_iter()
             .collect();
         let mut order = |ahead: usize, behind: usize| {
@@ -1568,7 +1577,7 @@ mod tests {
         };
         assert_eq!(order(2, 0), None, "nothing to pull");
         assert_eq!(order(0, 5), Some(None));
-        let upstream = "refs/remotes/origin/main".to_owned();
+        let upstream = ref_name("refs/remotes/origin/main");
         assert_eq!(order(2, 5), Some(Some(upstream)));
         assert_eq!(pull_order(&snap, &snap.items[2]), None, "a remote branch");
     }
@@ -1618,7 +1627,7 @@ mod tests {
         assert!(place(&hovered, &word).is_some());
         assert_eq!(place(&hovered, &badge), None, "one time");
         let pull = ItemAction::Pull(PullOrder {
-            branch: "fix".to_owned(),
+            branch: branch_name("fix"),
             rebase_onto: None,
         });
         // The second click must not switch the main worktree
@@ -1653,7 +1662,7 @@ mod tests {
     fn remotes_give_a_section_to_each_remote_with_a_branch_and_to_origin() {
         let mut snap = snapshot();
         snap.settings.remotes = ["empty", "fork", "origin", "team/shop"]
-            .map(str::to_owned)
+            .map(remote_name)
             .to_vec();
         snap.items = [
             "deleted/dev",
@@ -1808,7 +1817,7 @@ mod tests {
                 item("refs/heads/fix", ItemKind::LocalBranch, None),
                 item("refs/heads/main", ItemKind::Worktree, Some(0)),
                 item("refs/remotes/origin/main", ItemKind::RemoteBranch, None),
-                item("worktree:/wt/spike", ItemKind::Worktree, Some(1)),
+                item("/wt/spike", ItemKind::Worktree, Some(1)),
             ],
             name: "main".to_owned(),
             path: PathBuf::from("/wt/main"),
@@ -1829,7 +1838,7 @@ mod tests {
         let mut snap = snapshot();
         snap.worktrees[1].path = PathBuf::from(format!("/wt/{long}"));
         let ctx = theme::tests::context();
-        let kind = DragKind::Branch("refs/heads/fix".to_owned());
+        let kind = DragKind::Branch(ref_name("refs/heads/fix"));
         egui::DragAndDrop::set_payload(
             &ctx,
             drag::Dragged {

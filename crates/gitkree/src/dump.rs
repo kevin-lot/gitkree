@@ -27,7 +27,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             out,
             "  wt{position} {:<12} {:<20} changes={} {}",
             worktree.name,
-            worktree.branch.as_deref().unwrap_or("-"),
+            worktree.head_text().unwrap_or("-"),
             worktree.changes.count(),
             worktree.path.display()
         )
@@ -55,7 +55,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
         let refs: Vec<&str> = commit
             .refs
             .iter()
-            .map(|label| return label.name.as_str())
+            .map(|label| return label.name.short())
             .collect();
         writeln!(
             out,

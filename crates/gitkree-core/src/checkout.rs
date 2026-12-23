@@ -35,17 +35,18 @@ use crate::git::{
     self,
     OpenError,
 };
-
-const LOCAL_PREFIX: &str = "refs/heads/";
-const REMOTE_PREFIX: &str = "refs/remotes/";
+use crate::names::{
+    BranchName,
+    RefName,
+};
 
 /// Where a new worktree starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     /// The full name of a local or of a remote branch, as for [`switch`].
-    Branch(String),
-    /// A new branch at a commit: its short name.
-    Commit { at: Oid, name: String },
+    Branch(RefName),
+    /// A new branch at a commit.
+    Commit { at: Oid, name: BranchName },
 }
 
 /// Why the switch is refused.
@@ -53,7 +54,7 @@ pub enum Start {
 pub enum SwitchError {
     /// The branch, and the folder of the worktree that has it.
     #[error("{0} is checked out in the worktree {folder}", folder = .1.display())]
-    CheckedOut(String, PathBuf),
+    CheckedOut(BranchName, PathBuf),
     #[error("the changes that are not committed would be lost in: {}", .0.join(", "))]
     Conflicts(Vec<String>),
     /// The folder of a new worktree.
@@ -69,7 +70,7 @@ pub enum SwitchError {
     #[error("cannot make the folder {}: {source}", .folder.display())]
     MakeFolder { folder: PathBuf, source: io::Error },
     #[error("{0} is not a branch")]
-    NotABranch(String),
+    NotABranch(RefName),
     #[error(transparent)]
     Open(#[from] OpenError),
     /// The repository uses something that libgit2 does not know: a switch would write wrong files.
@@ -79,16 +80,20 @@ pub enum SwitchError {
 
 /// The local branch to check out.
 pub(crate) struct Target {
-    /// The name of the branch to create from a remote branch, and its upstream.
-    pub create: Option<String>,
-    pub local: String,
+    /// The remote branch that the new local branch starts from, and its upstream.
+    pub create: Option<RefName>,
+    pub local: BranchName,
 }
 
 /// Creates a linked worktree in `folder`, and gives its local branch.
 ///
 /// # Errors
 /// When a worktree has the branch, or when the folder exists. Nothing changes then.
-pub fn add_worktree(project: &Path, start: &Start, folder: &Path) -> Result<String, SwitchError> {
+pub fn add_worktree(
+    project: &Path,
+    start: &Start,
+    folder: &Path,
+) -> Result<BranchName, SwitchError> {
     let repo = git::open_main(project).or_error()?;
     if is_sparse(&repo) {
         return Err(SwitchError::Unsupported("a sparse checkout"));
@@ -137,8 +142,8 @@ pub fn add_worktree(project: &Path, start: &Start, folder: &Path) -> Result<Stri
 
 /// The worktree, other than the main one, whose HEAD is the branch. As git, it reads the HEAD in the
 /// `.git` folder: a worktree whose folder is missing keeps its branch until `git worktree prune`.
-pub(crate) fn checked_out_elsewhere(repo: &Repository, local: &str) -> Option<PathBuf> {
-    let expected = format!("ref: {LOCAL_PREFIX}{local}");
+pub(crate) fn checked_out_elsewhere(repo: &Repository, local: &BranchName) -> Option<PathBuf> {
+    let expected = format!("ref: {}", local.full());
     let names = repo.worktrees().ok().or_none()?;
     return names.iter().flatten().find_map(|name| {
         let head_file = repo.path().join("worktrees").join(name).join("HEAD");
@@ -224,7 +229,7 @@ pub(crate) fn same_folder(first: &Path, second: &Path) -> bool {
 ///
 /// # Errors
 /// When the switch would lose a change that is not committed. Nothing changes then.
-pub fn switch(project: &Path, worktree: &Path, full: &str) -> Result<String, SwitchError> {
+pub fn switch(project: &Path, worktree: &Path, full: &RefName) -> Result<BranchName, SwitchError> {
     let main = git::open_main(project).or_error()?;
     let repo = git::open(worktree).or_error()?;
     if is_sparse(&repo) {
@@ -259,30 +264,27 @@ pub fn switch(project: &Path, worktree: &Path, full: &str) -> Result<String, Swi
         }
         Ok(()) => {}
     }
-    repo.set_head(&format!("{LOCAL_PREFIX}{}", target.local))
+    repo.set_head(target.local.full().as_str())
         .map_err(SwitchError::Git)
         .or_error()?;
     return Ok(target.local);
 }
 
 /// The branches of a switch to `full`, the full name of a local or of a remote branch.
-pub(crate) fn target(repo: &Repository, full: &str) -> Result<Target, SwitchError> {
-    match full.strip_prefix(LOCAL_PREFIX) {
+pub(crate) fn target(repo: &Repository, full: &RefName) -> Result<Target, SwitchError> {
+    let not_a_branch = || return SwitchError::NotABranch(full.clone());
+    match full.local_branch() {
         None => {}
         Some(local) => {
             return Ok(Target {
                 create: None,
-                local: local.to_owned(),
+                local,
             });
         }
     }
-    let not_a_branch = || return SwitchError::NotABranch(full.to_owned());
-    let short = full
-        .strip_prefix(REMOTE_PREFIX)
-        .ok_or_else(not_a_branch)
-        .or_error()?;
+    let short = full.remote_branch().ok_or_else(not_a_branch).or_error()?;
     let remote = repo
-        .branch_remote_name(full)
+        .branch_remote_name(full.as_str())
         .map_err(SwitchError::Git)
         .or_error()?;
     let remote_name = remote
@@ -292,16 +294,14 @@ pub(crate) fn target(repo: &Repository, full: &str) -> Result<Target, SwitchErro
     let local = short
         .strip_prefix(remote_name)
         .and_then(|rest| return rest.strip_prefix('/'))
+        .and_then(|name| return BranchName::new(name).ok())
         .ok_or_else(not_a_branch)
         .or_error()?;
     let create = repo
-        .find_branch(local, BranchType::Local)
+        .find_branch(local.as_str(), BranchType::Local)
         .is_err()
-        .then(|| return short.to_owned());
-    return Ok(Target {
-        create,
-        local: local.to_owned(),
-    });
+        .then(|| return full.clone());
+    return Ok(Target { create, local });
 }
 
 /// True when a `.gitattributes` of HEAD or of the commit, or `info/attributes`, gives a file a filter
@@ -337,8 +337,8 @@ pub(crate) fn uses_filter(repo: &Repository, commit: &Commit<'_>) -> bool {
 
 /// The folder of the worktree that has the local branch: the main worktree, or a linked one. `repo` is
 /// the main repository.
-pub(crate) fn worktree_of(repo: &Repository, local: &str) -> Option<PathBuf> {
-    let full = format!("{LOCAL_PREFIX}{local}");
+pub(crate) fn worktree_of(repo: &Repository, local: &BranchName) -> Option<PathBuf> {
+    let full = local.full();
     let is_main = repo.find_reference("HEAD").is_ok_and(|head| {
         return head.symbolic_target().ok().flatten() == Some(full.as_str());
     });
@@ -354,13 +354,11 @@ pub(crate) fn worktree_of(repo: &Repository, local: &str) -> Option<PathBuf> {
 /// Adds the linked worktree `name` in `folder`, with the local branch as its HEAD.
 fn add_linked(
     repo: &Repository,
-    local: &str,
+    local: &BranchName,
     name: &str,
     folder: &Path,
 ) -> Result<(), git2::Error> {
-    let reference = repo
-        .find_reference(&format!("{LOCAL_PREFIX}{local}"))
-        .or_error()?;
+    let reference = repo.find_reference(local.full().as_str()).or_error()?;
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(&reference));
     repo.worktree(name, folder, Some(&options)).or_error()?;
@@ -400,12 +398,12 @@ fn changed_paths(diff: &Diff<'_>) -> BTreeSet<PathBuf> {
 /// Creates a local branch that follows a remote branch.
 fn create_branch(
     repo: &Repository,
-    local: &str,
+    local: &BranchName,
     commit: &Commit<'_>,
     upstream: &str,
 ) -> Result<(), SwitchError> {
     let mut branch = repo
-        .branch(local, commit, false)
+        .branch(local.as_str(), commit, false)
         .map_err(SwitchError::Git)
         .or_error()?;
     return branch
@@ -424,7 +422,7 @@ fn create_start(
         Start::Branch(_) => return create_target(repo, target, commit),
         Start::Commit { name, .. } => {
             return repo
-                .branch(name, commit, false)
+                .branch(name.as_str(), commit, false)
                 .map(|_| return true)
                 .map_err(SwitchError::Git);
         }
@@ -442,7 +440,7 @@ fn create_target(
         None => return Ok(false),
         Some(upstream) => upstream,
     };
-    match create_branch(repo, &target.local, commit, upstream) {
+    match create_branch(repo, &target.local, commit, upstream.short()) {
         Err(error) => {
             delete_branch(repo, &target.local);
             return Err(error);
@@ -453,8 +451,8 @@ fn create_target(
 
 /// Deletes a branch that the switch created. A branch that stays is not an error: the user can
 /// delete it.
-fn delete_branch(repo: &Repository, local: &str) {
-    match repo.find_branch(local, BranchType::Local) {
+fn delete_branch(repo: &Repository, local: &BranchName) {
+    match repo.find_branch(local.as_str(), BranchType::Local) {
         Err(_) => {}
         Ok(mut branch) => {
             let _ignored = branch.delete();
@@ -515,14 +513,14 @@ fn read_filter_drivers(repo: &Repository) -> Result<Vec<String>, git2::Error> {
 fn source_commit<'repo>(
     repo: &'repo Repository,
     target: &Target,
-    full: &str,
+    full: &RefName,
 ) -> Result<Commit<'repo>, SwitchError> {
     let source = match &target.create {
-        None => format!("{LOCAL_PREFIX}{}", target.local),
-        Some(_) => full.to_owned(),
+        None => target.local.full(),
+        Some(_) => full.clone(),
     };
     return repo
-        .find_reference(&source)
+        .find_reference(source.as_str())
         .and_then(|reference| return reference.peel_to_commit())
         .map_err(SwitchError::Git);
 }
@@ -571,8 +569,8 @@ fn start_target(repo: &Repository, start: &Start) -> Result<Target, SwitchError>
     match start {
         Start::Branch(full) => return target(repo, full),
         Start::Commit { name, .. } => {
-            if !Branch::name_is_valid(name).unwrap_or(false) {
-                return Err(SwitchError::InvalidName(name.clone()));
+            if !Branch::name_is_valid(name.as_str()).unwrap_or(false) {
+                return Err(SwitchError::InvalidName(name.to_string()));
             }
             return Ok(Target {
                 create: None,
@@ -594,6 +592,8 @@ mod tests {
     use crate::fixture::{
         TestFile,
         TestRepository,
+        branch_name,
+        ref_name,
         text_file,
     };
 
@@ -612,9 +612,12 @@ mod tests {
         );
         let folder = dir.path().join("trees/project/feat-x");
         let local = add_worktree(&project, &branch("refs/heads/feat/x"), &folder).unwrap();
-        assert_eq!(local, "feat/x");
+        assert_eq!(local, branch_name("feat/x"));
         assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "feature");
-        assert_eq!(worktree_of(&repo, "feat/x"), Some(folder.clone()));
+        assert_eq!(
+            worktree_of(&repo, &branch_name("feat/x")),
+            Some(folder.clone())
+        );
         let free = dir.path().join("free");
         let again = add_worktree(&project, &branch("refs/heads/feat/x"), &free).unwrap_err();
         assert!(matches!(again, SwitchError::CheckedOut(..)), "{again}");
@@ -626,7 +629,7 @@ mod tests {
         assert!(matches!(exists, SwitchError::Folder(_)), "{exists}");
         let same_name = dir.path().join("elsewhere/feat-x");
         add_worktree(&project, &branch("refs/heads/other"), &same_name).unwrap();
-        assert_eq!(worktree_of(&repo, "other"), Some(same_name));
+        assert_eq!(worktree_of(&repo, &branch_name("other")), Some(same_name));
     }
 
     #[test]
@@ -645,7 +648,7 @@ mod tests {
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
         fs::remove_dir_all(&folder).unwrap();
-        let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
+        let error = switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap_err();
         assert!(matches!(error, SwitchError::CheckedOut(..)), "{error}");
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "main");
     }
@@ -661,9 +664,9 @@ mod tests {
         let mut options = git2::WorktreeAddOptions::new();
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
-        let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
+        let error = switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap_err();
         assert!(
-            matches!(&error, SwitchError::CheckedOut(branch, worktree) if branch == "feature" && worktree.ends_with("linked")),
+            matches!(&error, SwitchError::CheckedOut(branch, worktree) if branch.as_str() == "feature" && worktree.ends_with("linked")),
             "{error}"
         );
         assert_eq!(head(&repo), "refs/heads/main");
@@ -686,8 +689,8 @@ mod tests {
         );
         fs::write(dir.path().join("b"), "mine").unwrap();
         assert_eq!(
-            switch(dir.path(), dir.path(), "refs/heads/feature").unwrap(),
-            "feature"
+            switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap(),
+            branch_name("feature")
         );
         assert_eq!(head(&repo), "refs/heads/feature");
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "feature");
@@ -705,7 +708,7 @@ mod tests {
             &[root],
         );
         fs::write(dir.path().join("a"), "mine").unwrap();
-        let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
+        let error = switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap_err();
         assert!(
             matches!(&error, SwitchError::Conflicts(files) if files == &["a"]),
             "{error}"
@@ -726,13 +729,13 @@ mod tests {
         let start = |name: &str| {
             return Start::Commit {
                 at: old,
-                name: name.to_owned(),
+                name: branch_name(name),
             };
         };
-        let invalid = add_worktree(&project, &start("a b"), &folder).unwrap_err();
+        let invalid = add_worktree(&project, &start("-x"), &folder).unwrap_err();
         assert!(matches!(invalid, SwitchError::InvalidName(_)), "{invalid}");
         let local = add_worktree(&project, &start("fix/typo"), &folder).unwrap();
-        assert_eq!(local, "fix/typo");
+        assert_eq!(local, branch_name("fix/typo"));
         assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "old");
         assert_eq!(repo.refname_to_id("refs/heads/fix/typo").unwrap(), old);
         let free = dir.path().join("free");
@@ -759,8 +762,8 @@ mod tests {
             .set_str("filter.lfs.process", "git-lfs filter-process")
             .unwrap();
         assert_eq!(
-            switch(dir.path(), dir.path(), "refs/heads/feature").unwrap(),
-            "feature"
+            switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap(),
+            branch_name("feature")
         );
     }
 
@@ -776,14 +779,14 @@ mod tests {
         let mut options = git2::WorktreeAddOptions::new();
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
-        let taken = switch(dir.path(), &folder, "refs/heads/main").unwrap_err();
+        let taken = switch(dir.path(), &folder, &ref_name("refs/heads/main")).unwrap_err();
         assert!(
-            matches!(&taken, SwitchError::CheckedOut(branch, _) if branch == "main"),
+            matches!(&taken, SwitchError::CheckedOut(branch, _) if branch.as_str() == "main"),
             "{taken}"
         );
         assert_eq!(
-            switch(dir.path(), &folder, "refs/heads/free").unwrap(),
-            "free"
+            switch(dir.path(), &folder, &ref_name("refs/heads/free")).unwrap(),
+            branch_name("free")
         );
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/free");
@@ -803,7 +806,7 @@ mod tests {
             &[root],
         );
         fs::write(repo.path().join("MERGE_HEAD"), format!("{feature}\n")).unwrap();
-        let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
+        let error = switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap_err();
         assert!(matches!(error, SwitchError::InProgress("merge")), "{error}");
         assert_eq!(head(&repo), "refs/heads/main");
     }
@@ -821,8 +824,13 @@ mod tests {
         repo.remote("origin", "https://example.invalid/repo.git")
             .unwrap();
         assert_eq!(
-            switch(dir.path(), dir.path(), "refs/remotes/origin/feat/x").unwrap(),
-            "feat/x"
+            switch(
+                dir.path(),
+                dir.path(),
+                &ref_name("refs/remotes/origin/feat/x")
+            )
+            .unwrap(),
+            branch_name("feat/x")
         );
         assert_eq!(head(&repo), "refs/heads/feat/x");
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "remote");
@@ -843,7 +851,12 @@ mod tests {
         repo.remote("origin", "https://example.invalid/repo.git")
             .unwrap();
         fs::write(dir.path().join("a"), "mine").unwrap();
-        let error = switch(dir.path(), dir.path(), "refs/remotes/origin/feature").unwrap_err();
+        let error = switch(
+            dir.path(),
+            dir.path(),
+            &ref_name("refs/remotes/origin/feature"),
+        )
+        .unwrap_err();
         assert!(matches!(error, SwitchError::Conflicts(_)), "{error}");
         assert!(repo.find_branch("feature", BranchType::Local).is_err());
     }
@@ -866,7 +879,12 @@ mod tests {
         );
         repo.remote("origin", "https://example.invalid/repo.git")
             .unwrap();
-        switch(dir.path(), dir.path(), "refs/remotes/origin/feature").unwrap();
+        switch(
+            dir.path(),
+            dir.path(),
+            &ref_name("refs/remotes/origin/feature"),
+        )
+        .unwrap();
         assert_eq!(head(&repo), "refs/heads/feature");
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "local");
     }
@@ -889,7 +907,8 @@ mod tests {
             ];
             commit(&repo, "refs/heads/feature", &files, &[root]);
             repo.config().unwrap().set_str(key, value).unwrap();
-            let error = switch(dir.path(), dir.path(), "refs/heads/feature").unwrap_err();
+            let error =
+                switch(dir.path(), dir.path(), &ref_name("refs/heads/feature")).unwrap_err();
             assert!(
                 matches!(error, SwitchError::Unsupported(_)),
                 "{key}: {error}"
@@ -902,12 +921,12 @@ mod tests {
     fn a_tag_is_not_a_branch() {
         let TestRepository { dir, repo } = repository();
         commit(&repo, "refs/heads/main", &[text_file("a", "main")], &[]);
-        let error = switch(dir.path(), dir.path(), "refs/tags/v1").unwrap_err();
+        let error = switch(dir.path(), dir.path(), &ref_name("refs/tags/v1")).unwrap_err();
         assert!(matches!(error, SwitchError::NotABranch(_)), "{error}");
     }
 
     fn branch(full: &str) -> Start {
-        return Start::Branch(full.to_owned());
+        return Start::Branch(ref_name(full));
     }
 
     /// Writes a commit with these files on a ref, and gives its id. A commit on the ref of HEAD also

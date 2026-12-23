@@ -11,9 +11,9 @@ use gitkree_core::changes::CommitRange;
 use gitkree_core::git::{
     CommitRow,
     Item,
-    LOCAL_PREFIX,
     RepoSnapshot,
 };
+use gitkree_core::names::BranchName;
 use gitkree_core::{
     reset,
     rewrite::{
@@ -45,9 +45,8 @@ pub(crate) struct Marks {
 
 /// The actions on a branch.
 #[derive(Debug, PartialEq, Eq)]
-struct Block<'snap> {
-    /// The short name of the branch.
-    branch: &'snap str,
+struct Block {
+    branch: BranchName,
     buttons: Vec<MenuButton>,
 }
 
@@ -57,8 +56,8 @@ struct MenuButton {
     text: String,
 }
 
-/// The short name of the branch of the item, when a worktree with a folder has it.
-pub(crate) fn checked_out<'snap>(snap: &RepoSnapshot, item: &'snap Item) -> Option<&'snap str> {
+/// The branch of the item, when a worktree with a folder has it.
+pub(crate) fn checked_out(snap: &RepoSnapshot, item: &Item) -> Option<BranchName> {
     let worktree = item
         .worktree
         .and_then(|position| return snap.worktrees.get(position))
@@ -66,7 +65,7 @@ pub(crate) fn checked_out<'snap>(snap: &RepoSnapshot, item: &'snap Item) -> Opti
     if worktree.prunable {
         return None;
     }
-    return item.key.strip_prefix(LOCAL_PREFIX);
+    return item.local_branch();
 }
 
 /// Whether the menu of the `commits` has something to show. More than one commit has at least the reason why
@@ -151,7 +150,7 @@ pub(crate) fn show(
         if position > 0 {
             ui.separator();
         }
-        ui.label(RichText::new(block.branch).small().weak());
+        ui.label(RichText::new(block.branch.as_str()).small().weak());
         for button in block.buttons {
             if ui.button(button.text).clicked() {
                 chosen = Some(button.action);
@@ -187,7 +186,7 @@ pub(crate) fn valid_marks(
 }
 
 /// The blocks of the checked out branches that have all the commits. A branch without an action has none.
-fn blocks<'snap>(snap: &'snap RepoSnapshot, commits: &[Oid]) -> Vec<Block<'snap>> {
+fn blocks(snap: &RepoSnapshot, commits: &[Oid]) -> Vec<Block> {
     let oldest = match commits.last() {
         None => return Vec::new(),
         Some(oldest) => *oldest,
@@ -198,8 +197,8 @@ fn blocks<'snap>(snap: &'snap RepoSnapshot, commits: &[Oid]) -> Vec<Block<'snap>
         .filter_map(|item| {
             let branch = checked_out(snap, item).or_none()?;
             let buttons = match commits {
-                [at] => commit_actions(snap, branch, item.tip, *at),
-                [] | [_, _, ..] => squash_action(snap, branch, item.tip, commits)
+                [at] => commit_actions(snap, &branch, item.tip, *at),
+                [] | [_, _, ..] => squash_action(snap, &branch, item.tip, commits)
                     .into_iter()
                     .collect(),
             };
@@ -209,14 +208,14 @@ fn blocks<'snap>(snap: &'snap RepoSnapshot, commits: &[Oid]) -> Vec<Block<'snap>
 }
 
 /// The possible actions on one commit of a branch whose last commit is `tip`.
-fn commit_actions(snap: &RepoSnapshot, branch: &str, tip: Oid, at: Oid) -> Vec<MenuButton> {
+fn commit_actions(snap: &RepoSnapshot, branch: &BranchName, tip: Oid, at: Oid) -> Vec<MenuButton> {
     let commit = match snap.commit(at) {
         None => return Vec::new(),
         Some(commit) => commit,
     };
     let order = |edit: Edit| {
         return rewrite::Order {
-            branch: branch.to_owned(),
+            branch: branch.clone(),
             edit,
             tip,
         };
@@ -234,7 +233,7 @@ fn commit_actions(snap: &RepoSnapshot, branch: &str, tip: Oid, at: Oid) -> Vec<M
     let can_go_down =
         is_in_line && parent.is_some_and(|oid| return snap.commit_line(tip, oid).is_some());
     let reset = CommitAction::Open(Topic::Reset(reset::Order {
-        branch: branch.to_owned(),
+        branch: branch.clone(),
         target: at,
         tip,
     }));
@@ -282,7 +281,7 @@ fn revert_text(commit: &CommitRow) -> String {
 /// The squash of commits that follow each other in a branch.
 fn squash_action(
     snap: &RepoSnapshot,
-    branch: &str,
+    branch: &BranchName,
     tip: Oid,
     commits: &[Oid],
 ) -> Option<MenuButton> {
@@ -299,7 +298,7 @@ fn squash_action(
         .map(|commit| return commit.message.trim())
         .collect();
     let order = rewrite::Order {
-        branch: branch.to_owned(),
+        branch: branch.clone(),
         edit: Edit::Squash {
             newest,
             oldest,
@@ -320,14 +319,24 @@ pub(crate) mod tests {
 
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::{
+        ItemKey,
         ItemKind,
         WorktreeInfo,
     };
     use gitkree_core::graph::Layout;
+    use gitkree_core::names::{
+        RefName,
+        RemoteName,
+        TagName,
+    };
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
 
     use super::*;
+
+    pub(crate) fn branch_name(name: &str) -> BranchName {
+        return BranchName::new(name).unwrap();
+    }
 
     pub(crate) fn commit(id: u8, parents: &[u8]) -> CommitRow {
         return CommitRow {
@@ -349,12 +358,28 @@ pub(crate) mod tests {
         };
     }
 
+    /// The key of a branch, or of a worktree without a branch for a text that is not a full name.
+    pub(crate) fn item_key(text: &str) -> ItemKey {
+        return RefName::new(text).map_or_else(
+            |_| return ItemKey::Worktree(PathBuf::from(text)),
+            ItemKey::Ref,
+        );
+    }
+
     pub(crate) fn oid(byte: u8) -> Oid {
         return Oid::from_bytes(&[byte; 20]).unwrap();
     }
 
     /// `shop-cart` is at 4, after 3, 2 and 1. `shop` is at 6, a merge of 2 and 5. `fix/typo` is free at 5.
     /// `origin/shop` is at 2.
+    pub(crate) fn ref_name(full: &str) -> RefName {
+        return RefName::new(full).unwrap();
+    }
+
+    pub(crate) fn remote_name(name: &str) -> RemoteName {
+        return RemoteName::new(name).unwrap();
+    }
+
     pub(crate) fn snapshot() -> RepoSnapshot {
         let commits = vec![
             commit(6, &[2, 5]),
@@ -368,7 +393,7 @@ pub(crate) mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: key.to_owned(),
+                key: item_key(key),
                 kind,
                 name: key.to_owned(),
                 tip: oid(tip),
@@ -377,7 +402,7 @@ pub(crate) mod tests {
         };
         let worktree = |name: &str, head: u8| {
             return WorktreeInfo {
-                branch: Some(name.to_owned()),
+                branch: Some(branch_name(name)),
                 changes: WorktreeStatus::default(),
                 head: Some(oid(head)),
                 locked: false,
@@ -410,6 +435,10 @@ pub(crate) mod tests {
             uncommitted: Vec::new(),
             worktrees: vec![worktree("shop", 6), worktree("shop-cart", 4)],
         };
+    }
+
+    pub(crate) fn tag_name(name: &str) -> TagName {
+        return TagName::new(name).unwrap();
     }
 
     #[test]
@@ -530,7 +559,7 @@ pub(crate) mod tests {
             return blocks(&snap, &commits);
         };
         let expected = rewrite::Order {
-            branch: "shop-cart".to_owned(),
+            branch: branch_name("shop-cart"),
             edit: Edit::Squash {
                 newest: oid(3),
                 oldest: oid(2),
@@ -541,7 +570,7 @@ pub(crate) mod tests {
         assert_eq!(
             of(&[3, 2]),
             [Block {
-                branch: "shop-cart",
+                branch: branch_name("shop-cart"),
                 buttons: vec![MenuButton {
                     action: CommitAction::Open(Topic::Rewrite(expected)),
                     text: "Squash 2 commits…".to_owned(),

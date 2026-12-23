@@ -29,11 +29,15 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::names::{
+    BranchName,
+    InvalidName,
+    LOCAL_PREFIX,
+    RemoteName,
+};
 
 /// The name that git gives to the remote of an upstream that is a local branch.
-pub(crate) const LOCAL_REMOTE: &str = ".";
-
-const LOCAL_PREFIX: &str = "refs/heads/";
+const LOCAL_REMOTE: &str = ".";
 /// The remote whose URL the user can change.
 const ORIGIN: &str = "origin";
 /// The key of the URL of `origin` in the config.
@@ -43,16 +47,25 @@ const ORIGIN_URL: &str = "remote.origin.url";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A new local branch, at a commit. No worktree changes.
-    Create { at: Oid, name: String },
+    Create { at: Oid, name: BranchName },
     /// The new URL of `origin`. The remote is created when it does not exist.
     Origin(String),
     /// The new name of a local branch.
-    Rename { from: String, to: String },
+    Rename { from: BranchName, to: BranchName },
     /// The new upstream of a local branch, such as `origin/main`, or none.
     Upstream {
-        branch: String,
+        branch: BranchName,
         upstream: Option<String>,
     },
+}
+
+/// Where the upstream of a local branch is.
+pub(crate) enum UpstreamRemote {
+    /// The upstream is a local branch.
+    Local,
+    Remote(RemoteName),
+    /// A text of the config that is not the name of a remote, such as a URL.
+    Unknown(String),
 }
 
 /// Why a setting is not written.
@@ -62,7 +75,7 @@ pub enum WriteError {
     Git(#[source] git2::Error),
     /// A rebase or a bisect writes the branch when it ends: the old name would come back.
     #[error("a rebase or a bisect of {0} is in progress: finish it first")]
-    InProgress(String),
+    InProgress(BranchName),
     #[error("\"{0}\" is not a valid branch name")]
     InvalidName(String),
     #[error("the URL is empty, or has a character that is not valid")]
@@ -79,15 +92,16 @@ pub struct Settings {
     /// The URL of `origin`, as it is in the config.
     pub origin: Option<String>,
     /// The names of the remotes, such as `origin`. A name can have a `/`.
-    pub remotes: Vec<String>,
+    pub remotes: Vec<RemoteName>,
     /// local branch -> its upstream, such as `origin/main`. The upstream can be missing.
-    pub upstreams: HashMap<String, String>,
+    pub upstreams: HashMap<BranchName, String>,
 }
 
 /// The remote and the branch of a name such as `origin/feat/x`.
 pub(crate) struct UpstreamName<'name> {
+    /// The user can write a name that is not valid.
     pub branch: &'name str,
-    pub remote: String,
+    pub remote: RemoteName,
 }
 
 /// A variable of the config of a branch: `merge` for the key `branch.main.merge`.
@@ -119,8 +133,8 @@ pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
 }
 
 /// True when a rebase or a bisect of the branch is not finished, in one of the worktrees.
-pub(crate) fn is_in_progress(repo: &Repository, branch: &str) -> bool {
-    let full = format!("{LOCAL_PREFIX}{branch}");
+pub(crate) fn is_in_progress(repo: &Repository, branch: &BranchName) -> bool {
+    let full = branch.full();
     let mut folders = linked_folders(repo)
         .into_iter()
         .chain([repo.commondir().to_path_buf()]);
@@ -132,7 +146,7 @@ pub(crate) fn is_in_progress(repo: &Repository, branch: &str) -> bool {
         ]
         .iter()
         .filter_map(|file| return fs::read_to_string(folder.join(file)).ok())
-        .any(|text| return text.trim() == full || text.trim() == branch);
+        .any(|text| return text.trim() == full.as_str() || text.trim() == branch.as_str());
     });
 }
 
@@ -145,17 +159,15 @@ pub(crate) fn parse_upstream<'name>(
     return remotes
         .iter()
         .flatten()
+        .filter_map(|text| return RemoteName::new(text).ok())
         .filter_map(|remote| {
             let branch = name
-                .strip_prefix(remote)
+                .strip_prefix(remote.as_str())
                 .and_then(|rest| return rest.strip_prefix('/'))
                 .or_none()?;
-            return Some(UpstreamName {
-                branch,
-                remote: remote.to_owned(),
-            });
+            return Some(UpstreamName { branch, remote });
         })
-        .max_by_key(|found| return found.remote.len());
+        .max_by_key(|found| return found.remote.as_str().len());
 }
 
 /// Reads the settings. A config that cannot be read gives none.
@@ -163,31 +175,40 @@ pub(crate) fn read(repo: &Repository) -> Settings {
     return read_config(repo).unwrap_or_default();
 }
 
-/// The name of the remote of the upstream of a local branch, a short name. An upstream that is a local branch
-/// has the remote [`LOCAL_REMOTE`].
-pub(crate) fn upstream_remote(repo: &Repository, branch: &str) -> Option<String> {
+/// The remote of the upstream of a local branch. None without an upstream.
+pub(crate) fn upstream_remote(repo: &Repository, branch: &BranchName) -> Option<UpstreamRemote> {
     let name = repo
-        .branch_upstream_remote(&format!("{LOCAL_PREFIX}{branch}"))
+        .branch_upstream_remote(branch.full().as_str())
         .ok()
         .or_none()?;
-    return name.as_str().ok().map(str::to_owned);
+    let text = name.as_str().ok().or_none()?;
+    if text == LOCAL_REMOTE {
+        return Some(UpstreamRemote::Local);
+    }
+    return Some(RemoteName::new(text).map_or_else(
+        |InvalidName(unknown)| return UpstreamRemote::Unknown(unknown),
+        UpstreamRemote::Remote,
+    ));
 }
 
 /// Creates a local branch at a commit. A branch with this name stays as it is.
-fn create(repo: &Repository, name: &str, at: Oid) -> Result<(), WriteError> {
-    if !Branch::name_is_valid(name).unwrap_or(false) {
-        return Err(WriteError::InvalidName(name.to_owned()));
+fn create(repo: &Repository, name: &BranchName, at: Oid) -> Result<(), WriteError> {
+    if !Branch::name_is_valid(name.as_str()).unwrap_or(false) {
+        return Err(WriteError::InvalidName(name.to_string()));
     }
     let commit = repo.find_commit(at).map_err(WriteError::Git).or_error()?;
     return repo
-        .branch(name, &commit, false)
+        .branch(name.as_str(), &commit, false)
         .map(drop)
         .map_err(WriteError::Git);
 }
 
-fn find_local<'repo>(repo: &'repo Repository, name: &str) -> Result<Branch<'repo>, WriteError> {
+fn find_local<'repo>(
+    repo: &'repo Repository,
+    name: &BranchName,
+) -> Result<Branch<'repo>, WriteError> {
     return repo
-        .find_branch(name, BranchType::Local)
+        .find_branch(name.as_str(), BranchType::Local)
         .map_err(WriteError::Git);
 }
 
@@ -209,15 +230,19 @@ fn local_config(repo: &Repository) -> Result<Config, git2::Error> {
 
 /// Moves HEAD to the new name in the worktrees whose folder is missing, for example on a disk that
 /// is not mounted. libgit2 skips them.
-fn move_missing_worktrees(repo: &Repository, from: &str, to: &str) -> Result<(), git2::Error> {
-    let old = format!("ref: {LOCAL_PREFIX}{from}");
+fn move_missing_worktrees(
+    repo: &Repository,
+    from: &BranchName,
+    to: &BranchName,
+) -> Result<(), git2::Error> {
+    let old = format!("ref: {}", from.full());
     for folder in linked_folders(repo) {
         let has_old =
             fs::read_to_string(folder.join("HEAD")).is_ok_and(|head| return head.trim_end() == old);
         if has_old {
             let linked = Repository::open(&folder).or_error()?;
             linked
-                .reference_symbolic("HEAD", &format!("{LOCAL_PREFIX}{to}"), true, "rename")
+                .reference_symbolic("HEAD", to.full().as_str(), true, "rename")
                 .or_error()?;
         }
     }
@@ -226,7 +251,7 @@ fn move_missing_worktrees(repo: &Repository, from: &str, to: &str) -> Result<(),
 
 /// Moves the config of a branch to its new name. `Branch::rename` of libgit2 also moves the config of
 /// the branches that start with the old name and a dot, such as `v1.2` for `v1`.
-fn move_section(repo: &Repository, from: &str, to: &str) -> Result<(), git2::Error> {
+fn move_section(repo: &Repository, from: &BranchName, to: &BranchName) -> Result<(), git2::Error> {
     let mut config = local_config(repo).or_error()?;
     let old = format!("branch.{from}.");
     let mut values: Vec<BranchVariable> = Vec::new();
@@ -302,30 +327,34 @@ fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
                 LOCAL_REMOTE => name.to_owned(),
                 remote => format!("{remote}/{name}"),
             };
-            return Some((branch, upstream));
+            return Some((BranchName::new(&branch).ok().or_none()?, upstream));
         })
         .collect();
     return Ok(Settings {
         origin: config.get_string(ORIGIN_URL).ok(),
-        remotes: names.iter().flatten().map(str::to_owned).collect(),
+        remotes: names
+            .iter()
+            .flatten()
+            .filter_map(|name| return RemoteName::new(name).ok())
+            .collect(),
         upstreams,
     });
 }
 
 /// Renames a local branch, as `git branch -m` does: the worktrees that have it and its upstream
 /// follow.
-fn rename(repo: &Repository, from: &str, to: &str) -> Result<(), WriteError> {
-    if !Branch::name_is_valid(to).unwrap_or(false) {
-        return Err(WriteError::InvalidName(to.to_owned()));
+fn rename(repo: &Repository, from: &BranchName, to: &BranchName) -> Result<(), WriteError> {
+    if !Branch::name_is_valid(to.as_str()).unwrap_or(false) {
+        return Err(WriteError::InvalidName(to.to_string()));
     }
     let mut branch = find_local(repo, from).or_error()?.into_reference();
     if is_in_progress(repo, from) {
-        return Err(WriteError::InProgress(from.to_owned()));
+        return Err(WriteError::InProgress(from.clone()));
     }
     let tip = branch.target();
     let renamed = branch
         .rename(
-            &format!("{LOCAL_PREFIX}{to}"),
+            to.full().as_str(),
             false,
             &format!("branch: renamed {from} to {to}"),
         )
@@ -344,19 +373,19 @@ fn rename(repo: &Repository, from: &str, to: &str) -> Result<(), WriteError> {
 
 /// Creates a branch again after a rename that failed. libgit2 deletes the old ref before it writes
 /// the new one, so the two can be missing.
-fn restore(repo: &Repository, from: &str, to: &str, tip: Option<Oid>) -> Result<(), git2::Error> {
+fn restore(
+    repo: &Repository,
+    from: &BranchName,
+    to: &BranchName,
+    tip: Option<Oid>,
+) -> Result<(), git2::Error> {
     let is_there = [from, to]
         .into_iter()
-        .any(|name| return repo.find_branch(name, BranchType::Local).is_ok());
+        .any(|name| return repo.find_branch(name.as_str(), BranchType::Local).is_ok());
     match tip {
         Some(oid) if !is_there => {
             return repo
-                .reference(
-                    &format!("{LOCAL_PREFIX}{from}"),
-                    oid,
-                    false,
-                    "branch: restored",
-                )
+                .reference(from.full().as_str(), oid, false, "branch: restored")
                 .map(drop);
         }
         None | Some(_) => return Ok(()),
@@ -388,7 +417,11 @@ fn set_origin(repo: &Repository, url: &str) -> Result<(), WriteError> {
 
 /// Sets the upstream of a local branch, or removes it. The upstream can be a remote branch that does
 /// not exist yet: the first `git push` creates it.
-fn set_upstream(repo: &Repository, name: &str, upstream: Option<&str>) -> Result<(), WriteError> {
+fn set_upstream(
+    repo: &Repository,
+    name: &BranchName,
+    upstream: Option<&str>,
+) -> Result<(), WriteError> {
     let mut branch = find_local(repo, name).or_error()?;
     let wanted = match upstream {
         // libgit2 refuses to remove an upstream that is not there
@@ -399,7 +432,7 @@ fn set_upstream(repo: &Repository, name: &str, upstream: Option<&str>) -> Result
     let exists = [BranchType::Local, BranchType::Remote]
         .into_iter()
         .any(|kind| return repo.find_branch(wanted, kind).is_ok());
-    if exists && wanted != name {
+    if exists && wanted != name.as_str() {
         return branch.set_upstream(Some(wanted)).map_err(WriteError::Git);
     }
     let UpstreamName {
@@ -408,19 +441,21 @@ fn set_upstream(repo: &Repository, name: &str, upstream: Option<&str>) -> Result
     } = parse_upstream(repo, wanted)
         .ok_or_else(|| return WriteError::UnknownRemote(wanted.to_owned()))
         .or_error()?;
-    if !Branch::name_is_valid(remote_branch).unwrap_or(false) {
-        return Err(WriteError::InvalidName(remote_branch.to_owned()));
-    }
+    let remote_branch = BranchName::new(remote_branch)
+        .ok()
+        .filter(|found| return Branch::name_is_valid(found.as_str()).unwrap_or(false))
+        .ok_or_else(|| return WriteError::InvalidName(remote_branch.to_owned()))
+        .or_error()?;
     return write_local(
         repo,
         &[
             ConfigEntry {
                 key: &format!("branch.{name}.remote"),
-                value: &remote,
+                value: remote.as_str(),
             },
             ConfigEntry {
                 key: &format!("branch.{name}.merge"),
-                value: &format!("{LOCAL_PREFIX}{remote_branch}"),
+                value: remote_branch.full().as_str(),
             },
         ],
     );
@@ -444,7 +479,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::TestRepository;
+    use crate::fixture::{
+        TestRepository,
+        branch_name,
+        remote_name,
+    };
 
     const URL: &str = "git@example.invalid:me/repo.git";
 
@@ -478,7 +517,7 @@ mod tests {
         let create = |name: &str| {
             let change = Change::Create {
                 at: root,
-                name: name.to_owned(),
+                name: branch_name(name),
             };
             return apply(dir.path(), &change);
         };
@@ -487,11 +526,11 @@ mod tests {
         let exists = create("main").unwrap_err();
         assert!(matches!(exists, WriteError::Git(_)), "{exists}");
         assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), next);
-        let invalid = create("a b").unwrap_err();
+        let invalid = create("-x").unwrap_err();
         assert!(matches!(invalid, WriteError::InvalidName(_)), "{invalid}");
         let missing = Change::Create {
             at: Oid::from_bytes(&[7; 20]).unwrap(),
-            name: "lost".to_owned(),
+            name: branch_name("lost"),
         };
         let lost = apply(dir.path(), &missing).unwrap_err();
         assert!(matches!(lost, WriteError::Git(_)), "{lost}");
@@ -500,7 +539,7 @@ mod tests {
     #[test]
     fn a_name_that_exists_or_is_not_valid_is_refused() {
         let TestRepository { dir, repo } = repository();
-        for name in ["", "a b", "-x", "a..b", "HEAD"] {
+        for name in ["-x", "HEAD"] {
             let error = apply(dir.path(), &to_name("feature", name)).unwrap_err();
             assert!(matches!(error, WriteError::InvalidName(_)), "{name}");
         }
@@ -534,7 +573,7 @@ mod tests {
         }
         apply(dir.path(), &to_name("v1", "old")).unwrap();
         let expected = [("old", "origin/v1"), ("v1.2", "origin/v1.2")]
-            .map(|(branch, upstream)| return (branch.to_owned(), upstream.to_owned()));
+            .map(|(branch, upstream)| return (branch_name(branch), upstream.to_owned()));
         assert_eq!(read(&repo).upstreams, HashMap::from(expected));
         let mut notes = Vec::new();
         config
@@ -564,7 +603,7 @@ mod tests {
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/feat/new");
         let expected = [("trunk", "origin/main"), ("feat/new", "origin/feature")]
-            .map(|(branch, upstream)| return (branch.to_owned(), upstream.to_owned()));
+            .map(|(branch, upstream)| return (branch_name(branch), upstream.to_owned()));
         assert_eq!(read(&repo).upstreams, HashMap::from(expected));
     }
 
@@ -627,7 +666,7 @@ mod tests {
             .unwrap();
         for upstream in ["origin/feature", "main"] {
             apply(dir.path(), &to_upstream("feature", Some(upstream))).unwrap();
-            let found = read(&repo).upstreams.remove("feature");
+            let found = read(&repo).upstreams.remove(&branch_name("feature"));
             assert_eq!(found.as_deref(), Some(upstream));
         }
     }
@@ -642,7 +681,7 @@ mod tests {
         assert_eq!(read(&repo).origin, None);
         repo.remote("team/shop", "https://example.invalid/shop.git")
             .unwrap();
-        assert_eq!(read(&repo).remotes, ["team/shop"]);
+        assert_eq!(read(&repo).remotes, [remote_name("team/shop")]);
         for url in [URL, "https://example.invalid/new.git"] {
             apply(dir.path(), &Change::Origin(url.to_owned())).unwrap();
             assert_eq!(read(&repo).origin.as_deref(), Some(url));
@@ -676,14 +715,14 @@ mod tests {
 
     fn to_name(from: &str, to: &str) -> Change {
         return Change::Rename {
-            from: from.to_owned(),
-            to: to.to_owned(),
+            from: branch_name(from),
+            to: branch_name(to),
         };
     }
 
     fn to_upstream(branch: &str, upstream: Option<&str>) -> Change {
         return Change::Upstream {
-            branch: branch.to_owned(),
+            branch: branch_name(branch),
             upstream: upstream.map(str::to_owned),
         };
     }

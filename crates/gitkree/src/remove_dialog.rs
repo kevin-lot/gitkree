@@ -91,7 +91,7 @@ fn content_text(snap: &RepoSnapshot, folder: &Path) -> String {
         .iter()
         .find(|worktree| return worktree.path == folder);
     let branch = worktree
-        .and_then(|worktree| return worktree.branch.as_deref())
+        .and_then(|worktree| return worktree.branch.as_ref())
         .map_or_else(
             || return "It has no branch.".to_owned(),
             |branch| return format!("The branch {branch} stays."),
@@ -117,6 +117,7 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
 
     #[test]
     fn content_text_gives_the_branch_and_the_changes() {
@@ -177,7 +178,7 @@ mod tests {
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {
-                branch: Some("feature".to_owned()),
+                branch: Some(branch_name("feature")),
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,

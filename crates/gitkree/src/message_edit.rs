@@ -14,6 +14,7 @@ use gitkree_core::git::{
     CommitRow,
     RepoSnapshot,
 };
+use gitkree_core::names::BranchName;
 use gitkree_core::rewrite::{
     Edit,
     Order,
@@ -59,8 +60,8 @@ impl Follow {
 
 #[derive(Debug)]
 pub(crate) struct MessageEdit {
-    /// The short name of the branch to change, when the user chose one.
-    branch: Option<String>,
+    /// The branch to change, when the user chose one.
+    branch: Option<BranchName>,
     commit: Oid,
     /// The text field takes the focus on the first frame.
     is_new: bool,
@@ -180,7 +181,10 @@ impl MessageEdit {
             line.label(RichText::new("On the branch").weak());
             for target in targets {
                 let is_chosen = chosen.as_ref() == Some(&target.branch);
-                if line.selectable_label(is_chosen, &target.branch).clicked() {
+                if line
+                    .selectable_label(is_chosen, target.branch.as_str())
+                    .clicked()
+                {
                     self.branch = Some(target.branch.clone());
                 }
             }
@@ -210,8 +214,7 @@ impl MessageEdit {
 /// A checked out branch that can get a new message for a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
-    /// The short name of the branch.
-    pub branch: String,
+    pub branch: BranchName,
     /// The number of the commits after this one in the branch.
     pub depth: usize,
     /// The number of the commits to write again that a remote has.
@@ -228,7 +231,7 @@ pub(crate) fn targets(snap: &RepoSnapshot, commit: Oid) -> Vec<Target> {
             let branch = commit_menu::checked_out(snap, item).or_none()?;
             let line = snap.commit_line(item.tip, commit).or_none()?;
             let order = Order {
-                branch: branch.to_owned(),
+                branch,
                 edit: Edit::Message {
                     commit,
                     text: String::new(),
@@ -260,6 +263,7 @@ fn on_branch(ui: &mut egui::Ui, targets: &[Target]) {
 mod tests {
     use super::*;
     use crate::commit_menu::tests::{
+        branch_name,
         commit,
         oid,
         snapshot,
@@ -282,7 +286,7 @@ mod tests {
             frame(&ctx, &mut shown, branches, old, Vec::new());
             let answer = frame(&ctx, &mut shown, branches, old, enter());
             let order = Order {
-                branch: "shop-cart".to_owned(),
+                branch: branch_name("shop-cart"),
                 edit: Edit::Message {
                     commit: oid(3),
                     text: text.to_owned(),
@@ -356,8 +360,8 @@ mod tests {
                 .map(|target| return (target.branch, target.depth, target.pushed))
                 .collect::<Vec<_>>();
         };
-        assert_eq!(of(3), [("shop-cart".to_owned(), 1, 0)]);
-        assert_eq!(of(2), [("shop-cart".to_owned(), 2, 1)], "a remote has it");
+        assert_eq!(of(3), [(branch_name("shop-cart"), 1, 0)]);
+        assert_eq!(of(2), [(branch_name("shop-cart"), 2, 1)], "a remote has it");
         assert_eq!(of(5), [], "fix/typo has no worktree");
     }
 }

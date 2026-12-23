@@ -11,6 +11,7 @@ use eframe::egui::{
     RichText,
 };
 use gitkree_core::git;
+use gitkree_core::names::BranchName;
 use gitkree_core::push::{
     ForcePlan,
     Refusal,
@@ -32,7 +33,7 @@ pub(crate) enum Answer {
 }
 
 pub(crate) struct PushDialog {
-    branch: String,
+    branch: BranchName,
     /// The first frame asks for the plan.
     is_new: bool,
     /// What the push replaces, or why it is refused.
@@ -41,11 +42,11 @@ pub(crate) struct PushDialog {
 }
 
 impl PushDialog {
-    pub(crate) fn branch(&self) -> &str {
+    pub(crate) const fn branch(&self) -> &BranchName {
         return &self.branch;
     }
 
-    pub(crate) fn new(project: &Path, branch: String) -> Self {
+    pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
         return Self {
             branch,
             is_new: true,
@@ -62,10 +63,10 @@ impl PushDialog {
     pub(crate) fn receive(
         &mut self,
         project: &Path,
-        branch: &str,
+        branch: &BranchName,
         plan: Result<ForcePlan, Refusal>,
     ) {
-        if self.project == project && self.branch == branch {
+        if self.project == project && self.branch == *branch {
             self.plan = Some(plan);
         }
     }
@@ -144,14 +145,18 @@ mod tests {
     use git2::Oid;
 
     use super::*;
+    use crate::commit_menu::tests::{
+        branch_name,
+        remote_name,
+    };
 
     fn plan() -> ForcePlan {
         return ForcePlan {
-            branch: "feature".to_owned(),
+            branch: branch_name("feature"),
             commits: 3,
             lost: 1,
             old: Oid::from_bytes(&[1; 20]).unwrap(),
-            remote: "fork".to_owned(),
+            remote: remote_name("fork"),
             tip: Oid::from_bytes(&[2; 20]).unwrap(),
         };
     }
@@ -168,7 +173,7 @@ mod tests {
     #[test]
     fn the_first_frame_asks_for_the_plan_and_enter_does_not_push() {
         let project = Path::new("/project");
-        let mut shown = PushDialog::new(project, "feature".to_owned());
+        let mut shown = PushDialog::new(project, branch_name("feature"));
         let ctx = theme::tests::context();
         let frame = |dialog: &mut PushDialog| {
             let input = egui::RawInput {
@@ -188,9 +193,9 @@ mod tests {
             return answer;
         };
         assert_eq!(frame(&mut shown), Some(Answer::Plan));
-        shown.receive(project, "other", Ok(plan()));
+        shown.receive(project, &branch_name("other"), Ok(plan()));
         assert!(shown.plan.is_none(), "the plan of an other branch");
-        shown.receive(project, "feature", Ok(plan()));
+        shown.receive(project, &branch_name("feature"), Ok(plan()));
         assert_eq!(frame(&mut shown), None);
         assert_eq!(frame(&mut shown), None);
     }

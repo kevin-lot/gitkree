@@ -6,16 +6,17 @@ use std::collections::{
     HashSet,
 };
 
+use gitkree_exit::OrNone as _;
+
 use crate::git::{
     Item,
-    LOCAL_PREFIX,
+    ItemKey,
 };
+use crate::names::RemoteName;
 use crate::settings::Settings;
 
 /// The number of the colors of the branches.
 pub const COLOR_COUNT: usize = 12;
-
-const REMOTE_PREFIX: &str = "refs/remotes/";
 
 /// For each item, the number of its color. An item that owns no commit has none: it takes no color from the
 /// others. `owners` has the positions of the items that own a commit.
@@ -24,7 +25,7 @@ pub(crate) fn assign(
     owners: &HashSet<usize>,
     settings: &Settings,
 ) -> Vec<Option<usize>> {
-    let names: Vec<Option<&str>> = items
+    let names: Vec<Option<String>> = items
         .iter()
         .enumerate()
         .map(|(position, item)| {
@@ -33,10 +34,10 @@ pub(crate) fn assign(
                 .then(|| return shared_name(item, &settings.remotes));
         })
         .collect();
-    let numbers = numbers(names.iter().copied().flatten());
+    let numbers = numbers(names.iter().flatten().map(String::as_str));
     return names
         .iter()
-        .map(|name| return name.and_then(|found| return numbers.get(found).copied()))
+        .map(|name| return numbers.get(name.as_deref().or_none()?).copied())
         .collect();
 }
 
@@ -80,18 +81,23 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
 
 /// The name that gives the color: a branch of a remote loses the name of the remote. The upstream does not
 /// count: it can be the branch that a new one starts from.
-fn shared_name<'name>(item: &'name Item, remotes: &[String]) -> &'name str {
-    let full = match item.key.strip_prefix(REMOTE_PREFIX) {
-        None => return item.key.strip_prefix(LOCAL_PREFIX).unwrap_or(&item.key),
-        Some(full) => full,
+fn shared_name(item: &Item, remotes: &[RemoteName]) -> String {
+    let full = match &item.key {
+        ItemKey::Ref(full) => full,
+        ItemKey::Worktree(folder) => return format!("worktree:{}", folder.display()),
     };
     // The name of a remote can have a `/`: the longest one wins
-    return remotes
-        .iter()
-        .filter_map(|remote| return full.strip_prefix(remote.as_str()))
-        .filter_map(|rest| return rest.strip_prefix('/'))
-        .min_by_key(|rest| return rest.len())
-        .unwrap_or(full);
+    return full
+        .remote_branch()
+        .and_then(|name| {
+            return remotes
+                .iter()
+                .filter_map(|remote| return name.strip_prefix(remote.as_str()))
+                .filter_map(|rest| return rest.strip_prefix('/'))
+                .min_by_key(|rest| return rest.len());
+        })
+        .unwrap_or_else(|| return full.short())
+        .to_owned();
 }
 
 #[cfg(test)]
@@ -99,6 +105,11 @@ mod tests {
     use git2::Oid;
 
     use super::*;
+    use crate::fixture::{
+        branch_name,
+        ref_name,
+        remote_name,
+    };
     use crate::git::ItemKind;
 
     #[test]
@@ -112,8 +123,8 @@ mod tests {
         ]
         .map(item);
         let settings = Settings {
-            remotes: vec!["my/fork".to_owned(), "origin".to_owned()],
-            upstreams: HashMap::from([("mine".to_owned(), "origin/theirs".to_owned())]),
+            remotes: vec![remote_name("my/fork"), remote_name("origin")],
+            upstreams: HashMap::from([(branch_name("mine"), "origin/theirs".to_owned())]),
             ..Settings::default()
         };
         let found = assign(&items, &HashSet::from([0, 1, 2, 3, 4]), &settings);
@@ -153,7 +164,7 @@ mod tests {
         return Item {
             divergence: None,
             is_rewritten: false,
-            key: key.to_owned(),
+            key: ItemKey::Ref(ref_name(key)),
             kind: ItemKind::LocalBranch,
             name: key.to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
