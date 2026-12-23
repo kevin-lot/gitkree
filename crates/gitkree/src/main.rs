@@ -36,6 +36,7 @@ mod tag_dialog;
 mod theme;
 mod time_marks;
 mod touchpad;
+mod window;
 mod worker;
 mod worktree_dialog;
 mod worktree_pattern;

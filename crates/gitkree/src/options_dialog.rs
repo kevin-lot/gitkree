@@ -15,7 +15,6 @@ use eframe::egui::text_selection::text_cursor_state::byte_index_from_char_index;
 use eframe::egui::{
     self,
     Button,
-    Key,
     RichText,
     TextEdit,
     ThemePreference,
@@ -27,13 +26,17 @@ use serde::{
     Serialize,
 };
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
 use crate::theme::{
     self,
     Choice,
+};
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
 };
 use crate::worktree_pattern::{
     self,
@@ -69,14 +72,6 @@ const MODES: [ListChoice<ThemePreference>; 3] = [
     },
 ];
 const PATTERN_FONT: f32 = 11.0;
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    Save(Options),
-}
 
 /// The branch that shows where a new worktree goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,59 +156,9 @@ impl OptionsDialog {
         };
     }
 
-    /// Shows the dialog over the window. Enter saves the options, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "options").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
     /// The theme that the user tries.
     pub(crate) const fn theme(&self) -> Choice {
         return self.theme;
-    }
-
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(ui, "Options");
-        let mut mode = self.theme.mode();
-        let mut has_contrast = self.theme.has_contrast();
-        let is_mode_clicked = choice_line(ui, "Theme", &MODES, &mut mode);
-        let is_contrast_clicked = choice_line(ui, "Contrast", &CONTRASTS, &mut has_contrast);
-        self.theme = Choice::new(mode, has_contrast);
-        theme::separator(ui);
-        let id = egui::Id::unique("worktrees pattern");
-        let is_inserted = pattern_line(ui, id, &mut self.worktrees);
-        let field = ui.add(
-            TextEdit::singleline(&mut self.worktrees)
-                .font(egui::TextStyle::Monospace)
-                .hint_text(worktree_pattern::DEFAULT)
-                .desired_width(f32::INFINITY)
-                .id(id),
-        );
-        // The click took the focus: Enter must still save
-        if self.is_new || is_mode_clicked || is_contrast_clicked || is_inserted {
-            field.request_focus();
-            self.is_new = false;
-        }
-        let folder = self.folder();
-        example_lines(ui, &self.example, folder.as_ref());
-        let options = folder.is_ok().then(|| return self.options());
-        let is_entered =
-            field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
-        if is_entered && options.is_none() {
-            field.request_focus();
-        }
-        let choice = EndButtons::new("Save", options.is_some())
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return options.map(Answer::Save),
-        }
     }
 
     /// The folder of the example, or why the pattern gives none.
@@ -236,6 +181,46 @@ impl OptionsDialog {
             return worktree_pattern::DEFAULT;
         }
         return text;
+    }
+}
+
+impl Content for OptionsDialog {
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "options",
+            main: "Save".to_owned(),
+            title: "Options".to_owned(),
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        let mut mode = self.theme.mode();
+        let mut has_contrast = self.theme.has_contrast();
+        let is_mode_clicked = choice_line(ui, "Theme", &MODES, &mut mode);
+        let is_contrast_clicked = choice_line(ui, "Contrast", &CONTRASTS, &mut has_contrast);
+        self.theme = Choice::new(mode, has_contrast);
+        theme::separator(ui);
+        let id = egui::Id::unique("worktrees pattern");
+        let is_inserted = pattern_line(ui, id, &mut self.worktrees);
+        let field = ui.add(
+            TextEdit::singleline(&mut self.worktrees)
+                .font(egui::TextStyle::Monospace)
+                .hint_text(worktree_pattern::DEFAULT)
+                .desired_width(f32::INFINITY)
+                .id(id),
+        );
+        // The click took the focus: Enter must still save
+        if self.is_new || is_mode_clicked || is_contrast_clicked || is_inserted {
+            field.request_focus();
+            self.is_new = false;
+        }
+        let folder = self.folder();
+        example_lines(ui, &self.example, folder.as_ref());
+        return Body {
+            answer: folder.is_ok().then(|| return Answer::Save(self.options())),
+            enter: Enter::Field(field),
+        };
     }
 }
 
@@ -344,6 +329,8 @@ fn pattern_line(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::Key;
+
     use super::*;
     use crate::commit_menu;
     use crate::screen::{
@@ -351,14 +338,15 @@ mod tests {
         WINDOW,
         show,
     };
+    use crate::window::Window;
 
     #[test]
     fn enter_saves_after_a_click_on_a_theme_and_on_a_contrast() {
-        let opened = OptionsDialog::new(&Options::default(), Example::default());
+        let opened = Window::new(OptionsDialog::new(&Options::default(), Example::default()));
         let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
         window.click_text("Auto");
         window.click_text("Light");
-        let theme = window.state().data.theme();
+        let theme = window.state().data.content().theme();
         assert_eq!(theme, Choice::Light, "the contrast stays");
         window.click_text("Normal");
         window.click_text("High");

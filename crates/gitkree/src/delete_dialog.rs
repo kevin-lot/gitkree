@@ -9,7 +9,6 @@ use std::path::{
 
 use eframe::egui::{
     self,
-    Key,
     RichText,
 };
 use git2::Oid;
@@ -20,56 +19,37 @@ use gitkree_core::delete::{
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
 use crate::rebase_dialog::{
     changes_places,
     commits_text,
 };
-use crate::theme;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// Read the commits that the deletion loses.
-    Plan,
-    /// Delete the branch, when its last commit is still this one.
-    Run(Oid),
-}
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 
 pub(crate) struct DeleteDialog {
     branch: BranchName,
     /// The first frame asks for the plan.
     is_new: bool,
-    /// A frame showed the plan: Enter confirms only what the user can read.
-    is_read: bool,
     /// The commits that the deletion loses, or why it is refused.
     plan: Option<Result<Unmerged, Refusal>>,
     project: PathBuf,
 }
 
 impl DeleteDialog {
-    pub(crate) const fn branch(&self) -> &BranchName {
-        return &self.branch;
-    }
-
     pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
         return Self {
             branch,
             is_new: true,
-            is_read: false,
             plan: None,
             project: project.to_path_buf(),
         };
-    }
-
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
     }
 
     /// Keeps the plan, when it is the one of this dialog.
@@ -81,37 +61,6 @@ impl DeleteDialog {
     ) {
         if self.project == project && self.branch == *branch {
             self.plan = Some(plan);
-        }
-    }
-
-    /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "delete").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(ui, format!("Delete {}", self.branch));
-        self.summary(ui);
-        let tip = self
-            .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok())
-            .map(|unmerged| return unmerged.tip);
-        let is_entered = self.is_read && ui.input(|input| return input.key_pressed(Key::Enter));
-        self.is_read = tip.is_some();
-        let asked = mem::take(&mut self.is_new).then_some(Answer::Plan);
-        let choice = EndButtons::new("Delete", tip.is_some())
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return asked,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return tip.map(Answer::Run),
         }
     }
 
@@ -130,6 +79,41 @@ impl DeleteDialog {
                 ui.label(RichText::new(undo_text(&self.branch, unmerged.tip)).weak());
             }
         }
+    }
+}
+
+impl Content for DeleteDialog {
+    fn ask(&mut self) -> Option<Request> {
+        return mem::take(&mut self.is_new)
+            .then(|| return Request::PlanDelete(self.project.clone(), self.branch.clone()));
+    }
+
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "delete",
+            main: "Delete".to_owned(),
+            title: format!("Delete {}", self.branch),
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        self.summary(ui);
+        let answer = self
+            .plan
+            .as_ref()
+            .and_then(|plan| return plan.as_ref().ok())
+            .map(|unmerged| {
+                return Answer::Run(Request::DeleteBranch(
+                    self.project.clone(),
+                    self.branch.clone(),
+                    unmerged.tip,
+                ));
+            });
+        return Body {
+            answer,
+            enter: Enter::Read,
+        };
     }
 }
 
@@ -178,6 +162,7 @@ fn undo_text(branch: &BranchName, tip: Oid) -> String {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::Key;
     use egui_kittest::Harness;
     use gitkree_core::squash::Skipped;
 
@@ -188,33 +173,40 @@ mod tests {
         WINDOW,
         show,
     };
+    use crate::window::Window;
 
     #[test]
     fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let project = Path::new("/project");
-        let opened = DeleteDialog::new(project, branch_name("feature"));
+        let opened = Window::new(DeleteDialog::new(project, branch_name("feature")));
         let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
-        let enter = |shown: &mut Harness<'_, Tested<DeleteDialog, Answer>>| {
+        let enter = |shown: &mut Harness<'_, Tested<Window<DeleteDialog>, Answer>>| {
             shown.key_down(Key::Enter);
             shown.step();
             return shown.state_mut().answers();
         };
-        assert_eq!(window.state_mut().answers(), [Answer::Plan]);
+        let asked = Request::PlanDelete(project.to_path_buf(), branch_name("feature"));
+        assert_eq!(window.state_mut().answers(), [Answer::Ask(asked)]);
         assert_eq!(enter(&mut window), [], "one request only, and no plan");
         let (feature, other) = (branch_name("feature"), branch_name("other"));
         for (branch, plan, reason) in [
             (&other, Ok(unmerged()), "the plan of an other branch"),
             (&feature, Err(Refusal::Head), "a refusal"),
         ] {
-            window.state_mut().data.receive(project, branch, plan);
+            window
+                .state_mut()
+                .data
+                .content_mut()
+                .receive(project, branch, plan);
             assert_eq!(enter(&mut window), [], "{reason}");
             assert_eq!(enter(&mut window), [], "{reason}");
         }
-        let dialog = &mut window.state_mut().data;
+        let dialog = window.state_mut().data.content_mut();
         dialog.receive(project, &feature, Ok(unmerged()));
         assert_eq!(enter(&mut window), [], "the first frame with the plan");
-        assert_eq!(enter(&mut window), [Answer::Run(tip)]);
+        let deleted = Request::DeleteBranch(project.to_path_buf(), feature, tip);
+        assert_eq!(enter(&mut window), [Answer::Run(deleted)]);
     }
 
     #[test]

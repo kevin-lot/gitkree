@@ -5,9 +5,17 @@ use std::path::{
     PathBuf,
 };
 
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 use eframe::egui::{
     self,
-    Key,
     TextEdit,
 };
 use git2::Oid;
@@ -24,23 +32,6 @@ use gitkree_core::tag::{
     Order,
     Refusal,
 };
-
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
-use crate::theme;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    Create(Order),
-    /// The app refuses the name: why.
-    Refuse(String),
-}
 
 pub(crate) struct TagDialog {
     at: Oid,
@@ -65,21 +56,8 @@ impl TagDialog {
         };
     }
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
-    }
-
-    /// Shows the dialog over the window. Enter creates the tag, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "tag").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    /// The answer of the button that creates the tag. An empty name gives none.
-    fn answer(&self) -> Option<Answer> {
+    /// The tag to create, or why the app refuses its name. An empty name gives none.
+    fn order(&self) -> Option<Result<Order, String>> {
         let written = self.name.trim();
         if written.is_empty() {
             return None;
@@ -87,10 +65,10 @@ impl TagDialog {
         return Some(TagName::new(written).map_or_else(
             |InvalidName(name)| {
                 let refusal = Refusal::InvalidName(name.clone());
-                return Answer::Refuse(format!("Tag {name}: {refusal}"));
+                return Err(format!("Tag {name}: {refusal}"));
             },
             |name| {
-                return Answer::Create(Order {
+                return Ok(Order {
                     at: self.at,
                     name,
                     remote: self.remote.clone(),
@@ -98,10 +76,19 @@ impl TagDialog {
             },
         ));
     }
+}
 
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(ui, format!("New tag at {}", git::short_id(self.at)));
+impl Content for TagDialog {
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "tag",
+            main: "Create".to_owned(),
+            title: format!("New tag at {}", git::short_id(self.at)),
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
         let label = ui.label("Tag name");
         let field = ui
             .add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY))
@@ -119,20 +106,14 @@ impl TagDialog {
                 self.remote = is_chosen.then(|| return remote.clone());
             }
         }
-        let answered = self.answer();
-        let is_entered =
-            field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
-        if is_entered && answered.is_none() {
-            field.request_focus();
-        }
-        let choice = EndButtons::new("Create", answered.is_some())
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return answered,
-        }
+        let answer = self.order().map(|order| {
+            let request = order.map(|valid| return Request::Tag(self.project.clone(), valid));
+            return Answer::of(&self.project, request);
+        });
+        return Body {
+            answer,
+            enter: Enter::Field(field),
+        };
     }
 }
 
@@ -146,9 +127,9 @@ mod tests {
     };
 
     #[test]
-    fn answer_needs_a_name() {
+    fn order_needs_a_name() {
         let mut shown = TagDialog::new(Path::new("/wt/shop"), &snapshot(), oid(4));
-        assert_eq!(shown.answer(), None);
+        assert_eq!(shown.order(), None);
         " v1.0 ".clone_into(&mut shown.name);
         shown.remote = Some(remote_name("origin"));
         let expected = Order {
@@ -156,9 +137,9 @@ mod tests {
             name: TagName::new("v1.0").unwrap(),
             remote: Some(remote_name("origin")),
         };
-        assert_eq!(shown.answer(), Some(Answer::Create(expected)));
+        assert_eq!(shown.order(), Some(Ok(expected)));
         "a b".clone_into(&mut shown.name);
         let refused = "Tag a b: a b is not a valid name for a tag".to_owned();
-        assert_eq!(shown.answer(), Some(Answer::Refuse(refused)));
+        assert_eq!(shown.order(), Some(Err(refused)));
     }
 }

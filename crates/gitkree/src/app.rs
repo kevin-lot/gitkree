@@ -101,6 +101,10 @@ use crate::sidebar::{
 use crate::system_theme::SystemTheme;
 use crate::theme;
 use crate::touchpad::Touchpad;
+use crate::window::{
+    self,
+    Window,
+};
 use crate::worker::{
     Request,
     Response,
@@ -1016,7 +1020,7 @@ impl GitkreeApp {
                 | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
-            Some(Dialog::Delete(shown)) => shown.receive(project, branch, plan),
+            Some(Dialog::Delete(shown)) => shown.content_mut().receive(project, branch, plan),
         }
     }
 
@@ -1084,7 +1088,7 @@ impl GitkreeApp {
                 | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
-            Some(Dialog::Push(shown)) => shown.receive(project, branch, plan),
+            Some(Dialog::Push(shown)) => shown.content_mut().receive(project, branch, plan),
         }
     }
 
@@ -1110,7 +1114,7 @@ impl GitkreeApp {
                 | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
-            Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
+            Some(Dialog::Rebase(shown)) => shown.content_mut().receive(project, branch, onto, plan),
         }
     }
 
@@ -1135,7 +1139,9 @@ impl GitkreeApp {
                 | Dialog::Tag(_)
                 | Dialog::Worktree(_),
             ) => {}
-            Some(Dialog::DeleteOnRemote(shown)) => shown.receive(project, target, plan),
+            Some(Dialog::DeleteOnRemote(shown)) => {
+                shown.content_mut().receive(project, target, plan);
+            }
         }
     }
 
@@ -1365,19 +1371,22 @@ impl GitkreeApp {
     }
 
     /// Sends the request of a dialog. False when it must wait: the dialog then stays open.
-    fn send_answer(&mut self, request: Option<Request>) -> bool {
+    fn send_answer(&mut self, request: Request) -> bool {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "the app has nothing to do for the other requests"
+        )]
         match request {
-            None => {}
-            Some(Request::DeleteOnRemote(project, plan)) => {
+            Request::DeleteOnRemote(project, plan) => {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::DeleteOnRemote(project, plan));
             }
-            Some(Request::ForcePush(project, plan)) => {
+            Request::ForcePush(project, plan) => {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::ForcePush(project, plan));
             }
             // One fetch or push of a project at a time
-            Some(Request::Tag(project, order))
+            Request::Tag(project, order)
                 if order.remote.is_some() && !self.fetching.insert(project.clone()) =>
             {
                 let text = format!(
@@ -1387,29 +1396,35 @@ impl GitkreeApp {
                 self.report(&project, Report::failed(text));
                 return false;
             }
-            Some(other) => self.worker.send(other),
+            other => self.worker.send(other),
         }
         return true;
     }
 
     /// Shows the open dialog, and sends its request to the worker.
     fn show_dialog(&mut self, ctx: &egui::Context) {
-        let outcome = match &mut self.dialog {
+        let answer = match &mut self.dialog {
             None => return,
             Some(shown) => shown.show(ctx),
         };
-        match outcome.error {
-            None => {}
-            Some(refused) => self.report(&refused.project, Report::failed(refused.text)),
+        match answer {
+            None => return,
+            Some(window::Answer::Ask(request)) => {
+                self.worker.send(request);
+                return;
+            }
+            Some(window::Answer::Close) => {}
+            Some(window::Answer::Refuse { project, text }) => {
+                self.report(&project, Report::failed(text));
+            }
+            Some(window::Answer::Run(request)) => {
+                if !self.send_answer(request) {
+                    return;
+                }
+            }
+            Some(window::Answer::Save(options)) => self.saved.options = options,
         }
-        let is_sent = self.send_answer(outcome.request);
-        match outcome.options {
-            None => {}
-            Some(options) => self.saved.options = options,
-        }
-        if outcome.closes && is_sent {
-            self.dialog = None;
-        }
+        self.dialog = None;
     }
 
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
@@ -1551,7 +1566,7 @@ impl GitkreeApp {
                 let gear = button::icon(end, icons::OPTIONS, false);
                 if gear.on_hover_text("Options").clicked() {
                     let dialog = OptionsDialog::new(&self.saved.options, self.example());
-                    self.dialog = Some(Dialog::Options(dialog));
+                    self.dialog = Some(Dialog::Options(Window::new(dialog)));
                 }
             });
         });
@@ -3504,7 +3519,7 @@ mod tests {
                 name: tag_name("v1"),
                 remote: remote.map(remote_name),
             };
-            return Some(Request::Tag(project.clone(), tag));
+            return Request::Tag(project.clone(), tag);
         };
         app.fetching.insert(project.clone());
         assert!(!app.send_answer(order(Some("origin"))), "the dialog stays");

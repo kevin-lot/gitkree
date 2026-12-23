@@ -1,0 +1,161 @@
+//! The window of a dialog: its title, its buttons, and the rules for Enter and for Esc.
+
+use std::mem;
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+use eframe::egui::{
+    self,
+    Key,
+};
+
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
+use crate::options_dialog::Options;
+use crate::theme;
+use crate::worker::Request;
+
+/// The width of most of the dialogs.
+pub(crate) const WIDTH: f32 = 420.0;
+
+/// What the app does after a frame of a dialog. Only `Ask` keeps the dialog open.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Answer {
+    /// Ask the worker for what the dialog must show.
+    Ask(Request),
+    Close,
+    /// Tell why the app refuses the text of the user.
+    Refuse {
+        project: PathBuf,
+        text: String,
+    },
+    Run(Request),
+    Save(Options),
+}
+
+impl Answer {
+    /// The answer of a text of the user: its request, or why the app refuses it.
+    pub(crate) fn of(project: &Path, written: Result<Request, String>) -> Self {
+        return written.map_or_else(
+            |text| {
+                return Self::Refuse {
+                    project: project.to_path_buf(),
+                    text,
+                };
+            },
+            Self::Run,
+        );
+    }
+}
+
+/// What a frame of the content gives to its window.
+pub(crate) struct Body {
+    /// The answer of the main button. The button is off without it.
+    pub answer: Option<Answer>,
+    pub enter: Enter,
+}
+
+/// What is different in each dialog. A dialog writes nothing in the repository: the worker does it.
+pub(crate) trait Content {
+    /// What the first frame asks for.
+    fn ask(&mut self) -> Option<Request> {
+        return None;
+    }
+
+    fn layout(&self) -> Layout;
+
+    /// Draws the content between the title and the buttons.
+    fn show(&mut self, ui: &mut egui::Ui) -> Body;
+}
+
+/// What Enter does.
+pub(crate) enum Enter {
+    /// Nothing: the action needs a click.
+    Click,
+    /// Confirms in this text field. The field keeps the focus when there is no answer.
+    Field(egui::Response),
+    /// Confirms what a frame before showed: not the Enter that opened the dialog.
+    Read,
+}
+
+/// The texts of a window, and its size.
+pub(crate) struct Layout {
+    /// The name of the window for egui.
+    pub id: &'static str,
+    /// The text of the main button.
+    pub main: String,
+    pub title: String,
+    pub width: f32,
+}
+
+/// A content in its window, over the window of the app.
+pub(crate) struct Window<C> {
+    content: C,
+    /// The frame before showed the answer of the main button.
+    is_read: bool,
+}
+
+impl<C: Content> Window<C> {
+    pub(crate) const fn content(&self) -> &C {
+        return &self.content;
+    }
+
+    pub(crate) const fn content_mut(&mut self) -> &mut C {
+        return &mut self.content;
+    }
+
+    pub(crate) const fn new(content: C) -> Self {
+        return Self {
+            content,
+            is_read: false,
+        };
+    }
+
+    /// Esc, "Cancel" and a click out of the window close it.
+    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
+        let layout = self.content.layout();
+        let modal = theme::modal(ctx, layout.id).show(ctx, |ui| {
+            ui.set_width(layout.width);
+            theme::title(ui, layout.title);
+            return self.body(ui, &layout.main);
+        });
+        let closes = modal.should_close();
+        return modal
+            .inner
+            .or_else(|| return closes.then_some(Answer::Close));
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, main: &str) -> Option<Answer> {
+        let Body { answer, enter } = self.content.show(ui);
+        let is_entered = self.is_entered(ui, &enter, answer.is_some());
+        let choice = EndButtons::new(main, answer.is_some())
+            .show(ui)
+            .or_else(|| return is_entered.then_some(EndChoice::Main));
+        match choice {
+            None => return self.content.ask().map(Answer::Ask),
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return answer,
+        }
+    }
+
+    /// True when Enter confirms the dialog in this frame.
+    fn is_entered(&mut self, ui: &egui::Ui, enter: &Enter, is_ready: bool) -> bool {
+        let was_read = mem::replace(&mut self.is_read, is_ready);
+        let is_pressed = ui.input(|input| return input.key_pressed(Key::Enter));
+        match enter {
+            Enter::Click => return false,
+            Enter::Field(field) => {
+                let is_entered = is_pressed && field.lost_focus();
+                if is_entered && !is_ready {
+                    field.request_focus();
+                }
+                return is_entered;
+            }
+            Enter::Read => return is_pressed && was_read,
+        }
+    }
+}

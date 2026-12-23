@@ -6,9 +6,17 @@ use std::path::{
     PathBuf,
 };
 
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 use eframe::egui::{
     self,
-    Key,
     RichText,
     TextEdit,
 };
@@ -24,24 +32,8 @@ use gitkree_core::settings::{
     WriteError,
 };
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
-use crate::theme;
-
 /// The height of the list of the remote branches.
 const CHOICES_H: f32 = 200.0;
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// The app refuses the text: why.
-    Refuse(String),
-    Write(Change),
-}
 
 /// The setting that the dialog changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,22 +95,9 @@ impl SettingsDialog {
         };
     }
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
-    }
-
-    /// Shows the dialog over the window. Enter writes the value, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "settings").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    /// The answer of the button that writes. A value that does not change, or an empty name or URL, gives none. An
-    /// empty upstream removes it.
-    fn answer(&self) -> Option<Answer> {
+    /// The change to write, or why the app refuses the name. A value that does not change, or an empty name or
+    /// URL, gives none. An empty upstream removes it.
+    fn change(&self) -> Option<Result<Change, String>> {
         let text = self.text.trim();
         if text == self.initial {
             return None;
@@ -130,7 +109,7 @@ impl SettingsDialog {
                     return with_name(written, |name| return Change::Create { at: *at, name });
                 });
             }
-            Field::Origin => return filled.map(|url| return Answer::Write(Change::Origin(url))),
+            Field::Origin => return filled.map(|url| return Ok(Change::Origin(url))),
             Field::Rename(from) => {
                 return filled.map(|written| {
                     return with_name(written, |to| {
@@ -142,7 +121,7 @@ impl SettingsDialog {
                 });
             }
             Field::Upstream(branch) => {
-                return Some(Answer::Write(Change::Upstream {
+                return Some(Ok(Change::Upstream {
                     branch: branch.clone(),
                     upstream: filled,
                 }));
@@ -169,8 +148,7 @@ impl SettingsDialog {
             });
     }
 
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
+    fn texts(&self) -> Texts {
         let (title, hint) = match &self.field {
             Field::Create(at, from) => (
                 create_title(*at, from.as_deref()),
@@ -189,7 +167,22 @@ impl SettingsDialog {
                 "The branch can be missing on the remote: the first push creates it. Empty: no upstream.",
             ),
         };
-        theme::title(ui, title.as_str());
+        return Texts { hint, title };
+    }
+}
+
+impl Content for SettingsDialog {
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "settings",
+            main: save_label(&self.field).to_owned(),
+            title: self.texts().title,
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        let Texts { hint, title } = self.texts();
         ui.label(RichText::new(hint).weak());
         let field = ui
             .add(TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY))
@@ -198,24 +191,24 @@ impl SettingsDialog {
             field.request_focus();
             self.is_new = false;
         }
-        let is_entered =
-            field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
         if !self.choices.is_empty() {
             self.choice_list(ui, &field);
         }
-        let saved = self.answer();
-        if is_entered && saved.is_none() {
-            field.request_focus();
-        }
-        let choice = EndButtons::new(save_label(&self.field), saved.is_some())
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return saved,
-        }
+        let answer = self.change().map(|change| {
+            let request = change.map(|valid| return Request::Set(self.project.clone(), valid));
+            return Answer::of(&self.project, request);
+        });
+        return Body {
+            answer,
+            enter: Enter::Field(field),
+        };
     }
+}
+
+/// The texts of the dialog that depend on the setting.
+struct Texts {
+    hint: &'static str,
+    title: String,
 }
 
 fn create_title(at: Oid, from: Option<&str>) -> String {
@@ -246,16 +239,18 @@ const fn save_label(field: &Field) -> &'static str {
 }
 
 /// The change with the name that the user wrote.
-fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Answer {
+fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Result<Change, String> {
     match BranchName::new(&written) {
-        Err(_) => return Answer::Refuse(WriteError::InvalidName(written).to_string()),
-        Ok(name) => return Answer::Write(change(name)),
+        Err(_) => return Err(WriteError::InvalidName(written).to_string()),
+        Ok(name) => return Ok(change(name)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+
+    use eframe::egui::Key;
 
     use egui_kittest::Harness;
     use git2::Oid;
@@ -275,6 +270,7 @@ mod tests {
         WINDOW,
         show,
     };
+    use crate::window::Window;
 
     const URL: &str = "git@example.invalid:me/repo.git";
 
@@ -287,7 +283,7 @@ mod tests {
             branch: branch_name("feature"),
             upstream: Some("origin/main".to_owned()),
         };
-        assert_eq!(window.state_mut().answers(), [Answer::Write(expected)]);
+        assert_eq!(window.state_mut().answers(), [set(expected)]);
     }
 
     #[test]
@@ -299,15 +295,15 @@ mod tests {
         let free = dialog(Field::Upstream(branch_name("feature")));
         assert_eq!(free.text, "origin/feature", "the same name on origin");
         assert_eq!(free.choices, ["origin/feature", "origin/main"]);
-        assert!(free.answer().is_some(), "a new upstream");
+        assert!(free.change().is_some(), "a new upstream");
     }
 
     #[test]
-    fn answer_is_none_without_a_new_value_and_refuses_a_name() {
+    fn change_is_none_without_a_new_value_and_refuses_a_name() {
         let written = |field: Field, text: &str| {
             let mut shown = dialog(field);
             text.clone_into(&mut shown.text);
-            return shown.answer();
+            return shown.change();
         };
         let (rename, upstream) = (
             Field::Rename(branch_name("main")),
@@ -322,11 +318,8 @@ mod tests {
             at,
             name: branch_name("fix"),
         };
-        assert_eq!(
-            written(Field::Create(at, None), " fix "),
-            Some(Answer::Write(created))
-        );
-        let refused = Answer::Refuse("\"a b\" is not a valid branch name".to_owned());
+        assert_eq!(written(Field::Create(at, None), " fix "), Some(Ok(created)));
+        let refused = Err("\"a b\" is not a valid branch name".to_owned());
         assert_eq!(written(Field::Create(at, None), "a b"), Some(refused));
         assert_eq!(written(Field::Origin, ""), None);
         assert_eq!(written(upstream.clone(), "origin/main"), None);
@@ -334,7 +327,7 @@ mod tests {
             branch: branch_name("main"),
             upstream: None,
         };
-        assert_eq!(written(upstream, ""), Some(Answer::Write(removed)));
+        assert_eq!(written(upstream, ""), Some(Ok(removed)));
     }
 
     fn dialog(field: Field) -> SettingsDialog {
@@ -381,13 +374,17 @@ mod tests {
             from: branch_name("main"),
             to: branch_name("mainx"),
         };
-        assert_eq!(window.state_mut().answers(), [Answer::Write(rename)]);
+        assert_eq!(window.state_mut().answers(), [set(rename)]);
         window.press(Key::Escape);
         assert_eq!(window.state_mut().answers(), [Answer::Close]);
     }
 
-    fn window(field: Field) -> Harness<'static, Tested<SettingsDialog, Answer>> {
-        return show(WINDOW, dialog(field), |ui, shown| {
+    fn set(change: Change) -> Answer {
+        return Answer::Run(Request::Set(PathBuf::from("/project"), change));
+    }
+
+    fn window(field: Field) -> Harness<'static, Tested<Window<SettingsDialog>, Answer>> {
+        return show(WINDOW, Window::new(dialog(field)), |ui, shown| {
             return shown.show(ui.ctx());
         });
     }

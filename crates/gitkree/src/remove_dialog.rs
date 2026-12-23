@@ -6,35 +6,25 @@ use std::path::{
     PathBuf,
 };
 
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 use eframe::egui::{
     self,
-    Key,
     RichText,
 };
 use gitkree_core::git::RepoSnapshot;
-
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
-use crate::theme;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// Remove the worktree in this folder.
-    Run(PathBuf),
-}
 
 pub(crate) struct RemoveDialog {
     /// The text on the branch and on the files of the worktree.
     content_text: String,
     folder: PathBuf,
-    /// True until the first frame ends: the Enter that opened the dialog does not confirm it.
-    is_new: bool,
     project: PathBuf,
 }
 
@@ -43,27 +33,22 @@ impl RemoveDialog {
         return Self {
             content_text: content_text(snap, &folder),
             folder,
-            is_new: true,
             project: project.to_path_buf(),
         };
     }
+}
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
+impl Content for RemoveDialog {
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "remove",
+            main: "Remove".to_owned(),
+            title: "Remove worktree".to_owned(),
+            width: window::WIDTH,
+        };
     }
 
-    /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "remove").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(ui, "Remove worktree");
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
         ui.label(format!(
             "gitkree deletes the folder {}.",
             self.folder.display()
@@ -73,16 +58,11 @@ impl RemoveDialog {
             RichText::new("A worktree with changes that are not committed, or locked, stays.")
                 .weak(),
         );
-        let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
-        self.is_new = false;
-        let choice = EndButtons::new("Remove", true)
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return Some(Answer::Run(self.folder.clone())),
-        }
+        let request = Request::RemoveWorktree(self.project.clone(), self.folder.clone());
+        return Body {
+            answer: Some(Answer::Run(request)),
+            enter: Enter::Read,
+        };
     }
 }
 
@@ -120,10 +100,6 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::screen::{
-        WINDOW,
-        show,
-    };
 
     #[test]
     fn content_text_gives_the_branch_and_the_changes() {
@@ -142,24 +118,6 @@ mod tests {
         snap.worktrees[0].branch = None;
         snap.worktrees[0].changes = WorktreeStatus::default();
         assert_eq!(content_text(&snap, folder), "It has no branch.");
-    }
-
-    #[test]
-    fn enter_confirms_only_after_the_first_frame() {
-        let folder = PathBuf::from("/linked");
-        let opened = RemoveDialog::new(Path::new("/project"), &snapshot(), folder.clone());
-        // The dialog opens in a frame that has an Enter
-        let mut window = show(WINDOW, (false, opened), |ui, (is_open, dialog)| {
-            return is_open.then(|| return dialog.show(ui.ctx())).flatten();
-        });
-        window.state_mut().data.0 = true;
-        window.key_down(Key::Enter);
-        window.step();
-        let first = window.state_mut().answers();
-        assert_eq!(first, [], "the Enter that opened the dialog");
-        window.key_down(Key::Enter);
-        window.step();
-        assert_eq!(window.state_mut().answers(), [Answer::Run(folder)]);
     }
 
     fn snapshot() -> RepoSnapshot {

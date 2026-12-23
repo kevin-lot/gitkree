@@ -18,24 +18,16 @@ use gitkree_core::push::{
     Refusal,
 };
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
 use crate::rebase_dialog::commits_text;
-use crate::theme;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// Read what the push replaces.
-    Plan,
-    /// Do the push of the plan.
-    Run(ForcePlan),
-}
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 
 pub(crate) struct PushDialog {
     branch: BranchName,
@@ -47,10 +39,6 @@ pub(crate) struct PushDialog {
 }
 
 impl PushDialog {
-    pub(crate) const fn branch(&self) -> &BranchName {
-        return &self.branch;
-    }
-
     pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
         return Self {
             branch,
@@ -58,10 +46,6 @@ impl PushDialog {
             plan: None,
             project: project.to_path_buf(),
         };
-    }
-
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
     }
 
     /// Keeps the plan, when it is the one of this dialog.
@@ -73,33 +57,6 @@ impl PushDialog {
     ) {
         if self.project == project && self.branch == *branch {
             self.plan = Some(plan);
-        }
-    }
-
-    /// Shows the dialog over the window. Esc closes it.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "push").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    /// The push needs a click: Enter does not start it.
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(ui, format!("Force push {}", self.branch));
-        self.summary(ui);
-        let plan = self
-            .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok());
-        let asked = mem::take(&mut self.is_new).then_some(Answer::Plan);
-        let choice = EndButtons::new("Force push", plan.is_some()).show(ui);
-        match choice {
-            None => return asked,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return plan.cloned().map(Answer::Run),
         }
     }
 
@@ -118,6 +75,37 @@ impl PushDialog {
                 ui.label(RichText::new(safety_text(plan)).weak());
             }
         }
+    }
+}
+
+impl Content for PushDialog {
+    fn ask(&mut self) -> Option<Request> {
+        return mem::take(&mut self.is_new)
+            .then(|| return Request::PlanForce(self.project.clone(), self.branch.clone()));
+    }
+
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "push",
+            main: "Force push".to_owned(),
+            title: format!("Force push {}", self.branch),
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        self.summary(ui);
+        let answer = self
+            .plan
+            .as_ref()
+            .and_then(|plan| return plan.as_ref().ok())
+            .map(|plan| {
+                return Answer::Run(Request::ForcePush(self.project.clone(), plan.clone()));
+            });
+        return Body {
+            answer,
+            enter: Enter::Click,
+        };
     }
 }
 
@@ -149,11 +137,6 @@ mod tests {
         branch_name,
         remote_name,
     };
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        show,
-    };
 
     fn plan() -> ForcePlan {
         return ForcePlan {
@@ -176,24 +159,12 @@ mod tests {
     }
 
     #[test]
-    fn the_first_frame_asks_for_the_plan_and_enter_does_not_push() {
+    fn receive_ignores_the_plan_of_an_other_branch() {
         let project = Path::new("/project");
-        let opened = PushDialog::new(project, branch_name("feature"));
-        let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
-        window.press(egui::Key::Enter);
-        let shown = window.state_mut();
-        assert_eq!(shown.answers(), [Answer::Plan]);
-        shown
-            .data
-            .receive(project, &branch_name("other"), Ok(plan()));
-        assert!(shown.data.plan.is_none(), "the plan of an other branch");
-        shown
-            .data
-            .receive(project, &branch_name("feature"), Ok(plan()));
-        // The first frame with the plan, then the next ones
-        for _ in 0..2_u8 {
-            window.press(egui::Key::Enter);
-            assert_eq!(window.state_mut().answers(), []);
-        }
+        let mut shown = PushDialog::new(project, branch_name("feature"));
+        shown.receive(project, &branch_name("other"), Ok(plan()));
+        assert!(shown.plan.is_none());
+        shown.receive(project, &branch_name("feature"), Ok(plan()));
+        assert!(matches!(shown.plan, Some(Ok(_))));
     }
 }

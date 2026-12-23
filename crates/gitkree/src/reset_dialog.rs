@@ -8,7 +8,6 @@ use std::path::{
 
 use eframe::egui::{
     self,
-    Key,
     RichText,
 };
 use gitkree_core::git::{
@@ -18,27 +17,20 @@ use gitkree_core::git::{
 use gitkree_core::names::BranchName;
 use gitkree_core::reset::Order;
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
 use crate::rebase_dialog::pushed_warning;
-use crate::theme;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    Run(Order),
-}
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 
 pub(crate) struct ResetDialog {
     /// The text on the files: the folder of the worktree that has the branch, or none.
     files_text: String,
-    /// True until the first frame ends: the Enter that opened the dialog does not confirm it.
-    is_new: bool,
     order: Order,
     project: PathBuf,
     /// The number of the commits that the branch loses and that a remote has.
@@ -49,53 +41,40 @@ impl ResetDialog {
     pub(crate) fn new(project: &Path, snap: &RepoSnapshot, order: Order) -> Self {
         return Self {
             files_text: files_text(snap, &order.branch),
-            is_new: true,
             pushed: snap.pushed_count(order.tip, order.target),
             order,
             project: project.to_path_buf(),
         };
     }
+}
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
+impl Content for ResetDialog {
+    fn layout(&self) -> Layout {
+        let target = git::short_id(self.order.target);
+        return Layout {
+            id: "reset",
+            main: "Reset".to_owned(),
+            title: format!("Reset {} to {target}", self.order.branch),
+            width: window::WIDTH,
+        };
     }
 
-    /// Shows the dialog over the window. Enter confirms, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "reset").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        let order = &self.order;
-        theme::title(
-            ui,
-            format!("Reset {} to {}", order.branch, git::short_id(order.target)),
-        );
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
         ui.label(format!(
             "The branch moves from {} to {}.",
-            git::short_id(order.tip),
-            git::short_id(order.target)
+            git::short_id(self.order.tip),
+            git::short_id(self.order.target)
         ));
         ui.label(&self.files_text);
         if self.pushed > 0 {
             ui.label(pushed_warning(self.pushed));
         }
         ui.label(RichText::new("The reflog of the branch keeps its old commit.").weak());
-        let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
-        self.is_new = false;
-        let choice = EndButtons::new("Reset", true)
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return Some(Answer::Run(order.clone())),
-        }
+        let request = Request::Reset(self.project.clone(), self.order.clone());
+        return Body {
+            answer: Some(Answer::Run(request)),
+            enter: Enter::Read,
+        };
     }
 }
 
@@ -121,7 +100,6 @@ fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use git2::Oid;
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph;
@@ -129,32 +107,6 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::screen::{
-        WINDOW,
-        show,
-    };
-
-    #[test]
-    fn enter_confirms_only_after_the_first_frame() {
-        let order = Order {
-            branch: branch_name("main"),
-            target: Oid::from_bytes(&[2; 20]).unwrap(),
-            tip: Oid::from_bytes(&[1; 20]).unwrap(),
-        };
-        let opened = ResetDialog::new(Path::new("/project"), &snapshot(), order.clone());
-        // The dialog opens in a frame that has an Enter
-        let mut window = show(WINDOW, (false, opened), |ui, (is_open, dialog)| {
-            return is_open.then(|| return dialog.show(ui.ctx())).flatten();
-        });
-        window.state_mut().data.0 = true;
-        window.key_down(Key::Enter);
-        window.step();
-        let first = window.state_mut().answers();
-        assert_eq!(first, [], "the Enter that opened the dialog");
-        window.key_down(Key::Enter);
-        window.step();
-        assert_eq!(window.state_mut().answers(), [Answer::Run(order)]);
-    }
 
     #[test]
     fn files_text_names_the_worktree_of_the_branch() {

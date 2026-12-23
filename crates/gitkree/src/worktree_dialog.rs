@@ -8,7 +8,6 @@ use std::path::{
 
 use eframe::egui::{
     self,
-    Key,
     RichText,
     TextEdit,
 };
@@ -25,25 +24,17 @@ use gitkree_core::names::{
     RefName,
 };
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
 use crate::drag::local_name;
-use crate::theme;
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 use crate::worktree_pattern;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// Create the worktree in this folder.
-    Create(Start, PathBuf),
-    /// The app refuses the name of the branch: why.
-    Refuse(String),
-}
 
 /// What the new worktree has.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,50 +71,56 @@ impl WorktreeDialog {
         };
     }
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
+    /// The folder of the worktree. A name that is empty, or that is a path, gives none.
+    fn folder(&self) -> Option<PathBuf> {
+        let written = self.name.trim();
+        let name = match &self.place {
+            Place::Branch(_) => written.to_owned(),
+            Place::Commit(_) => worktree_pattern::directory(written),
+        };
+        let is_name =
+            !matches!(name.as_str(), "" | "." | "..") && !name.contains(['/', '\\', '\0']);
+        if !is_name {
+            return None;
+        }
+        return worktree_pattern::folder(&self.pattern, &self.project, &name).ok();
     }
 
-    /// Shows the dialog over the window. Enter creates the worktree, and Esc closes the dialog.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "worktree").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    /// The answer of the button that creates the worktree in the folder.
-    fn answer(&self, folder: PathBuf) -> Answer {
+    /// Where the worktree starts, or why the app refuses the name of the branch.
+    fn start(&self) -> Result<Start, String> {
         match &self.place {
-            Place::Branch(full) => return Answer::Create(Start::Branch(full.clone()), folder),
+            Place::Branch(full) => return Ok(Start::Branch(full.clone())),
             Place::Commit(at) => {
                 return BranchName::new(self.name.trim()).map_or_else(
                     |InvalidName(name)| {
-                        let error = SwitchError::InvalidName(name);
-                        return Answer::Refuse(format!("No worktree: {error}"));
+                        return Err(format!("No worktree: {}", SwitchError::InvalidName(name)));
                     },
-                    |name| return Answer::Create(Start::Commit { at: *at, name }, folder),
+                    |name| return Ok(Start::Commit { at: *at, name }),
                 );
             }
         }
     }
+}
 
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        let (title, label, rule) = match &self.place {
-            Place::Branch(full) => (
-                format!("New worktree for {}", full.short()),
-                "Worktree name",
-                "One name, without /",
-            ),
-            Place::Commit(at) => (
-                format!("New worktree at {}", git::short_id(*at)),
-                "Branch name",
-                "The worktree gets the name of the branch",
-            ),
+impl Content for WorktreeDialog {
+    fn layout(&self) -> Layout {
+        let title = match &self.place {
+            Place::Branch(full) => format!("New worktree for {}", full.short()),
+            Place::Commit(at) => format!("New worktree at {}", git::short_id(*at)),
         };
-        theme::title(ui, title);
+        return Layout {
+            id: "worktree",
+            main: "Create".to_owned(),
+            title,
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        let (label, rule) = match &self.place {
+            Place::Branch(_) => ("Worktree name", "One name, without /"),
+            Place::Commit(_) => ("Branch name", "The worktree gets the name of the branch"),
+        };
         let name = ui.label(label);
         let field = ui
             .add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY))
@@ -138,34 +135,16 @@ impl WorktreeDialog {
             |path| return path.display().to_string(),
         );
         ui.label(RichText::new(hint).weak());
-        let is_entered =
-            field.lost_focus() && ui.input(|input| return input.key_pressed(Key::Enter));
-        if is_entered && folder.is_none() {
-            field.request_focus();
-        }
-        let choice = EndButtons::new("Create", folder.is_some())
-            .show(ui)
-            .or_else(|| return is_entered.then_some(EndChoice::Main));
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return folder.map(|path| return self.answer(path)),
-        }
-    }
-
-    /// The folder of the worktree. A name that is empty, or that is a path, gives none.
-    fn folder(&self) -> Option<PathBuf> {
-        let written = self.name.trim();
-        let name = match &self.place {
-            Place::Branch(_) => written.to_owned(),
-            Place::Commit(_) => worktree_pattern::directory(written),
+        let answer = folder.map(|path| {
+            let request = self
+                .start()
+                .map(|start| return Request::AddWorktree(self.project.clone(), start, path));
+            return Answer::of(&self.project, request);
+        });
+        return Body {
+            answer,
+            enter: Enter::Field(field),
         };
-        let is_name =
-            !matches!(name.as_str(), "" | "." | "..") && !name.contains(['/', '\\', '\0']);
-        if !is_name {
-            return None;
-        }
-        return worktree_pattern::folder(&self.pattern, &self.project, &name).ok();
     }
 }
 
@@ -193,14 +172,10 @@ mod tests {
             at,
             name: branch_name("fix/typo"),
         };
-        let folder = parent.join("fix-typo");
-        assert_eq!(
-            shown.answer(folder.clone()),
-            Answer::Create(start, folder.clone())
-        );
+        assert_eq!(shown.start(), Ok(start));
         "a b".clone_into(&mut shown.name);
         let refused = "No worktree: a b is not a valid name for a branch".to_owned();
-        assert_eq!(shown.answer(folder), Answer::Refuse(refused));
+        assert_eq!(shown.start(), Err(refused));
     }
 
     #[test]
