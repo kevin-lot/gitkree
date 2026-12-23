@@ -8,9 +8,9 @@ data **and** a behaviour. One pull request for each item, and no change of the b
 
 1. **Text to copy** (`button::copy`, [0041](decision/0041-one-element-for-a-text-to-copy.md)): the text, its
    tooltip, the click and the copy. The code is written.
-2. **Screen of a test**: a type for the tests that shows a frame, clicks a text, presses a key and finds a text.
-   Now 22 files show their frames by hand, and 11 of them build the key events by hand. It comes before the next
-   items: their tests then do not depend on the structure of the code.
+2. **Screen of a test** ([0044](decision/0044-egui-kittest-for-the-tests-of-the-ui.md)): `egui_kittest`, the library of
+   egui, shows the frames and plays the mouse and the keyboard. `screen.rs` adds what the app needs. The code is
+   written. The tests of the next items do not depend on the structure of the code.
 3. **Report of an action**: the project, success or error, the text and the undo. Now 16 functions `receive_…` of
    `app.rs` each make it from a result.
 4. **Dialog**: the window, Esc, and the rule for Enter. The line of its buttons is done

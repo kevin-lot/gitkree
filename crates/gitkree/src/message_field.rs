@@ -60,7 +60,9 @@ impl MessageField<'_> {
                     .show(frame, |inside| return inside.add_enabled(is_enabled, field))
                     .inner;
             })
-            .inner;
+            .inner
+            // The hint does not always have a text
+            .accessible_name("Commit message");
         return Shown {
             is_entered,
             response,

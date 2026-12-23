@@ -1137,7 +1137,7 @@ fn widest_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::epaint::ClippedShape;
+    use egui_kittest::Harness;
     use gitkree_core::rewrite::{
         self,
         Edit,
@@ -1152,54 +1152,34 @@ mod tests {
         ref_name,
         snapshot,
     };
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        WINDOW,
+        paint,
+        show as show_window,
+    };
     use crate::theme::tests::ThemeCase;
+
+    /// The height of the window.
+    const HEIGHT: f32 = 400.0;
+
+    type Window = Harness<'static, Tested<View, CommitAction>>;
+
+    struct View {
+        selected: Option<ChangeSet>,
+        snap: RepoSnapshot,
+    }
 
     #[test]
     fn a_commit_without_an_action_opens_no_menu() {
-        let snap = laid_out(snapshot());
         let is_open_after = |message: &str| {
-            let ctx = theme::tests::context();
-            let row = text_rect(&shapes_in(&ctx, &snap, 600.0), message)
-                .unwrap()
-                .center();
-            let mut marked = Vec::new();
-            let mut selected = None;
-            let button = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Secondary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos: row,
-                    pressed,
-                };
-            };
-            for event in [egui::Event::PointerMoved(row), button(true), button(false)] {
-                let input = egui::RawInput {
-                    events: vec![event],
-                    ..egui::RawInput::default()
-                };
-                let mut output = ctx.run_ui(input, |ui| {
-                    show(
-                        ui,
-                        &snap,
-                        ViewState {
-                            action: &mut None,
-                            dropped: &mut None,
-                            lane_masks: &[],
-                            marked: &mut marked,
-                            masks: &[],
-                            reveal: &mut None,
-                            scroll_to: &mut None,
-                            selected: &mut selected,
-                            switch: &mut None,
-                            uncommitted: &[],
-                        },
-                    );
-                });
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-            }
+            let mut window = window(laid_out(snapshot()), 600.0);
+            let row = window.center(message);
+            window.press_button(row, egui::PointerButton::Secondary);
+            let selected = &window.state().data.selected;
             assert!(selected.is_some(), "the click selects the commit");
-            return egui::Popup::is_any_open(&ctx);
+            return egui::Popup::is_any_open(&window.ctx);
         };
         assert!(is_open_after("message 3"));
         assert!(!is_open_after("message 6"), "a merge at the end of shop");
@@ -1214,148 +1194,51 @@ mod tests {
             loaded.items[2].tip = oid(tip);
             return laid_out(loaded);
         };
-        let snap = load(6);
-        // `main` has one action less: the row of the submenu goes up
-        let after = load(2);
-        let ctx = theme::tests::context();
-        let frame = |shown: &RepoSnapshot, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..egui::RawInput::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                show(
-                    ui,
-                    shown,
-                    ViewState {
-                        action: &mut action,
-                        dropped: &mut None,
-                        lane_masks: &[],
-                        marked: &mut Vec::new(),
-                        masks: &[],
-                        reveal: &mut None,
-                        scroll_to: &mut None,
-                        selected: &mut None,
-                        switch: &mut None,
-                        uncommitted: &[],
-                    },
-                );
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (action, output.shapes.clone());
-        };
-        let click = |shown: &RepoSnapshot, pos: Pos2, button: egui::PointerButton| {
-            frame(shown, vec![egui::Event::PointerMoved(pos)]);
-            let [pressed, released] = [true, false].map(|pressed| {
-                return frame(
-                    shown,
-                    vec![egui::Event::PointerButton {
-                        button,
-                        modifiers: egui::Modifiers::NONE,
-                        pos,
-                        pressed,
-                    }],
-                );
-            });
-            return pressed.0.or(released.0);
-        };
-        frame(&snap, Vec::new());
-        let row = text_rect(&frame(&snap, Vec::new()).1, "message 2").unwrap();
-        click(&snap, row.center(), egui::PointerButton::Secondary);
-        let menu = frame(&snap, Vec::new()).1;
-        assert!(text_rect(&menu, "Revert…").is_some(), "main at once");
-        assert_eq!(text_rect(&menu, "Move up…"), None, "in the submenu");
-        let title = text_rect(&menu, "shop-cart").unwrap().center();
-        frame(&snap, vec![egui::Event::PointerMoved(title)]);
-        frame(&snap, Vec::new());
-        let submenu = frame(&snap, Vec::new()).1;
-        let up = text_rect(&submenu, "Move up…").unwrap().center();
+        let mut window = window(load(6), 600.0);
+        window.press_button(window.center("message 2"), egui::PointerButton::Secondary);
+        assert!(window.has_text("Revert…"), "main at once");
+        assert!(!window.has_text("Move up…"), "in the submenu");
+        // The branch is in the menu and in no label of the graph
+        let title = window.center("shop-cart");
+        window.move_to(title);
+        let up = window.center("Move up…");
         assert!(up.x > title.x, "on the right");
-        frame(&snap, vec![egui::Event::PointerMoved(up)]);
-        frame(&after, Vec::new());
-        let loaded = frame(&after, Vec::new()).1;
-        let moved = text_rect(&loaded, "Move up…").unwrap().center();
+        window.move_to(up);
+        // `main` has one action less: the row of the submenu goes up
+        window.state_mut().data.snap = load(2);
+        window.run();
+        let moved = window.center("Move up…");
         assert!(moved.y < up.y, "the row went up");
-        let action = click(&after, moved, egui::PointerButton::Primary);
-        let branch = match action {
-            Some(CommitAction::Open(Topic::Rewrite(order))) => Some(order.branch),
-            None | Some(CommitAction::Open(_) | CommitAction::Run(_)) => None,
-        };
-        assert_eq!(branch, Some(branch_name("shop-cart")));
-        frame(&after, Vec::new());
-        assert!(!egui::Popup::is_any_open(&ctx), "the menu closes");
+        assert_eq!(window.state_mut().answers(), []);
+        window.click_at(moved);
+        let actions = window.state_mut().answers();
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [CommitAction::Open(Topic::Rewrite(order))] if order.branch == branch_name("shop-cart")
+            ),
+            "{actions:?}"
+        );
+        assert!(!egui::Popup::is_any_open(&window.ctx), "the menu closes");
     }
 
     #[test]
     fn an_open_menu_stays_on_its_commit_after_a_load() {
-        let before = laid_out(snapshot());
         let mut later = snapshot();
         later.commits.insert(0, commit(7, &[4]));
         later.items[1].tip = oid(7);
-        let after = laid_out(later);
-        let ctx = theme::tests::context();
-        let frame = |snap: &RepoSnapshot, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..egui::RawInput::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                show(
-                    ui,
-                    snap,
-                    ViewState {
-                        action: &mut action,
-                        dropped: &mut None,
-                        lane_masks: &[],
-                        marked: &mut Vec::new(),
-                        masks: &[],
-                        reveal: &mut None,
-                        scroll_to: &mut None,
-                        selected: &mut None,
-                        switch: &mut None,
-                        uncommitted: &[],
-                    },
-                );
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (action, output.shapes.clone());
-        };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            return text_rect(shapes, wanted).map(|rect| return rect.center());
-        };
-        let click = |pos: Pos2, button: egui::PointerButton| {
-            return [true, false].map(|pressed| {
-                return egui::Event::PointerButton {
-                    button,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            });
-        };
-        frame(&before, Vec::new());
-        let row = place(&frame(&before, Vec::new()).1, "message 3").unwrap();
-        frame(&before, vec![egui::Event::PointerMoved(row)]);
-        for event in click(row, egui::PointerButton::Secondary) {
-            frame(&before, vec![event]);
-        }
-        frame(&before, Vec::new());
-        frame(&after, Vec::new());
-        let up = place(&frame(&after, Vec::new()).1, "Move up").unwrap();
-        frame(&after, vec![egui::Event::PointerMoved(up)]);
-        let [press, release] = click(up, egui::PointerButton::Primary);
-        frame(&after, vec![press]);
-        let (action, _) = frame(&after, vec![release]);
+        let mut window = window(laid_out(snapshot()), 600.0);
+        window.press_button(window.center("message 3"), egui::PointerButton::Secondary);
+        window.state_mut().data.snap = laid_out(later);
+        window.run();
+        window.click_text("Move up");
         let expected = rewrite::Order {
             branch: branch_name("shop-cart"),
             edit: Edit::MoveUp(oid(3)),
             tip: oid(7),
         };
-        assert_eq!(action, Some(CommitAction::Run(expected)));
+        let actions = window.state_mut().answers();
+        assert_eq!(actions, [CommitAction::Run(expected)]);
     }
 
     #[test]
@@ -1404,43 +1287,38 @@ mod tests {
 
     #[test]
     fn drag_of_a_commit_puts_the_buttons_in_place_of_the_titles() {
-        let snap = laid_out(snapshot());
-        let ctx = theme::tests::context();
-        let still = shapes_in(&ctx, &snap, 600.0);
-        let drag = |commits: Vec<Oid>| {
-            egui::DragAndDrop::set_payload(
-                &ctx,
-                drag::Dragged {
-                    holders: Vec::new(),
-                    kind: DragKind::Commits(commits),
-                    project: snap.path.clone(),
-                },
-            );
-            return shapes_in(&ctx, &snap, 600.0);
+        let mut window = window(laid_out(snapshot()), 600.0);
+        let still = window.rect("message 6");
+        let title = window.rect(TITLE_BRANCH);
+        let drag = |shown: &mut Window, commits: Vec<Oid>| {
+            let payload = drag::Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Commits(commits),
+                project: shown.state().data.snap.path.clone(),
+            };
+            egui::DragAndDrop::set_payload(&shown.ctx, payload);
+            shown.run();
         };
-        let oid = snap.commits[0].oid;
-        let moved = drag(vec![oid]);
-        assert!(text_rect(&moved, TITLE_BRANCH).is_none());
-        let place = |label: &str| return text_rect(&moved, label).unwrap();
-        let [branch, worktree, tag] = ["new branch", "new worktree", "new tag"].map(place);
+        let labels = ["new branch", "new worktree", "new tag"];
+        let oid = window.state().data.snap.commits[0].oid;
+        drag(&mut window, vec![oid]);
+        assert!(!window.has_text(TITLE_BRANCH));
+        let [branch, worktree, tag] = labels.map(|label| return window.rect(label));
         assert!(branch.right() < worktree.left(), "{branch} {worktree}");
         assert!(worktree.right() < tag.left(), "{worktree} {tag}");
         assert!(tag.right() < 400.0, "as wide as the texts");
-        let title = text_rect(&still, TITLE_BRANCH).unwrap();
         assert!((branch.center().y - title.center().y).abs() < 1.0);
-        assert_eq!(
-            text_rect(&moved, "message 6"),
-            text_rect(&still, "message 6"),
-            "the rows stay at their place"
-        );
-        let narrow = shapes_in(&ctx, &snap, 240.0);
-        let [first, second, last] = ["new branch", "new worktree", "new tag"]
-            .map(|label| return text_rect(&narrow, label).unwrap());
+        let moved = window.rect("message 6");
+        assert_eq!(moved, still, "the rows stay at their place");
+        window.set_size(Vec2::new(240.0, HEIGHT));
+        window.run();
+        let [first, second, last] = labels.map(|label| return window.rect(label));
         assert!((first.center().y - second.center().y).abs() < 1.0);
         assert!(last.top() > first.bottom(), "no space: on the next line");
         assert!((last.left() - first.left()).abs() < 1.0);
-        let several = drag(vec![oid, oid]);
-        assert!(text_rect(&several, TITLE_BRANCH).is_some(), "no button");
+        window.set_size(Vec2::new(600.0, HEIGHT));
+        drag(&mut window, vec![oid, oid]);
+        assert!(window.has_text(TITLE_BRANCH), "no button");
     }
 
     #[test]
@@ -1462,16 +1340,18 @@ mod tests {
         snap.commits[0].refs = vec![label("refs/heads/shop", RefKind::LocalBranch)];
         snap.commits[1].refs = vec![label("refs/heads/fix/typo", RefKind::LocalBranch)];
         snap.commits[4].refs = vec![label("refs/remotes/origin/shop", RefKind::RemoteBranch)];
-        let framed: Vec<f32> = shapes(&snap, 600.0)
+        let window = window(snap, 600.0);
+        let framed: Vec<f32> = window
+            .output()
+            .shapes
             .iter()
             .filter(|clipped| {
                 return matches!(&clipped.shape, egui::Shape::Rect(found) if found.stroke.width > 0.0);
             })
             .map(|clipped| return clipped.shape.visual_bounding_rect().center().y)
             .collect();
-        let shop = text_rect(&shapes(&snap, 600.0), "shop").unwrap();
         assert_eq!(framed.len(), 1, "{framed:?}");
-        assert!((framed[0] - shop.center().y).abs() < 2.0);
+        assert!((framed[0] - window.center("shop").y).abs() < 2.0);
     }
 
     /// The snapshot with the rows of its commits.
@@ -1491,19 +1371,16 @@ mod tests {
         let mut snap = laid_out(snapshot());
         snap.commits[1].refs = vec![label("refs/tags/v1.0.0", RefKind::Tag)];
         let width = 420.0;
-        let shown = shapes(&snap, width);
-        let rect = |text: &str| return text_rect(&shown, text).unwrap();
-        let (message, tag) = (rect("message 5"), rect("v1.0.0"));
-        assert!((message.left() - rect("message 6").left()).abs() < 1.0);
+        let window = window(snap, width);
+        let (message, tag) = (window.rect("message 5"), window.rect("v1.0.0"));
+        assert!((message.left() - window.rect("message 6").left()).abs() < 1.0);
         assert!(tag.left() > message.right(), "the tag is after the message");
-        let age = shown
+        let texts = window.painted();
+        let age = texts
             .iter()
-            .find(|clipped| {
-                return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().ends_with(" ago"));
-            })
-            .unwrap()
-            .shape
-            .visual_bounding_rect();
+            .find(|found| return found.text.ends_with(" ago"))
+            .map(|found| return found.rect)
+            .unwrap();
         assert!(age.right() <= width, "{age}");
         assert!(tag.right() < age.left() + 1.0, "{tag} {age}");
     }
@@ -1517,10 +1394,10 @@ mod tests {
         ]
         .map(|name| return label(name, RefKind::Tag))
         .to_vec();
-        let shown = shapes(&snap, 200.0);
-        let is_whole = shown.iter().any(|clipped| {
-            return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "message 5" && !text.galley.elided);
-        });
+        let texts = window(snap, 200.0).painted();
+        let is_whole = texts
+            .iter()
+            .any(|found| return found.text == "message 5" && !found.is_cut);
         assert!(is_whole, "the tags do not take the place of the message");
     }
 
@@ -1530,43 +1407,6 @@ mod tests {
         assert_eq!(palette(&colors, 1), Color32::BLUE);
         assert_eq!(palette(&colors, 2), Color32::RED);
         assert_eq!(palette(&[], 0), Color32::GRAY);
-    }
-
-    /// What the graph draws in a view of this width.
-    fn shapes(snap: &RepoSnapshot, width: f32) -> Vec<ClippedShape> {
-        return shapes_in(&theme::tests::context(), snap, width);
-    }
-
-    fn shapes_in(ctx: &egui::Context, snap: &RepoSnapshot, width: f32) -> Vec<ClippedShape> {
-        let mut found = Vec::new();
-        for _ in 0..2_u8 {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 400.0))),
-                ..egui::RawInput::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                show(
-                    ui,
-                    snap,
-                    ViewState {
-                        action: &mut None,
-                        dropped: &mut None,
-                        lane_masks: &[],
-                        marked: &mut Vec::new(),
-                        masks: &[],
-                        reveal: &mut None,
-                        scroll_to: &mut None,
-                        selected: &mut None,
-                        switch: &mut None,
-                        uncommitted: &[],
-                    },
-                );
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            found = output.shapes.clone();
-        }
-        return found;
     }
 
     #[test]
@@ -1587,23 +1427,14 @@ mod tests {
         assert_eq!(tags[0].name, ref_name("refs/tags/v1.0"));
     }
 
-    fn text_rect(shapes: &[ClippedShape], wanted: &str) -> Option<Rect> {
-        return shapes
-            .iter()
-            .find(|clipped| {
-                return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-            })
-            .map(|clipped| return clipped.shape.visual_bounding_rect());
-    }
-
     #[test]
     fn titles_are_over_their_columns() {
         let mut snap = laid_out(snapshot());
-        let without_tag = shapes(&snap, 600.0);
-        assert!(text_rect(&without_tag, TITLE_TAG).is_none(), "no tag");
+        let without_tag = window(laid_out(snapshot()), 600.0);
+        assert!(!without_tag.has_text(TITLE_TAG), "no tag");
         snap.commits[1].refs = vec![label("refs/tags/v1.0.0", RefKind::Tag)];
-        let shown = shapes(&snap, 600.0);
-        let rect = |text: &str| return text_rect(&shown, text).unwrap();
+        let window = window(snap, 600.0);
+        let rect = |text: &str| return window.rect(text);
         let (title, message) = (rect(TITLE_MESSAGE), rect("message 6"));
         assert!((title.left() - message.left()).abs() < 2.0);
         assert!(title.bottom() <= message.top(), "{title} {message}");
@@ -1623,20 +1454,44 @@ mod tests {
 
     #[test]
     fn widest_w_covers_the_first_label_of_the_popup() {
-        let ctx = theme::tests::context();
-        let mut widths = [0.0; 3];
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let window = paint(WINDOW, [0.0; 3], |ui, widths| {
             let (short, long) = (
                 label("refs/heads/dev", RefKind::LocalBranch),
                 label("refs/remotes/origin/feat/search", RefKind::RemoteBranch),
             );
-            widths = [vec![&short], vec![&long], vec![&short, &long]]
+            *widths = [vec![&short], vec![&long], vec![&short, &long]]
                 .map(|refs| return widest_w(ui.painter(), &refs));
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let [short, long, group] = widths;
+        let [short, long, group] = window.state().data;
         assert!(short < long, "{short} {long}");
         assert!((group - long).abs() < 0.01, "{group} {long}");
+    }
+
+    /// The graph in a view of this width.
+    fn window(snap: RepoSnapshot, width: f32) -> Window {
+        let view = View {
+            selected: None,
+            snap,
+        };
+        return show_window(Vec2::new(width, HEIGHT), view, |ui, shown| {
+            let mut action = None;
+            show(
+                ui,
+                &shown.snap,
+                ViewState {
+                    action: &mut action,
+                    dropped: &mut None,
+                    lane_masks: &[],
+                    marked: &mut Vec::new(),
+                    masks: &[],
+                    reveal: &mut None,
+                    scroll_to: &mut None,
+                    selected: &mut shown.selected,
+                    switch: &mut None,
+                    uncommitted: &[],
+                },
+            );
+            return action;
+        });
     }
 }

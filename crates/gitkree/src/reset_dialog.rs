@@ -129,6 +129,10 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
+    use crate::screen::{
+        WINDOW,
+        show,
+    };
 
     #[test]
     fn enter_confirms_only_after_the_first_frame() {
@@ -137,27 +141,19 @@ mod tests {
             target: Oid::from_bytes(&[2; 20]).unwrap(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
-        let mut shown = ResetDialog::new(Path::new("/project"), &snapshot(), order.clone());
-        let ctx = theme::tests::context();
-        let mut frame = || {
-            let input = egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: Key::Enter,
-                    modifiers: egui::Modifiers::NONE,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                }],
-                ..Default::default()
-            };
-            let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return answer;
-        };
-        assert_eq!(frame(), None, "the Enter that opened the dialog");
-        assert_eq!(frame(), Some(Answer::Run(order)));
+        let opened = ResetDialog::new(Path::new("/project"), &snapshot(), order.clone());
+        // The dialog opens in a frame that has an Enter
+        let mut window = show(WINDOW, (false, opened), |ui, (is_open, dialog)| {
+            return is_open.then(|| return dialog.show(ui.ctx())).flatten();
+        });
+        window.state_mut().data.0 = true;
+        window.key_down(Key::Enter);
+        window.step();
+        let first = window.state_mut().answers();
+        assert_eq!(first, [], "the Enter that opened the dialog");
+        window.key_down(Key::Enter);
+        window.step();
+        assert_eq!(window.state_mut().answers(), [Answer::Run(order)]);
     }
 
     #[test]

@@ -44,6 +44,7 @@
 - [decision/0041-one-element-for-a-text-to-copy.md](decision/0041-one-element-for-a-text-to-copy.md)
 - [decision/0042-one-line-of-buttons-to-confirm.md](decision/0042-one-line-of-buttons-to-confirm.md)
 - [decision/0043-the-commit-form-above-the-files.md](decision/0043-the-commit-form-above-the-files.md)
+- [decision/0044-egui-kittest-for-the-tests-of-the-ui.md](decision/0044-egui-kittest-for-the-tests-of-the-ui.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)

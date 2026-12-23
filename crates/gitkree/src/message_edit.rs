@@ -264,11 +264,11 @@ fn branch_choice(
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::epaint::ClippedShape;
     use eframe::egui::{
         Key,
         Modifiers,
     };
+    use egui_kittest::Harness;
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -277,78 +277,59 @@ mod tests {
         oid,
         snapshot,
     };
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        show,
+    };
+
+    type Window = Harness<'static, Tested<MessageEdit, Answer>>;
 
     #[test]
     fn a_long_name_keeps_the_arrow_and_shows_in_a_tooltip() {
-        let snap = snapshot();
         let long = "feat/a-very-long-name-of-a-branch-for-the-cart-of-the-shop";
-        let all: Vec<Target> = [long, "feat/login"]
-            .into_iter()
-            .map(|name| {
-                return Target {
-                    branch: branch_name(name),
-                    depth: 0,
-                    pushed: 0,
-                    tip: oid(4),
-                };
-            })
-            .collect();
-        let ctx = theme::tests::context();
-        ctx.all_styles_mut(|style| {
+        let all = [long, "feat/login"].map(|name| {
+            return Target {
+                branch: branch_name(name),
+                depth: 0,
+                pushed: 0,
+                tip: oid(4),
+            };
+        });
+        let mut window = window(
+            MessageEdit::new(&commit(4, &[3])),
+            all.to_vec(),
+            "message 4",
+        );
+        window.ctx.all_styles_mut(|style| {
             style.interaction.show_tooltips_only_when_still = false;
             style.interaction.tooltip_delay = 0.0;
         });
-        let mut shown = MessageEdit::new(&commit(4, &[3]));
-        let mut run = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                ui.set_max_width(360.0);
-                shown.show(ui, &snap, &all, "message 4");
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return output.shapes.clone();
-        };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            return shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted && !text.galley.elided);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect());
-        };
-        run(Vec::new());
-        let shapes = run(Vec::new());
-        let arrow = place(&shapes, icons::CHOICES).unwrap();
-        let cancel = place(&shapes, "Cancel").unwrap();
+        let (arrow, cancel) = (window.rect(icons::CHOICES), window.rect("Cancel"));
         assert!(arrow.right() < cancel.left(), "{arrow} {cancel}");
-        assert_eq!(place(&shapes, long), None, "the line has no space for it");
-        // The first frame of a tooltip only measures it
-        run(vec![egui::Event::PointerMoved(arrow.center())]);
-        run(Vec::new());
-        let hovered = run(Vec::new());
-        assert!(place(&hovered, long).is_some(), "the tooltip");
+        let is_whole = |shown: &Window| {
+            let texts = shown.painted();
+            return texts
+                .iter()
+                .any(|found| return found.text == long && !found.is_cut);
+        };
+        assert!(!is_whole(&window), "the line has no space for it");
+        window.move_to(arrow.center());
+        assert!(is_whole(&window), "the tooltip");
     }
 
     #[test]
     fn a_save_needs_a_new_text_and_a_branch() {
-        let snap = snapshot();
-        let all = targets(&snap, oid(3));
-        let old = "message 3\n";
+        let all = targets(&snapshot(), oid(3));
         for (text, branches, expected) in [
-            ("better", all.as_slice(), true),
-            ("better", &[], false),
-            (" \n", &all, false),
-            ("message 3", &all, false),
+            ("better", all.clone(), true),
+            ("better", Vec::new(), false),
+            (" \n", all.clone(), false),
+            ("message 3", all, false),
         ] {
-            let ctx = theme::tests::context();
-            let mut shown = MessageEdit::new(&commit(3, &[2]));
-            text.clone_into(&mut shown.text);
-            frame(&ctx, &mut shown, branches, old, Vec::new());
-            let answer = frame(&ctx, &mut shown, branches, old, enter());
+            let mut edit = MessageEdit::new(&commit(3, &[2]));
+            text.clone_into(&mut edit.text);
+            let mut window = window(edit, branches, "message 3\n");
             let order = Order {
                 branch: branch_name("shop-cart"),
                 edit: Edit::Message {
@@ -357,28 +338,26 @@ mod tests {
                 },
                 tip: oid(4),
             };
-            assert_eq!(answer, expected.then_some(Answer::Save(order)), "{text}");
-            let again = frame(&ctx, &mut shown, branches, old, enter());
-            assert_eq!(again, None, "one time");
+            let answers = Vec::from_iter(expected.then_some(Answer::Save(order)));
+            assert_eq!(enter(&mut window), answers, "{text}");
+            assert_eq!(enter(&mut window), [], "one time");
             let follow = Follow {
                 depth: 1,
                 new_tip: oid(9),
                 old: oid(3),
             };
+            let shown = &mut window.state_mut().data;
             assert_eq!(shown.follow(oid(9)), expected.then_some(follow));
             shown.fail();
             assert_eq!((shown.follow(oid(9)), shown.text.as_str()), (None, text));
         }
     }
 
-    fn enter() -> Vec<egui::Event> {
-        return vec![egui::Event::Key {
-            key: Key::Enter,
-            modifiers: Modifiers::COMMAND,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-        }];
+    /// Presses Ctrl+Enter, and gives the answers. A save has a spinner: its frames never stop.
+    fn enter(window: &mut Window) -> Vec<Answer> {
+        window.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+        window.run_ok();
+        return window.state_mut().answers();
     }
 
     #[test]
@@ -397,26 +376,6 @@ mod tests {
         assert_eq!(find(0, 9), None, "not loaded yet");
     }
 
-    fn frame(
-        ctx: &egui::Context,
-        shown: &mut MessageEdit,
-        targets: &[Target],
-        old: &str,
-        events: Vec<egui::Event>,
-    ) -> Option<Answer> {
-        let input = egui::RawInput {
-            events,
-            ..egui::RawInput::default()
-        };
-        let mut answer = None;
-        let mut output = ctx.run_ui(input, |ui| {
-            answer = shown.show(ui, &snapshot(), targets, old);
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        return answer;
-    }
-
     #[test]
     fn targets_are_the_checked_out_branches_without_a_merge_in_the_way() {
         let snap = snapshot();
@@ -433,57 +392,18 @@ mod tests {
 
     #[test]
     fn the_list_of_the_branches_changes_the_one_that_gets_the_message() {
-        let snap = snapshot();
-        let mut all = targets(&snap, oid(3));
+        let mut all = targets(&snapshot(), oid(3));
         all.push(Target {
             branch: branch_name("feat/login"),
             depth: 2,
             pushed: 0,
             tip: oid(6),
         });
-        let ctx = theme::tests::context();
-        let mut shown = MessageEdit::new(&commit(3, &[2]));
-        "better".clone_into(&mut shown.text);
-        let mut run = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                ui.set_max_width(360.0);
-                answer = shown.show(ui, &snap, &all, "message 3");
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (answer, output.shapes.clone());
-        };
-        run(Vec::new());
-        for wanted in ["shop-cart", "feat/login"] {
-            // The first frame of a menu only measures it
-            run(Vec::new());
-            let (_, shapes) = run(Vec::new());
-            let pos = shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
-                .unwrap();
-            for pressed in [true, false] {
-                run(vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        button: egui::PointerButton::Primary,
-                        modifiers: Modifiers::NONE,
-                        pos,
-                        pressed,
-                    },
-                ]);
-            }
-        }
-        // The field has the focus again
-        run(Vec::new());
+        let mut edit = MessageEdit::new(&commit(3, &[2]));
+        "better".clone_into(&mut edit.text);
+        let mut window = window(edit, all, "message 3");
+        window.click_text("shop-cart");
+        window.click_text("feat/login");
         let order = Order {
             branch: branch_name("feat/login"),
             edit: Edit::Message {
@@ -492,6 +412,13 @@ mod tests {
             },
             tip: oid(6),
         };
-        assert_eq!(run(enter()).0, Some(Answer::Save(order)));
+        // The field has the focus again
+        assert_eq!(enter(&mut window), [Answer::Save(order)]);
+    }
+
+    fn window(edit: MessageEdit, targets: Vec<Target>, old: &'static str) -> Window {
+        return show(egui::vec2(360.0, 600.0), edit, move |ui, shown| {
+            return shown.show(ui, &snapshot(), &targets, old);
+        });
     }
 }

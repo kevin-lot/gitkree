@@ -283,6 +283,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
+    use egui_kittest::Harness;
     use git2::Oid;
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::{
@@ -300,36 +301,17 @@ mod tests {
         ref_name,
         remote_name,
     };
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        show as show_window,
+    };
 
     #[test]
     fn a_button_alone_is_in_the_middle() {
-        let snap = snapshot();
-        let ctx = theme::tests::context();
         let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(400.0, 100.0));
-        egui::DragAndDrop::set_payload(
-            &ctx,
-            Dragged {
-                holders: Vec::new(),
-                kind: DragKind::Origin,
-                project: snap.path.clone(),
-            },
-        );
-        let frame = || {
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                show(ui.ctx(), place, &snap);
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return output.shapes.clone();
-        };
-        // The first frame of an area only measures it
-        frame();
-        let shapes = frame();
-        let label = shapes
-            .iter()
-            .find(|clipped| return matches!(&clipped.shape, egui::Shape::Text(_)))
-            .map(|clipped| return clipped.shape.visual_bounding_rect().center().x)
-            .unwrap();
+        let window = dragged(DragKind::Origin, place);
+        let label = window.painted()[0].rect.center().x;
         assert!((label - place.center().x).abs() < 2.0, "{label}");
     }
 
@@ -337,73 +319,53 @@ mod tests {
         return DragKind::Branch(ref_name(full));
     }
 
+    /// A window with the buttons at `place`, during the drag of a thing from its top left corner.
+    fn dragged(kind: DragKind, place: egui::Rect) -> Harness<'static, Tested<(), Topic>> {
+        let snap = snapshot();
+        let payload = Dragged {
+            holders: Vec::new(),
+            kind,
+            project: snap.path.clone(),
+        };
+        let mut window = show_window(egui::vec2(1000.0, 600.0), (), move |ui, ()| {
+            let topic = match commit_zones(ui.ctx(), &snap) {
+                None => show(ui.ctx(), place, &snap),
+                Some(zones) => show_line(ui, place, zones),
+            };
+            drag::ghost(ui.ctx());
+            return topic;
+        });
+        let start = egui::pos2(10.0, 10.0);
+        window.hover_at(start);
+        window.drag_at(start);
+        window.run();
+        egui::DragAndDrop::set_payload(&window.ctx, payload);
+        window.run();
+        return window;
+    }
+
     /// Drags a thing, drops it on each zone in turn, and gives what each drop opens.
     fn drops(kind: &DragKind) -> Vec<Option<Topic>> {
-        let snap = snapshot();
-        let ctx = theme::tests::context();
         let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(700.0, 600.0));
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1000.0, 600.0),
-                )),
-                ..Default::default()
-            };
-            let mut topic = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                topic = match commit_zones(ui.ctx(), &snap) {
-                    None => show(ui.ctx(), place, &snap),
-                    Some(zones) => show_line(ui, place, zones),
-                };
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (topic, output.shapes.clone());
-        };
-        let button = |pos: egui::Pos2, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
         let labels: Vec<&str> = match kind {
             DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => {
-                let shown = zones(&snap, kind).unwrap().into_iter().flatten();
+                let shown = zones(&snapshot(), kind).unwrap().into_iter().flatten();
                 shown.map(|zone| return zone.label).collect()
             }
             DragKind::Commits(_) => vec!["new branch", "new worktree", "new tag"],
         };
-        return labels.into_iter().map(|label| {
-            let start = egui::pos2(10.0, 10.0);
-            frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
-            egui::DragAndDrop::set_payload(
-                &ctx,
-                Dragged {
-                    holders: Vec::new(),
-                    kind: kind.clone(),
-                    project: snap.path.clone(),
-                },
-            );
-            frame(Vec::new());
-            let (_, shapes) = frame(Vec::new());
-            let end = shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == label);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
-                .unwrap();
-            frame(vec![egui::Event::PointerMoved(end)]);
-            let (topic, _) = frame(vec![button(end, false)]);
-            let (_, after) = frame(Vec::new());
-            assert!(after.is_empty(), "no zone after the drop");
-            return topic;
-        })
-        .collect();
+        return labels
+            .into_iter()
+            .map(|label| {
+                let mut window = dragged(kind.clone(), place);
+                let end = window.center(label);
+                window.move_to(end);
+                assert_eq!(window.state_mut().answers(), []);
+                window.release(end);
+                assert!(!window.has_text(label), "no zone after the drop");
+                return window.state_mut().answers().pop();
+            })
+            .collect();
     }
 
     fn new_branch(from: &str) -> Topic {
@@ -483,49 +445,12 @@ mod tests {
 
     #[test]
     fn the_name_under_the_pointer_tells_why_a_button_is_off() {
-        let snap = snapshot();
-        let ctx = theme::tests::context();
         let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(700.0, 100.0));
-        egui::DragAndDrop::set_payload(
-            &ctx,
-            Dragged {
-                holders: Vec::new(),
-                kind: branch("refs/heads/feat/cart"),
-                project: snap.path.clone(),
-            },
-        );
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                show(ui.ctx(), place, &snap);
-                drag::ghost(ui.ctx());
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return output
-                .shapes
-                .iter()
-                .filter_map(|clipped| {
-                    #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
-                    match &clipped.shape {
-                        egui::Shape::Text(text) => {
-                            let center = clipped.shape.visual_bounding_rect().center();
-                            return Some((text.galley.text().to_owned(), center));
-                        }
-                        _ => return None,
-                    }
-                })
-                .collect::<HashMap<_, _>>();
-        };
-        frame(Vec::new());
-        let places = frame(Vec::new());
+        let mut window = dragged(branch("refs/heads/feat/cart"), place);
         let reason = "feat/cart\nfeat/cart is in cart";
         for (label, expected) in [("new worktree", reason), ("new branch", "feat/cart")] {
-            frame(vec![egui::Event::PointerMoved(places[label])]);
-            assert!(frame(Vec::new()).contains_key(expected), "{label}");
+            window.move_to(window.center(label));
+            assert!(window.has_text(expected), "{label}");
         }
     }
 

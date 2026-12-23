@@ -17,6 +17,8 @@ serde = { features = ["derive"], version = "1" }
 thiserror.workspace = true
 
 [dev-dependencies]
+# Shows the UI without a window, and plays the mouse and the keyboard
+egui_kittest = "0.38"
 tempfile = "3"
 
 # Reads the theme of the system (XDG portal). accesskit, a dependency of egui, already has it.

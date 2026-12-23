@@ -149,6 +149,11 @@ mod tests {
         branch_name,
         remote_name,
     };
+    use crate::screen::{
+        Screen as _,
+        WINDOW,
+        show,
+    };
 
     fn plan() -> ForcePlan {
         return ForcePlan {
@@ -173,30 +178,19 @@ mod tests {
     #[test]
     fn the_first_frame_asks_for_the_plan_and_enter_does_not_push() {
         let project = Path::new("/project");
-        let mut shown = PushDialog::new(project, branch_name("feature"));
-        let ctx = theme::tests::context();
-        let frame = |dialog: &mut PushDialog| {
-            let input = egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Enter,
-                    modifiers: egui::Modifiers::NONE,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                }],
-                ..Default::default()
-            };
-            let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| answer = dialog.show(ui.ctx()));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return answer;
-        };
-        assert_eq!(frame(&mut shown), Some(Answer::Plan));
-        shown.receive(project, &branch_name("other"), Ok(plan()));
-        assert!(shown.plan.is_none(), "the plan of an other branch");
-        shown.receive(project, &branch_name("feature"), Ok(plan()));
-        assert_eq!(frame(&mut shown), None);
-        assert_eq!(frame(&mut shown), None);
+        let opened = PushDialog::new(project, branch_name("feature"));
+        let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
+        window.press(egui::Key::Enter);
+        let shown = window.state_mut();
+        assert_eq!(shown.answers(), [Answer::Plan]);
+        shown
+            .data
+            .receive(project, &branch_name("other"), Ok(plan()));
+        assert!(shown.data.plan.is_none(), "the plan of an other branch");
+        shown
+            .data
+            .receive(project, &branch_name("feature"), Ok(plan()));
+        window.press(egui::Key::Enter);
+        assert_eq!(window.state_mut().answers(), []);
     }
 }
