@@ -56,6 +56,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/project_order.rs` | The drag of a project to another place of the sidebar. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
+| `gitkree/src/report.rs` | What an action did: its text, success or error, and its undo. One function for each action. |
 | `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
 | `gitkree/src/rewrite_dialog.rs` | The message of a changed commit, or the confirmation of a move. |
 | `gitkree/src/screen.rs` | Only for the tests: a window without a screen, with [egui_kittest](decision/0044-egui-kittest-for-the-tests-of-the-ui.md). |

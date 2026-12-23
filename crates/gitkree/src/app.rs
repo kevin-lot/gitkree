@@ -61,10 +61,7 @@ use crate::diff_view::{
     DiffMode,
     DiffText,
 };
-use crate::drag::{
-    self,
-    commits_name,
-};
+use crate::drag;
 use crate::drop_zones;
 use crate::folder_picker::FolderPicker;
 use crate::graph_view::{
@@ -80,7 +77,6 @@ use crate::message_edit::{
     Target,
 };
 use crate::notifications::{
-    Kind,
     Notification,
     Notifications,
 };
@@ -91,6 +87,10 @@ use crate::options_dialog::{
 };
 use crate::project_order;
 use crate::rebase_dialog::commits_text;
+use crate::report::{
+    self,
+    Report,
+};
 use crate::settings_dialog::Field;
 use crate::side_panel::SidePanel;
 use crate::sidebar::{
@@ -102,7 +102,6 @@ use crate::system_theme::SystemTheme;
 use crate::theme;
 use crate::touchpad::Touchpad;
 use crate::worker::{
-    AddedWorktree,
     Request,
     Response,
     SpawnError,
@@ -120,7 +119,6 @@ use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::delete_remote_branch;
-use gitkree_core::fetch;
 use gitkree_core::file_diff::{
     Context,
     DiffError,
@@ -143,42 +141,22 @@ use gitkree_core::names::{
     RefName,
 };
 use gitkree_core::people::Person;
-use gitkree_core::pick::{
-    self,
-    Picked,
-};
 use gitkree_core::pull;
 use gitkree_core::push::{
     self,
     ForcePlan,
 };
-use gitkree_core::rebase::{
-    Plan,
-    Rebased,
-    Refusal,
-};
-use gitkree_core::reset::{
-    self,
-    Order,
-};
+use gitkree_core::rebase::Plan;
 use gitkree_core::rewrite::{
     self,
     Edit,
-};
-use gitkree_core::settings::{
-    Change,
-    WriteError,
 };
 use gitkree_core::stage::{
     self,
     Action,
     Files,
 };
-use gitkree_core::{
-    tag,
-    undo,
-    worktree,
-};
+use gitkree_core::tag;
 use gitkree_exit::{
     OrError as _,
     OrNone as _,
@@ -643,28 +621,23 @@ impl GitkreeApp {
             });
         });
         if is_copied {
-            let text = "Copied the git command".to_owned();
-            let name = snap.name.clone();
+            let copied = Report::done("Copied the git command".to_owned());
             self.notifications
-                .push(Notification::new(Kind::Info, name, text));
+                .push(Notification::new(snap.name.clone(), &snap.path, copied));
         }
         let result = match action {
             None => return,
             Some(FolderAction::Copy) => {
                 ui.ctx().copy_text(snap.path.display().to_string());
-                Some(Notice {
-                    kind: Kind::Info,
-                    text: "Copied the path of the folder".to_owned(),
-                })
+                Some(Report::done("Copied the path of the folder".to_owned()))
             }
             Some(FolderAction::Open) => open_folder(&snap.path),
         };
         match result {
             None => {}
-            Some(notice) => {
-                let name = snap.name.clone();
+            Some(report) => {
                 self.notifications
-                    .push(Notification::new(notice.kind, name, notice.text));
+                    .push(Notification::new(snap.name.clone(), &snap.path, report));
             }
         }
     }
@@ -838,21 +811,6 @@ impl GitkreeApp {
         }
     }
 
-    /// Adds a notification with the name of the project.
-    fn notify(&mut self, project: &Path, kind: Kind, text: String) {
-        self.notify_with(project, kind, text, None);
-    }
-
-    /// Adds a notification with the name of the project, and the button that sends `undo`.
-    fn notify_with(&mut self, project: &Path, kind: Kind, text: String, undo: Option<Request>) {
-        let name = match self.repos.get(project) {
-            Some(RepoState::Ready(snap)) => snap.name.clone(),
-            None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
-        };
-        self.notifications
-            .push(Notification::new(kind, name, text).with_undo(undo));
-    }
-
     /// Opens a dialog for a loaded project.
     fn open_dialog(&mut self, project: &Path, topic: Topic) {
         match self.repos.get(project) {
@@ -871,7 +829,7 @@ impl GitkreeApp {
             Some(Topic::DeleteOnRemote(target)) if !self.fetching.insert(project.to_path_buf()) => {
                 let text =
                     format!("No deletion of {target}: wait for the end of the fetch or push");
-                self.notify(project, Kind::Error, text);
+                self.report(project, Report::failed(text));
             }
             Some(topic) => self.open_dialog(project, topic),
         }
@@ -930,7 +888,7 @@ impl GitkreeApp {
     /// ignored.
     fn receive(&mut self, response: Response) {
         match response {
-            Response::Added(project, result) => self.receive_added(&project, &result),
+            Response::Added(project, result) => self.report(&project, report::added(&result)),
             Response::Checked(project) => self.refresh_diff(&project),
             Response::Committed(project, worktree, result) => {
                 self.receive_committed(&project, worktree, &result);
@@ -943,10 +901,10 @@ impl GitkreeApp {
                 self.receive_remote_plan(&project, &target, plan);
             }
             Response::Deleted(project, branch, result) => {
-                self.receive_deleted(&project, &branch, &result);
+                self.report(&project, report::deleted(&branch, &result));
             }
             Response::DeletedOnRemote(project, plan, result) => {
-                self.receive_pushed(&project, &result, deleted_on_remote_text(&plan, &result));
+                self.report_remote(&project, report::deleted_on_remote(&plan, &result));
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, &file, shown_view, result);
@@ -956,7 +914,9 @@ impl GitkreeApp {
                     self.repos.insert(path, RepoState::Error(error));
                 }
             }
-            Response::Fetched(project, result) => self.receive_fetched(&project, &result),
+            Response::Fetched(project, result) => {
+                self.report_remote(&project, report::fetched(&result));
+            }
             Response::Files(project, range, result) => {
                 self.receive_files(&project, range, result);
             }
@@ -964,7 +924,7 @@ impl GitkreeApp {
                 self.receive_force_plan(&project, &branch, plan);
             }
             Response::Forced(project, plan, result) => {
-                self.receive_pushed(&project, &result, forced_text(&plan, &result));
+                self.report_remote(&project, report::forced(&plan, &result));
             }
             Response::Loaded(requested, snap) => {
                 if self.saved.projects.contains(&requested) {
@@ -972,7 +932,7 @@ impl GitkreeApp {
                 }
             }
             Response::Picked(project, commits, branch, result) => {
-                self.receive_picked(&project, &commits, &branch, &result);
+                self.report(&project, report::picked(&commits, &branch, &result));
             }
             Response::Planned(project, branch, onto, plan) => {
                 self.receive_plan(
@@ -982,16 +942,16 @@ impl GitkreeApp {
                     plan.map_err(pull::Refusal::Rebase),
                 );
             }
-            Response::Pruned(project, result) => self.receive_pruned(&project, &result),
+            Response::Pruned(project, result) => self.report(&project, report::pruned(&result)),
             Response::PullPlanned(project, branch, onto, plan) => {
                 self.fetching.remove(&project);
                 self.receive_plan(&project, &branch, &onto, plan);
             }
             Response::Pulled(project, branch, result) => {
-                self.receive_pulled(&project, &branch, &result);
+                self.report_remote(&project, report::pulled(&branch, &result));
             }
             Response::Pushed(project, branch, result) => {
-                self.receive_pushed(&project, &result, pushed_text(&branch, &result));
+                self.report_remote(&project, report::pushed(&branch, &result));
             }
             Response::Ran(project, commands) => {
                 if self.saved.projects.contains(&project) {
@@ -999,39 +959,31 @@ impl GitkreeApp {
                 }
             }
             Response::Rebased(project, plan, result) => {
-                self.receive_rebase(&project, &plan, &result);
+                self.report(&project, report::rebased(&plan, &result));
             }
             Response::Removed(project, folder, result) => {
-                self.receive_removed(&project, &folder, &result);
+                self.report(&project, report::removed(&folder, &result));
             }
             Response::Reset(project, order, result) => {
-                self.receive_reset(&project, &order, &result);
+                self.report(&project, report::reset(&order, &result));
             }
             Response::Rewritten(project, order, result) => {
                 self.receive_rewritten(&project, &order, &result);
             }
-            Response::Set(project, change, result) => self.receive_set(&project, &change, &result),
+            Response::Set(project, change, result) => {
+                self.report(&project, report::set(&change, &result));
+            }
             Response::Staged(project, result) => self.receive_stage(&project, &result),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
             Response::Tagged(project, order, result) => {
                 self.receive_tagged(&project, &order, &result);
             }
             Response::Undone(project, order, result) => {
-                self.receive_undone(&project, &order, &result);
+                self.report(&project, report::undone(&order, &result));
             }
         }
     }
 
-    /// Shows the result of the creation of a worktree.
-    fn receive_added(&mut self, project: &Path, result: &Result<AddedWorktree, SwitchError>) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, added_text(result));
-    }
-
-    /// Shows the result of a commit. The form keeps the message of a commit that fails.
     fn receive_committed(
         &mut self,
         project: &Path,
@@ -1040,15 +992,7 @@ impl GitkreeApp {
     ) {
         let error = result.as_ref().err().map(ToString::to_string);
         self.drafts.entry(worktree).or_default().finish(error);
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        let undo = result
-            .as_ref()
-            .ok()
-            .and_then(|created| return amend_undo(project, created));
-        self.notify_with(project, kind, committed_text(result), undo);
+        self.report(project, report::committed(result));
     }
 
     /// Gives the plan of a deletion to the dialog that asked for it.
@@ -1076,20 +1020,6 @@ impl GitkreeApp {
         }
     }
 
-    /// Shows the result of the deletion of a branch.
-    fn receive_deleted(
-        &mut self,
-        project: &Path,
-        branch: &BranchName,
-        result: &Result<Oid, delete::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, deleted_text(branch, result));
-    }
-
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
     fn receive_diff(
         &mut self,
@@ -1113,16 +1043,6 @@ impl GitkreeApp {
             }
             None | Some(_) => {}
         }
-    }
-
-    /// Shows the result of a fetch, and gives the button back.
-    fn receive_fetched(&mut self, project: &Path, result: &Result<usize, fetch::Refusal>) {
-        self.fetching.remove(project);
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, fetched_text(result));
     }
 
     /// Keeps the files of the commits, if the details still show them.
@@ -1168,25 +1088,6 @@ impl GitkreeApp {
         }
     }
 
-    /// Shows the result of a cherry-pick.
-    fn receive_picked(
-        &mut self,
-        project: &Path,
-        commits: &[Oid],
-        branch: &BranchName,
-        result: &Result<Picked, pick::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        let undo = result
-            .as_ref()
-            .ok()
-            .map(|picked| return undo_to(project, branch, [picked.new_tip, picked.old_tip]));
-        self.notify_with(project, kind, picked_text(commits, branch, result), undo);
-    }
-
     /// Gives the plan to the dialog that asked for it.
     fn receive_plan(
         &mut self,
@@ -1211,53 +1112,6 @@ impl GitkreeApp {
             ) => {}
             Some(Dialog::Rebase(shown)) => shown.receive(project, branch, onto, plan),
         }
-    }
-
-    /// Shows the result of the prune of the worktrees.
-    fn receive_pruned(&mut self, project: &Path, result: &Result<usize, worktree::Refusal>) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, pruned_text(result));
-    }
-
-    /// Shows the result of a pull, and gives the button of the fetch back.
-    fn receive_pulled(
-        &mut self,
-        project: &Path,
-        branch: &BranchName,
-        result: &Result<pull::Pulled, pull::Refusal>,
-    ) {
-        self.fetching.remove(project);
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, pulled_text(branch, result));
-    }
-
-    /// Shows the result of a push or of a deletion on a remote, and gives the button of the fetch back.
-    fn receive_pushed<T, E>(&mut self, project: &Path, result: &Result<T, E>, text: String) {
-        self.fetching.remove(project);
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, text);
-    }
-
-    /// Shows the result of a rebase.
-    fn receive_rebase(&mut self, project: &Path, plan: &Plan, result: &Result<Rebased, Refusal>) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        let undo = result
-            .as_ref()
-            .ok()
-            .map(|done| return undo_to(project, &plan.branch, [done.new_tip, plan.tip]));
-        self.notify_with(project, kind, rebase_text(plan, result), undo);
     }
 
     /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
@@ -1285,44 +1139,6 @@ impl GitkreeApp {
         }
     }
 
-    /// Shows the result of the removal of a worktree.
-    fn receive_removed(
-        &mut self,
-        project: &Path,
-        folder: &Path,
-        result: &Result<(), worktree::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(()) => Kind::Info,
-        };
-        self.notify(project, kind, removed_text(folder, result));
-    }
-
-    /// Shows the result of a soft reset.
-    fn receive_reset(
-        &mut self,
-        project: &Path,
-        order: &Order,
-        result: &Result<(), reset::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(()) => Kind::Info,
-        };
-        let undo = result.as_ref().ok().map(|()| {
-            let back = undo::Order {
-                branch: order.branch.clone(),
-                from: order.target,
-                is_soft: true,
-                to: order.tip,
-            };
-            return Request::Undo(project.to_path_buf(), back);
-        });
-        self.notify_with(project, kind, reset_text(order, result), undo);
-    }
-
-    /// Shows the result of a change in the history of a branch.
     fn receive_rewritten(
         &mut self,
         project: &Path,
@@ -1330,24 +1146,7 @@ impl GitkreeApp {
         result: &Result<Oid, rewrite::Refusal>,
     ) {
         self.finish_edit(order, result.as_ref().ok().copied());
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        let undo = result
-            .as_ref()
-            .ok()
-            .map(|new_tip| return undo_to(project, &order.branch, [*new_tip, order.tip]));
-        self.notify_with(project, kind, rewritten_text(order, result), undo);
-    }
-
-    /// Shows the result of the change of a setting.
-    fn receive_set(&mut self, project: &Path, change: &Change, result: &Result<(), WriteError>) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(()) => Kind::Info,
-        };
-        self.notify(project, kind, set_text(change, result));
+        self.report(project, report::rewritten(order, result));
     }
 
     fn receive_snapshot(&mut self, requested: &Path, snap: Box<RepoSnapshot>) {
@@ -1378,43 +1177,24 @@ impl GitkreeApp {
         self.repos.insert(root, RepoState::Ready(snap));
     }
 
-    /// Shows a refused change of the index. A change that works shows in the lists.
     fn receive_stage(&mut self, project: &Path, result: &Result<usize, stage::Refusal>) {
         match result {
-            Err(refusal) => self.notify(
-                project,
-                Kind::Error,
-                format!("No change of the index: {refusal}"),
-            ),
+            Err(refusal) => {
+                let text = format!("No change of the index: {refusal}");
+                self.report(project, Report::failed(text));
+            }
             Ok(_) => {}
         }
     }
 
-    /// Shows the result of a switch. A branch of another worktree shows the last commit of this
-    /// worktree.
     fn receive_switch(&mut self, project: &Path, result: &Result<BranchName, SwitchError>) {
-        let kind = match result {
-            Err(SwitchError::CheckedOut(_, worktree)) => {
-                let found = match self.repos.get(project) {
-                    None | Some(RepoState::Error(_) | RepoState::Loading) => None,
-                    Some(RepoState::Ready(snap)) => worktree_item(snap, worktree),
-                };
-                match found {
-                    None => {}
-                    Some(found_item) => {
-                        self.selected = Some(ChangeSet::Commit(found_item.item.tip));
-                        self.scroll_to = found_item.row;
-                    }
-                }
-                Kind::Error
-            }
-            Err(_) => Kind::Error,
-            Ok(_) => Kind::Info,
-        };
-        self.notify(project, kind, result_text(result));
+        match result {
+            Err(SwitchError::CheckedOut(_, worktree)) => self.show_worktree(project, worktree),
+            Err(_) | Ok(_) => {}
+        }
+        self.report(project, report::switched(result));
     }
 
-    /// Shows the result of the creation of a tag, and gives the button of the fetch back after its push.
     fn receive_tagged(
         &mut self,
         project: &Path,
@@ -1424,25 +1204,7 @@ impl GitkreeApp {
         if order.remote.is_some() {
             self.fetching.remove(project);
         }
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(()) => Kind::Info,
-        };
-        self.notify(project, kind, tagged_text(order, result));
-    }
-
-    /// Shows the result of an undo.
-    fn receive_undone(
-        &mut self,
-        project: &Path,
-        order: &undo::Order,
-        result: &Result<(), undo::Refusal>,
-    ) {
-        let kind = match result {
-            Err(_) => Kind::Error,
-            Ok(()) => Kind::Info,
-        };
-        self.notify(project, kind, undone_text(order, result));
+        self.report(project, report::tagged(order, result));
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
@@ -1501,6 +1263,22 @@ impl GitkreeApp {
         if self.saved.active.as_deref() == Some(path) {
             self.saved.active = self.saved.projects.first().cloned();
         }
+    }
+
+    /// Shows what an action did.
+    fn report(&mut self, project: &Path, report: Report) {
+        let name = match self.repos.get(project) {
+            Some(RepoState::Ready(snap)) => snap.name.clone(),
+            None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
+        };
+        self.notifications
+            .push(Notification::new(name, project, report));
+    }
+
+    /// Shows what a fetch or a push did: the project can start the next one.
+    fn report_remote(&mut self, project: &Path, report: Report) {
+        self.fetching.remove(project);
+        self.report(project, report);
     }
 
     /// Asks the worker for the files of the commits, one time.
@@ -1606,7 +1384,7 @@ impl GitkreeApp {
                     "No tag {}: wait for the end of the fetch or push",
                     order.name
                 );
-                self.notify(&project, Kind::Error, text);
+                self.report(&project, Report::failed(text));
                 return false;
             }
             Some(other) => self.worker.send(other),
@@ -1622,7 +1400,7 @@ impl GitkreeApp {
         };
         match outcome.error {
             None => {}
-            Some(refused) => self.notify(&refused.project, Kind::Error, refused.text),
+            Some(refused) => self.report(&refused.project, Report::failed(refused.text)),
         }
         let is_sent = self.send_answer(outcome.request);
         match outcome.options {
@@ -1645,6 +1423,21 @@ impl GitkreeApp {
         self.saved.active = Some(project);
         self.selected = Some(ChangeSet::Commit(tip));
         self.scroll_to = row;
+    }
+
+    /// Selects the last commit of a worktree, and shows its row.
+    fn show_worktree(&mut self, project: &Path, worktree: &Path) {
+        let found = match self.repos.get(project) {
+            None | Some(RepoState::Error(_) | RepoState::Loading) => None,
+            Some(RepoState::Ready(snap)) => worktree_item(snap, worktree),
+        };
+        match found {
+            None => {}
+            Some(found_item) => {
+                self.selected = Some(ChangeSet::Commit(found_item.item.tip));
+                self.scroll_to = found_item.row;
+            }
+        }
     }
 
     /// The changes that the details show: the ones of the marked commits together, else the selection. None when the
@@ -2199,12 +1992,6 @@ struct NextRow {
     row: usize,
 }
 
-/// The kind and the text of a notification.
-struct Notice {
-    kind: Kind,
-    text: String,
-}
-
 /// The selected file, and its diff.
 struct OpenDiff {
     change_set: ChangeSet,
@@ -2315,28 +2102,6 @@ fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
         }
     }
     return found;
-}
-
-/// The text of the result of the creation of a worktree.
-fn added_text(result: &Result<AddedWorktree, SwitchError>) -> String {
-    match result {
-        Err(error) => return format!("No worktree: {error}"),
-        Ok(added) => {
-            let folder = added.folder.display();
-            return format!("Created the worktree {folder} for {}", added.branch);
-        }
-    }
-}
-
-/// The undo of an amend: the old commit comes back, and the files of the amend are staged again.
-fn amend_undo(project: &Path, created: &commit::Created) -> Option<Request> {
-    let back = undo::Order {
-        branch: created.branch.clone(),
-        from: created.oid,
-        is_soft: true,
-        to: created.amended.or_none()?,
-    };
-    return Some(Request::Undo(project.to_path_buf(), back));
 }
 
 fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
@@ -2479,23 +2244,6 @@ fn commit_place<'snap>(snap: &'snap RepoSnapshot, folder: &Path, is_amend: bool)
     };
 }
 
-/// The text of the result of a commit. The messages of a hook can be long: the form shows them all.
-fn committed_text(result: &Result<commit::Created, commit::Refusal>) -> String {
-    match result {
-        Err(refusal) => {
-            let messages = refusal.to_string();
-            return format!("No commit: {}", messages.lines().last().unwrap_or_default());
-        }
-        Ok(created) => {
-            let id = git::short_id(created.oid);
-            if created.amended.is_some() {
-                return format!("Amended the last commit of {}: {id}", created.branch);
-            }
-            return format!("Committed {id} on {}", created.branch);
-        }
-    }
-}
-
 /// What the diffs show around the changes.
 const fn context(shows_file: bool) -> Context {
     if shows_file {
@@ -2529,37 +2277,6 @@ fn date_text(seconds: i64) -> String {
             .strftime("%H:%M, %Y-%m-%d")
             .to_string();
     });
-}
-
-/// The text of a deletion on a remote. It gives the command that brings the branch back.
-fn deleted_on_remote_text(
-    plan: &delete_remote_branch::Plan,
-    result: &Result<(), delete_remote_branch::Refusal>,
-) -> String {
-    let target = &plan.target;
-    match result {
-        Err(refusal) => return format!("No deletion of {target}: {refusal}"),
-        Ok(()) => {
-            let id = git::short_id(plan.tip);
-            return format!(
-                "Deleted {target}. It was at {id}: git push {} {id}:refs/heads/{} brings it back",
-                target.remote, target.branch
-            );
-        }
-    }
-}
-
-/// The text of a deletion. It gives the command that brings the branch back.
-fn deleted_text(branch: &BranchName, result: &Result<Oid, delete::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No deletion of {branch}: {refusal}"),
-        Ok(tip) => {
-            let id = git::short_id(*tip);
-            return format!(
-                "Deleted {branch}. It was at {id}: git branch {branch} {id} brings it back"
-            );
-        }
-    }
 }
 
 /// The description of a commit. The user changes its height with the line below it. A small space
@@ -2768,16 +2485,6 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
         .clicked();
 }
 
-/// The text of the result of a fetch.
-fn fetched_text(result: &Result<usize, fetch::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("Fetch failed: {refusal}"),
-        Ok(0) => return "Fetched: nothing new".to_owned(),
-        Ok(1) => return "Fetched: 1 branch changed".to_owned(),
-        Ok(count) => return format!("Fetched: {count} branches changed"),
-    }
-}
-
 /// Shows the files of a change set, and gives the one that the user clicks. Only the visible rows are
 /// drawn: a commit can change thousands of files.
 fn file_list(
@@ -2932,22 +2639,6 @@ fn footer_text(snap: &RepoSnapshot) -> String {
     let count = snap.commits.len();
     let limit = commit_limit(snap.truncated);
     return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
-}
-
-/// The text of the result of a force push. It gives the old commit of the remote, to undo the push.
-fn forced_text(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No force push of {}: {refusal}", plan.branch),
-        Ok(()) => {
-            return format!(
-                "Force pushed {}: {}. {} was at {}",
-                plan.branch,
-                commits_text(plan.commits),
-                plan.remote,
-                git::short_id(plan.old)
-            );
-        }
-    }
 }
 
 /// Tells if the snapshot still has these changes.
@@ -3109,16 +2800,13 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
 }
 
 /// Opens the folder in the file manager of the system, without waiting for it. Gives the
-/// notification of an error.
-fn open_folder(path: &Path) -> Option<Notice> {
+/// report of an error.
+fn open_folder(path: &Path) -> Option<Report> {
     match open::that_detached(path) {
         Err(error) => {
             let text = format!("Cannot open the folder: {error}");
             console::error(&format!("{text} ({})", path.display()));
-            return Some(Notice {
-                kind: Kind::Error,
-                text,
-            });
+            return Some(Report::failed(text));
         }
         Ok(()) => return None,
     }
@@ -3183,24 +2871,6 @@ fn person_text(person: &Person) -> String {
         return person.name.clone();
     }
     return format!("{} <{}>", person.name, person.email);
-}
-
-/// The text of the result of a cherry-pick. It gives the old commit of the branch, to undo it.
-fn picked_text(
-    commits: &[Oid],
-    branch: &BranchName,
-    result: &Result<Picked, pick::Refusal>,
-) -> String {
-    match result {
-        Err(refusal) => return format!("No cherry-pick on {branch}: {refusal}"),
-        Ok(picked) => {
-            return format!(
-                "Applied {} on {branch}. It was at {}",
-                commits_name(commits),
-                git::short_id(picked.old_tip)
-            );
-        }
-    }
 }
 
 /// Adds the project to what the user asks for with one of its items.
@@ -3363,113 +3033,6 @@ fn project_title(
         .inner;
 }
 
-/// The text of the result of the prune of the worktrees.
-fn pruned_text(result: &Result<usize, worktree::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No prune: {refusal}"),
-        Ok(count) => return format!("Pruned {count} missing worktrees"),
-    }
-}
-
-/// The text of the result of a pull. It gives the old commit, to undo it.
-fn pulled_text(branch: &BranchName, result: &Result<pull::Pulled, pull::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No pull of {branch}: {refusal}"),
-        Ok(pulled) if pulled.commits == 0 => return format!("Pulled {branch}: nothing new"),
-        Ok(pulled) => {
-            return format!(
-                "Pulled {branch}: {}. It was at {}",
-                commits_text(pulled.commits),
-                git::short_id(pulled.old)
-            );
-        }
-    }
-}
-
-/// The text of the result of a push.
-fn pushed_text(branch: &BranchName, result: &Result<usize, push::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No push of {branch}: {refusal}"),
-        Ok(0) => return format!("Pushed {branch}: nothing new"),
-        Ok(count) => return format!("Pushed {branch}: {}", commits_text(*count)),
-    }
-}
-
-/// The text of the result of a rebase. It gives the old commit, to undo the rebase.
-fn rebase_text(plan: &Plan, result: &Result<Rebased, Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No rebase of {}: {refusal}", plan.branch),
-        Ok(done) => {
-            return format!(
-                "Rebased {} onto {}: {}. It was at {}",
-                plan.branch,
-                plan.onto.short(),
-                commits_text(done.commits),
-                git::short_id(plan.tip)
-            );
-        }
-    }
-}
-
-/// The text of the result of the removal of a worktree.
-fn removed_text(folder: &Path, result: &Result<(), worktree::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No removal of {}: {refusal}", folder.display()),
-        Ok(()) => return format!("Removed the worktree {}", folder.display()),
-    }
-}
-
-/// The text of the result of a soft reset. It gives the old commit, to undo it.
-fn reset_text(order: &Order, result: &Result<(), reset::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No reset of {}: {refusal}", order.branch),
-        Ok(()) => {
-            return format!(
-                "Reset {} to {}. It was at {}",
-                order.branch,
-                git::short_id(order.target),
-                git::short_id(order.tip)
-            );
-        }
-    }
-}
-
-/// The text of the result of a switch.
-fn result_text(result: &Result<BranchName, SwitchError>) -> String {
-    match result {
-        Err(error) => return format!("No switch: {error}"),
-        Ok(local) => return format!("Switched to {local}"),
-    }
-}
-
-/// The text of the result of a change in the history of a branch. It gives the old commit, to undo it.
-fn rewritten_text(order: &rewrite::Order, result: &Result<Oid, rewrite::Refusal>) -> String {
-    let branch = &order.branch;
-    let (done, name) = match &order.edit {
-        Edit::Message { commit, .. } => (
-            format!("Changed the message of {}", git::short_id(*commit)),
-            "new message",
-        ),
-        Edit::MoveDown(commit) => (format!("Moved {} down", git::short_id(*commit)), "move"),
-        Edit::MoveUp(commit) => (format!("Moved {} up", git::short_id(*commit)), "move"),
-        Edit::Revert { commit, .. } => (format!("Reverted {}", git::short_id(*commit)), "revert"),
-        Edit::Squash { newest, oldest, .. } => (
-            format!(
-                "Squashed {} to {}",
-                git::short_id(*oldest),
-                git::short_id(*newest)
-            ),
-            "squash",
-        ),
-    };
-    match result {
-        Err(refusal) => return format!("No {name} on {branch}: {refusal}"),
-        Ok(_) => {
-            return format!("{done} on {branch}. It was at {}", git::short_id(order.tip));
-        }
-    }
-}
-
 /// For each row, the mask of the color of its branch, and the mark of a branch that a worktree has. The
 /// uncommitted changes have none.
 fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
@@ -3502,25 +3065,6 @@ fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
     }
 }
 
-/// The text of the result of the change of a setting. It does not show the URL: it can have a
-/// password.
-fn set_text(change: &Change, result: &Result<(), WriteError>) -> String {
-    match (result, change) {
-        (Err(error), _) => return error.to_string(),
-        (Ok(()), Change::Create { at, name }) => {
-            return format!("Created {name} at {}", git::short_id(*at));
-        }
-        (Ok(()), Change::Origin(_)) => return "Changed the URL of origin".to_owned(),
-        (Ok(()), Change::Rename { from, to }) => return format!("Renamed {from} to {to}"),
-        (Ok(()), Change::Upstream { branch, upstream }) => {
-            return upstream.as_ref().map_or_else(
-                || return format!("{branch} has no upstream"),
-                |name| return format!("The upstream of {branch} is {name}"),
-            );
-        }
-    }
-}
-
 /// Tells if the details of the selection show the file list of a diff: a diff of a staged or an
 /// unstaged file belongs to the changes of its worktree.
 fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
@@ -3530,20 +3074,6 @@ fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
         }
         (None, _) => return false,
         (Some(shown), _) => return shown == change_set,
-    }
-}
-
-/// The text of the result of the creation of a tag.
-fn tagged_text(order: &tag::Order, result: &Result<(), tag::Refusal>) -> String {
-    let name = &order.name;
-    match (result, &order.remote) {
-        (Err(refusal), _) => return format!("Tag {name}: {refusal}"),
-        (Ok(()), None) => {
-            return format!("Created the tag {name} at {}", git::short_id(order.at));
-        }
-        (Ok(()), Some(remote)) => {
-            return format!("Created the tag {name}, and pushed it to {remote}");
-        }
     }
 }
 
@@ -3587,25 +3117,6 @@ fn uncommitted_rows<'snap>(
             });
         })
         .collect();
-}
-
-/// The request that moves a branch back, with its files.
-fn undo_to(project: &Path, branch: &BranchName, [from, to]: [Oid; 2]) -> Request {
-    let order = undo::Order {
-        branch: branch.clone(),
-        from,
-        is_soft: false,
-        to,
-    };
-    return Request::Undo(project.to_path_buf(), order);
-}
-
-/// The text of the result of an undo.
-fn undone_text(order: &undo::Order, result: &Result<(), undo::Refusal>) -> String {
-    match result {
-        Err(refusal) => return format!("No undo on {}: {refusal}", order.branch),
-        Ok(()) => return format!("{} is back at {}", order.branch, git::short_id(order.to)),
-    }
 }
 
 /// How the diffs show a file: the choice of the user.
@@ -3695,7 +3206,9 @@ mod tests {
     };
     use gitkree_core::git_command;
     use gitkree_core::people::Person;
+    use gitkree_core::reset::Order;
     use gitkree_core::settings::Settings;
+    use gitkree_core::undo;
 
     use std::slice;
 
@@ -4011,14 +3524,14 @@ mod tests {
             target,
             tip,
         };
-        app.receive_reset(project, &order, &Ok(()));
+        app.receive(Response::Reset(project.to_path_buf(), order, Ok(())));
         let back = undo::Order {
             branch: branch_name("shop"),
             from: target,
             is_soft: true,
             to: tip,
         };
-        app.receive_undone(project, &back, &Ok(()));
+        app.receive(Response::Undone(project.to_path_buf(), back, Ok(())));
         assert_eq!(app.notifications.undos(), 1, "only the reset has one");
     }
 
@@ -4115,65 +3628,11 @@ mod tests {
     }
 
     #[test]
-    fn committed_text_gives_the_last_line_of_a_hook() {
-        let failed = commit::Refusal::Failed("a: bad format\nfailed".to_owned());
-        assert_eq!(committed_text(&Err(failed)), "No commit: failed");
-        let mut created = commit::Created {
-            amended: None,
-            branch: branch_name("main"),
-            oid: Oid::from_bytes(&[0xab; 20]).unwrap(),
-        };
-        assert!(amend_undo(Path::new("/a"), &created).is_none());
-        let text = committed_text(&Ok(created.clone()));
-        assert!(text.starts_with("Committed abab") && text.ends_with(" on main"));
-        let old = Oid::from_bytes(&[1; 20]).unwrap();
-        created.amended = Some(old);
-        assert!(matches!(
-            amend_undo(Path::new("/a"), &created),
-            Some(Request::Undo(_, back)) if back.is_soft && back.to == old && back.from == created.oid
-        ));
-        let amended = committed_text(&Ok(created));
-        assert!(amended.starts_with("Amended the last commit of main: abab"));
-    }
-
-    #[test]
     fn date_text_has_the_time_then_the_day_and_is_empty_out_of_range() {
         let text = date_text(0);
         assert_eq!(text.len(), "01:00, 1970-01-01".len());
         assert_eq!(text.find(", "), Some(5));
         assert_eq!(date_text(i64::MAX), "");
-    }
-
-    #[test]
-    fn deleted_on_remote_text_gives_the_command_that_brings_the_branch_back() {
-        let plan = delete_remote_branch::Plan {
-            keeper: None,
-            lost: 1,
-            target: remote_branch("feat/cart"),
-            tip: Oid::from_bytes(&[1; 20]).unwrap(),
-        };
-        assert_eq!(
-            deleted_on_remote_text(&plan, &Ok(())),
-            "Deleted fork/feat/cart. It was at 01010101: git push fork \
-             01010101:refs/heads/feat/cart brings it back"
-        );
-        assert_eq!(
-            deleted_on_remote_text(&plan, &Err(delete_remote_branch::Refusal::MainBranch)),
-            "No deletion of fork/feat/cart: gitkree never deletes the main branch"
-        );
-    }
-
-    #[test]
-    fn deleted_text_gives_the_command_that_brings_the_branch_back() {
-        let tip = Oid::from_bytes(&[1; 20]).unwrap();
-        assert_eq!(
-            deleted_text(&branch_name("feature"), &Ok(tip)),
-            "Deleted feature. It was at 01010101: git branch feature 01010101 brings it back"
-        );
-        assert_eq!(
-            deleted_text(&branch_name("feature"), &Err(delete::Refusal::Head)),
-            "No deletion of feature: it is the HEAD of the repository"
-        );
     }
 
     #[test]
@@ -4301,17 +3760,6 @@ mod tests {
         assert!(is_escaped(egui::Key::Escape, false));
         assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
         assert!(!is_escaped(egui::Key::A, false), "a different key");
-    }
-
-    #[test]
-    fn fetched_text_gives_the_number_of_the_branches() {
-        assert_eq!(fetched_text(&Ok(0)), "Fetched: nothing new");
-        assert_eq!(fetched_text(&Ok(1)), "Fetched: 1 branch changed");
-        assert_eq!(fetched_text(&Ok(3)), "Fetched: 3 branches changed");
-        assert_eq!(
-            fetched_text(&Err(fetch::Refusal::NoRemote)),
-            "Fetch failed: the project has no remote"
-        );
     }
 
     #[test]
@@ -4695,23 +4143,6 @@ mod tests {
     }
 
     #[test]
-    fn picked_text_gives_the_old_commit() {
-        let oid = Oid::from_bytes(&[3; 20]).unwrap();
-        let picked = Picked {
-            new_tip: Oid::from_bytes(&[2; 20]).unwrap(),
-            old_tip: Oid::from_bytes(&[1; 20]).unwrap(),
-        };
-        assert_eq!(
-            picked_text(&[oid], &branch_name("feature"), &Ok(picked)),
-            "Applied 03030303 on feature. It was at 01010101"
-        );
-        assert_eq!(
-            picked_text(&[oid], &branch_name("feature"), &Err(pick::Refusal::Merge)),
-            "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
-        );
-    }
-
-    #[test]
     fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = PathBuf::from("/project");
         let local = title(&project, None, true, false);
@@ -4786,24 +4217,6 @@ mod tests {
     }
 
     #[test]
-    fn pulled_text_gives_the_count_and_the_old_commit() {
-        let old = Oid::from_bytes(&[1; 20]).unwrap();
-        let text = |commits: usize| {
-            return pulled_text(&branch_name("feature"), &Ok(pull::Pulled { commits, old }));
-        };
-        assert_eq!(text(0), "Pulled feature: nothing new");
-        assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
-        let refused = pulled_text(
-            &branch_name("feature"),
-            &Err(fetch::Refusal::Unknown("fork".to_owned()).into()),
-        );
-        assert_eq!(
-            refused,
-            "No pull of feature: the project has no remote with the name fork"
-        );
-    }
-
-    #[test]
     fn push_waits_for_the_end_of_the_fetch() {
         let mut app = empty_app();
         let project = PathBuf::from("/repo");
@@ -4827,51 +4240,6 @@ mod tests {
         app.fetching.insert(project.clone());
         app.receive(Response::Forced(project, plan, Ok(())));
         assert!(app.fetching.is_empty());
-    }
-
-    #[test]
-    fn pushed_text_gives_the_count_or_the_refusal() {
-        assert_eq!(
-            pushed_text(&branch_name("feature"), &Ok(0)),
-            "Pushed feature: nothing new"
-        );
-        assert_eq!(
-            pushed_text(&branch_name("feature"), &Ok(1)),
-            "Pushed feature: 1 commit"
-        );
-        assert_eq!(
-            pushed_text(
-                &branch_name("feature"),
-                &Err(push::Refusal::OtherName("shop".to_owned()))
-            ),
-            "No push of feature: its upstream has an other name, shop: push it with git"
-        );
-    }
-
-    #[test]
-    fn rebase_text_gives_the_old_commit() {
-        let tip = Oid::from_bytes(&[1; 20]).unwrap();
-        let plan = Plan {
-            branch: branch_name("feature"),
-            onto: ref_name("refs/remotes/origin/main"),
-            onto_tip: tip,
-            pushed: 0,
-            skipped: Vec::new(),
-            tip,
-            written: vec!["one".to_owned(), "two".to_owned()],
-        };
-        assert_eq!(
-            rebase_text(
-                &plan,
-                &Ok(Rebased {
-                    commits: 1,
-                    new_tip: tip
-                })
-            ),
-            "Rebased feature onto origin/main: 1 commit. It was at 01010101"
-        );
-        let refused = rebase_text(&plan, &Err(Refusal::Moved));
-        assert!(refused.starts_with("No rebase of feature: "), "{refused}");
     }
 
     #[test]
@@ -4929,55 +4297,6 @@ mod tests {
     }
 
     #[test]
-    fn remove_and_prune_texts_give_the_folder_and_the_count() {
-        let folder = Path::new("/dev/.worktrees/project-feature");
-        assert_eq!(
-            removed_text(folder, &Ok(())),
-            "Removed the worktree /dev/.worktrees/project-feature"
-        );
-        let locked = removed_text(folder, &Err(worktree::Refusal::Locked));
-        assert_eq!(
-            locked,
-            "No removal of /dev/.worktrees/project-feature: the worktree is locked: unlock it with \
-             git worktree unlock"
-        );
-        assert_eq!(pruned_text(&Ok(2)), "Pruned 2 missing worktrees");
-    }
-
-    #[test]
-    fn reset_text_gives_the_old_commit() {
-        let order = Order {
-            branch: branch_name("feature"),
-            target: Oid::from_bytes(&[2; 20]).unwrap(),
-            tip: Oid::from_bytes(&[1; 20]).unwrap(),
-        };
-        assert_eq!(
-            reset_text(&order, &Ok(())),
-            "Reset feature to 02020202. It was at 01010101"
-        );
-        let refused = reset_text(&order, &Err(reset::Refusal::Moved));
-        assert!(refused.starts_with("No reset of feature: "), "{refused}");
-    }
-
-    #[test]
-    fn rewritten_text_gives_the_old_commit() {
-        let at = Oid::from_bytes(&[1; 20]).unwrap();
-        let order = rewrite::Order {
-            branch: branch_name("shop"),
-            edit: Edit::MoveUp(at),
-            tip: at,
-        };
-        assert_eq!(
-            rewritten_text(&order, &Ok(at)),
-            "Moved 01010101 up on shop. It was at 01010101"
-        );
-        assert_eq!(
-            rewritten_text(&order, &Err(rewrite::Refusal::SameLines)),
-            "No move on shop: the two commits change the same lines"
-        );
-    }
-
-    #[test]
     fn row_masks_mark_the_first_parents_of_the_worktrees() {
         // `shop` is a merge of 2 and 5: 5 is not one of its first parents
         let mut snap = commit_menu::tests::snapshot();
@@ -4990,14 +4309,6 @@ mod tests {
             .map(|(commit, _)| return commit.oid)
             .collect();
         assert_eq!(active, [6, 2, 1].map(commit_menu::tests::oid));
-    }
-
-    #[test]
-    fn set_text_does_not_show_the_url() {
-        let change = Change::Origin("https://me:secret@example.invalid/a.git".to_owned());
-        assert_eq!(set_text(&change, &Ok(())), "Changed the URL of origin");
-        let refused = set_text(&change, &Err(WriteError::InvalidUrl));
-        assert!(!refused.contains("secret"), "{refused}");
     }
 
     #[test]
@@ -5140,24 +4451,6 @@ mod tests {
         let chosen = window.state().data.saved.sidebar_w;
         assert_eq!(chosen, None, "the panel keeps its width");
         assert!(window.center("project-10").y < before, "the list moves");
-    }
-
-    #[test]
-    fn tagged_text_tells_if_the_tag_is_pushed() {
-        let mut order = tag::Order {
-            at: Oid::from_bytes(&[1; 20]).unwrap(),
-            name: tag_name("v1"),
-            remote: None,
-        };
-        assert_eq!(
-            tagged_text(&order, &Ok(())),
-            "Created the tag v1 at 01010101"
-        );
-        order.remote = Some(remote_name("origin"));
-        assert_eq!(
-            tagged_text(&order, &Ok(())),
-            "Created the tag v1, and pushed it to origin"
-        );
     }
 
     #[test]

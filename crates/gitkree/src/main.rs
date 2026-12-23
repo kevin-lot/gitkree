@@ -23,6 +23,7 @@ mod project_order;
 mod push_dialog;
 mod rebase_dialog;
 mod remove_dialog;
+mod report;
 mod reset_dialog;
 mod rewrite_dialog;
 #[cfg(test)]

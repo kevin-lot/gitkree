@@ -2,6 +2,10 @@
 //! is left. The pointer on the card stops the time. The next notification comes after it.
 
 use std::collections::VecDeque;
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use eframe::egui::{
     self,
@@ -13,9 +17,13 @@ use eframe::egui::{
 };
 
 use crate::button;
-use crate::worker::Request;
-
+use crate::report::{
+    Kind,
+    Report,
+};
 use crate::theme;
+use crate::worker::Request;
+use gitkree_exit::OrNone as _;
 
 /// The seconds that an error stays on the screen.
 const ERROR_SECONDS: f32 = 10.0;
@@ -28,51 +36,35 @@ const MAX_FRAME_SECONDS: f32 = 0.1;
 /// The width of the card.
 const WIDTH: f32 = 320.0;
 
-pub(crate) enum Kind {
-    Error,
-    Info,
-}
-
-impl Kind {
-    const fn seconds(&self) -> f32 {
-        match self {
-            Self::Error => return ERROR_SECONDS,
-            Self::Info => return INFO_SECONDS,
-        }
-    }
-}
-
+/// The report of an action, for its card.
 pub(crate) struct Notification {
-    kind: Kind,
-    /// The name of the project that the notification is about.
-    project: String,
-    text: String,
-    /// What puts things back: the card then has a button.
-    undo: Option<Request>,
+    /// The name of the project.
+    name: String,
+    project: PathBuf,
+    report: Report,
 }
 
 impl Notification {
-    pub(crate) const fn new(kind: Kind, project: String, text: String) -> Self {
+    pub(crate) fn new(name: String, project: &Path, report: Report) -> Self {
         return Self {
-            kind,
-            project,
-            text,
-            undo: None,
+            name,
+            project: project.to_path_buf(),
+            report,
         };
-    }
-
-    /// Adds the button that sends this request.
-    pub(crate) fn with_undo(mut self, undo: Option<Request>) -> Self {
-        self.undo = undo;
-        return self;
     }
 
     /// A card with a button stays as long as an error.
     const fn seconds(&self) -> f32 {
-        if self.undo.is_some() {
-            return ERROR_SECONDS;
+        match (&self.report.kind, &self.report.undo) {
+            (Kind::Error, _) | (Kind::Info, Some(_)) => return ERROR_SECONDS,
+            (Kind::Info, None) => return INFO_SECONDS,
         }
-        return self.kind.seconds();
+    }
+
+    /// The request of the button.
+    fn undo(self) -> Option<Request> {
+        let order = self.report.undo.or_none()?;
+        return Some(Request::Undo(self.project, order));
     }
 }
 
@@ -102,7 +94,7 @@ impl Notifications {
         let undo = self
             .shown
             .take_if(|_| return card.is_clicked)
-            .and_then(|shown| return shown.notification.undo);
+            .and_then(|shown| return shown.notification.undo());
         self.tick(seconds, card.is_hovered);
         if self.shown.is_some() {
             // The bar moves, and the next notification comes without an input
@@ -119,7 +111,7 @@ impl Notifications {
             .iter()
             .map(|shown| return &shown.notification)
             .chain(&self.queue)
-            .map(|notification| return notification.text.as_str())
+            .map(|notification| return notification.report.text.as_str())
             .collect();
     }
 
@@ -131,7 +123,7 @@ impl Notifications {
             .iter()
             .map(|shown| return &shown.notification)
             .chain(&self.queue)
-            .filter(|notification| return notification.undo.is_some())
+            .filter(|notification| return notification.report.undo.is_some())
             .count();
     }
 
@@ -199,16 +191,14 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
                 .inner_margin(theme::PANEL_MARGIN)
                 .show(ui, |inside| {
                     inside.set_width(WIDTH);
-                    let notification = &shown.notification;
-                    inside.label(RichText::new(&notification.project).small().weak());
-                    let color = match notification.kind {
+                    let Notification { name, report, .. } = &shown.notification;
+                    inside.label(RichText::new(name).small().weak());
+                    let color = match report.kind {
                         Kind::Error => inside.visuals().error_fg_color,
                         Kind::Info => inside.visuals().text_color(),
                     };
-                    inside.add(
-                        egui::Label::new(RichText::new(&notification.text).color(color)).wrap(),
-                    );
-                    if notification.undo.is_some() {
+                    inside.add(egui::Label::new(RichText::new(&report.text).color(color)).wrap());
+                    if report.undo.is_some() {
                         is_clicked = inside.add(button::normal("undo")).clicked();
                     }
                     inside.add_space(theme::TINY);
@@ -229,11 +219,12 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use egui_kittest::Harness;
+    use git2::Oid;
+    use gitkree_core::undo;
 
     use super::*;
+    use crate::commit_menu::tests::branch_name;
     use crate::screen::{
         Screen as _,
         Tested,
@@ -244,8 +235,8 @@ mod tests {
     #[test]
     fn an_error_stays_longer_than_an_information() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Kind::Error, "error"));
-        notifications.push(notification(Kind::Info, "info"));
+        notifications.push(notification(Report::failed("error".to_owned())));
+        notifications.push(notification(Report::done("info".to_owned())));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS, false);
         assert_eq!(notifications.texts(), ["error", "info"]);
@@ -260,7 +251,7 @@ mod tests {
         let mut notifications = Notifications::default();
         let mut ids = Vec::new();
         for text in ["first", "second"] {
-            notifications.push(notification(Kind::Info, text));
+            notifications.push(notification(Report::done(text.to_owned())));
             notifications.tick(INFO_SECONDS, false);
             ids.extend(notifications.shown.as_ref().map(|shown| return shown.id));
         }
@@ -268,14 +259,14 @@ mod tests {
         assert_ne!(ids[0], ids[1]);
     }
 
-    fn notification(kind: Kind, text: &str) -> Notification {
-        return Notification::new(kind, "demo".to_owned(), text.to_owned());
+    fn notification(report: Report) -> Notification {
+        return Notification::new("demo".to_owned(), Path::new("/demo"), report);
     }
 
     #[test]
     fn the_bar_shows_the_time_that_is_left() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Kind::Info, "info"));
+        notifications.push(notification(Report::done("info".to_owned())));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS / 4.0, false);
         let left = notifications.shown.as_ref().map(Shown::left);
@@ -288,8 +279,15 @@ mod tests {
     #[test]
     fn the_button_gives_its_request_one_time_and_closes_the_card() {
         let mut notifications = Notifications::default();
-        let undo = Request::Prune(PathBuf::from("/demo"));
-        notifications.push(notification(Kind::Info, "moved").with_undo(Some(undo)));
+        let oid = Oid::from_bytes(&[1; 20]).unwrap();
+        let order = undo::Order {
+            branch: branch_name("shop"),
+            from: oid,
+            is_soft: false,
+            to: oid,
+        };
+        let moved = Report::done("moved".to_owned()).with_undo(order.clone());
+        notifications.push(notification(moved));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS, false);
         assert_eq!(notifications.texts(), ["moved"], "more time for the button");
@@ -298,14 +296,16 @@ mod tests {
         assert!(window.state_mut().answers().is_empty());
         window.click_text("undo");
         let requests = window.state_mut().answers();
-        assert!(matches!(requests.as_slice(), [Request::Prune(_)]));
+        assert!(
+            matches!(requests.as_slice(), [Request::Undo(project, back)] if project == Path::new("/demo") && *back == order)
+        );
         assert_eq!(window.state().data.texts(), Vec::<&str>::new());
     }
 
     #[test]
     fn the_card_stays_above_the_footer() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Kind::Info, "info"));
+        notifications.push(notification(Report::done("info".to_owned())));
         notifications.tick(0.0, false);
         let mut window = window(notifications);
         assert!(window.state_mut().answers().is_empty());
@@ -322,7 +322,7 @@ mod tests {
     fn the_next_notification_comes_at_its_turn_and_the_same_text_stays() {
         let mut notifications = Notifications::default();
         for text in ["first", "first", "second"] {
-            notifications.push(notification(Kind::Info, text));
+            notifications.push(notification(Report::done(text.to_owned())));
         }
         notifications.tick(0.0, false);
         assert_eq!(notifications.texts(), ["first", "first", "second"]);
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn the_pointer_on_the_card_stops_the_time() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Kind::Info, "info"));
+        notifications.push(notification(Report::done("info".to_owned())));
         notifications.tick(0.0, false);
         notifications.tick(1.0, false);
         notifications.tick(60.0, true);
