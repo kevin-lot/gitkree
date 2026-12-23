@@ -624,6 +624,8 @@ impl GitkreeApp {
                 folder.set_max_width(folder_w);
                 action = folder_link(folder, &snap.path);
             });
+            // A long command takes all the space after the folder
+            line.add_space(theme::MEDIUM);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |command| {
                 command.spacing_mut().item_spacing.x = theme::SMALL;
@@ -4359,6 +4361,48 @@ mod tests {
         assert_eq!(app.followed, app.saved.active);
         app.follow_active(false);
         assert_eq!(app.followed, None);
+    }
+
+    #[test]
+    fn footer_cuts_a_long_folder_before_the_last_command() {
+        let project = PathBuf::from(format!("/{}", "folder/".repeat(60)));
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.repos
+            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+        let name = "a-long-name-".repeat(20);
+        app.receive(Response::Ran(
+            project.clone(),
+            git_command::delete_branch(&project, &name),
+        ));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 100.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = theme::tests::context().run_ui(input, |ui| app.footer(ui));
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let mut rects: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter(|clipped| return text_place(&clipped.shape).is_some())
+            .map(|clipped| return clipped.shape.visual_bounding_rect())
+            .collect();
+        rects.sort_by(|one, other| return one.left().total_cmp(&other.left()));
+        assert_eq!(
+            rects.len(),
+            4,
+            "the text, the folder, the command, the icon"
+        );
+        for (one, next) in rects.iter().zip(rects.iter().skip(1)) {
+            assert!(one.right() <= next.left(), "{rects:?}");
+        }
+        assert!(rects[3].right() <= screen.right(), "{rects:?}");
+        assert!(rects[2].width() > 200.0, "{rects:?}");
+        let gap = rects[2].left() - rects[1].right();
+        assert!(gap >= theme::MEDIUM, "{gap}");
     }
 
     #[test]
