@@ -12,7 +12,6 @@ use eframe::egui::{
     self,
     Color32,
     CursorIcon,
-    RichText,
 };
 use git2::Oid;
 use gitkree_core::git::{
@@ -49,8 +48,6 @@ const ACTION_COLOR: Color32 = theme::BLUE;
 const BADGE_FONT: f32 = 12.0;
 /// The space between two badges, and between the name and the first one.
 const BADGE_GAP: f32 = theme::SMALL;
-/// The width of the place of a dot, and of the space after it.
-const DOT_PLACE_W: f32 = theme::MEDIUM;
 const DOT_R: f32 = 4.0;
 /// The word on the right of the thing that the user drags.
 const DRAGGED: &str = "dragged";
@@ -58,7 +55,9 @@ const DRAGGED: &str = "dragged";
 const END_GAP: f32 = theme::SMALL;
 /// The color of the word of a force push: it replaces commits.
 const FORCE_COLOR: Color32 = theme::AMBER;
-/// The width of the place of an icon, and of the space after it.
+/// The size of an icon. The dots are in the middle of the icons.
+const ICON_FONT: f32 = 16.0;
+/// The width of the place of an icon or of a dot, and of the space after it.
 const ICON_PLACE_W: f32 = theme::LARGE;
 /// The height of a row of an item.
 const ITEM_ROW_H: f32 = theme::ROW_H;
@@ -205,8 +204,6 @@ struct RowLook {
     badges: Vec<Badge>,
     /// The color of the branch in the graph. None for a row without a branch.
     dot: Option<Color32>,
-    /// The space between the start of the place of the dot and the name.
-    dot_w: f32,
     /// None for a branch: the title of the section has the icon.
     icon: Option<&'static str>,
     /// A worktree without a branch: its icon and its name have the warning color.
@@ -246,17 +243,14 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
         .map(|slot| return slot_width(ui, snap, slot));
     let shelf = parts.shelf.iter().map(|item| {
         let row = row_width(ui, &shelf_look(ui.visuals(), snap, item));
-        return row.max(title_width(ui, Some(icons::LOCAL_BRANCH), SHELF_TITLE));
+        return row.max(title_width(ui, SHELF_TITLE));
     });
     let remotes = parts.remotes.iter().map(|remote| {
         return remote
             .branches
             .iter()
             .map(|item| return row_width(ui, &remote_look(ui.visuals(), snap, item)))
-            .fold(
-                title_width(ui, Some(icons::REMOTE_BRANCH), remote.name),
-                f32::max,
-            );
+            .fold(title_width(ui, remote.name), f32::max);
     });
     let widest = slots.chain(shelf).chain(remotes).fold(0.0, f32::max);
     return widest + section_frame().total_margin().sum().x;
@@ -513,20 +507,18 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         name: text_color,
     } = row_colors(visuals, look, is_marked);
     let middle = rect.center().y;
+    let mark = egui::pos2(rect.left() + NAME_LEFT + ICON_FONT / 2.0, middle);
     painter.text(
-        egui::pos2(rect.left() + NAME_LEFT, middle),
-        egui::Align2::LEFT_CENTER,
+        mark,
+        egui::Align2::CENTER_CENTER,
         look.icon.unwrap_or_default(),
-        egui::FontId::proportional(16.0),
+        egui::FontId::proportional(ICON_FONT),
         icon_color,
     );
     match look.dot {
         None => {}
         Some(color) => {
-            let start = name_left(look) - look.dot_w;
-            // At the start of its place, or under the middle of the icon of the line above it
-            let center = start + DOT_R + (look.dot_w - DOT_PLACE_W) / 2.0;
-            painter.circle_filled(egui::pos2(rect.left() + center, middle), DOT_R, color);
+            painter.circle_filled(mark, DOT_R, color);
         }
     }
     let mut right = rect.right() - END_GAP;
@@ -562,7 +554,7 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     }
     // egui puts the text on a whole pixel: it can end a little after its width
     ui.painter_at(rect.with_max_x(right + 2.0)).text(
-        egui::pos2(rect.left() + name_left(look), middle),
+        egui::pos2(rect.left() + NAME_LEFT + ICON_PLACE_W, middle),
         egui::Align2::LEFT_CENTER,
         &look.name,
         egui::FontId::proportional(NAME_FONT),
@@ -583,20 +575,11 @@ fn missing_count(snap: &RepoSnapshot) -> usize {
         .count();
 }
 
-/// The space before the name of a row.
-const fn name_left(look: &RowLook) -> f32 {
-    if look.icon.is_some() {
-        return NAME_LEFT + ICON_PLACE_W + look.dot_w;
-    }
-    return NAME_LEFT + look.dot_w;
-}
-
 /// Draws the title of `origin`. The user can drag it, to change its URL.
 fn origin_title(ui: &mut egui::Ui, snap: &RepoSnapshot) {
-    let back = ui.painter().add(egui::Shape::Noop);
     let title = section_title(ui, icons::REMOTE_BRANCH, ORIGIN);
     let hint = "Drag it to change its URL".to_owned();
-    title_drag(ui, snap, DragKind::Origin, hint, title, back);
+    title_drag(ui, snap, DragKind::Origin, hint, title);
 }
 
 /// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
@@ -737,7 +720,6 @@ fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Row
     return RowLook {
         badges: Vec::new(),
         dot: Some(dot_color(visuals, snap, item)),
-        dot_w: ICON_PLACE_W,
         icon: None,
         is_warning: false,
         name: name.to_owned(),
@@ -863,7 +845,7 @@ fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
         .iter()
         .map(|badge| return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP)
         .sum();
-    return name_left(look) + text_width(ui, &look.name, NAME_FONT) + badges + END_GAP;
+    return NAME_LEFT + ICON_PLACE_W + text_width(ui, &look.name, NAME_FONT) + badges + END_GAP;
 }
 
 fn section_frame() -> egui::Frame {
@@ -874,7 +856,7 @@ fn section_frame() -> egui::Frame {
 fn section_title(ui: &mut egui::Ui, icon: &str, name: &str) -> egui::Rect {
     let title = ui.horizontal(|line| {
         line.set_max_width(line.available_width() - END_GAP);
-        title_name(line, Some(icon), name);
+        title_name(line, icon, name);
     });
     return title.response.rect;
 }
@@ -894,7 +876,6 @@ fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowL
     return RowLook {
         badges: divergence_badges(snap, item),
         dot: Some(dot_color(visuals, snap, item)),
-        dot_w: ICON_PLACE_W,
         icon: None,
         is_warning: false,
         name: item.name.clone(),
@@ -949,7 +930,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         None => {}
         Some(kind) => {
             let hint = format!("{folder}\nDrag it to remove the worktree");
-            title_drag(ui, snap, kind, hint, title.response.rect, back);
+            title_drag(ui, snap, kind, hint, title.response.rect);
         }
     }
     let dropped = title_drop(ui, &worktree.path, offer, title.response.rect, back);
@@ -975,9 +956,12 @@ fn slot_hint(slot: &Slot<'_>) -> String {
     return lines.join("\n");
 }
 
-/// The icon of the title of a slot: the main worktree has none.
-fn slot_icon(slot: &Slot<'_>) -> Option<&'static str> {
-    return (slot.position != 0).then_some(icons::LINKED_WORKTREE);
+/// The icon of the title of a slot.
+const fn slot_icon(slot: &Slot<'_>) -> &'static str {
+    if slot.position == 0 {
+        return icons::MAIN_WORKTREE;
+    }
+    return icons::LINKED_WORKTREE;
 }
 
 /// Draws the item of a slot, and gives what the user asks for with it.
@@ -996,14 +980,11 @@ fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
 /// How the item of a slot looks: its branch, "detached at <id>" in the warning color, or "no commit".
 fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> RowLook {
     let badges = branch_badges(snap, slot);
-    // Under the icon of a linked worktree: the branch is under the name of its folder
-    let dot_w = slot_icon(slot).map_or(DOT_PLACE_W, |_| return ICON_PLACE_W);
     match slot.item {
         None => {
             return RowLook {
                 badges,
                 dot: None,
-                dot_w,
                 icon: None,
                 is_warning: false,
                 name: "no commit".to_owned(),
@@ -1013,7 +994,6 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
             return RowLook {
                 badges,
                 dot: Some(dot_color(visuals, snap, item)),
-                dot_w,
                 icon: None,
                 is_warning: false,
                 name: item.name.clone(),
@@ -1023,7 +1003,6 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
             return RowLook {
                 badges,
                 dot: None,
-                dot_w: 0.0,
                 icon: Some(icons::DETACHED),
                 is_warning: true,
                 name: format!("detached at {}", git::short_id(item.tip)),
@@ -1038,7 +1017,7 @@ fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
     let button = slot_badge(snap, slot).map_or(0.0, |badge| {
         return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
     });
-    let title = title_width(ui, slot_icon(slot), &name) + button;
+    let title = title_width(ui, &name) + button;
     let branch = row_width(ui, &slot_look(ui.visuals(), snap, slot));
     return title.max(branch);
 }
@@ -1090,16 +1069,9 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>) -> TitleButton {
     };
 }
 
-/// Lets the user drag the title of a section. It has a background under the pointer and during its drag. `back` is the
-/// shape of this background, under the name.
-fn title_drag(
-    ui: &egui::Ui,
-    snap: &RepoSnapshot,
-    kind: DragKind,
-    hint: String,
-    title: egui::Rect,
-    back: ShapeIdx,
-) {
+/// Lets the user drag the title of a section. Only the pointer shows it: a background is for a thing that a click or a
+/// double-click selects.
+fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, title: egui::Rect) {
     // The full width of the section, as the rows
     let rect = title.with_max_x(ui.max_rect().right());
     let id = ui.scope_id().with(("title_drag", &kind));
@@ -1110,12 +1082,6 @@ fn title_drag(
         .on_hover_cursor(CursorIcon::Grab)
         .on_hover_text(hint);
     drag::start(&response, snap, kind);
-    if !is_moved && !response.hovered() {
-        return;
-    }
-    let fill = ui.visuals().widgets.hovered.weak_bg_fill;
-    let shape = egui::Shape::rect_filled(rect, theme::RADIUS, fill);
-    ui.painter().set(back, shape);
     if is_moved {
         ui.painter().text(
             egui::pos2(rect.right() - END_GAP, rect.center().y),
@@ -1166,18 +1132,20 @@ fn title_end(ui: &egui::Ui, label: Option<&str>, button_w: f32) -> f32 {
     });
 }
 
-/// Draws the title of a section: its icon, then its name.
-fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Response {
+/// Draws the title of a section: its icon, then its name. They are over the dots and the names of the branches.
+fn title_name(line: &mut egui::Ui, icon: &str, name: &str) -> egui::Response {
     line.add_space(NAME_LEFT);
-    match icon {
-        None => {}
-        Some(icon) => {
-            let shown = line.label(RichText::new(icon).weak());
-            // The name is over the ones of the branches: the space between two widgets is already there
-            let used = shown.rect.width() + line.spacing().item_spacing.x;
-            line.add_space(ICON_PLACE_W - used);
-        }
-    }
+    // The space between two widgets is already there
+    let place_w = ICON_PLACE_W - line.spacing().item_spacing.x;
+    let size = egui::vec2(place_w, line.spacing().interact_size.y);
+    let (place, _) = line.allocate_exact_size(size, egui::Sense::hover());
+    line.painter().text(
+        egui::pos2(place.left() + ICON_FONT / 2.0, place.center().y),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(ICON_FONT),
+        line.visuals().weak_text_color(),
+    );
     let label = egui::Label::new(theme::strong(name))
         .sense(egui::Sense::click())
         .truncate();
@@ -1185,10 +1153,9 @@ fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Resp
 }
 
 /// The width that the title of a section needs.
-fn title_width(ui: &egui::Ui, icon: Option<&str>, name: &str) -> f32 {
+fn title_width(ui: &egui::Ui, name: &str) -> f32 {
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
-    let icon_w = icon.map_or(0.0, |_| return ICON_PLACE_W);
-    return NAME_LEFT + icon_w + text_width(ui, name, body) + END_GAP;
+    return NAME_LEFT + ICON_PLACE_W + text_width(ui, name, body) + END_GAP;
 }
 
 /// The tooltip of the distance of a worktree to the main worktree.
@@ -1704,31 +1671,6 @@ mod tests {
     }
 
     #[test]
-    fn slot_content_aligns_the_name_with_its_branch() {
-        let mut snap = snapshot();
-        snap.items[3] = item("refs/heads/topic", ItemKind::Worktree, Some(1));
-        snap.items[3].name = "topic".to_owned();
-        let ctx = theme::tests::context();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            project_items(ui, &snap);
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let left = |wanted: &str| {
-            let found = output
-                .shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .unwrap();
-            return found.shape.visual_bounding_rect().left();
-        };
-        let gap = left("spike") - left("topic");
-        assert!(gap.abs() < 3.0, "{gap}");
-    }
-
-    #[test]
     fn slot_hint_gives_the_changes_and_the_two_distances() {
         let mut spike = worktree("spike", false);
         spike.changes.staged = vec![ChangedFile {
@@ -1825,6 +1767,51 @@ mod tests {
     }
 
     #[test]
+    fn the_icons_and_the_dots_are_in_one_column_and_the_names_in_an_other_one() {
+        let mut snap = snapshot();
+        snap.items[3] = item("refs/heads/topic", ItemKind::Worktree, Some(1));
+        snap.items[3].name = "topic".to_owned();
+        let ctx = theme::tests::context();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            project_items(ui, &snap);
+        });
+        // egui stops the test when nothing draws the textures
+        output.textures_delta.clear();
+        let icons = [
+            icons::MAIN_WORKTREE,
+            icons::LINKED_WORKTREE,
+            icons::LOCAL_BRANCH,
+            icons::REMOTE_BRANCH,
+        ];
+        let titles = ["spike", "topic", "main", ORIGIN, SHELF_TITLE];
+        let mut marks = Vec::new();
+        let mut names = Vec::new();
+        for clipped in &output.shapes {
+            let rect = clipped.shape.visual_bounding_rect();
+            #[expect(clippy::wildcard_enum_match_arm, reason = "a row has a text and a dot")]
+            match &clipped.shape {
+                egui::Shape::Circle(dot) => marks.push(dot.center.x),
+                egui::Shape::Text(text) if icons.contains(&text.galley.text()) => {
+                    marks.push(rect.center().x);
+                }
+                egui::Shape::Text(text) if titles.contains(&text.galley.text()) => {
+                    names.push(rect.left());
+                }
+                _ => {}
+            }
+        }
+        assert!(marks.len() > 6 && names.len() > 4, "{marks:?} {names:?}");
+        for column in [marks, names] {
+            let first = column[0];
+            // A letter does not start at the very left of its place
+            assert!(
+                column.iter().all(|x| return (x - first).abs() < 1.5),
+                "{column:?}"
+            );
+        }
+    }
+
+    #[test]
     fn title_name_stops_before_the_name_of_the_drop() {
         let long = "a-worktree-with-a-name-that-is-very-long-for-a-sidebar";
         let mut snap = snapshot();
@@ -1907,7 +1894,13 @@ mod tests {
         assert_eq!(click(prune), Some(ItemAction::Prune));
         let origin = place(&rest, ORIGIN).unwrap();
         frame(vec![egui::Event::PointerMoved(origin)]);
-        assert_eq!(place(&frame(Vec::new()).1, "edit url"), None, "no word");
+        let (_, hovered) = frame(Vec::new());
+        assert_eq!(place(&hovered, "edit url"), None, "no word");
+        let is_filled = |clipped: &ClippedShape| {
+            return matches!(&clipped.shape, egui::Shape::Rect(back) if back.fill.a() > 0)
+                && clipped.shape.visual_bounding_rect().contains(origin);
+        };
+        assert!(!hovered.iter().any(is_filled), "a click does nothing");
         frame(vec![egui::Event::PointerButton {
             button: egui::PointerButton::Primary,
             modifiers: egui::Modifiers::NONE,
@@ -1923,6 +1916,7 @@ mod tests {
         let kind = drag::current(&ctx, &snap).map(|thing| return thing.kind.clone());
         assert_eq!(kind, Some(DragKind::Origin));
         assert!(place(&moved, DRAGGED).is_some());
+        assert!(!moved.iter().any(is_filled), "no background");
     }
 
     fn worktree(name: &str, prunable: bool) -> WorktreeInfo {

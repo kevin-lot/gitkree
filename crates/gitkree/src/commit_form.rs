@@ -5,22 +5,24 @@ use std::path::Path;
 
 use eframe::egui::{
     self,
-    Key,
-    Modifiers,
     RichText,
-    TextEdit,
 };
 use git2::Oid;
 use gitkree_core::commit::Order;
 use gitkree_core::names::BranchName;
 
-use crate::button;
+use crate::button::{
+    self,
+    EndButtons,
+};
+use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
+use crate::theme;
 
 /// The most height of the messages of a commit that fails.
 const ERROR_H: f32 = 96.0;
-/// The most height of the message. A longer one scrolls.
-const FIELD_H: f32 = 76.0;
+/// The height that a long message leaves: the line of the button, a separator, and the title and 2 files of each list.
+const REST_H: f32 = button::HEIGHT + 6.0 * theme::ROW_H + 4.0 * theme::MEDIUM;
 
 /// The commit that the user writes for a worktree.
 #[derive(Debug, Default)]
@@ -50,24 +52,6 @@ impl Draft {
         self.is_running = false;
     }
 
-    /// The most height that the form takes.
-    pub(crate) fn height(&self, ui: &egui::Ui, place: &Place<'_>) -> f32 {
-        let gap = ui.spacing().item_spacing.y;
-        let form_h = FIELD_H + ui.spacing().interact_size.y + gap * 3.0;
-        let warning_h = self.warning(place).map_or(0.0, |text| {
-            let wrap = Some(egui::TextWrapMode::Wrap);
-            let galley = egui::WidgetText::from(text).into_galley(
-                ui,
-                wrap,
-                ui.available_width(),
-                egui::TextStyle::Body,
-            );
-            return galley.size().y + gap;
-        });
-        let error_h = self.error.as_ref().map_or(0.0, |_| return ERROR_H + gap);
-        return form_h + warning_h + error_h;
-    }
-
     pub(crate) const fn is_amend(&self) -> bool {
         return self.amended.is_some();
     }
@@ -75,6 +59,15 @@ impl Draft {
     /// git reads the index again after the hooks: a file staged during them goes in the commit.
     pub(crate) const fn is_running(&self) -> bool {
         return self.is_running;
+    }
+
+    /// A long message, for the tests of the panel.
+    #[cfg(test)]
+    pub(crate) fn long() -> Self {
+        return Self {
+            message: "line\n".repeat(40),
+            ..Self::default()
+        };
     }
 
     /// A commit in progress, for the tests of the panel.
@@ -95,48 +88,37 @@ impl Draft {
     ) -> Option<Order> {
         let branch = place.branch;
         let id = egui::Id::unique(("commit message", worktree));
-        let can_commit = branch.is_some() && !self.is_running && !self.message.trim().is_empty();
-        // Before the field: it would add a line
-        let is_entered = ui.memory(|memory| return memory.has_focus(id))
-            && ui.input_mut(|input| return input.consume_key(Modifiers::COMMAND, Key::Enter));
-        egui::ScrollArea::vertical()
-            .id_salt(("commit field", worktree))
-            .max_height(FIELD_H)
-            .show(ui, |area| {
-                area.add_enabled(
-                    !self.is_running,
-                    TextEdit::multiline(&mut self.message)
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Commit message")
-                        .id(id),
-                );
-            });
-        let mut is_clicked = false;
-        let ButtonTexts { hint, text: button } = button_texts(self.is_amend());
-        ui.horizontal(|line| {
-            is_clicked = line
-                .add_enabled(can_commit, button::normal(button))
-                .on_hover_text(hint)
-                .on_disabled_hover_text(disabled_hint(branch, self.is_running))
-                .clicked();
-            if self.is_running {
-                line.spinner();
+        let ButtonTexts { hint, text } = button_texts(self.is_amend());
+        let missing = self.missing(place);
+        let can_commit = missing.is_none() && !self.is_running;
+        let field = MessageField {
+            hint: "Commit message",
+            id,
+            is_enabled: !self.is_running,
+            rest_h: REST_H,
+        }
+        .show(ui, &mut self.message);
+        match self.warning(place) {
+            None => {}
+            Some(warning) => {
+                ui.label(warning);
             }
-            self.amend_choice(line, place);
+        }
+        let buttons = EndButtons {
+            has_cancel: false,
+            hint: Some(missing.unwrap_or(hint)),
+            is_busy: self.is_running,
+            ..EndButtons::new(text, can_commit)
+        };
+        let choice = buttons.show_after(ui, |left| {
+            self.amend_choice(left, place);
             let on_branch = branch.map_or_else(
                 || return "no branch".to_owned(),
                 |name| return format!("on {name}"),
             );
             // A long name must not make the panel wider
-            line.add(egui::Label::new(RichText::new(on_branch).weak()).truncate());
+            left.add(egui::Label::new(RichText::new(on_branch).weak()).truncate());
         });
-        match self.warning(place) {
-            None => {}
-            Some(text) => {
-                ui.label(text);
-            }
-        }
         match &self.error {
             None => {}
             Some(error) => {
@@ -152,7 +134,7 @@ impl Draft {
                     });
             }
         }
-        if !can_commit || !(is_clicked || is_entered) {
+        if !can_commit || !(choice.is_some() || field.is_entered) {
             return None;
         }
         self.error = None;
@@ -178,6 +160,24 @@ impl Draft {
         if response.changed() {
             self.set_amend(place.last.as_ref().filter(|_| return is_amend));
         }
+    }
+
+    /// What the commit still needs, for the tooltip of its button.
+    fn missing(&self, place: &Place<'_>) -> Option<&'static str> {
+        if self.is_running {
+            return Some("The commit is in progress");
+        }
+        if place.branch.is_none() {
+            return Some("The worktree has no branch: create one first");
+        }
+        if !place.has_staged {
+            return Some("Stage a file first");
+        }
+        return self
+            .message
+            .trim()
+            .is_empty()
+            .then_some("Write a message first");
     }
 
     /// Starts an amend with the message of the last commit, or goes back to the new commit.
@@ -215,6 +215,8 @@ pub(crate) struct Last<'snap> {
 #[derive(Default)]
 pub(crate) struct Place<'snap> {
     pub branch: Option<&'snap BranchName>,
+    /// A commit needs a staged file, also an amend.
+    pub has_staged: bool,
     /// None before the first commit.
     pub last: Option<Last<'snap>>,
 }
@@ -238,22 +240,15 @@ const fn button_texts(is_amend: bool) -> ButtonTexts {
     };
 }
 
-/// Why the button does nothing.
-const fn disabled_hint(branch: Option<&BranchName>, is_running: bool) -> &'static str {
-    if is_running {
-        return "The commit is in progress";
-    }
-    if branch.is_none() {
-        return "The worktree has no branch: create one first";
-    }
-    return "Write a message first";
-}
-
 #[cfg(test)]
 mod tests {
+    use eframe::egui::{
+        Key,
+        Modifiers,
+    };
+
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::theme;
 
     #[test]
     fn a_long_branch_name_does_not_make_the_form_wider() {
@@ -285,6 +280,7 @@ mod tests {
         let oid = Oid::from_bytes(&[1; 20]).unwrap();
         let place = Place {
             branch: Some(&branch_name("main")),
+            has_staged: true,
             last: Some(Last {
                 is_pushed: true,
                 message: "feat: old\n",
@@ -373,11 +369,7 @@ mod tests {
         };
         let mut order = None;
         let mut output = ctx.run_ui(input, |ui| {
-            let top = ui.next_widget_position().y;
-            let limit = draft.height(ui, place);
             order = draft.show(ui, Path::new("/a"), place);
-            let used = ui.next_widget_position().y - top;
-            assert!(used <= limit, "{used} is more than {limit}");
         });
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
@@ -385,7 +377,11 @@ mod tests {
     }
 
     fn on(branch: Option<&BranchName>) -> Place<'_> {
-        return Place { branch, last: None };
+        return Place {
+            branch,
+            has_staged: true,
+            last: None,
+        };
     }
 
     #[test]
@@ -405,6 +401,13 @@ mod tests {
             None,
             "no branch"
         );
+        let main = branch_name("main");
+        let unstaged = Place {
+            has_staged: false,
+            ..on(Some(&main))
+        };
+        let refused = frame(&ctx, &mut draft, &unstaged, enter());
+        assert_eq!(refused, None, "no staged file");
         let message = draft.message.clone();
         let given = frame(&ctx, &mut draft, &on(Some(&branch_name("main"))), enter());
         let expected = Order {

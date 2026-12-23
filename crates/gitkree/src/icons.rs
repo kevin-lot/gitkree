@@ -22,10 +22,12 @@ pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
-/// A linked worktree, or a branch that is checked out in one. The main worktree has no icon.
+/// A linked worktree, or a branch that is checked out in one.
 pub(crate) const LINKED_WORKTREE: &str = regular::LINK;
 /// A local branch that no worktree has.
 pub(crate) const LOCAL_BRANCH: &str = regular::LAPTOP;
+/// The main worktree: the first folder of the project.
+pub(crate) const MAIN_WORKTREE: &str = regular::HOUSE;
 /// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.
@@ -65,8 +67,8 @@ pub(crate) const fn item_hint(kind: ItemKind) -> &'static str {
 /// The button of a list of files that stages or unstages all its files.
 pub(crate) const fn stage_all(action: Action) -> &'static str {
     match action {
-        Action::Stage => return "Stage all",
-        Action::Unstage => return "Unstage all",
+        Action::Stage => return "stage all",
+        Action::Unstage => return "unstage all",
     }
 }
 

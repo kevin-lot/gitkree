@@ -2,12 +2,7 @@
 
 use eframe::egui::{
     self,
-    Frame,
-    Key,
-    Modifiers,
     RichText,
-    Stroke,
-    TextEdit,
 };
 use git2::Oid;
 use gitkree_core::git::{
@@ -21,15 +16,16 @@ use gitkree_core::rewrite::{
 };
 use gitkree_exit::OrNone as _;
 
-use crate::button;
+use crate::button::{
+    self,
+    EndButtons,
+    EndChoice,
+};
 use crate::commit_menu;
+use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
 use crate::rewrite_dialog;
 use crate::theme;
-
-/// The most height of the message. A longer one scrolls.
-const FIELD_H: f32 = 260.0;
-const FIELD_ROWS: usize = 6;
 
 /// What the user does with the message.
 #[derive(Debug, PartialEq, Eq)]
@@ -110,31 +106,16 @@ impl MessageEdit {
         old: &str,
     ) -> Option<Answer> {
         let id = egui::Id::unique(("edit message", self.commit));
-        // Before the field: it would add a line
-        let is_entered = ui.memory(|memory| return memory.has_focus(id))
-            && ui.input_mut(|input| return input.consume_key(Modifiers::COMMAND, Key::Enter));
         let is_saving = self.saving.is_some();
-        let visuals = ui.visuals();
-        // The frame is around the scroll area: a long message does not move it
-        let field = Frame::new()
-            .fill(visuals.window_fill)
-            .stroke(Stroke::new(1.0, theme::BLUE))
-            .corner_radius(theme::RADIUS)
-            .inner_margin(theme::FIELD_MARGIN)
-            .show(ui, |frame| {
-                let area = egui::ScrollArea::vertical().id_salt(id).max_height(FIELD_H);
-                let text = TextEdit::multiline(&mut self.text)
-                    .desired_rows(FIELD_ROWS)
-                    .desired_width(f32::INFINITY)
-                    .frame(Frame::NONE)
-                    .id(id);
-                return area
-                    .show(frame, |inside| return inside.add_enabled(!is_saving, text))
-                    .inner;
-            })
-            .inner;
+        let field = MessageField {
+            hint: "",
+            id,
+            is_enabled: !is_saving,
+            rest_h: button::HEIGHT + theme::LARGE,
+        }
+        .show(ui, &mut self.text);
         if self.is_new {
-            field.request_focus();
+            field.response.request_focus();
             self.is_new = false;
         }
         if targets.len() > 1 {
@@ -147,26 +128,20 @@ impl MessageEdit {
         }
         let text = self.text.trim();
         let can_save = !is_saving && target.is_some() && !text.is_empty() && text != old.trim();
-        let mut answer = None;
-        theme::end_buttons(ui, |line| {
-            let save = line
-                .add_enabled(can_save, button::main("Save"))
-                .on_hover_text("Write the commit again with this message (Ctrl+Enter)");
-            if can_save && (save.clicked() || is_entered) {
-                answer = target.map(|found| return Answer::Save(self.order(found)));
-            }
-            if line
-                .add_enabled(!is_saving, button::normal("Cancel"))
-                .clicked()
-            {
-                answer = Some(Answer::Cancel);
-            }
-            if is_saving {
-                line.spinner();
-            }
-            let left = egui::Layout::left_to_right(egui::Align::Center);
-            line.with_layout(left, |start| on_branch(start, targets));
-        });
+        let buttons = EndButtons {
+            hint: Some("Write the commit again with this message (Ctrl+Enter)"),
+            is_busy: is_saving,
+            ..EndButtons::new("Save", can_save)
+        };
+        let choice = buttons
+            .show_after(ui, |left| on_branch(left, targets))
+            .or_else(|| return (can_save && field.is_entered).then_some(EndChoice::Main));
+        let is_cancelled = choice == Some(EndChoice::Cancel);
+        let answer = choice
+            .and(target)
+            .map(|found| return Answer::Save(self.order(found)))
+            .filter(|_| return !is_cancelled)
+            .or_else(|| return is_cancelled.then_some(Answer::Cancel));
         if matches!(answer, Some(Answer::Save(_))) {
             self.saving = target.map(|found| return found.depth);
         }
@@ -262,6 +237,11 @@ fn on_branch(ui: &mut egui::Ui, targets: &[Target]) {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::{
+        Key,
+        Modifiers,
+    };
+
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,

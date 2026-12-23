@@ -19,7 +19,10 @@ use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 use gitkree_core::squash::Skipped;
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::theme;
 
 /// The most height of the list of the commits: a longer one scrolls.
@@ -107,17 +110,12 @@ impl RebaseDialog {
             .plan
             .as_ref()
             .and_then(|plan| return plan.as_ref().ok());
-        let mut answer = None;
-        theme::end_buttons(ui, |line| {
-            let run = line.add_enabled(plan.is_some(), button::main("Rebase"));
-            if run.clicked() {
-                answer = plan.cloned().map(Answer::Run);
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let choice = EndButtons::new("Rebase", plan.is_some()).show(ui);
+        match choice {
+            None => return None,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return plan.cloned().map(Answer::Run),
+        }
     }
 
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {

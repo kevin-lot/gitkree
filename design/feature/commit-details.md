@@ -19,9 +19,9 @@ From the top to the bottom:
    on the right, in the color of the text, each with an arrow that goes up on its right: a click on
    a parent goes to it. A parent that is not loaded is gray. A line separates them from the summary.
 2. The summary.
-3. The description, with a line on its left. It takes the height of its text, up to a limit. The line below a long
-   one changes this limit, and the app keeps it.
-   A small window makes it lower, and the height comes back when the window is larger again. A commit
+3. The description, with a line on its left. It takes the height of its text, up to 12 lines. The line below a
+   long one changes this limit, to 8 lines at least, and the app keeps it.
+   A low window makes it lower than that, to keep space for two files, and the height comes back when the window is larger again. A commit
    without a description does not have this part.
 4. The people of the commit and the worktrees, in one block.
 5. The [files](commit-files.md).

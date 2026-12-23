@@ -211,14 +211,6 @@ pub(crate) fn contrasted(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(visuals.text_color(), 0.25);
 }
 
-/// The line of the buttons at the end of a dialog or of a form. The first button is the last one on the right.
-pub(crate) fn end_buttons(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
-    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-    let right = egui::Layout::right_to_left(egui::Align::Center);
-    ui.add_space(SMALL);
-    ui.allocate_ui_with_layout(size, right, buttons);
-}
-
 /// The color of a text or of an icon on a [`tint`], or on the page.
 pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     if visuals.dark_mode {

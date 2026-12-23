@@ -1,6 +1,7 @@
 //! The confirmation of the deletion of a branch: it tells the commits that no other place has. It writes
 //! nothing: the worker does it.
 
+use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -19,7 +20,10 @@ use gitkree_core::delete::{
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::rebase_dialog::{
     changes_places,
     commits_text,
@@ -100,18 +104,15 @@ impl DeleteDialog {
             .map(|unmerged| return unmerged.tip);
         let is_entered = self.is_read && ui.input(|input| return input.key_pressed(Key::Enter));
         self.is_read = tip.is_some();
-        let mut answer = self.is_new.then_some(Answer::Plan);
-        self.is_new = false;
-        theme::end_buttons(ui, |line| {
-            let delete = line.add_enabled(tip.is_some(), button::normal("Delete"));
-            if delete.clicked() || is_entered {
-                answer = tip.map(Answer::Run);
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let asked = mem::take(&mut self.is_new).then_some(Answer::Plan);
+        let choice = EndButtons::new("Delete", tip.is_some())
+            .show(ui)
+            .or_else(|| return is_entered.then_some(EndChoice::Main));
+        match choice {
+            None => return asked,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return tip.map(Answer::Run),
+        }
     }
 
     /// Tells what the deletion loses, or why it is refused.

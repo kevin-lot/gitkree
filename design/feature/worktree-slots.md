@@ -22,7 +22,7 @@ slots: the rule of git becomes visible, and needs no text.
 | Thing | Shows as |
 |---|---|
 | Worktree | A slot: a section with the name of its folder, then its branch. |
-| Main worktree | The first slot, without an icon. The linked worktrees have one. |
+| Main worktree | The first slot, with a house as its icon. The linked worktrees have a link. |
 | Branch of a worktree | The object in the slot, with a dot in the color of the branch. |
 | Worktree without a branch | An object "detached at <short id>", in the warning color. |
 | Local branch in no worktree | An object on the shelf: it can go into a slot. |
@@ -52,8 +52,9 @@ The screen tells the result before the drop ([0017](../decision/0017-act-on-a-br
 - The row that the user drags shows "dragged", and its name follows the pointer.
 - Buttons show under the remote branches during the drag of a branch
   ([0021](../decision/0021-the-look-of-the-app.md)), and over the graph during the drag of one commit
-  ([0034](../decision/0034-put-the-buttons-of-a-commit-over-the-graph.md)). A button that is off is gray, and gives the reason under
-  the pointer. "rename" and "set upstream" are always gray: they only open a dialog.
+  ([0034](../decision/0034-put-the-buttons-of-a-commit-over-the-graph.md)). A button that is off is
+  gray. With the pointer on it, the reason is under the name that follows the pointer. "rename" and "set upstream" are
+  always gray: they only open a dialog.
 
 | Drag | Drop on | Result | Git |
 |---|---|---|---|

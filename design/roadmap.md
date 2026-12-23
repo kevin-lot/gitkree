@@ -13,7 +13,8 @@ data **and** a behaviour. One pull request for each item, and no change of the b
    items: their tests then do not depend on the structure of the code.
 3. **Report of an action**: the project, success or error, the text and the undo. Now 16 functions `receive_…` of
    `app.rs` each make it from a result.
-4. **Dialog**: the window, Esc, "Cancel", the main button, and the rule for Enter. Now 11 files have the same
+4. **Dialog**: the window, Esc, and the rule for Enter. The line of its buttons is done
+   ([0042](decision/0042-one-line-of-buttons-to-confirm.md)). Now 11 files have the same
    `show`, and `dialog.rs` has one more function for each of them. Two parts have their own type:
    - **Plan to confirm**: it waits, it is refused, or it is ready. Four dialogs have it: delete a branch, delete it
      on a remote, force push, rebase.
@@ -23,8 +24,8 @@ data **and** a behaviour. One pull request for each item, and no change of the b
    `FilesState`, `DiffState`), and `app.rs` has the same `match` 12 times to get the snapshot of a project.
 6. **Action on a project**: `ProjectAction` copies the 8 cases of `ItemAction` only to add the project. A drop has
    two types for one idea, `Offer` and `Zone`: a label, a color, and what it does or why it cannot.
-7. **Message of a commit**: the text field of several lines, its height, its focus and its button. Three places have
-   it: the commit form, the edit of a message, the dialog that changes the history.
+7. **Message of a commit**: the text field of several lines, its height, its focus and its button. The commit form
+   and the edit of a message have `message_field.rs`. The dialog that changes the history still has its own.
 8. **Move of a branch** (core): the branch, its old commit, its new commit and the text of the reflog.
    `rebase::finish` already does it for 5 actions, but it is in `rebase.rs`, and `reset.rs` has its own copy of the
    lock and of the check.

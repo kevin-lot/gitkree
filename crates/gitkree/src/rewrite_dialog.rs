@@ -22,7 +22,10 @@ use gitkree_core::rewrite::{
 };
 use gitkree_exit::OrNone as _;
 
-use crate::button;
+use crate::button::{
+    EndButtons,
+    EndChoice,
+};
 use crate::rebase_dialog::pushed_warning;
 use crate::theme;
 
@@ -101,16 +104,12 @@ impl RewriteDialog {
         if self.pushed > 0 {
             ui.label(pushed_warning(self.pushed));
         }
-        let mut answer = None;
-        theme::end_buttons(ui, |line| {
-            if line.add_enabled(is_ready, button::main(button)).clicked() {
-                answer = Some(Answer::Run(self.order.clone()));
-            }
-            if line.add(button::normal("Cancel")).clicked() {
-                answer = Some(Answer::Close);
-            }
-        });
-        return answer;
+        let choice = EndButtons::new(button, is_ready).show(ui);
+        match choice {
+            None => return None,
+            Some(EndChoice::Cancel) => return Some(Answer::Close),
+            Some(EndChoice::Main) => return Some(Answer::Run(self.order.clone())),
+        }
     }
 }
 
