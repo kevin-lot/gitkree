@@ -259,8 +259,7 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
             );
     });
     let widest = slots.chain(shelf).chain(remotes).fold(0.0, f32::max);
-    let border = project_frame(ui.visuals()).total_margin().sum().x;
-    return widest + border + section_frame().total_margin().sum().x;
+    return widest + section_frame().total_margin().sum().x;
 }
 
 /// The name of the folder of a path, or the full path when it has none.
@@ -282,13 +281,6 @@ pub(crate) fn item_color(
     return snap
         .color(commit)
         .map(|slot| return branch_color(visuals, slot));
-}
-
-/// The frame of the open project: from its name to its last remote.
-pub(crate) fn project_frame(visuals: &egui::Visuals) -> egui::Frame {
-    return egui::Frame::new()
-        .fill(visuals.window_fill)
-        .stroke(visuals.widgets.noninteractive.bg_stroke);
 }
 
 /// Shows the worktrees, the local branches and the remote branches of a project.

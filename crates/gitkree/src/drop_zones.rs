@@ -14,6 +14,7 @@ use gitkree_core::names::{
 };
 use gitkree_exit::OrNone as _;
 
+use crate::button;
 use crate::dialog::Topic;
 use crate::drag::{
     self,
@@ -31,14 +32,10 @@ use crate::worktree_dialog::Place;
 
 /// The space between two buttons.
 const GAP: f32 = theme::SMALL;
-const LABEL_FONT: f32 = 12.0;
-/// The space on each side of the text of a button that has the width of its text.
-const LABEL_PAD: f32 = theme::MEDIUM;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
 /// The line below the buttons that tells why one is off.
 const REASON_H: f32 = theme::ROW_H;
-const ZONE_H: f32 = theme::ROW_H;
 
 /// A button that accepts the dragged thing, or tells why it does not.
 pub(crate) struct Zone {
@@ -46,11 +43,6 @@ pub(crate) struct Zone {
     label: &'static str,
     /// What a drop opens, or why the button is off.
     state: Result<Topic, String>,
-}
-
-struct ZoneColors {
-    fill: Color32,
-    text: Color32,
 }
 
 /// The buttons for a dragged commit. More than one commit has none: only a branch gets them.
@@ -77,7 +69,7 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
     let lines = zones(snap, &dragged.kind).or_none()?;
-    let buttons: f32 = lines.iter().map(|_| return ZONE_H + GAP).sum();
+    let buttons: f32 = lines.iter().map(|_| return button::HEIGHT + GAP).sum();
     return Some(buttons + REASON_H);
 }
 
@@ -118,9 +110,9 @@ pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) 
     let mut found = None;
     let mut start = place.min;
     for shown in zones {
-        let size = egui::vec2(label_width(ui, shown.label), ZONE_H);
+        let size = egui::vec2(button::width(ui, shown.label), button::HEIGHT);
         if start.x > place.left() && start.x + size.x > place.right() {
-            start = egui::pos2(place.left(), start.y + ZONE_H + GAP);
+            start = egui::pos2(place.left(), start.y + button::HEIGHT + GAP);
         }
         let rect = egui::Rect::from_min_size(start, size);
         start.x = rect.right() + GAP;
@@ -202,15 +194,6 @@ fn deletion(snap: &RepoSnapshot, full: &RefName, taken: Option<String>) -> Resul
     }
 }
 
-/// The width of a button that is as wide as its text.
-fn label_width(ui: &egui::Ui, label: &str) -> f32 {
-    let font = egui::FontId::proportional(LABEL_FONT);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    return galley.size().x + 2.0 * LABEL_PAD;
-}
-
 /// The buttons that create a branch or a worktree. `start` is where the worktree starts, or why it cannot.
 fn new_zones(branch: Field, start: Result<Place, String>) -> [Zone; 2] {
     return [
@@ -230,19 +213,10 @@ fn new_zones(branch: Field, start: Result<Place, String>) -> [Zone; 2] {
 /// Draws one button, and gives its dialog when the user drops the thing on it, or why it is off when the
 /// pointer is on it.
 fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Result<Topic, String>> {
-    let rect = response.rect;
-    let is_pointed = response.contains_pointer();
-    let ZoneColors { fill, text } = zone_colors(ui.visuals(), &shown, is_pointed);
-    ui.painter().rect_filled(rect, theme::RADIUS, fill);
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        shown.label,
-        egui::FontId::proportional(LABEL_FONT),
-        text,
-    );
+    let color = shown.state.is_ok().then_some(shown.color);
+    button::drop(ui, response, shown.label, color);
     match shown.state {
-        Err(reason) => return is_pointed.then_some(Err(reason)),
+        Err(reason) => return response.contains_pointer().then_some(Err(reason)),
         Ok(topic) => {
             response.dnd_release_payload::<Dragged>().or_none()?;
             return Some(Ok(topic));
@@ -250,38 +224,15 @@ fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Result<
     }
 }
 
-/// The background of a button, and the color of its text.
-fn zone_colors(visuals: &egui::Visuals, shown: &Zone, is_pointed: bool) -> ZoneColors {
-    if shown.state.is_err() {
-        let text = visuals.weak_text_color().gamma_multiply(0.6);
-        return ZoneColors {
-            fill: visuals.widgets.inactive.weak_bg_fill,
-            text,
-        };
-    }
-    let fill = theme::tint(visuals, shown.color);
-    if is_pointed {
-        let stronger = fill.lerp_to_gamma(shown.color, 0.35);
-        return ZoneColors {
-            fill: stronger,
-            text: visuals.strong_text_color(),
-        };
-    }
-    return ZoneColors {
-        fill,
-        text: theme::ink(visuals, shown.color),
-    };
-}
-
 /// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
 fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Result<Topic, String>> {
     let count: f32 = zones.iter().map(|_| return 1.0).sum();
     let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
     let width = match zones.as_slice() {
-        [alone] => label_width(ui, alone.label),
+        [alone] => button::width(ui, alone.label),
         [] | [_, _, ..] => shared,
     };
-    let size = egui::vec2(width, ZONE_H);
+    let size = egui::vec2(width, button::HEIGHT);
     let mut found = None;
     ui.horizontal(|line| {
         let used = count * width + (count - 1.0) * GAP;
@@ -303,7 +254,7 @@ fn zone_lines(ui: &mut egui::Ui, lines: Vec<Vec<Zone>>) -> Option<Topic> {
     }
     match found.or_none()? {
         Err(reason) => {
-            let text = RichText::new(reason).size(LABEL_FONT).weak();
+            let text = RichText::new(reason).size(button::FONT).weak();
             ui.add(egui::Label::new(text).truncate());
             return None;
         }

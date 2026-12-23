@@ -7,7 +7,7 @@ The app has the colors of a dark and of a light mode, but on Linux it was always
 the app did not know the theme of the system.
 
 ## Feature
-The gear at the bottom of the sidebar opens the options. They have two lists:
+The gear at the top of the sidebar opens the options. They have two lists:
 
 | List | Choice | Theme of the app |
 |---|---|---|

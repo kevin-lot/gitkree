@@ -12,6 +12,7 @@ use eframe::egui::{
     RichText,
 };
 
+use crate::button;
 use crate::worker::Request;
 
 use crate::theme;
@@ -207,7 +208,7 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
                         egui::Label::new(RichText::new(&notification.text).color(color)).wrap(),
                     );
                     if notification.undo.is_some() {
-                        is_clicked = inside.button("undo").clicked();
+                        is_clicked = inside.add(button::normal("undo")).clicked();
                     }
                     inside.add_space(theme::TINY);
                     inside.add(

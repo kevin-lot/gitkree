@@ -13,6 +13,7 @@ use eframe::egui::{
 };
 use gitkree_core::git::RepoSnapshot;
 
+use crate::button;
 use crate::theme;
 
 const WIDTH: f32 = 420.0;
@@ -73,10 +74,10 @@ impl RemoveDialog {
         self.is_new = false;
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            if line.button("Remove").clicked() || is_entered {
+            if line.add(button::normal("Remove")).clicked() || is_entered {
                 answer = Some(Answer::Run(self.folder.clone()));
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

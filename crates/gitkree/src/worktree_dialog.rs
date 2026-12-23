@@ -25,6 +25,7 @@ use gitkree_core::names::{
     RefName,
 };
 
+use crate::button;
 use crate::drag::local_name;
 use crate::theme;
 use crate::worktree_pattern;
@@ -139,11 +140,11 @@ impl WorktreeDialog {
         }
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            let create = line.add_enabled(folder.is_some(), theme::main_button("Create"));
+            let create = line.add_enabled(folder.is_some(), button::main("Create"));
             if create.clicked() || is_entered {
                 answer = folder.map(|path| return self.answer(path));
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

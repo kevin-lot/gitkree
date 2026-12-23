@@ -38,6 +38,7 @@ use serde::{
     Serialize,
 };
 
+use crate::button;
 use crate::commit_form::{
     Draft,
     Last,
@@ -210,22 +211,12 @@ const MARKED_ROWS: f32 = 8.0;
 const MAX_COMMITS: usize = 20_000;
 /// The name of the panel of the projects.
 const SIDEBAR: &str = "projects";
-/// The space around the bottom of the sidebar: the panel already has the margin of its sides.
-const SIDEBAR_BOTTOM_MARGIN: Margin = Margin {
-    bottom: 0,
-    left: 0,
-    right: 0,
-    top: 8,
-};
 /// The largest width that the sidebar takes by itself. The user can make it larger.
-const SIDEBAR_FIT_W: f32 = 520.0;
+const SIDEBAR_FIT_W: f32 = 488.0;
 /// The lowest width of the sidebar.
-const SIDEBAR_MIN_W: f32 = 320.0;
+const SIDEBAR_MIN_W: f32 = 288.0;
 /// The first width of the sidebar.
-const SIDEBAR_W: f32 = 380.0;
-/// The size of a tool button: an icon with a margin.
-const TOOL_BUTTON: egui::Vec2 = egui::vec2(32.0, theme::ROW_H);
-const TOOL_ICON_SIZE: f32 = 16.0;
+const SIDEBAR_W: f32 = 348.0;
 
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
@@ -509,9 +500,10 @@ impl GitkreeApp {
         if !can_edit || is_open {
             return;
         }
-        ui.spacing_mut().button_padding.x = theme::TINY;
-        let pencil = quiet_button(ui, icons::EDIT.to_owned());
-        if ui.add(pencil).on_hover_text("Edit the message").clicked() {
+        if button::icon(ui, icons::EDIT, false)
+            .on_hover_text("Edit the message")
+            .clicked()
+        {
             self.edit = Some(MessageEdit::new(commit));
         }
     }
@@ -1650,12 +1642,17 @@ impl GitkreeApp {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        // The bottom takes its place first: the list scrolls above it
-        egui::Panel::bottom("sidebar_bottom")
-            .frame(Frame::new().inner_margin(SIDEBAR_BOTTOM_MARGIN))
-            .show(ui, |bottom| self.sidebar_bottom(bottom));
+        // The rows touch each other, and the sides of the panel
+        ui.spacing_mut().item_spacing.y = 0.0;
+        self.sidebar_header(ui);
         if self.saved.projects.is_empty() {
-            ui.label(RichText::new("Add a repository, or drop a folder into the window.").weak());
+            Frame::new()
+                .inner_margin(theme::PANEL_MARGIN)
+                .show(ui, |empty| {
+                    empty.label(
+                        RichText::new("Add a repository, or drop a folder into the window.").weak(),
+                    );
+                });
         }
 
         let mut action = None;
@@ -1727,22 +1724,32 @@ impl GitkreeApp {
         }
     }
 
-    /// The bottom of the sidebar: the button that adds a repository, and the options.
-    fn sidebar_bottom(&mut self, ui: &mut egui::Ui) {
+    /// The top of the sidebar: the button that adds a repository, and the options. Its line is at the height of the one
+    /// of the graph.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(theme::PANEL_MARGIN.topf());
         ui.horizontal(|line| {
-            let add = quiet_button(line, format!("{} Add repository…", icons::ADD));
-            if line.add_enabled(!self.picker.is_open(), add).clicked() {
+            let color = line.visuals().weak_text_color();
+            let text = format!("{} Add repository…", icons::ADD);
+            let add = line.add_enabled(!self.picker.is_open(), button::quiet(&text, color));
+            if add.clicked() {
                 self.picker.open();
             }
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |end| {
-                let gear = quiet_button(end, icons::OPTIONS.to_owned());
-                if end.add(gear).on_hover_text("Options").clicked() {
+                // The icon ends where the texts of the rows end
+                end.add_space(theme::SMALL);
+                let gear = button::icon(end, icons::OPTIONS, false);
+                if gear.on_hover_text("Options").clicked() {
                     let dialog = OptionsDialog::new(&self.saved.options, self.example());
                     self.dialog = Some(Dialog::Options(dialog));
                 }
             });
         });
+        ui.add_space(theme::HEADER_H - button::HEIGHT);
+        let bottom = ui.cursor().top() - 0.5;
+        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().hline(ui.max_rect().x_range(), bottom, stroke);
     }
 
     /// Shows the sidebar in its panel, and gives the width of the panel.
@@ -1772,7 +1779,7 @@ impl GitkreeApp {
             None | Some(RepoState::Error(_) | RepoState::Loading) => 0.0,
             Some(RepoState::Ready(snap)) => sidebar::content_width(ui, snap),
         };
-        let sides = theme::PANEL_MARGIN.sum().x + ui.spacing().scroll.allocated_width();
+        let sides = ui.spacing().scroll.allocated_width();
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
@@ -1986,7 +1993,7 @@ impl eframe::App for GitkreeApp {
             .rect
             .height();
 
-        self.sidebar_panel(ui, panel_frame);
+        self.sidebar_panel(ui, panel_frame.inner_margin(0));
 
         // Take the active snapshot out for a short time, so that the panels
         // can borrow `self` as mutable.
@@ -2668,16 +2675,15 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Pe
 /// user closes the diff.
 fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
     ui.spacing_mut().item_spacing.x = theme::TINY;
-    ui.spacing_mut().button_padding.x = theme::SMALL;
-    let is_closed = tool_button(ui, icons::CLOSE, false)
+    let is_closed = button::icon(ui, icons::CLOSE, false)
         .on_hover_text("Close (Esc)")
         .clicked();
     tool_line(ui);
-    let file = tool_button(ui, icons::FULL_FILE, saved.shows_file);
+    let file = button::icon(ui, icons::FULL_FILE, saved.shows_file);
     if file.on_hover_text(context_hint(saved.shows_file)).clicked() {
         saved.shows_file = !saved.shows_file;
     }
-    let toggle = tool_button(ui, icons::WHITESPACE, saved.hides_whitespace);
+    let toggle = button::icon(ui, icons::WHITESPACE, saved.hides_whitespace);
     if toggle
         .on_hover_text(whitespace_hint(saved.hides_whitespace))
         .clicked()
@@ -2693,7 +2699,7 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
         ),
         (DiffMode::Unified, icons::UNIFIED, "Unified: one column"),
     ] {
-        let button = tool_button(ui, icon, saved.diff_mode == mode);
+        let button = button::icon(ui, icon, saved.diff_mode == mode);
         if button.on_hover_text(hint).clicked() {
             saved.diff_mode = mode;
         }
@@ -2747,10 +2753,12 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
         return false;
     }
     // The color of the name, on the same background
-    let text =
-        RichText::new(format!("{} fetch", icons::FETCH)).color(ui.visuals().selection.stroke.color);
+    let color = ui.visuals().selection.stroke.color;
     return ui
-        .add_sized(size, egui::Button::new(text).frame_when_inactive(false))
+        .add_sized(
+            size,
+            button::quiet(&format!("{} fetch", icons::FETCH), color),
+        )
         .on_hover_text("git fetch --all --prune")
         .clicked();
 }
@@ -2966,8 +2974,7 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
     if others > 0 {
         text = format!("{text}  +{others}");
     }
-    let is_copied = ui
-        .add(egui::Button::new(icons::COPY).frame_when_inactive(false))
+    let is_copied = button::icon(ui, icons::COPY, false)
         .on_hover_text("Copy the full command")
         .clicked();
     let label = egui::Label::new(RichText::new(text).monospace())
@@ -3219,7 +3226,7 @@ fn project_body(
             return sidebar::section(ui, |part| {
                 part.colored_label(part.visuals().error_fg_color, error.to_string());
                 return part
-                    .button("Retry")
+                    .add(button::normal("Retry"))
                     .clicked()
                     .then(|| return ProjectAction::Retry(project.to_path_buf()));
             });
@@ -3231,16 +3238,16 @@ fn project_body(
     }
 }
 
-/// Shows the open project in one frame: its title, then its items.
+/// Shows the open project on one background: its title, then its items.
 fn project_card(
     ui: &mut egui::Ui,
     project: &Path,
     state: Option<&RepoState>,
     is_fetching: bool,
 ) -> ProjectCard {
-    let frame = sidebar::project_frame(ui.visuals());
     let band = Frame::new().fill(ui.visuals().selection.bg_fill);
-    return frame
+    let shown = Frame::new()
+        .fill(ui.visuals().window_fill)
         .show(ui, |card| {
             card.spacing_mut().item_spacing.y = 0.0;
             let title = band.show(card, |line| {
@@ -3250,8 +3257,13 @@ fn project_card(
                 action: project_body(card, project, state).or(title.inner),
                 drop_place: drop_place(card, state),
             };
-        })
-        .inner;
+        });
+    // No line on the sides: the card touches them
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    let rect = shown.response.rect;
+    ui.painter()
+        .hline(rect.x_range(), rect.bottom() - 0.5, stroke);
+    return shown.inner;
 }
 
 /// Shows the name of a project over the available width, and gives what the user asks for. A click opens
@@ -3275,7 +3287,7 @@ fn project_header(
         text = text.color(ui.visuals().error_fg_color);
     }
     // The empty text on the right puts the name on the left
-    // No line around it in a theme with more contrast: the frame of the project has one
+    // No line around it in a theme with more contrast: the title touches the sides
     let button = egui::Button::selectable(is_active, text)
         .corner_radius(0)
         .right_text("")
@@ -3366,12 +3378,6 @@ fn pushed_text(branch: &BranchName, result: &Result<usize, push::Refusal>) -> St
         Ok(0) => return format!("Pushed {branch}: nothing new"),
         Ok(count) => return format!("Pushed {branch}: {}", commits_text(*count)),
     }
-}
-
-/// A button without a frame, such as "Add repository…": only the pointer shows its background.
-fn quiet_button(ui: &egui::Ui, text: String) -> egui::Button<'static> {
-    let text = RichText::new(text).color(ui.visuals().weak_text_color());
-    return egui::Button::new(text).frame_when_inactive(false);
 }
 
 /// The text of the result of a rebase. It gives the old commit, to undo the rebase.
@@ -3528,26 +3534,11 @@ fn tagged_text(order: &tag::Order, result: &Result<(), tag::Refusal>) -> String 
 
 /// A word on the line of a project: only the pointer shows its background.
 fn title_word(ui: &mut egui::Ui, word: &str, hint: &str) -> bool {
-    let text = RichText::new(word)
-        .small()
-        .color(ui.visuals().selection.stroke.color);
+    let color = ui.visuals().selection.stroke.color;
     return ui
-        .add(egui::Button::new(text).frame_when_inactive(false))
+        .add(button::quiet(word, color))
         .on_hover_text(hint)
         .clicked();
-}
-
-/// A tool button with an icon. A button that is on has the background of a selection.
-fn tool_button(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
-    let mut text = RichText::new(icon).size(TOOL_ICON_SIZE);
-    if !is_on {
-        text = text.color(ui.visuals().weak_text_color());
-    }
-    let button = egui::Button::new(text)
-        .selected(is_on)
-        .frame_when_inactive(is_on)
-        .min_size(TOOL_BUTTON);
-    return ui.add(button);
 }
 
 /// The line between two groups of tool buttons.
@@ -5248,6 +5239,43 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_header_has_its_line_at_the_height_of_the_graph() {
+        let mut app = empty_app();
+        let mut snap = commit_menu::tests::snapshot();
+        snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
+        let ctx = theme::tests::context();
+        let mut first_line = |is_graph: bool| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if is_graph {
+                    // The margin of the center
+                    ui.add_space(theme::PANEL_MARGIN.topf());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    app.graph(ui, &snap);
+                    return;
+                }
+                app.sidebar(ui);
+            });
+            // egui stops the test when nothing draws the textures
+            output.textures_delta.clear();
+            let lines = output.shapes.iter().filter_map(|clipped| {
+                #[expect(clippy::wildcard_enum_match_arm, reason = "only a line has two points")]
+                match &clipped.shape {
+                    egui::Shape::LineSegment { points, .. } => {
+                        let [start, end] = *points;
+                        let is_flat = (start.y - end.y).abs() < 0.1 && end.x - start.x > 100.0;
+                        return is_flat.then_some(start.y);
+                    }
+                    _ => return None,
+                }
+            });
+            return lines.fold(f32::INFINITY, f32::min);
+        };
+        let [sidebar, graph] = [false, true].map(&mut first_line);
+        assert!(sidebar.is_finite());
+        assert!((sidebar - graph).abs() < 0.1, "{sidebar} {graph}");
+    }
+
+    #[test]
     fn sidebar_moves_a_project_with_a_drag_of_its_title() {
         let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
         let mut app = empty_app();
@@ -5270,7 +5298,8 @@ mod tests {
                 pressed,
             };
         };
-        let title = egui::pos2(20.0, 20.0);
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
+        let title = egui::pos2(20.0, list + theme::TITLE_H / 2.0);
         let end = egui::pos2(20.0, 200.0);
         frame(Vec::new());
         for events in [
@@ -5333,7 +5362,7 @@ mod tests {
         let title = places["title-second"];
         let gap = places["title-third"].y - title.y;
         assert!(
-            gap > theme::TITLE_H + 4.0,
+            gap > theme::TITLE_H - 1.0,
             "the rows of the open project do not bring the titles together: {gap}"
         );
         let click = |pressed| {

@@ -14,6 +14,7 @@ use git2::Oid;
 use gitkree_core::commit::Order;
 use gitkree_core::names::BranchName;
 
+use crate::button;
 use crate::rebase_dialog::pushed_warning;
 
 /// The most height of the messages of a commit that fails.
@@ -115,7 +116,7 @@ impl Draft {
         let ButtonTexts { hint, text: button } = button_texts(self.is_amend());
         ui.horizontal(|line| {
             is_clicked = line
-                .add_enabled(can_commit, egui::Button::new(button))
+                .add_enabled(can_commit, button::normal(button))
                 .on_hover_text(hint)
                 .on_disabled_hover_text(disabled_hint(branch, self.is_running))
                 .clicked();

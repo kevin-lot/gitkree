@@ -18,6 +18,7 @@ use gitkree_core::git::{
 use gitkree_core::names::BranchName;
 use gitkree_core::reset::Order;
 
+use crate::button;
 use crate::rebase_dialog::pushed_warning;
 use crate::theme;
 
@@ -86,10 +87,10 @@ impl ResetDialog {
         self.is_new = false;
         let mut answer = None;
         theme::end_buttons(ui, |line| {
-            if line.button("Reset").clicked() || is_entered {
+            if line.add(button::normal("Reset")).clicked() || is_entered {
                 answer = Some(Answer::Run(order.clone()));
             }
-            if line.button("Cancel").clicked() {
+            if line.add(button::normal("Cancel")).clicked() {
                 answer = Some(Answer::Close);
             }
         });

@@ -21,6 +21,7 @@ use gitkree_core::rewrite::{
 };
 use gitkree_exit::OrNone as _;
 
+use crate::button;
 use crate::commit_menu;
 use crate::rebase_dialog::pushed_warning;
 use crate::rewrite_dialog;
@@ -149,13 +150,13 @@ impl MessageEdit {
         let mut answer = None;
         theme::end_buttons(ui, |line| {
             let save = line
-                .add_enabled(can_save, theme::main_button("Save"))
+                .add_enabled(can_save, button::main("Save"))
                 .on_hover_text("Write the commit again with this message (Ctrl+Enter)");
             if can_save && (save.clicked() || is_entered) {
                 answer = target.map(|found| return Answer::Save(self.order(found)));
             }
             if line
-                .add_enabled(!is_saving, egui::Button::new("Cancel"))
+                .add_enabled(!is_saving, button::normal("Cancel"))
                 .clicked()
             {
                 answer = Some(Answer::Cancel);
