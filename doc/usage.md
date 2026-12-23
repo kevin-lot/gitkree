@@ -153,7 +153,7 @@ lines, or for a reason of the [rebase](#rebase) below. A reset is refused only w
 dialog opened, or when a merge or a rebase is in progress in its worktree.
 
 ### Create a tag
-Right-click a commit in the graph, then "Create tag…", and write its name. Choose a remote to push the tag to it,
+Drag a commit of the graph onto "new tag", over the graph, and write its name. Choose a remote to push the tag to it,
 as `git push origin v1.2.0`. The tag is lightweight. A name that a tag already has is refused.
 
 ### Settings
@@ -259,7 +259,7 @@ commit is a merge or the first commit, when one has a conflict, or for a reason 
 ### Graph
 The graph shows the history in topological order. A merge is a hollow circle.
 The first line gives the titles of the columns, and it stays when you scroll. During the drag of a commit,
-the buttons "new branch" and "new worktree" take its place.
+the buttons "new branch", "new worktree" and "new tag" take its place.
 
 The main branch is always in the first lane on the left: the default branch of `origin`, else
 `main`, else `master`. Its first parents stay in this lane, and the other branches join it.

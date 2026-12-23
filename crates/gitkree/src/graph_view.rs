@@ -1042,9 +1042,13 @@ fn row_menu(
         *selected = Some(kind.change_set());
         marked.clear();
     }
+    let commits = acted_on(commit.oid, marked);
+    if response.secondary_clicked() && !commit_menu::has_menu(snap, &commits) {
+        return None;
+    }
     let mut action = None;
     response.context_menu(|menu| {
-        action = commit_menu::show(menu, snap, &acted_on(commit.oid, marked));
+        action = commit_menu::show(menu, snap, &commits);
     });
     return action;
 }
@@ -1137,6 +1141,57 @@ mod tests {
         oid,
         snapshot,
     };
+
+    #[test]
+    fn a_commit_without_an_action_opens_no_menu() {
+        let snap = laid_out(snapshot());
+        let is_open_after = |message: &str| {
+            let ctx = theme::tests::context();
+            let row = text_rect(&shapes_in(&ctx, &snap, 600.0), message)
+                .unwrap()
+                .center();
+            let mut marked = Vec::new();
+            let mut selected = None;
+            let button = |pressed| {
+                return egui::Event::PointerButton {
+                    button: egui::PointerButton::Secondary,
+                    modifiers: egui::Modifiers::NONE,
+                    pos: row,
+                    pressed,
+                };
+            };
+            for event in [egui::Event::PointerMoved(row), button(true), button(false)] {
+                let input = egui::RawInput {
+                    events: vec![event],
+                    ..egui::RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    show(
+                        ui,
+                        &snap,
+                        ViewState {
+                            action: &mut None,
+                            dropped: &mut None,
+                            lane_masks: &[],
+                            marked: &mut marked,
+                            masks: &[],
+                            reveal: &mut None,
+                            scroll_to: &mut None,
+                            selected: &mut selected,
+                            switch: &mut None,
+                            uncommitted: &[],
+                        },
+                    );
+                });
+                // egui stops the test when nothing draws the textures
+                output.textures_delta.clear();
+            }
+            assert!(selected.is_some(), "the click selects the commit");
+            return egui::Popup::is_any_open(&ctx);
+        };
+        assert!(is_open_after("message 3"));
+        assert!(!is_open_after("message 6"), "a merge at the end of shop");
+    }
 
     #[test]
     fn an_open_menu_stays_on_its_commit_after_a_load() {
@@ -1267,9 +1322,10 @@ mod tests {
         let moved = drag(vec![oid]);
         assert!(text_rect(&moved, TITLE_BRANCH).is_none());
         let place = |label: &str| return text_rect(&moved, label).unwrap();
-        let (branch, worktree) = (place("new branch"), place("new worktree"));
+        let [branch, worktree, tag] = ["new branch", "new worktree", "new tag"].map(place);
         assert!(branch.right() < worktree.left(), "{branch} {worktree}");
-        assert!(worktree.right() < 300.0, "as wide as the texts");
+        assert!(worktree.right() < tag.left(), "{worktree} {tag}");
+        assert!(tag.right() < 400.0, "as wide as the texts");
         let title = text_rect(&still, TITLE_BRANCH).unwrap();
         assert!((branch.center().y - title.center().y).abs() < 1.0);
         assert_eq!(
@@ -1277,6 +1333,12 @@ mod tests {
             text_rect(&still, "message 6"),
             "the rows stay at their place"
         );
+        let narrow = shapes_in(&ctx, &snap, 240.0);
+        let [first, second, last] = ["new branch", "new worktree", "new tag"]
+            .map(|label| return text_rect(&narrow, label).unwrap());
+        assert!((first.center().y - second.center().y).abs() < 1.0);
+        assert!(last.top() > first.bottom(), "no space: on the next line");
+        assert!((last.left() - first.left()).abs() < 1.0);
         let several = drag(vec![oid, oid]);
         assert!(text_rect(&several, TITLE_BRANCH).is_some(), "no button");
     }

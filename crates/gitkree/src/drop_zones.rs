@@ -49,7 +49,7 @@ pub(crate) struct Zone {
 }
 
 /// The buttons for a dragged commit. More than one commit has none: only a branch gets them.
-pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[Zone; 2]> {
+pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[Zone; 3]> {
     let dragged = drag::current(ctx, snap).or_none()?;
     match &dragged.kind {
         DragKind::Commits(commits) if commits.len() == 1 => {
@@ -58,7 +58,13 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
                 at,
                 name: String::new(),
             };
-            return Some(new_zones(Field::Create(at, None), Ok(start)));
+            let [branch, worktree] = new_zones(Field::Create(at, None), Ok(start));
+            let tag = Zone {
+                color: NEUTRAL,
+                label: "new tag",
+                state: Ok(Topic::Tag(at)),
+            };
+            return Some([branch, worktree, tag]);
         }
         DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => {
             return None;
@@ -105,15 +111,18 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
         .inner;
 }
 
-/// Shows the buttons of a commit from the left of `place`, each one as wide as its text, and gives the dialog that a
-/// drop opens.
-pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 2]) -> Option<Topic> {
+/// Shows the buttons of a commit from the left of `place`, each one as wide as its text. A button without space goes on
+/// the next line, over the rows. It gives the dialog that a drop opens.
+pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) -> Option<Topic> {
     let mut found = None;
-    let mut left = place.left();
+    let mut start = place.min;
     for shown in zones {
         let size = egui::vec2(label_width(ui, shown.label), ZONE_H);
-        let rect = egui::Rect::from_min_size(egui::pos2(left, place.top()), size);
-        left = rect.right() + GAP;
+        if start.x > place.left() && start.x + size.x > place.right() {
+            start = egui::pos2(place.left(), start.y + ZONE_H + GAP);
+        }
+        let rect = egui::Rect::from_min_size(start, size);
+        start.x = rect.right() + GAP;
         let response = ui.allocate_rect(rect, egui::Sense::hover());
         found = zone(ui, shown, &response)
             .and_then(Result::ok)
@@ -403,7 +412,7 @@ mod tests {
                 let shown = zones(&snap, kind).unwrap().into_iter().flatten();
                 shown.map(|zone| return zone.label).collect()
             }
-            DragKind::Commits(_) => vec!["new branch", "new worktree"],
+            DragKind::Commits(_) => vec!["new branch", "new worktree", "new tag"],
         };
         return labels.into_iter().map(|label| {
             let start = egui::pos2(10.0, 10.0);
@@ -584,6 +593,7 @@ mod tests {
             [
                 Some(Topic::Setting(Field::Create(at, None))),
                 Some(Topic::NewWorktree(start)),
+                Some(Topic::Tag(at)),
             ]
         );
         assert!(zones(&snapshot(), &DragKind::Commits(vec![at])).is_none());
