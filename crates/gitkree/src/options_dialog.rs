@@ -18,6 +18,7 @@ use eframe::egui::{
     Key,
     RichText,
     TextEdit,
+    ThemePreference,
 };
 use gitkree_core::git::{
     LOCAL_PREFIX,
@@ -38,18 +39,17 @@ use crate::worktree_pattern::{
     PatternError,
 };
 
-/// The width of the list of the themes.
-const LIST_W: f32 = 170.0;
-const PATTERN_FONT: f32 = 11.0;
+/// The contrasts of the themes: true for the ones with more contrast.
+const CONTRASTS: [(bool, &str); 2] = [(false, "Normal"), (true, "High")];
+/// The width of the two lists.
+const LIST_W: f32 = 160.0;
 /// The themes that the user can choose. The user set this order.
-const THEMES: [(Choice, &str); 6] = [
-    (Choice::System, "Auto"),
-    (Choice::Light, "Light"),
-    (Choice::Dark, "Dark"),
-    (Choice::SystemContrast, "Auto contrast"),
-    (Choice::LightContrast, "Light contrast"),
-    (Choice::DarkContrast, "Dark contrast"),
+const MODES: [(ThemePreference, &str); 3] = [
+    (ThemePreference::System, "Auto"),
+    (ThemePreference::Light, "Light"),
+    (ThemePreference::Dark, "Dark"),
 ];
+const PATTERN_FONT: f32 = 11.0;
 const WIDTH: f32 = 420.0;
 
 /// What the user does with the dialog.
@@ -159,10 +159,13 @@ impl OptionsDialog {
 
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading("Options");
-        ui.add_space(4.0);
-        let is_theme_clicked = theme_choice(ui, &mut self.theme);
-        ui.separator();
+        theme::title(ui, "Options");
+        let mut mode = self.theme.mode();
+        let mut has_contrast = self.theme.has_contrast();
+        let is_mode_clicked = choice_line(ui, "Theme", &MODES, &mut mode);
+        let is_contrast_clicked = choice_line(ui, "Contrast", &CONTRASTS, &mut has_contrast);
+        self.theme = Choice::new(mode, has_contrast);
+        theme::separator(ui);
         let id = egui::Id::unique("worktrees pattern");
         let is_inserted = pattern_line(ui, id, &mut self.worktrees);
         let field = ui.add(
@@ -173,7 +176,7 @@ impl OptionsDialog {
                 .id(id),
         );
         // The click took the focus: Enter must still save
-        if self.is_new || is_theme_clicked || is_inserted {
+        if self.is_new || is_mode_clicked || is_contrast_clicked || is_inserted {
             field.request_focus();
             self.is_new = false;
         }
@@ -221,6 +224,34 @@ impl OptionsDialog {
     }
 }
 
+/// A name, and the list of its choices on the right. True after a click on a choice.
+fn choice_line<T>(ui: &mut egui::Ui, name: &str, choices: &[(T, &str)], chosen: &mut T) -> bool
+where
+    T: Copy + PartialEq,
+{
+    let mut is_clicked = false;
+    ui.horizontal(|line| {
+        line.label(name);
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        line.with_layout(right, |end| {
+            let shown = choices
+                .iter()
+                .find(|(choice, _)| return choice == chosen)
+                .map_or_default(|(_, text)| return *text);
+            egui::ComboBox::from_id_salt(name)
+                .selected_text(shown)
+                .width(LIST_W)
+                .show_ui(end, |list| {
+                    for (choice, text) in choices {
+                        let row = list.selectable_value(chosen, *choice, *text);
+                        is_clicked |= row.clicked();
+                    }
+                });
+        });
+    });
+    return is_clicked;
+}
+
 /// Where the worktree of the example goes, or why the pattern is not correct. Always two lines: the dialog keeps
 /// its height.
 fn example_lines(ui: &mut egui::Ui, example: &Example, folder: Result<&PathBuf, &PatternError>) {
@@ -242,7 +273,7 @@ fn example_lines(ui: &mut egui::Ui, example: &Example, folder: Result<&PathBuf, 
         }
     };
     ui.scope(|lines| {
-        lines.spacing_mut().item_spacing.y = 2.0;
+        lines.spacing_mut().item_spacing.y = theme::TINY;
         lines.add(egui::Label::new(first).truncate());
         lines.add(egui::Label::new(second).truncate());
     });
@@ -287,63 +318,16 @@ fn pattern_line(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> bool {
     return is_clicked;
 }
 
-/// The list of the themes, on the right of its name. True after a click on one of them.
-fn theme_choice(ui: &mut egui::Ui, chosen: &mut Choice) -> bool {
-    let mut is_clicked = false;
-    ui.horizontal_top(|line| {
-        // The name is on the line of the first theme
-        let size = egui::vec2(0.0, line.spacing().interact_size.y);
-        let center = egui::Layout::left_to_right(egui::Align::Center);
-        line.allocate_ui_with_layout(size, center, |name| return name.label("Theme"));
-        let right = egui::Layout::right_to_left(egui::Align::TOP);
-        line.with_layout(right, |end| {
-            let list = egui::Layout::top_down_justified(egui::Align::LEFT);
-            end.allocate_ui_with_layout(egui::vec2(LIST_W, 0.0), list, |rows| {
-                rows.spacing_mut().item_spacing.y = 2.0;
-                for (theme, name) in THEMES {
-                    if rows.selectable_label(*chosen == theme, name).clicked() {
-                        *chosen = theme;
-                        is_clicked = true;
-                    }
-                }
-            });
-        });
-    });
-    return is_clicked;
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::commit_menu;
 
-    #[test]
-    fn enter_saves_after_a_click_on_a_theme() {
-        let ctx = theme::tests::context();
-        let mut shown = OptionsDialog::new(&Options::default(), Example::default());
-        let mut run = |events: Vec<egui::Event>| {
-            let mut answer = None;
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-            let input = egui::RawInput {
-                events,
-                screen_rect: Some(screen),
-                ..egui::RawInput::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                answer = shown.show(ui.ctx());
-            });
-            output.textures_delta.clear();
-            let light = output
-                .shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "Light");
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-            return (answer, light);
-        };
-        run(Vec::new());
-        let pos = run(Vec::new()).1.expect("the button Light");
+    /// Clicks a text of the dialog.
+    fn click(ctx: &egui::Context, shown: &mut OptionsDialog, text: &str) {
+        let pos = frame(ctx, shown, Vec::new()).1[text];
         let button = |pressed| {
             return egui::Event::PointerButton {
                 button: egui::PointerButton::Primary,
@@ -352,10 +336,23 @@ mod tests {
                 pressed,
             };
         };
-        run(vec![egui::Event::PointerMoved(pos)]);
-        run(vec![button(true)]);
-        run(vec![button(false)]);
-        run(Vec::new());
+        for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
+            frame(ctx, shown, vec![event]);
+        }
+        // A list needs one frame to know its size, and one to show itself
+        frame(ctx, shown, Vec::new());
+    }
+
+    #[test]
+    fn enter_saves_after_a_click_on_a_theme_and_on_a_contrast() {
+        let ctx = theme::tests::context();
+        let mut shown = OptionsDialog::new(&Options::default(), Example::default());
+        frame(&ctx, &mut shown, Vec::new());
+        click(&ctx, &mut shown, "Auto");
+        click(&ctx, &mut shown, "Light");
+        assert_eq!(shown.theme(), Choice::Light, "the contrast stays");
+        click(&ctx, &mut shown, "Normal");
+        click(&ctx, &mut shown, "High");
         let enter = egui::Event::Key {
             key: Key::Enter,
             modifiers: egui::Modifiers::NONE,
@@ -364,10 +361,40 @@ mod tests {
             repeat: false,
         };
         let saved = Options {
-            theme: Choice::Light,
+            theme: Choice::LightContrast,
             worktrees: None,
         };
-        assert_eq!(run(vec![enter]).0, Some(Answer::Save(saved)));
+        let answer = frame(&ctx, &mut shown, vec![enter]).0;
+        assert_eq!(answer, Some(Answer::Save(saved)));
+    }
+
+    /// Shows the dialog one time: its answer, and the center of each of its texts.
+    fn frame(
+        ctx: &egui::Context,
+        shown: &mut OptionsDialog,
+        events: Vec<egui::Event>,
+    ) -> (Option<Answer>, HashMap<String, egui::Pos2>) {
+        let mut answer = None;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(screen),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
+        output.textures_delta.clear();
+        let mut places = HashMap::new();
+        for clipped in &output.shapes {
+            let center = clipped.shape.visual_bounding_rect().center();
+            #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
+            match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    places.insert(text.galley.text().to_owned(), center);
+                }
+                _ => {}
+            }
+        }
+        return (answer, places);
     }
 
     #[test]

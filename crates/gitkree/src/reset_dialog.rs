@@ -67,11 +67,10 @@ impl ResetDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         let order = &self.order;
-        ui.heading(format!(
-            "Reset {} to {}",
-            order.branch,
-            git::short_id(order.target)
-        ));
+        theme::title(
+            ui,
+            format!("Reset {} to {}", order.branch, git::short_id(order.target)),
+        );
         ui.label(format!(
             "The branch moves from {} to {}.",
             git::short_id(order.tip),

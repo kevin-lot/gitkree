@@ -7,23 +7,21 @@ The app has the colors of a dark and of a light mode, but on Linux it was always
 the app did not know the theme of the system.
 
 ## Feature
-The gear at the bottom of the sidebar opens the options. `Theme` has six choices:
+The gear at the bottom of the sidebar opens the options. They have two lists:
 
-| Choice | Theme of the app |
-|---|---|
-| Auto | The one of the system. It is the default choice. |
-| Light | Always light. |
-| Dark | Always dark. |
-| Auto contrast | The one of the system, with more contrast. |
-| Light contrast | Always light, with more contrast. |
-| Dark contrast | Always dark, with more contrast. |
+| List | Choice | Theme of the app |
+|---|---|---|
+| `Theme` | Auto | The one of the system. It is the default choice. |
+| | Light | Always light. |
+| | Dark | Always dark. |
+| `Contrast` | Normal | It is the default choice. |
+| | High | The same theme, with more contrast. |
 
-- With Auto and Auto contrast, the app follows a change of the system at once, without a restart.
-- When the system gives no theme, they are dark.
-- The choices are in a list, on the right of `Theme`.
+- With Auto, the app follows a change of the system at once, without a restart.
+- When the system gives no theme, Auto is dark.
 - A click on a choice shows the theme at once. `Save` keeps it. `Cancel` and `Esc` bring the old theme back.
 - The choice is for all the projects, and it stays after a restart.
-- A theme with more contrast has darker or lighter texts, stronger lines, and a line around the buttons and the
+- A theme with a high contrast has darker or lighter texts, stronger lines, and a line around the buttons and the
   text fields.
 - The branches keep their colors in each theme, but darker in a light one. Their texts are readable: a test checks
   the contrast.

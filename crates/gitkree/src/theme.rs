@@ -27,8 +27,30 @@ use serde::{
 
 pub(crate) const AMBER: Color32 = Color32::from_rgb(239, 159, 39);
 pub(crate) const BLUE: Color32 = Color32::from_rgb(55, 138, 221);
+/// The space around the text of a field that has its own frame.
+pub(crate) const FIELD_MARGIN: Margin = Margin::same(8);
+/// The space around the content of the footer: it is a thin line.
+pub(crate) const FOOTER_MARGIN: Margin = Margin::symmetric(16, 4);
 pub(crate) const GREEN: Color32 = Color32::from_rgb(29, 158, 117);
+/// The space around the content of a dialog.
+pub(crate) const LARGE: f32 = 24.0;
+/// The space between two blocks.
+pub(crate) const MEDIUM: f32 = 16.0;
+/// The space around the content of a panel.
+pub(crate) const PANEL_MARGIN: Margin = Margin::same(16);
+/// The corners of a button, of a field and of a row.
+pub(crate) const RADIUS: CornerRadius = CornerRadius::same(8);
 pub(crate) const RED: Color32 = Color32::from_rgb(226, 75, 74);
+/// The height of a row, of a button and of a field.
+pub(crate) const ROW_H: f32 = 28.0;
+/// The space around the content of a section of the sidebar.
+pub(crate) const SECTION_MARGIN: Margin = Margin::same(8);
+/// The space inside a block.
+pub(crate) const SMALL: f32 = 8.0;
+/// The space between two things that go together.
+pub(crate) const TINY: f32 = 4.0;
+/// The height of the title of a project.
+pub(crate) const TITLE_H: f32 = 32.0;
 
 const DARK: Grays = Grays {
     button: Color32::from_rgb(0x2a, 0x2a, 0x2e),
@@ -84,7 +106,9 @@ const LIGHT_CONTRAST: Grays = Grays {
     text: Color32::from_rgb(0x0c, 0x0c, 0x0f),
     weak: Color32::from_rgb(0x3a, 0x3a, 0x42),
 };
-const MODAL_MARGIN: i8 = 20;
+const MODAL_MARGIN: Margin = Margin::same(24);
+/// The corners of a dialog, of a menu and of a notification.
+const RADIUS_DIALOG: CornerRadius = CornerRadius::same(12);
 const REGULAR: &str = "inter";
 const STRONG: &str = "inter-strong";
 /// How near a background is to its color.
@@ -114,20 +138,32 @@ impl Choice {
         );
     }
 
+    /// The mode, without the contrast.
+    pub(crate) const fn mode(self) -> ThemePreference {
+        match self {
+            Self::Dark | Self::DarkContrast => return ThemePreference::Dark,
+            Self::Light | Self::LightContrast => return ThemePreference::Light,
+            Self::System | Self::SystemContrast => return ThemePreference::System,
+        }
+    }
+
+    pub(crate) const fn new(mode: ThemePreference, has_contrast: bool) -> Self {
+        match (mode, has_contrast) {
+            (ThemePreference::Dark, false) => return Self::Dark,
+            (ThemePreference::Dark, true) => return Self::DarkContrast,
+            (ThemePreference::Light, false) => return Self::Light,
+            (ThemePreference::Light, true) => return Self::LightContrast,
+            (ThemePreference::System, false) => return Self::System,
+            (ThemePreference::System, true) => return Self::SystemContrast,
+        }
+    }
+
     /// The colors of the dark mode, then the ones of the light mode.
     const fn grays(self) -> [&'static Grays; 2] {
         if self.has_contrast() {
             return [&DARK_CONTRAST, &LIGHT_CONTRAST];
         }
         return [&DARK, &LIGHT];
-    }
-
-    const fn preference(self) -> ThemePreference {
-        match self {
-            Self::Dark | Self::DarkContrast => return ThemePreference::Dark,
-            Self::Light | Self::LightContrast => return ThemePreference::Light,
-            Self::System | Self::SystemContrast => return ThemePreference::System,
-        }
     }
 }
 
@@ -159,7 +195,7 @@ pub(crate) fn choose(ctx: &egui::Context, wanted: Choice) {
     ctx.style_mut_of(Theme::Light, |style| {
         set_visuals(&mut style.visuals, light);
     });
-    ctx.set_theme(wanted.preference());
+    ctx.set_theme(wanted.mode());
     ctx.request_repaint();
 }
 
@@ -175,7 +211,7 @@ pub(crate) fn contrasted(visuals: &egui::Visuals, color: Color32) -> Color32 {
 pub(crate) fn end_buttons(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
     let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
     let right = egui::Layout::right_to_left(egui::Align::Center);
-    ui.add_space(4.0);
+    ui.add_space(SMALL);
     ui.allocate_ui_with_layout(size, right, buttons);
 }
 
@@ -195,8 +231,8 @@ pub(crate) fn main_button(text: &str) -> egui::Button<'_> {
 /// A dialog over the window, with space around its content.
 pub(crate) fn modal(ctx: &egui::Context, name: &str) -> egui::Modal {
     let frame = egui::Frame::popup(&ctx.global_style())
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(MODAL_MARGIN));
+        .corner_radius(RADIUS_DIALOG)
+        .inner_margin(MODAL_MARGIN);
     return egui::Modal::new(egui::Id::unique(name)).frame(frame);
 }
 
@@ -206,6 +242,12 @@ pub(crate) fn readable(visuals: &egui::Visuals, color: Color32) -> Color32 {
         return contrasted(visuals, color);
     }
     return contrasted(visuals, color.lerp_to_gamma(Color32::BLACK, 0.5));
+}
+
+/// A line between two blocks, with [`MEDIUM`] above and below it.
+pub(crate) fn separator(ui: &mut egui::Ui) {
+    // The space between two widgets gives the other half
+    ui.add(egui::Separator::default().spacing(MEDIUM));
 }
 
 /// Sets the fonts, the colors and the spaces of the app.
@@ -225,6 +267,12 @@ pub(crate) fn strong(text: impl Into<String>) -> RichText {
 /// The soft background of a thing that has this color.
 pub(crate) fn tint(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return visuals.panel_fill.lerp_to_gamma(color, TINT);
+}
+
+/// The title of a dialog or of a panel, with the space below it.
+pub(crate) fn title(ui: &mut egui::Ui, text: impl Into<RichText>) {
+    ui.heading(text);
+    ui.add_space(SMALL);
 }
 
 /// Inter for the texts, then the fonts of egui for the characters that it does not have, then the icons.
@@ -264,10 +312,10 @@ fn set_style(style: &mut egui::Style, grays: &Grays) {
     let heading = FontId::new(16.0, FontFamily::Name(STRONG.into()));
     style.text_styles.insert(egui::TextStyle::Heading, heading);
     let spacing = &mut style.spacing;
-    spacing.item_spacing = egui::vec2(10.0, 8.0);
-    spacing.button_padding = egui::vec2(12.0, 5.0);
-    spacing.interact_size.y = 26.0;
-    spacing.indent = 22.0;
+    spacing.item_spacing = egui::vec2(SMALL, SMALL);
+    spacing.button_padding = egui::vec2(MEDIUM, TINY);
+    spacing.interact_size.y = ROW_H;
+    spacing.indent = LARGE;
     // A fixed bar: the floating one of egui only shows itself on a hover, with an animation
     spacing.scroll = ScrollStyle::solid();
 }
@@ -281,8 +329,8 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
     visuals.text_edit_bg_color = Some(grays.field);
     visuals.window_fill = grays.surface;
     visuals.window_stroke = Stroke::new(1.0, grays.line);
-    visuals.window_corner_radius = CornerRadius::same(12);
-    visuals.menu_corner_radius = CornerRadius::same(10);
+    visuals.window_corner_radius = RADIUS_DIALOG;
+    visuals.menu_corner_radius = RADIUS_DIALOG;
     visuals.weak_text_color = Some(grays.weak);
     visuals.error_fg_color = ink(visuals, RED);
     visuals.warn_fg_color = ink(visuals, AMBER);
@@ -301,7 +349,7 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
         widget.weak_bg_fill = fill;
         widget.bg_stroke = grays.outline;
         widget.fg_stroke = Stroke::new(1.0, grays.text);
-        widget.corner_radius = CornerRadius::same(8);
+        widget.corner_radius = RADIUS;
         widget.expansion = 0.0;
     }
 }
@@ -343,6 +391,20 @@ pub(crate) mod tests {
             return (wanted, least, ctx.style_of(mode).visuals.clone());
         })
         .to_vec();
+    }
+
+    #[test]
+    fn a_choice_is_a_mode_and_a_contrast() {
+        for choice in [
+            Choice::Dark,
+            Choice::DarkContrast,
+            Choice::Light,
+            Choice::LightContrast,
+            Choice::System,
+            Choice::SystemContrast,
+        ] {
+            assert_eq!(Choice::new(choice.mode(), choice.has_contrast()), choice);
+        }
     }
 
     #[test]

@@ -39,7 +39,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/diff_view.rs` | Draws the lines of a diff. |
 | `gitkree/src/graph_view.rs` | Draws the rows: branch labels, graph, text, tag labels. |
 | `gitkree/src/system_theme.rs` | Reads the theme of the system on Linux, in a thread. |
-| `gitkree/src/theme.rs` | The fonts, the colors and the margins of the app. |
+| `gitkree/src/theme.rs` | The fonts, the colors and the [spaces](decision/0031-one-scale-for-the-spaces.md) of the app. |
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
@@ -49,6 +49,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/drag.rs` | The drag of a branch or of commits: what a drop does in each place of the sidebar. |
 | `gitkree/src/drop_zones.rs` | The buttons of the sidebar during the drag of a branch or of a commit. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
+| `gitkree/src/project_order.rs` | The drag of a project to another place of the sidebar. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
 | `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
@@ -57,6 +58,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/tag_dialog.rs` | The dialog of a new tag. |
 | `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: its name, or the name of its new branch. |
 | `gitkree/src/worktree_pattern.rs` | Gives the folder of a new worktree from the pattern of the options. |
+| `gitkree/src/side_panel.rs` | The panels on the two sides, with the [widths](decision/0032-save-the-widths-of-the-panels.md) that the user chose. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon of each kind of item. |

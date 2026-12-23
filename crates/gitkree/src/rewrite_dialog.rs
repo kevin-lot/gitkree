@@ -73,7 +73,7 @@ impl RewriteDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         let (title, button) = title(&self.order.edit);
-        ui.heading(title);
+        theme::title(ui, title);
         ui.label(RichText::new(format!("On the branch {}", self.order.branch)).weak());
         let is_ready = match text_mut(&mut self.order.edit) {
             None => true,

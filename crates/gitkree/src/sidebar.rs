@@ -12,7 +12,6 @@ use eframe::egui::{
     self,
     Color32,
     CursorIcon,
-    Margin,
     RichText,
 };
 use git2::Oid;
@@ -47,26 +46,24 @@ const ACTION_COLOR: Color32 = theme::BLUE;
 /// The size of the text of a badge.
 const BADGE_FONT: f32 = 12.0;
 /// The space between two badges, and between the name and the first one.
-const BADGE_GAP: f32 = 12.0;
+const BADGE_GAP: f32 = theme::SMALL;
 /// The width of the place of a dot, and of the space after it.
-const DOT_PLACE_W: f32 = 16.0;
+const DOT_PLACE_W: f32 = theme::MEDIUM;
 const DOT_R: f32 = 4.0;
 /// The space on the right of a row.
-const END_GAP: f32 = 8.0;
+const END_GAP: f32 = theme::SMALL;
 /// The color of the word of a force push: it replaces commits.
 const FORCE_COLOR: Color32 = theme::AMBER;
 /// The width of the place of an icon, and of the space after it.
-const ICON_PLACE_W: f32 = 24.0;
+const ICON_PLACE_W: f32 = theme::LARGE;
 /// The height of a row of an item.
-const ITEM_ROW_H: f32 = 28.0;
+const ITEM_ROW_H: f32 = theme::ROW_H;
 /// The size of the text of a name.
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row.
-const NAME_LEFT: f32 = 8.0;
+const NAME_LEFT: f32 = theme::SMALL;
 /// The remote whose section comes first.
 const ORIGIN: &str = "origin";
-/// The space between the border of the project and the content of a section.
-const SECTION_MARGIN: i8 = 6;
 /// The title of the local branches that no worktree has. The other ones are in their worktree.
 const SHELF_TITLE: &str = "local branches";
 /// How strong the background of a drop target is under the pointer.
@@ -300,8 +297,8 @@ pub(crate) fn section<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) 
     let line = ui.max_rect().x_range();
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
     let shown = section_frame().show(ui, |part| {
-        // The rows almost touch: their backgrounds make the space between them
-        part.spacing_mut().item_spacing.y = 2.0;
+        // The height of the rows makes the space between them
+        part.spacing_mut().item_spacing.y = 0.0;
         return content(part);
     });
     ui.painter().hline(line, shown.response.rect.top(), stroke);
@@ -477,7 +474,7 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     match row_fill(visuals, state, &response) {
         None => {}
         Some(fill) => {
-            painter.rect_filled(rect, egui::CornerRadius::same(6), fill);
+            painter.rect_filled(rect, theme::RADIUS, fill);
         }
     }
     let is_marked = response.hovered() || matches!(state, RowDrag::Moved);
@@ -806,7 +803,7 @@ fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
 }
 
 fn section_frame() -> egui::Frame {
-    return egui::Frame::new().inner_margin(Margin::same(SECTION_MARGIN));
+    return egui::Frame::new().inner_margin(theme::SECTION_MARGIN);
 }
 
 /// The first line of a section of branches: its icon, then its name. `end` is the width that it leaves.
@@ -1041,7 +1038,7 @@ fn title_drop(
     );
     if response.contains_pointer() {
         let fill = offer.color.gamma_multiply(TARGET_STRENGTH);
-        let shape = egui::Shape::rect_filled(rect, egui::CornerRadius::same(6), fill);
+        let shape = egui::Shape::rect_filled(rect, theme::RADIUS, fill);
         ui.painter().set(back, shape);
     }
     ui.painter().text(
@@ -1071,7 +1068,10 @@ fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Resp
     match icon {
         None => {}
         Some(icon) => {
-            line.label(RichText::new(icon).weak());
+            let shown = line.label(RichText::new(icon).weak());
+            // The name is over the ones of the branches: the space between two widgets is already there
+            let used = shown.rect.width() + line.spacing().item_spacing.x;
+            line.add_space(ICON_PLACE_W - used);
         }
     }
     let label = egui::Label::new(theme::strong(name))
@@ -1083,9 +1083,7 @@ fn title_name(line: &mut egui::Ui, icon: Option<&str>, name: &str) -> egui::Resp
 /// The width that the title of a section needs.
 fn title_width(ui: &egui::Ui, icon: Option<&str>, name: &str) -> f32 {
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
-    let icon_w = icon.map_or(0.0, |icon| {
-        return text_width(ui, icon, body) + ui.spacing().item_spacing.x;
-    });
+    let icon_w = icon.map_or(0.0, |_| return ICON_PLACE_W);
     return NAME_LEFT + icon_w + text_width(ui, name, body) + END_GAP;
 }
 

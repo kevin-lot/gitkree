@@ -91,10 +91,10 @@ impl DeleteRemoteBranchDialog {
     /// The deletion needs a click: Enter does not start it.
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading(format!(
-            "Delete {} on {}",
-            self.target.branch, self.target.remote
-        ));
+        theme::title(
+            ui,
+            format!("Delete {} on {}", self.target.branch, self.target.remote),
+        );
         self.summary(ui);
         ui.label(format!("Type {} to confirm", self.target.branch));
         // Its own id: the lines above change with the plan, and the field must keep the focus

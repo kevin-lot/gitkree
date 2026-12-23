@@ -48,13 +48,15 @@ scrolls to it, and the details show it. Hover the name of a worktree to see its 
 In the graph, a link is a branch that is checked out in a linked worktree, and a cloud is a remote
 branch.
 
+To change the order of the projects, drag the title of a project up or down: a blue line shows its new place.
+
 The sidebar becomes wider by itself to show the names of the active project, up to 520 px. Drag its
-border to make it wider.
+border to make it wider. The app keeps the width of the sidebar and of the details.
 
 ### Theme
-Click the gear at the bottom of the sidebar, then choose `Auto`, `Light` or `Dark`, or the same three with more
-contrast. `Auto` and `Auto contrast` follow the theme of the system. A click shows the theme at once: click `Save` to
-keep it. On Linux, they need the XDG desktop portal, which GNOME and KDE have. Without it, they are dark.
+Click the gear at the bottom of the sidebar, then choose a `Theme`: `Auto`, `Light` or `Dark`. `Auto` follows the theme
+of the system. For stronger lines and texts, put `Contrast` on `High`. A click shows the theme at once: click `Save` to
+keep it. On Linux, `Auto` needs the XDG desktop portal, which GNOME and KDE have. Without it, the app is dark.
 
 ### Drag a branch
 Drag a branch of the sidebar. Each place that accepts it shows what the drop does:

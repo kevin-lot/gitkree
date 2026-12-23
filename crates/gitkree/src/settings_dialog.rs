@@ -175,7 +175,7 @@ impl SettingsDialog {
                 "The branch can be missing on the remote: the first push creates it. Empty: no upstream.",
             ),
         };
-        ui.heading(title);
+        theme::title(ui, title);
         ui.label(RichText::new(hint).weak());
         let field = ui.add(TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY));
         if self.is_new {

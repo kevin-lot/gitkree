@@ -59,7 +59,7 @@ impl RemoveDialog {
 
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading("Remove worktree");
+        theme::title(ui, "Remove worktree");
         ui.label(format!(
             "gitkree deletes the folder {}.",
             self.folder.display()

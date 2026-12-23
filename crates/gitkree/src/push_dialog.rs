@@ -82,7 +82,7 @@ impl PushDialog {
     /// The push needs a click: Enter does not start it.
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
-        ui.heading(format!("Force push {}", self.branch));
+        theme::title(ui, format!("Force push {}", self.branch));
         self.summary(ui);
         let plan = self
             .plan

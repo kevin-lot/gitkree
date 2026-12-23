@@ -23,8 +23,11 @@ From the top to the bottom:
    one changes this limit, and the app keeps it.
    A small window makes it lower, and the height comes back when the window is larger again. A commit
    without a description does not have this part.
-4. The people of the commit and the worktrees, in one block of close lines.
+4. The people of the commit and the worktrees, in one block.
 5. The [files](commit-files.md).
+
+The same space is above and below each separator ([0031](../decision/0031-one-scale-for-the-spaces.md)). The width of the
+panel stays after a restart and after an update of the app.
 
 ### Change the message
 The pencil, next to the short id, puts the message in a text field. "Save" or Ctrl+Enter writes the
