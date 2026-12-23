@@ -137,7 +137,7 @@ fn branch_zones(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Zone>>> {
     let item = snap
         .items
         .iter()
-        .find(|item| return item.full_name().as_ref() == Some(full))
+        .find(|item| return item.full_name() == Some(full))
         .or_none()?;
     let taken = drag::holder(snap, full).map(|worktree| {
         return format!(
@@ -351,6 +351,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        item_key,
         ref_name,
         remote_name,
     };
@@ -493,7 +494,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: key.to_owned(),
+                key: item_key(key),
                 kind: ItemKind::LocalBranch,
                 name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),

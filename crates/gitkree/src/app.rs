@@ -3696,6 +3696,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        item_key,
         ref_name,
         remote_name,
         tag_name,
@@ -4658,7 +4659,7 @@ mod tests {
         return Item {
             divergence: None,
             is_rewritten: false,
-            key: name.to_owned(),
+            key: item_key(name),
             kind: ItemKind::Worktree,
             name: name.to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
@@ -5297,7 +5298,7 @@ mod tests {
             snap.items = vec![Item {
                 divergence: None,
                 is_rewritten: false,
-                key: format!("refs/heads/branch-{name}"),
+                key: item_key(&format!("refs/heads/branch-{name}")),
                 kind: ItemKind::LocalBranch,
                 name: format!("branch-{name}"),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),

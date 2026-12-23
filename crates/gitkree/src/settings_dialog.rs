@@ -263,6 +263,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        item_key,
         remote_name,
     };
 
@@ -374,7 +375,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: format!("refs/remotes/{name}"),
+                key: item_key(&format!("refs/remotes/{name}")),
                 kind: ItemKind::RemoteBranch,
                 name: name.to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),

@@ -57,6 +57,15 @@ pub const MAX_WORKTREES: usize = 64;
 /// The prefix of the branches of `origin`.
 const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
 
+/// What tells an item from the others: it stays the same between two loads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemKey {
+    /// A branch, also when a worktree has it.
+    Ref(RefName),
+    /// A worktree without a branch: its folder.
+    Worktree(PathBuf),
+}
+
 /// What a selectable item of the sidebar is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
@@ -131,9 +140,7 @@ pub struct Item {
     pub divergence: Option<Divergence>,
     /// true when only a force push can send the local branch: its pushed commits were written again.
     pub is_rewritten: bool,
-    /// The key that stays the same between two loads: the full ref name, or
-    /// "worktree:<path>" for a worktree without a branch.
-    pub key: String,
+    pub key: ItemKey,
     pub kind: ItemKind,
     pub name: String,
     pub tip: Oid,
@@ -144,8 +151,11 @@ pub struct Item {
 impl Item {
     /// The full name of the branch of the item. None for a worktree without a branch.
     #[must_use]
-    pub fn full_name(&self) -> Option<RefName> {
-        return RefName::new(&self.key).ok();
+    pub const fn full_name(&self) -> Option<&RefName> {
+        match &self.key {
+            ItemKey::Ref(full) => return Some(full),
+            ItemKey::Worktree(_) => return None,
+        }
     }
 
     /// The local branch of the item, also when a worktree has it.
@@ -594,9 +604,9 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: branch.full.to_string(),
-                kind,
                 name: branch.full.short().to_owned(),
+                key: ItemKey::Ref(branch.full),
+                kind,
                 tip: branch.tip,
                 worktree,
             };
@@ -612,7 +622,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
                 items.push(Item {
                     divergence: None,
                     is_rewritten: false,
-                    key: format!("worktree:{}", worktree.path.display()),
+                    key: ItemKey::Worktree(worktree.path.clone()),
                     name: format!("{} (detached)", worktree.name),
                     kind: ItemKind::Worktree,
                     tip,
@@ -1097,7 +1107,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: key.to_owned(),
+                key: ItemKey::Ref(ref_name(key)),
                 kind,
                 name: key.to_owned(),
                 tip: oid(tip),
@@ -1149,7 +1159,7 @@ mod tests {
                 ("spike (detached)", ItemKind::Worktree, Some(1)),
             ]
         );
-        assert_eq!(items[3].key, "worktree:/wt/spike");
+        assert_eq!(items[3].key, ItemKey::Worktree(PathBuf::from("/wt/spike")));
     }
 
     #[test]
@@ -1414,7 +1424,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: format!("refs/heads/{name}"),
+                key: ItemKey::Ref(branch_name(name).full()),
                 kind: ItemKind::LocalBranch,
                 name: name.to_owned(),
                 tip: oid(id),

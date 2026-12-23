@@ -87,7 +87,8 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
             let branch = full.local_branch().or_none()?;
             let onto = item
                 .full_name()
-                .filter(|other| return other != full)
+                .filter(|other| return *other != full)
+                .cloned()
                 .or_none()?;
             return Some(Offer {
                 action: ItemAction::Open(Topic::Rebase { branch, onto }),
@@ -229,6 +230,7 @@ fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<RefName> {
                 .iter()
                 .flat_map(|oid| return snap.items_with(*oid))
                 .filter_map(Item::full_name)
+                .cloned()
                 .collect();
         }
     }
@@ -246,6 +248,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        item_key,
         ref_name,
     };
 
@@ -266,7 +269,7 @@ mod tests {
             assert_eq!(on(item, &dragged), picked);
         }
         let mut remote = snap.items[1].clone();
-        remote.key = "refs/remotes/origin/fix".to_owned();
+        remote.key = item_key("refs/remotes/origin/fix");
         assert_eq!(on(&remote, &dragged), None, "a remote branch");
         dragged.holders = vec![ref_name("refs/heads/fix")];
         assert_eq!(on(&snap.items[1], &dragged), None, "it has the commit");
@@ -311,7 +314,7 @@ mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: key.to_owned(),
+                key: item_key(key),
                 kind: ItemKind::LocalBranch,
                 name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),

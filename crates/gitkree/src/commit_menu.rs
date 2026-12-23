@@ -319,6 +319,7 @@ pub(crate) mod tests {
 
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::{
+        ItemKey,
         ItemKind,
         WorktreeInfo,
     };
@@ -357,6 +358,14 @@ pub(crate) mod tests {
         };
     }
 
+    /// The key of a branch, or of a worktree without a branch for a text that is not a full name.
+    pub(crate) fn item_key(text: &str) -> ItemKey {
+        return RefName::new(text).map_or_else(
+            |_| return ItemKey::Worktree(PathBuf::from(text)),
+            ItemKey::Ref,
+        );
+    }
+
     pub(crate) fn oid(byte: u8) -> Oid {
         return Oid::from_bytes(&[byte; 20]).unwrap();
     }
@@ -384,7 +393,7 @@ pub(crate) mod tests {
             return Item {
                 divergence: None,
                 is_rewritten: false,
-                key: key.to_owned(),
+                key: item_key(key),
                 kind,
                 name: key.to_owned(),
                 tip: oid(tip),

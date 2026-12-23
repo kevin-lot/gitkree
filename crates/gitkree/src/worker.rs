@@ -1301,9 +1301,17 @@ mod tests {
         origin
             .push(&[format!("{root}:refs/heads/fix")], None)
             .unwrap();
-        let remote = "refs/remotes/origin/fix";
-        project.repo.reference(remote, root, true, "test").unwrap();
-        project.wait_for(|snap| return snap.items.iter().any(|item| return item.key == remote));
+        let remote = ref_name("refs/remotes/origin/fix");
+        project
+            .repo
+            .reference(remote.as_str(), root, true, "test")
+            .unwrap();
+        project.wait_for(|snap| {
+            return snap
+                .items
+                .iter()
+                .any(|item| return item.full_name() == Some(&remote));
+        });
         let target = delete_remote_branch::Target {
             branch: branch_name("fix"),
             remote: remote_name("origin"),
@@ -1321,7 +1329,12 @@ mod tests {
             Some(Response::DeletedOnRemote(_, _, Ok(())))
         ));
         assert!(bare.find_reference("refs/heads/fix").is_err());
-        project.wait_for(|snap| return snap.items.iter().all(|item| return item.key != remote));
+        project.wait_for(|snap| {
+            return snap
+                .items
+                .iter()
+                .all(|item| return item.full_name() != Some(&remote));
+        });
     }
 
     #[test]
@@ -1344,7 +1357,7 @@ mod tests {
             return snap
                 .items
                 .iter()
-                .any(|item| return item.key.starts_with("refs/remotes/origin/"));
+                .any(|item| return item.name.starts_with("origin/"));
         });
     }
 
@@ -1475,8 +1488,11 @@ mod tests {
                 &format!("refs/heads/{main}"),
             )
             .unwrap();
-        let remote = format!("refs/remotes/origin/{main}");
-        project.repo.reference(&remote, root, true, "test").unwrap();
+        let remote = ref_name(&format!("refs/remotes/origin/{main}"));
+        project
+            .repo
+            .reference(remote.as_str(), root, true, "test")
+            .unwrap();
         commit(&project.repo, &[root]);
         let next = project.repo.head().unwrap().target().unwrap();
         project.wait_until_quiet();
@@ -1496,7 +1512,7 @@ mod tests {
             return snap
                 .items
                 .iter()
-                .any(|item| return item.key == remote && item.tip == next);
+                .any(|item| return item.full_name() == Some(&remote) && item.tip == next);
         });
     }
 

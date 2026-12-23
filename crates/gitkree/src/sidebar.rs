@@ -402,7 +402,7 @@ fn branch_row(
     // A detached HEAD has no branch to drag
     match item.full_name() {
         None => {}
-        Some(full) => drag::start(&response, snap, DragKind::Branch(full)),
+        Some(full) => drag::start(&response, snap, DragKind::Branch(full.clone())),
     }
     return drag::accept(&response, offer)
         .or(shown.action)
@@ -494,6 +494,7 @@ fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
     let switch = item
         .full_name()
         .filter(|_| return is_switch)
+        .cloned()
         .map(ItemAction::Switch);
     let show = response
         .clicked()
@@ -681,7 +682,7 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
         .or_none()?;
     return Some(PullOrder {
         branch,
-        rebase_onto: Some(onto),
+        rebase_onto: Some(onto.clone()),
     });
 }
 
@@ -836,7 +837,7 @@ fn row_colors(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> RowCo
 /// What the row of an item does during the drag of a thing.
 fn row_drag(item: &Item, dragged: Option<&DragKind>, offer: Option<&Offer>) -> RowDrag {
     let is_moved =
-        matches!(dragged, Some(DragKind::Branch(full)) if item.full_name().as_ref() == Some(full));
+        matches!(dragged, Some(DragKind::Branch(full)) if item.full_name() == Some(full));
     if is_moved {
         return RowDrag::Moved;
     }
@@ -1226,6 +1227,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
+        item_key,
         ref_name,
         remote_name,
     };
@@ -1460,7 +1462,7 @@ mod tests {
         return Item {
             divergence: None,
             is_rewritten: false,
-            key: key.to_owned(),
+            key: item_key(key),
             kind,
             name: item_name(key).to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
@@ -1493,21 +1495,21 @@ mod tests {
         assert_eq!(
             slots,
             [
-                (0, Some("refs/heads/main".to_owned())),
-                (1, Some("worktree:/wt/spike".to_owned())),
+                (0, Some(item_key("refs/heads/main"))),
+                (1, Some(item_key("/wt/spike"))),
             ],
             "a missing worktree has no slot"
         );
         assert_eq!(
             keys(&found.shelf),
-            ["refs/heads/fix"],
+            [item_key("refs/heads/fix")],
             "a branch of a worktree is only in its slot"
         );
         assert_eq!(found.remotes.len(), 1);
         assert_eq!(found.remotes[0].name, "origin");
         assert_eq!(
             keys(&found.remotes[0].branches),
-            ["refs/remotes/origin/main"]
+            [item_key("refs/remotes/origin/main")]
         );
     }
 
@@ -1815,7 +1817,7 @@ mod tests {
                 item("refs/heads/fix", ItemKind::LocalBranch, None),
                 item("refs/heads/main", ItemKind::Worktree, Some(0)),
                 item("refs/remotes/origin/main", ItemKind::RemoteBranch, None),
-                item("worktree:/wt/spike", ItemKind::Worktree, Some(1)),
+                item("/wt/spike", ItemKind::Worktree, Some(1)),
             ],
             name: "main".to_owned(),
             path: PathBuf::from("/wt/main"),
