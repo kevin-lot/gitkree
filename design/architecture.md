@@ -58,6 +58,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
 | `gitkree/src/reset_dialog.rs` | The confirmation of a soft reset. |
 | `gitkree/src/rewrite_dialog.rs` | The message of a changed commit, or the confirmation of a move. |
+| `gitkree/src/screen.rs` | Only for the tests: a window without a screen, with [egui_kittest](decision/0044-egui-kittest-for-the-tests-of-the-ui.md). |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
 | `gitkree/src/tag_dialog.rs` | The dialog of a new tag. |
 | `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: its name, or the name of its new branch. |

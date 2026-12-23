@@ -231,8 +231,15 @@ fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
 mod tests {
     use std::path::PathBuf;
 
+    use egui_kittest::Harness;
+
     use super::*;
-    use crate::theme;
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        WINDOW,
+        show,
+    };
 
     #[test]
     fn an_error_stays_longer_than_an_information() {
@@ -280,78 +287,35 @@ mod tests {
 
     #[test]
     fn the_button_gives_its_request_one_time_and_closes_the_card() {
-        let ctx = theme::tests::context();
         let mut notifications = Notifications::default();
         let undo = Request::Prune(PathBuf::from("/demo"));
         notifications.push(notification(Kind::Info, "moved").with_undo(Some(undo)));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS, false);
         assert_eq!(notifications.texts(), ["moved"], "more time for the button");
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800.0, 600.0),
-                )),
-                ..Default::default()
-            };
-            let mut request = None;
-            let mut output = ctx.run_ui(input, |ui| request = notifications.show(ui.ctx(), 30.0));
-            output.textures_delta.clear();
-            let place = output
-                .shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "undo");
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-            return (request, place);
-        };
-        frame(Vec::new());
-        frame(Vec::new());
-        let pos = frame(Vec::new()).1.unwrap();
-        let button = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        frame(vec![egui::Event::PointerMoved(pos)]);
-        frame(vec![button(true)]);
-        let (request, _) = frame(vec![button(false)]);
-        assert!(matches!(request, Some(Request::Prune(_))));
-        assert!(frame(Vec::new()).0.is_none());
-        assert_eq!(notifications.texts(), Vec::<&str>::new());
+        let mut window = window(notifications);
+        window.move_to(window.center("undo"));
+        assert!(window.state_mut().answers().is_empty());
+        window.click_text("undo");
+        let requests = window.state_mut().answers();
+        assert!(matches!(requests.as_slice(), [Request::Prune(_)]));
+        assert_eq!(window.state().data.texts(), Vec::<&str>::new());
     }
 
     #[test]
     fn the_card_stays_above_the_footer() {
-        let ctx = theme::tests::context();
         let mut notifications = Notifications::default();
         notifications.push(notification(Kind::Info, "info"));
         notifications.tick(0.0, false);
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-        // The first frame measures the card, the second one places it
-        for _ in 0..2_u8 {
-            let input = egui::RawInput {
-                screen_rect: Some(screen),
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                assert!(notifications.show(ui.ctx(), 30.0).is_none());
-            });
-            output.textures_delta.clear();
-        }
-        let id = notifications
-            .shown
-            .as_ref()
-            .map(|shown| return shown.id)
+        let mut window = window(notifications);
+        assert!(window.state_mut().answers().is_empty());
+        let shown = window.state().data.shown.as_ref();
+        let id = shown.map(|card| return card.id).unwrap();
+        let rect = window
+            .ctx
+            .memory(|memory| return memory.area_rect(id))
             .unwrap();
-        let rect = ctx.memory(|memory| return memory.area_rect(id)).unwrap();
-        assert!(rect.bottom() <= 600.0 - 30.0 - MARGIN + 0.5, "{rect:?}");
+        assert!(rect.bottom() <= WINDOW.y - 30.0 - MARGIN + 0.5, "{rect:?}");
     }
 
     #[test]
@@ -383,5 +347,10 @@ mod tests {
         );
         notifications.tick(INFO_SECONDS - 1.0, false);
         assert_eq!(notifications.texts(), Vec::<&str>::new());
+    }
+
+    /// The notifications over a footer of 30 points.
+    fn window(shown: Notifications) -> Harness<'static, Tested<Notifications, Request>> {
+        return show(WINDOW, shown, |ui, cards| return cards.show(ui.ctx(), 30.0));
     }
 }

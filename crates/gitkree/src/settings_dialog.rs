@@ -189,9 +189,11 @@ impl SettingsDialog {
                 "The branch can be missing on the remote: the first push creates it. Empty: no upstream.",
             ),
         };
-        theme::title(ui, title);
+        theme::title(ui, title.as_str());
         ui.label(RichText::new(hint).weak());
-        let field = ui.add(TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY));
+        let field = ui
+            .add(TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY))
+            .accessible_name(title);
         if self.is_new {
             field.request_focus();
             self.is_new = false;
@@ -255,6 +257,7 @@ fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Answ
 mod tests {
     use std::collections::HashMap;
 
+    use egui_kittest::Harness;
     use git2::Oid;
     use gitkree_core::git::Item;
     use gitkree_core::graph::Layout;
@@ -266,61 +269,25 @@ mod tests {
         item_key,
         remote_name,
     };
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        WINDOW,
+        show,
+    };
 
     const URL: &str = "git@example.invalid:me/repo.git";
 
     #[test]
     fn a_click_on_a_choice_keeps_the_focus_of_the_field() {
-        let ctx = theme::tests::context();
-        let mut shown = dialog(Field::Upstream(branch_name("feature")));
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800.0, 600.0),
-                )),
-                ..egui::RawInput::default()
-            };
-            let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
-            let place = output
-                .shapes
-                .iter()
-                .map(|shape| return &shape.shape)
-                .find(|shape| {
-                    return matches!(shape, egui::Shape::Text(text) if text.galley.text() == "origin/main");
-                })
-                .map(|shape| return shape.visual_bounding_rect().center());
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (answer, place);
-        };
-        frame(Vec::new());
-        frame(Vec::new());
-        let pos = frame(Vec::new()).1.unwrap();
-        let button = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
-        frame(vec![button(false)]);
-        let (answer, _) = frame(vec![egui::Event::Key {
-            key: Key::Enter,
-            modifiers: egui::Modifiers::NONE,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-        }]);
+        let mut window = window(Field::Upstream(branch_name("feature")));
+        window.click_text("origin/main");
+        window.press(Key::Enter);
         let expected = Change::Upstream {
             branch: branch_name("feature"),
             upstream: Some("origin/main".to_owned()),
         };
-        assert_eq!(answer, Some(Answer::Write(expected)));
+        assert_eq!(window.state_mut().answers(), [Answer::Write(expected)]);
     }
 
     #[test]
@@ -405,40 +372,23 @@ mod tests {
 
     #[test]
     fn enter_writes_the_text_and_esc_closes() {
-        let press = |key: Key| {
-            return egui::Event::Key {
-                key,
-                modifiers: egui::Modifiers::NONE,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-            };
+        let mut window = window(Field::Rename(branch_name("main")));
+        window.press(Key::Enter);
+        assert_eq!(window.state_mut().answers(), [], "the same name");
+        window.event(egui::Event::Text("x".to_owned()));
+        window.press(Key::Enter);
+        let rename = Change::Rename {
+            from: branch_name("main"),
+            to: branch_name("mainx"),
         };
-        let answer = |events: &[egui::Event]| {
-            let ctx = theme::tests::context();
-            let mut shown = dialog(Field::Rename(branch_name("main")));
-            let mut last = None;
-            // The first frames measure the dialog and give the focus to the field
-            let frames = [None, None].into_iter().chain(events.iter().map(Some));
-            for event in frames {
-                let input = egui::RawInput {
-                    events: event.cloned().into_iter().collect(),
-                    ..egui::RawInput::default()
-                };
-                let mut output = ctx.run_ui(input, |ui| last = shown.show(ui.ctx()));
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-            }
-            return last;
-        };
-        assert_eq!(answer(&[press(Key::Enter)]), None, "the same name");
-        assert_eq!(answer(&[press(Key::Escape)]), Some(Answer::Close));
-        let typed = egui::Event::Text("x".to_owned());
-        match answer(&[typed, press(Key::Enter)]) {
-            Some(Answer::Write(Change::Rename { from, to })) => {
-                assert_eq!((from.as_str(), to.as_str().len()), ("main", 5));
-            }
-            other => assert_eq!(other, None, "a rename"),
-        }
+        assert_eq!(window.state_mut().answers(), [Answer::Write(rename)]);
+        window.press(Key::Escape);
+        assert_eq!(window.state_mut().answers(), [Answer::Close]);
+    }
+
+    fn window(field: Field) -> Harness<'static, Tested<SettingsDialog, Answer>> {
+        return show(WINDOW, dialog(field), |ui, shown| {
+            return shown.show(ui.ctx());
+        });
     }
 }

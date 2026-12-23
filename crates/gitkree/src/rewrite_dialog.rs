@@ -93,7 +93,8 @@ impl RewriteDialog {
                                 .desired_width(f32::INFINITY),
                         );
                     })
-                    .inner;
+                    .inner
+                    .accessible_name("Commit message");
                 if self.is_new {
                     field.request_focus();
                 }
@@ -173,6 +174,10 @@ mod tests {
         oid,
         snapshot,
     };
+    use crate::screen::{
+        Screen as _,
+        show,
+    };
 
     fn order(edit: Edit) -> Order {
         return Order {
@@ -210,50 +215,20 @@ mod tests {
     #[test]
     fn the_button_needs_a_message() {
         let snap = snapshot();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let size = egui::vec2(800.0, 500.0);
         let long = "line\n".repeat(200);
         for (text, expected) in [(" ", false), ("better", true), (long.as_str(), true)] {
             let edit = Edit::Message {
                 commit: oid(3),
                 text: text.to_owned(),
             };
-            let mut shown = RewriteDialog::new(Path::new("/wt/shop"), &snap, order(edit.clone()));
-            let ctx = theme::tests::context();
-            let mut frame = |events: Vec<egui::Event>| {
-                let input = egui::RawInput {
-                    events,
-                    screen_rect: Some(screen),
-                    ..egui::RawInput::default()
-                };
-                let mut answer = None;
-                let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
-                let place = output
-                    .shapes
-                    .iter()
-                    .find(|clipped| {
-                        return matches!(&clipped.shape, egui::Shape::Text(found) if found.galley.text() == "Save");
-                    })
-                    .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-                return (answer, place);
-            };
-            frame(Vec::new());
-            frame(Vec::new());
-            let pos = frame(Vec::new()).1.unwrap();
-            assert!(screen.contains(pos), "{pos}");
-            let button = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            };
-            frame(vec![egui::Event::PointerMoved(pos), button(true)]);
-            let (answer, _) = frame(vec![button(false)]);
+            let opened = RewriteDialog::new(Path::new("/wt/shop"), &snap, order(edit.clone()));
+            let mut window = show(size, opened, |ui, shown| return shown.show(ui.ctx()));
+            let save = window.center("Save");
+            assert!(save.x < size.x && save.y < size.y, "{save}");
+            window.click_at(save);
             let run = expected.then(|| return Answer::Run(order(edit)));
-            assert_eq!(answer, run, "{text}");
+            assert_eq!(window.state_mut().answers(), Vec::from_iter(run), "{text}");
         }
     }
 }

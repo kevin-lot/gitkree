@@ -124,48 +124,38 @@ fn scroll(ui: &egui::Ui, y: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen::paint;
 
     #[test]
     fn a_drag_near_the_bottom_scrolls_a_long_list() {
-        let ctx = theme::tests::context();
         let projects: Vec<PathBuf> = (0..40_u8)
             .map(|name| return PathBuf::from(name.to_string()))
             .collect();
-        let mut offset = 0.0;
-        for time in 0..40_u8 {
-            let input = egui::RawInput {
-                events: vec![egui::Event::PointerMoved(egui::pos2(20.0, 290.0))],
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(200.0, 300.0),
-                )),
-                time: Some(f64::from(time) / 60.0_f64),
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                egui::DragAndDrop::set_payload(
-                    ui.ctx(),
-                    Dragged {
-                        name: "0".to_owned(),
-                        project: PathBuf::from("0"),
-                    },
-                );
-                let side = ui.max_rect();
-                let area = egui::ScrollArea::vertical().show(ui, |list| {
-                    let rows: Vec<Rangef> = projects
-                        .iter()
-                        .map(|_| {
-                            let title = egui::vec2(100.0, theme::TITLE_H);
-                            return list.allocate_space(title).1.y_range();
-                        })
-                        .collect();
-                    show(list, &projects, &rows, side);
-                });
-                offset = area.state.clamped_offset().y;
+        let mut window = paint(egui::vec2(200.0, 300.0), 0.0, |ui, offset| {
+            egui::DragAndDrop::set_payload(
+                ui.ctx(),
+                Dragged {
+                    name: "0".to_owned(),
+                    project: PathBuf::from("0"),
+                },
+            );
+            let side = ui.max_rect();
+            let area = egui::ScrollArea::vertical().show(ui, |list| {
+                let rows: Vec<Rangef> = projects
+                    .iter()
+                    .map(|_| {
+                        let title = egui::vec2(100.0, theme::TITLE_H);
+                        return list.allocate_space(title).1.y_range();
+                    })
+                    .collect();
+                show(list, &projects, &rows, side);
             });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-        }
+            *offset = area.state.clamped_offset().y;
+        });
+        window.hover_at(egui::pos2(20.0, 290.0));
+        // The scroll asks for frames until the end of the list
+        window.run_steps(40);
+        let offset = window.state().data;
         assert!(offset > 100.0, "{offset}");
     }
 

@@ -252,7 +252,7 @@ where
 {
     let mut is_clicked = false;
     ui.horizontal(|line| {
-        line.label(name);
+        let label = line.label(name);
         let right = egui::Layout::right_to_left(egui::Align::Center);
         line.with_layout(right, |end| {
             let shown = choices
@@ -268,7 +268,9 @@ where
                         let row = list.selectable_value(chosen, choice.value, choice.text);
                         is_clicked |= row.clicked();
                     }
-                });
+                })
+                .response
+                .labelled_by(label.id);
         });
     });
     return is_clicked;
@@ -342,87 +344,30 @@ fn pattern_line(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::commit_menu;
-
-    struct ShownFrame {
-        answer: Option<Answer>,
-        /// The center of each text.
-        places: HashMap<String, egui::Pos2>,
-    }
-
-    /// Clicks a text of the dialog.
-    fn click(ctx: &egui::Context, shown: &mut OptionsDialog, text: &str) {
-        let pos = frame(ctx, shown, Vec::new()).places[text];
-        let button = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
-            frame(ctx, shown, vec![event]);
-        }
-        // A list needs one frame to know its size, and one to show itself
-        frame(ctx, shown, Vec::new());
-    }
+    use crate::screen::{
+        Screen as _,
+        WINDOW,
+        show,
+    };
 
     #[test]
     fn enter_saves_after_a_click_on_a_theme_and_on_a_contrast() {
-        let ctx = theme::tests::context();
-        let mut shown = OptionsDialog::new(&Options::default(), Example::default());
-        frame(&ctx, &mut shown, Vec::new());
-        click(&ctx, &mut shown, "Auto");
-        click(&ctx, &mut shown, "Light");
-        assert_eq!(shown.theme(), Choice::Light, "the contrast stays");
-        click(&ctx, &mut shown, "Normal");
-        click(&ctx, &mut shown, "High");
-        let enter = egui::Event::Key {
-            key: Key::Enter,
-            modifiers: egui::Modifiers::NONE,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-        };
+        let opened = OptionsDialog::new(&Options::default(), Example::default());
+        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        window.click_text("Auto");
+        window.click_text("Light");
+        let theme = window.state().data.theme();
+        assert_eq!(theme, Choice::Light, "the contrast stays");
+        window.click_text("Normal");
+        window.click_text("High");
+        window.press(Key::Enter);
         let saved = Options {
             theme: Choice::LightContrast,
             worktrees: None,
         };
-        let answer = frame(&ctx, &mut shown, vec![enter]).answer;
-        assert_eq!(answer, Some(Answer::Save(saved)));
-    }
-
-    /// Shows the dialog one time.
-    fn frame(
-        ctx: &egui::Context,
-        shown: &mut OptionsDialog,
-        events: Vec<egui::Event>,
-    ) -> ShownFrame {
-        let mut answer = None;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-        let input = egui::RawInput {
-            events,
-            screen_rect: Some(screen),
-            ..egui::RawInput::default()
-        };
-        let mut output = ctx.run_ui(input, |ui| answer = shown.show(ui.ctx()));
-        output.textures_delta.clear();
-        let mut places = HashMap::new();
-        for clipped in &output.shapes {
-            let center = clipped.shape.visual_bounding_rect().center();
-            #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
-            match &clipped.shape {
-                egui::Shape::Text(text) => {
-                    places.insert(text.galley.text().to_owned(), center);
-                }
-                _ => {}
-            }
-        }
-        return ShownFrame { answer, places };
+        assert_eq!(window.state_mut().answers(), [Answer::Save(saved)]);
     }
 
     #[test]

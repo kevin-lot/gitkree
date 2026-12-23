@@ -246,6 +246,11 @@ fn drop_colors(visuals: &egui::Visuals, color: Option<Color32>, is_pointed: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen::{
+        Screen as _,
+        WINDOW,
+        paint,
+    };
 
     #[test]
     fn copy_hint_cuts_a_very_long_text() {
@@ -264,51 +269,28 @@ mod tests {
             ],
             shown: "",
         };
-        let input = egui::RawInput::default();
-        let mut output = theme::tests::context().run_ui(input, |ui| copy_hint(ui, &text));
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let rows: Vec<usize> = output
-            .shapes
+        let window = paint(WINDOW, text, |ui, shown| copy_hint(ui, shown));
+        let rows: Vec<usize> = window
+            .painted()
             .iter()
-            .filter_map(|clipped| {
-                #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has lines")]
-                match &clipped.shape {
-                    egui::Shape::Text(shown) => return Some(shown.galley.rows.len()),
-                    _ => return None,
-                }
-            })
+            .map(|found| return found.rows)
             .collect();
         assert_eq!(rows, [1, 1, HINT_ROWS, HINT_ROWS, 1]);
     }
 
     #[test]
     fn end_buttons_put_the_blue_one_on_the_right() {
-        let shown = |buttons: EndButtons<'_>| {
-            let mut output = theme::tests::context().run_ui(egui::RawInput::default(), |ui| {
-                buttons.show_after(ui, |left| {
+        let shown = |buttons: EndButtons<'static>| {
+            let window = paint(WINDOW, buttons, |ui, end| {
+                end.show_after(ui, |left| {
                     left.label("on main");
                 });
             });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let mut texts: Vec<(f32, String)> = output
-                .shapes
-                .iter()
-                .filter_map(|clipped| {
-                    #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
-                    match &clipped.shape {
-                        egui::Shape::Text(text) => {
-                            return Some((text.pos.x, text.galley.text().to_owned()));
-                        }
-                        _ => return None,
-                    }
-                })
-                .collect();
-            texts.sort_by(|one, other| return one.0.total_cmp(&other.0));
+            let mut texts = window.painted();
+            texts.sort_by(|one, other| return one.rect.left().total_cmp(&other.rect.left()));
             return texts
                 .into_iter()
-                .map(|(_, text)| return text)
+                .map(|found| return found.text)
                 .collect::<Vec<_>>();
         };
         let dialog = EndButtons::new("Delete", true);
@@ -322,31 +304,23 @@ mod tests {
 
     #[test]
     fn the_buttons_have_one_height_and_one_width_for_a_text() {
-        let mut sizes = Vec::new();
-        let mut wanted = 0.0;
-        let mut output = theme::tests::context().run_ui(egui::RawInput::default(), |ui| {
+        let window = paint(WINDOW, Vec::new(), |ui, sizes| {
             let color = ui.visuals().weak_text_color();
             let text = "new branch";
-            wanted = width(ui, text);
-            sizes = [
+            let texts = egui::vec2(width(ui, text), HEIGHT);
+            *sizes = [
                 normal(text).selected(true),
                 normal(text),
                 quiet(text, color),
             ]
             .into_iter()
-            .map(|button| return ui.add(button).rect.size())
+            .map(|button| return (ui.add(button).rect.size(), texts))
             .collect();
-            sizes.push(icon(ui, icons::OPTIONS, false).rect.size());
+            let options = icon(ui, icons::OPTIONS, false).rect.size();
+            sizes.push((options, egui::vec2(ICON_W, HEIGHT)));
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let texts = egui::vec2(wanted, HEIGHT);
-        for (size, expected) in
-            sizes
-                .into_iter()
-                .zip([texts, texts, texts, egui::vec2(ICON_W, HEIGHT)])
-        {
-            assert!((size - expected).length() < 1.0, "{size} {expected}");
+        for (size, expected) in &window.state().data {
+            assert!((*size - *expected).length() < 1.0, "{size} {expected}");
         }
     }
 }

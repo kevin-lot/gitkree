@@ -1169,8 +1169,9 @@ fn versus_main_hint(divergence: Divergence) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::slice::from_ref;
 
-    use eframe::epaint::ClippedShape;
+    use egui_kittest::Harness;
     use gitkree_core::changes::{
         ChangeKind,
         ChangedFile,
@@ -1186,55 +1187,30 @@ mod tests {
         ref_name,
         remote_name,
     };
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        WINDOW,
+        paint,
+        show,
+    };
+
+    type Window = Harness<'static, Tested<RepoSnapshot, ItemAction>>;
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
-        let snap = snapshot();
-        let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let shapes = output.shapes.clone();
-            return (action, shapes);
-        };
+        let mut window = window(snapshot());
+        let (fix, spike) = (window.center("fix"), window.center("spike"));
         // From the top, "main" is a worktree, its branch, then the branch of origin
-        let places = |shapes: &[ClippedShape], wanted: &str| {
-            return shapes
-                .iter()
-                .filter(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
-                .collect::<Vec<_>>();
-        };
-        let button = |pos: egui::Pos2, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        let (_, rest) = frame(Vec::new());
-        let (fix, spike) = (places(&rest, "fix")[0], places(&rest, "spike")[0]);
-        let mains = places(&rest, "main");
-        let (folder, main, remote) = (mains[0], mains[1], mains[2]);
-        let drag_to = |start: egui::Pos2, end: egui::Pos2| {
-            frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
-            let moved = start + egui::vec2(0.0, 20.0);
-            frame(vec![egui::Event::PointerMoved(moved)]);
-            frame(vec![egui::Event::PointerMoved(end)]);
-            let (_, shown) = frame(Vec::new());
-            let labels = ["switch", "rebase onto", "dragged"]
-                .map(|label| return places(&shown, label).len());
-            let (action, _) = frame(vec![button(end, false)]);
-            return (action, labels);
+        let mains = window.rects("main");
+        let [folder, main, remote] = [0, 1, 2].map(|place| return mains[place].center());
+        let mut drag_to = |start: egui::Pos2, end: egui::Pos2| {
+            window.drag(start, end);
+            let labels =
+                ["switch", "rebase onto", "dragged"].map(|label| return window.rects(label).len());
+            assert_eq!(window.state_mut().answers(), [], "before the drop");
+            window.release(end);
+            return (window.state_mut().answers().pop(), labels);
         };
         let rebase = |branch: &str, onto: &str| {
             return Some(ItemAction::Open(Topic::Rebase {
@@ -1297,20 +1273,15 @@ mod tests {
 
     #[test]
     fn content_width_follows_the_longest_name() {
-        let mut snap = snapshot();
-        let ctx = theme::tests::context();
-        let width = |shown: &RepoSnapshot| {
-            let mut found = 0.0;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                found = content_width(ui, shown);
+        let width = |snap: RepoSnapshot| {
+            let window = paint(WINDOW, 0.0, move |ui, found| {
+                *found = content_width(ui, &snap);
             });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return found;
+            return window.state().data;
         };
-        let short = width(&snap);
+        let mut snap = snapshot();
         snap.items[2].name = "origin/a-branch-with-a-name-that-is-very-long".to_owned();
-        assert!(width(&snap) > short, "a remote branch counts");
+        assert!(width(snap) > width(snapshot()), "a remote branch counts");
     }
 
     #[test]
@@ -1324,28 +1295,14 @@ mod tests {
                 behind: 3,
             });
             snap.items[position].name = long.to_owned();
-            let ctx = theme::tests::context();
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let width = content_width(ui, &snap);
-                ui.allocate_ui(egui::vec2(width, 600.0), |list| {
-                    project_items(list, &snap);
-                });
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let row = output
-                .shapes
+            let window = narrow(snap);
+            let texts = window.painted();
+            let row = texts
                 .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == long);
-                })
+                .find(|found| return found.text == long)
                 .unwrap();
-            let right = row.shape.visual_bounding_rect().right();
-            assert!(
-                right <= row.clip_rect.right(),
-                "{right} {}",
-                row.clip_rect.right()
-            );
+            let (right, end) = (row.rect.right(), row.clip.right());
+            assert!(right <= end, "{right} {end}");
         }
     }
 
@@ -1432,6 +1389,16 @@ mod tests {
             .unwrap_or(key);
     }
 
+    /// The sidebar in the width that it asks for.
+    fn narrow(snap: RepoSnapshot) -> Harness<'static, Tested<RepoSnapshot, ()>> {
+        return paint(WINDOW, snap, |ui, shown| {
+            let width = content_width(ui, shown);
+            ui.allocate_ui(egui::vec2(width, 600.0), |list| {
+                project_items(list, shown);
+            });
+        });
+    }
+
     #[test]
     fn parts_give_a_slot_to_each_worktree_and_the_free_branches_to_the_shelf() {
         let snap = snapshot();
@@ -1486,21 +1453,7 @@ mod tests {
             path: PathBuf::from("a"),
         }];
         snap.worktrees.push(worktree("empty", false));
-        let ctx = theme::tests::context();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            project_items(ui, &snap);
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let count = |wanted: &str| {
-            return output
-                .shapes
-                .iter()
-                .filter(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .count();
-        };
+        let window = window(snap);
         let id = git::short_id(Oid::from_bytes(&[1; 20]).unwrap());
         for (wanted, times) in [
             (format!("{} 3", icons::AHEAD), 1),
@@ -1514,7 +1467,7 @@ mod tests {
             (icons::REMOTE_BRANCH.to_owned(), 1),
             ("origin/main".to_owned(), 0),
         ] {
-            assert_eq!(count(&wanted), times, "{wanted}");
+            assert_eq!(window.rects(&wanted).len(), times, "{wanted}");
         }
     }
 
@@ -1544,73 +1497,34 @@ mod tests {
             ahead: 0,
             behind: 5,
         });
-        let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (action, output.shapes.clone());
-        };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            return shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-        };
-        let button = |pos: egui::Pos2, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
+        let mut window = window(snap);
         let badge = format!("{} 5", icons::BEHIND);
         let word = format!("pull {badge}");
-        let (_, rest) = frame(Vec::new());
-        let (arrow, name) = (place(&rest, &badge).unwrap(), place(&rest, "fix").unwrap());
-        assert_eq!(place(&rest, &word), None, "only under the pointer");
-        frame(vec![egui::Event::PointerMoved(arrow)]);
-        let (_, hovered) = frame(Vec::new());
-        assert!(place(&hovered, &word).is_some());
-        assert_eq!(place(&hovered, &badge), None, "one time");
+        let (arrow, name) = (window.center(&badge), window.center("fix"));
+        assert!(!window.has_text(&word), "only under the pointer");
+        window.move_to(arrow);
+        assert!(window.has_text(&word));
+        assert!(!window.has_text(&badge), "one time");
         let pull = ItemAction::Pull(PullOrder {
             branch: branch_name("fix"),
             rebase_onto: None,
         });
         // The second click must not switch the main worktree
         for click in ["first", "second"] {
-            frame(vec![button(arrow, true)]);
-            let (action, _) = frame(vec![button(arrow, false)]);
-            assert_eq!(action.as_ref(), Some(&pull), "{click}");
+            window.click_at(arrow);
+            let actions = window.state_mut().answers();
+            assert_eq!(actions, from_ref(&pull), "{click}");
         }
-        frame(vec![egui::Event::PointerMoved(name)]);
-        let (_, left) = frame(Vec::new());
-        assert_eq!(place(&left, &word), None);
-        frame(vec![button(name, true)]);
-        let (action, _) = frame(vec![button(name, false)]);
-        assert!(matches!(action, Some(ItemAction::Show(_))), "{action:?}");
-        for pressed in [true, false] {
-            frame(vec![
-                egui::Event::PointerMoved(arrow),
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Secondary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos: arrow,
-                    pressed,
-                },
-            ]);
-        }
-        frame(Vec::new());
-        let (_, shapes) = frame(Vec::new());
-        assert!(place(&shapes, "Rename…").is_none(), "no menu");
+        window.move_to(name);
+        assert!(!window.has_text(&word));
+        window.click_at(name);
+        let actions = window.state_mut().answers();
+        assert!(
+            matches!(actions.as_slice(), [ItemAction::Show(_)]),
+            "{actions:?}"
+        );
+        window.press_button(arrow, egui::PointerButton::Secondary);
+        assert!(!window.has_text("Rename…"), "no menu");
     }
 
     #[test]
@@ -1692,48 +1606,20 @@ mod tests {
     #[test]
     fn slot_title_of_a_linked_worktree_moves_and_the_main_one_stays() {
         let snap = snapshot();
-        let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                project_items(ui, &snap);
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return output.shapes.clone();
-        };
-        // The first one: the name of a folder is over the name of its branch
-        let place = |wanted: &str| {
-            return frame(Vec::new())
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-        };
-        let drag_from = |pos: egui::Pos2| {
-            let button = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            };
-            frame(vec![egui::Event::PointerMoved(pos)]);
-            frame(vec![button(true)]);
-            frame(vec![egui::Event::PointerMoved(pos + egui::vec2(40.0, 4.0))]);
-            let is_marked = place(DRAGGED).is_some();
-            let kind = drag::current(&ctx, &snap).map(|thing| return thing.kind.clone());
-            frame(vec![button(false)]);
+        let mut window = window(snapshot());
+        // The first text: the name of a folder is over the name of its branch
+        let mut drag_from = |title: &str| {
+            let start = window.center(title);
+            let end = start + egui::vec2(40.0, 4.0);
+            window.drag(start, end);
+            let is_marked = window.has_text(DRAGGED);
+            let kind = drag::current(&window.ctx, &snap).map(|thing| return thing.kind.clone());
+            window.release(end);
             return (kind, is_marked);
         };
         let spike = DragKind::Worktree(PathBuf::from("/wt/spike"));
-        assert_eq!(drag_from(place("spike").unwrap()), (Some(spike), true));
-        assert_eq!(drag_from(place("main").unwrap()), (None, false));
+        assert_eq!(drag_from("spike"), (Some(spike), true));
+        assert_eq!(drag_from("main"), (None, false));
     }
 
     fn snapshot() -> RepoSnapshot {
@@ -1767,12 +1653,7 @@ mod tests {
         let mut snap = snapshot();
         snap.items[3] = item("refs/heads/topic", ItemKind::Worktree, Some(1));
         snap.items[3].name = "topic".to_owned();
-        let ctx = theme::tests::context();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            project_items(ui, &snap);
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
+        let window = window(snap);
         let icons = [
             icons::MAIN_WORKTREE,
             icons::LINKED_WORKTREE,
@@ -1782,7 +1663,7 @@ mod tests {
         let titles = ["spike", "topic", "main", ORIGIN, SHELF_TITLE];
         let mut marks = Vec::new();
         let mut names = Vec::new();
-        for clipped in &output.shapes {
+        for clipped in &window.output().shapes {
             let rect = clipped.shape.visual_bounding_rect();
             #[expect(clippy::wildcard_enum_match_arm, reason = "a row has a text and a dot")]
             match &clipped.shape {
@@ -1812,32 +1693,20 @@ mod tests {
         let long = "a-worktree-with-a-name-that-is-very-long-for-a-sidebar";
         let mut snap = snapshot();
         snap.worktrees[1].path = PathBuf::from(format!("/wt/{long}"));
-        let ctx = theme::tests::context();
-        let kind = DragKind::Branch(ref_name("refs/heads/fix"));
-        egui::DragAndDrop::set_payload(
-            &ctx,
-            drag::Dragged {
-                holders: Vec::new(),
-                kind,
-                project: snap.path.clone(),
-            },
-        );
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let width = content_width(ui, &snap);
-            ui.allocate_ui(egui::vec2(width, 600.0), |list| {
-                project_items(list, &snap);
-            });
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
+        let payload = drag::Dragged {
+            holders: Vec::new(),
+            kind: DragKind::Branch(ref_name("refs/heads/fix")),
+            project: snap.path.clone(),
+        };
+        let mut window = narrow(snap);
+        egui::DragAndDrop::set_payload(&window.ctx, payload);
+        window.run();
         let rects = |start: &str| {
-            return output
-                .shapes
+            return window
+                .painted()
                 .iter()
-                .filter(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().starts_with(start));
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect())
+                .filter(|found| return found.text.starts_with(start))
+                .map(|found| return found.rect)
                 .collect::<Vec<_>>();
         };
         let (name, label) = (rects("a-work")[0], rects("switch")[1]);
@@ -1852,67 +1721,32 @@ mod tests {
     #[test]
     fn title_of_the_main_worktree_prunes_and_the_one_of_origin_moves() {
         let snap = snapshot();
-        let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| action = project_items(ui, &snap));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (action, output.shapes.clone());
+        let mut window = window(snapshot());
+        window.click_text("prune 1");
+        assert_eq!(window.state_mut().answers(), [ItemAction::Prune]);
+        let origin = window.center(ORIGIN);
+        window.move_to(origin);
+        assert!(!window.has_text("edit url"), "no word");
+        let is_filled = |shown: &Window| {
+            return shown.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back) if back.fill.a() > 0)
+                    && clipped.shape.visual_bounding_rect().contains(origin);
+            });
         };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            return shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center());
-        };
-        let click = |pos: egui::Pos2| {
-            let button = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            };
-            frame(vec![egui::Event::PointerMoved(pos)]);
-            frame(vec![button(true)]);
-            return frame(vec![button(false)]).0;
-        };
-        let (_, rest) = frame(Vec::new());
-        let prune = place(&rest, "prune 1").unwrap();
-        assert_eq!(click(prune), Some(ItemAction::Prune));
-        let origin = place(&rest, ORIGIN).unwrap();
-        frame(vec![egui::Event::PointerMoved(origin)]);
-        let (_, hovered) = frame(Vec::new());
-        assert_eq!(place(&hovered, "edit url"), None, "no word");
-        let is_filled = |clipped: &ClippedShape| {
-            return matches!(&clipped.shape, egui::Shape::Rect(back) if back.fill.a() > 0)
-                && clipped.shape.visual_bounding_rect().contains(origin);
-        };
-        assert!(!hovered.iter().any(is_filled), "a click does nothing");
-        frame(vec![egui::Event::PointerButton {
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-            pos: origin,
-            pressed: true,
-        }]);
-        frame(Vec::new());
-        assert!(drag::current(&ctx, &snap).is_none(), "a press is no drag");
-        frame(vec![egui::Event::PointerMoved(
-            origin + egui::vec2(40.0, 40.0),
-        )]);
-        let (_, moved) = frame(Vec::new());
-        let kind = drag::current(&ctx, &snap).map(|thing| return thing.kind.clone());
+        assert!(!is_filled(&window), "a click does nothing");
+        window.drag_at(origin);
+        window.run();
+        let pressed = drag::current(&window.ctx, &snap);
+        assert!(pressed.is_none(), "a press is no drag");
+        window.move_to(origin + egui::vec2(40.0, 40.0));
+        let kind = drag::current(&window.ctx, &snap).map(|thing| return thing.kind.clone());
         assert_eq!(kind, Some(DragKind::Origin));
-        assert!(place(&moved, DRAGGED).is_some());
-        assert!(!moved.iter().any(is_filled), "no background");
+        assert!(window.has_text(DRAGGED));
+        assert!(!is_filled(&window), "no background");
+    }
+
+    fn window(snap: RepoSnapshot) -> Window {
+        return show(WINDOW, snap, |ui, shown| return project_items(ui, shown));
     }
 
     fn worktree(name: &str, prunable: bool) -> WorktreeInfo {

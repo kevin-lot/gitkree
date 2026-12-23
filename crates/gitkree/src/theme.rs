@@ -362,6 +362,10 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
 pub(crate) mod tests {
     use super::*;
     use crate::icons;
+    use crate::screen::{
+        WINDOW,
+        paint,
+    };
 
     pub(crate) struct ThemeCase {
         pub choice: Choice,
@@ -449,9 +453,8 @@ pub(crate) mod tests {
 
     #[test]
     fn each_text_font_has_the_icons() {
-        let mut found = Vec::new();
-        let mut output = context().run_ui(egui::RawInput::default(), |ui| {
-            found = [
+        let window = paint(WINDOW, Vec::new(), |ui, found| {
+            *found = [
                 FontFamily::Monospace,
                 FontFamily::Name(STRONG.into()),
                 FontFamily::Proportional,
@@ -462,9 +465,7 @@ pub(crate) mod tests {
             })
             .to_vec();
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        assert_eq!(found, [true, true, true]);
+        assert_eq!(window.state().data, [true, true, true]);
     }
 
     #[test]

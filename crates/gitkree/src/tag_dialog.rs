@@ -102,8 +102,10 @@ impl TagDialog {
     fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
         ui.set_width(WIDTH);
         theme::title(ui, format!("New tag at {}", git::short_id(self.at)));
-        ui.label("Tag name");
-        let field = ui.add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY));
+        let label = ui.label("Tag name");
+        let field = ui
+            .add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY))
+            .labelled_by(label.id);
         if self.is_new {
             field.request_focus();
             self.is_new = false;

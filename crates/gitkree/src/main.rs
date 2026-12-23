@@ -25,6 +25,8 @@ mod rebase_dialog;
 mod remove_dialog;
 mod reset_dialog;
 mod rewrite_dialog;
+#[cfg(test)]
+mod screen;
 mod settings_dialog;
 mod side_panel;
 mod sidebar;

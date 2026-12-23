@@ -2801,10 +2801,11 @@ fn file_list(
             clicked = Some(ListClick::Stage(Files::All));
         }
     });
-    ui.scope(|block| {
+    // A file can be in the two lists of a worktree: its rows need their own id in each one
+    ui.push_id(list.change_set, |block| {
         block.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
-            .id_salt(("files", list.change_set))
+            .id_salt("files")
             .auto_shrink([false, false])
             .max_height(list.max_height)
             .show_rows(block, theme::ROW_H, files.len(), |rows, range| {
@@ -3684,7 +3685,7 @@ mod tests {
         Instant,
     };
 
-    use eframe::epaint::ClippedShape;
+    use egui_kittest::Harness;
 
     use crate::graph_view::branch_color;
     use gitkree_core::git::{
@@ -3706,24 +3707,15 @@ mod tests {
         remote_name,
         tag_name,
     };
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        WINDOW,
+        paint,
+        show,
+    };
 
-    /// A frame of the title of a project, and the center of its fetch button.
-    struct ButtonFrame {
-        action: Option<ProjectAction>,
-        button: Option<egui::Pos2>,
-    }
-
-    /// The text of a shape, and the center of its place.
-    struct TextPlace {
-        center: egui::Pos2,
-        text: String,
-    }
-
-    /// A frame of the title of a project, and its words.
-    struct WordsFrame {
-        action: Option<ProjectAction>,
-        words: Vec<TextPlace>,
-    }
+    type Title<'path> = Harness<'path, Tested<RepoState, ProjectAction>>;
 
     #[test]
     fn a_changed_message_selects_the_new_commit_after_the_load() {
@@ -3874,6 +3866,25 @@ mod tests {
             Ok(FileDiff::Whitespace),
         );
         assert_eq!(state(&app), Some((NEW_VIEW, false)));
+    }
+
+    #[test]
+    fn a_file_in_the_two_lists_opens_the_diff_of_its_list() {
+        let folder = PathBuf::from("/repo");
+        let mut snap = changed_snapshot(&folder, vec![changed_file("cart")]);
+        snap.worktrees[0].changes.staged = vec![changed_file("cart")];
+        let expected = [
+            ChangeSet::Unstaged(folder.clone()),
+            ChangeSet::Staged(folder.clone()),
+        ];
+        for (row, change_set) in expected.into_iter().enumerate() {
+            let mut window = paint(egui::vec2(380.0, 700.0), empty_app(), |ui, app| {
+                app.worktree_details(ui, &snap, &folder);
+            });
+            window.click_at(window.rects("cart")[row].center());
+            let diff = window.state().data.diff.as_ref();
+            assert_eq!(diff.map(|open| return &open.change_set), Some(&change_set));
+        }
     }
 
     #[test]
@@ -4063,33 +4074,13 @@ mod tests {
             time: 0,
             wt_mask: 0,
         };
-        let ctx = theme::tests::context();
-        let mut target = egui::Pos2::ZERO;
-        let mut copied = Vec::new();
-        // The first frame gives the place of the id, the others click on it
-        for pressed in [None, Some(true), Some(false)] {
-            let events = pressed.map_or_default(|is_pressed| {
-                return vec![
-                    egui::Event::PointerMoved(target),
-                    egui::Event::PointerButton {
-                        button: egui::PointerButton::Primary,
-                        modifiers: egui::Modifiers::NONE,
-                        pos: target,
-                        pressed: is_pressed,
-                    },
-                ];
-            });
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                target = commit_id(ui, &commit).rect.center();
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            copied.extend(output.platform_output.commands);
-        }
+        // The commands of a frame are lost with the next one
+        let mut window = show(WINDOW, egui::Pos2::ZERO, |ui, place| {
+            *place = commit_id(ui, &commit).rect.center();
+            return ui.output(|output| return output.commands.first().cloned());
+        });
+        window.click_at(window.state().data);
+        let copied = window.state_mut().answers();
         assert!(
             matches!(copied.as_slice(), [egui::OutputCommand::CopyText(text)] if *text == oid.to_string()),
             "{copied:?}"
@@ -4212,85 +4203,38 @@ mod tests {
         app.files = Some(CommitFiles {
             project: snap.path.clone(),
             range: CommitRange::one(oid),
-            state: FilesState::Ready(vec![changed_file("cart.rs"); 50]),
+            state: FilesState::Ready(numbered_files("cart")),
         });
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(380.0, 900.0));
-        let input = egui::RawInput {
-            screen_rect: Some(screen),
-            ..Default::default()
-        };
-        let mut output = theme::tests::context().run_ui(input, |ui| {
-            app.commit_details(ui, &snap, oid);
+        let window = paint(egui::vec2(380.0, 900.0), app, |ui, shown| {
+            shown.commit_details(ui, &snap, oid);
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let is_shown = |shown: &ClippedShape| {
-            #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
-            match &shown.shape {
-                egui::Shape::Text(text) => {
-                    return text.galley.text() == "cart.rs"
-                        && shown.clip_rect.contains_rect(text.visual_bounding_rect());
-                }
-                _ => return false,
-            }
-        };
-        let files = output
-            .shapes
+        let files = window
+            .painted()
             .iter()
-            .filter(|shown| return is_shown(shown))
+            .filter(|found| {
+                return found.text.starts_with("cart") && found.clip.contains_rect(found.rect);
+            })
             .count();
         assert_eq!(files, 5);
     }
 
     #[test]
     fn drop_of_a_commit_on_a_button_of_the_graph_opens_its_dialog() {
-        let mut app = empty_app();
         let mut snap = commit_menu::tests::snapshot();
         snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
-        let ctx = theme::tests::context();
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(700.0, 500.0),
-                )),
-                ..Default::default()
-            };
-            // As in the window: `repos` does not have the snapshot
-            let mut output = ctx.run_ui(input, |ui| app.graph(ui, &snap));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return output.shapes.clone();
-        };
-        let place = |shapes: &[ClippedShape], wanted: &str| {
-            return shapes
-                .iter()
-                .find(|clipped| {
-                    return matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == wanted);
-                })
-                .map(|clipped| return clipped.shape.visual_bounding_rect().center())
-                .unwrap();
-        };
-        let button = |pos: egui::Pos2, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        let title = place(&frame(Vec::new()), "message");
-        let row = title + egui::vec2(0.0, theme::TITLE_H + theme::MEDIUM);
-        frame(vec![egui::Event::PointerMoved(row)]);
-        frame(vec![button(row, true)]);
-        frame(vec![egui::Event::PointerMoved(
-            row + egui::vec2(20.0, 20.0),
-        )]);
-        let target = place(&frame(Vec::new()), "new branch");
-        frame(vec![egui::Event::PointerMoved(target)]);
-        frame(vec![button(target, false)]);
-        assert!(matches!(app.dialog, Some(Dialog::Setting(_))));
+        // As in the window: `repos` does not have the snapshot
+        let mut window = paint(egui::vec2(700.0, 500.0), empty_app(), |ui, app| {
+            app.graph(ui, &snap);
+        });
+        let row = window.center("message") + egui::vec2(0.0, theme::TITLE_H + theme::MEDIUM);
+        window.drag(row, row + egui::vec2(20.0, 20.0));
+        let target = window.center("new branch");
+        window.move_to(target);
+        window.release(target);
+        assert!(matches!(
+            window.state().data.dialog,
+            Some(Dialog::Setting(_))
+        ));
     }
 
     fn empty_app() -> GitkreeApp {
@@ -4343,32 +4287,16 @@ mod tests {
     #[test]
     fn escapes_diff_with_the_key_and_without_a_menu() {
         let is_escaped = |key: egui::Key, has_menu: bool| {
-            let ctx = theme::tests::context();
-            let mut is_escaped = false;
-            let mut run = |events: Vec<egui::Event>| {
-                let input = egui::RawInput {
-                    events,
-                    ..Default::default()
-                };
-                let mut output = ctx.run_ui(input, |ui| {
-                    is_escaped = escapes_diff(ui.ctx());
-                    let button = ui.button("menu");
-                    egui::Popup::menu(&button)
-                        .open_memory(has_menu.then_some(egui::SetOpenCommand::Bool(true)))
-                        .show(|menu| return menu.label("text"));
-                });
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-            };
-            run(Vec::new());
-            run(vec![egui::Event::Key {
-                key,
-                modifiers: egui::Modifiers::NONE,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-            }]);
-            return is_escaped;
+            let mut window = show(WINDOW, (), |ui, ()| {
+                let is_escaped = escapes_diff(ui.ctx());
+                let button = ui.button("menu");
+                egui::Popup::menu(&button)
+                    .open_memory(has_menu.then_some(egui::SetOpenCommand::Bool(true)))
+                    .show(|menu| return menu.label("text"));
+                return is_escaped.then_some(());
+            });
+            window.press(key);
+            return !window.state_mut().answers().is_empty();
         };
         assert!(is_escaped(egui::Key::Escape, false));
         assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
@@ -4389,57 +4317,31 @@ mod tests {
     #[test]
     fn file_row_gives_the_click_of_its_button_apart() {
         let file = changed_file("doc/usage.md");
-        let ctx = theme::tests::context();
-        let frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut shown = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                let row = file_row(ui, &file, false, Some(Action::Stage));
-                shown = Some((row.acted, row.row.clicked(), row.row.rect));
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return shown.unwrap();
-        };
-        let click = |pos: egui::Pos2| {
-            let button = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            };
-            frame(vec![egui::Event::PointerMoved(pos), button(true)]);
-            let (acted, opened, _) = frame(vec![button(false)]);
-            return (acted, opened);
-        };
-        let (_, _, rect) = frame(Vec::new());
-        let on_button = egui::pos2(rect.left() - 6.0, rect.center().y);
-        assert_eq!(click(on_button), (true, false), "the button stages");
-        assert_eq!(
-            click(rect.center()),
-            (false, true),
-            "the row opens the diff"
-        );
+        let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
+            let shown = file_row(ui, &file, false, Some(Action::Stage));
+            *rect = shown.row.rect;
+            let clicks = (shown.acted, shown.row.clicked());
+            return (clicks != (false, false)).then_some(clicks);
+        });
+        let rect = window.state().data;
+        window.click_at(egui::pos2(rect.left() - 6.0, rect.center().y));
+        let stage = window.state_mut().answers();
+        assert_eq!(stage, [(true, false)], "the button stages");
+        window.click_at(rect.center());
+        let open = window.state_mut().answers();
+        assert_eq!(open, [(false, true)], "the row opens the diff");
     }
 
     #[test]
     fn file_row_has_the_height_that_the_list_expects() {
         let file = changed_file("doc/usage.md");
-        let ctx = theme::tests::context();
-        let mut height = 0.0;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            height = file_row(ui, &file, false, Some(Action::Stage))
+        let window = paint(WINDOW, 0.0, |ui, height| {
+            *height = file_row(ui, &file, false, Some(Action::Stage))
                 .row
                 .rect
                 .height();
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
+        let height = window.state().data;
         assert!((height - theme::ROW_H).abs() < 0.1, "{height}");
     }
 
@@ -4475,39 +4377,26 @@ mod tests {
         assert!(is_ready(&app), "the files of the commit");
     }
 
+    /// The place of the button "fetch".
+    fn find_fetch(window: &Title<'_>) -> Option<egui::Pos2> {
+        return window
+            .painted()
+            .iter()
+            .find(|found| return found.text.ends_with("fetch"))
+            .map(|found| return found.rect.center());
+    }
+
     #[test]
     fn folder_link_opens_with_a_click() {
-        let ctx = theme::tests::context();
-        let path = Path::new("/project");
-        let frame = |events: Vec<egui::Event>| {
-            let mut found = (None, egui::Rect::NOTHING);
-            let input = egui::RawInput {
-                events,
-                ..egui::RawInput::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                let top = ui.cursor().min;
-                found.0 = folder_link(ui, path);
-                found.1 = egui::Rect::from_min_max(top, ui.min_rect().max);
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return found;
-        };
-        let (nothing, rect) = frame(Vec::new());
-        assert_eq!(nothing, None);
-        let pos = rect.center();
-        let button = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
-        let (clicked, _) = frame(vec![button(false)]);
-        assert_eq!(clicked, Some(FolderAction::Open));
+        let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
+            let top = ui.cursor().min;
+            let action = folder_link(ui, Path::new("/project"));
+            *rect = egui::Rect::from_min_max(top, ui.min_rect().max);
+            return action;
+        });
+        assert_eq!(window.state_mut().answers(), []);
+        window.click_at(window.state().data.center());
+        assert_eq!(window.state_mut().answers(), [FolderAction::Open]);
     }
 
     #[test]
@@ -4533,19 +4422,12 @@ mod tests {
             project.clone(),
             git_command::delete_branch(&project, &branch_name(&name)),
         ));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 100.0));
-        let input = egui::RawInput {
-            screen_rect: Some(screen),
-            ..Default::default()
-        };
-        let mut output = theme::tests::context().run_ui(input, |ui| app.footer(ui));
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        let mut rects: Vec<egui::Rect> = output
-            .shapes
+        let size = egui::vec2(1000.0, 100.0);
+        let window = paint(size, app, |ui, shown| shown.footer(ui));
+        let mut rects: Vec<egui::Rect> = window
+            .painted()
             .iter()
-            .filter(|clipped| return text_place(&clipped.shape).is_some())
-            .map(|clipped| return clipped.shape.visual_bounding_rect())
+            .map(|found| return found.rect)
             .collect();
         rects.sort_by(|one, other| return one.left().total_cmp(&other.left()));
         assert_eq!(
@@ -4556,7 +4438,7 @@ mod tests {
         for (one, next) in rects.iter().zip(rects.iter().skip(1)) {
             assert!(one.right() <= next.left(), "{rects:?}");
         }
-        assert!(rects[3].right() <= screen.right(), "{rects:?}");
+        assert!(rects[3].right() <= size.x, "{rects:?}");
         assert!(rects[2].width() > 200.0, "{rects:?}");
         let gap = rects[2].left() - rects[1].right();
         assert!(gap >= theme::MEDIUM, "{gap}");
@@ -4573,44 +4455,22 @@ mod tests {
         let mut commands = git_command::prune(&project);
         commands.extend(git_command::delete_branch(&project, &branch_name("fix")));
         app.receive(Response::Ran(project, commands));
-        let ctx = theme::tests::context();
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| app.footer(ui));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let places: HashMap<String, egui::Pos2> = output
-                .shapes
-                .iter()
-                .filter_map(|clipped| return text_place(&clipped.shape))
-                .map(|place| return (place.text, place.center))
-                .collect();
-            return (places, output.platform_output.commands.clone());
-        };
-        let (places, _) = frame(Vec::new());
-        assert!(
-            places.contains_key("git branch -D fix  +1"),
-            "the last one: {places:?}"
-        );
+        // The commands of a frame are lost with the next one
+        let mut window = show(WINDOW, app, |ui, shown| {
+            shown.footer(ui);
+            return ui.output(|output| return output.commands.first().cloned());
+        });
+        let last = "git branch -D fix  +1";
         let [folder, command, copy] =
-            ["/project", "git branch -D fix  +1", icons::COPY].map(|text| return places[text].x);
-        assert!(folder < command && command < copy, "{places:?}");
-        for part in ["git branch -D fix  +1", icons::COPY] {
-            let pos = places[part];
-            let click = |pressed| {
-                return egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos,
-                    pressed,
-                };
-            };
-            frame(vec![egui::Event::PointerMoved(pos), click(true)]);
-            let (_, copied) = frame(vec![click(false)]);
+            ["/project", last, icons::COPY].map(|text| return window.center(text).x);
+        assert!(
+            folder < command && command < copy,
+            "{folder} {command} {copy}"
+        );
+        for part in [last, icons::COPY] {
+            window.click_text(part);
             let text = "git -C /project worktree prune && git -C /project branch -D fix";
+            let copied = window.state_mut().answers();
             assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
         }
     }
@@ -4714,15 +4574,13 @@ mod tests {
 
     #[test]
     fn list_height_leaves_space_for_the_staged_files() {
-        let ctx = theme::tests::context();
         let changes = |unstaged: usize, staged: usize| {
             return WorktreeStatus {
                 staged: vec![changed_file("a"); staged],
                 unstaged: vec![changed_file("a"); unstaged],
             };
         };
-        let mut heights = Vec::new();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        paint(WINDOW, (), |ui, ()| {
             let bar_h = ui.spacing().scroll.allocated_width();
             let height = |status: &WorktreeStatus, action: Action| {
                 return list_height(ui, status, action);
@@ -4731,56 +4589,26 @@ mod tests {
             let title_h = theme::ROW_H + ui.spacing().item_spacing.y * 2.0;
             assert!(height(&changes(2, 0), Action::Stage).is_infinite());
             assert!(height(&changes(2, 1), Action::Unstage) < space);
-            heights = vec![
-                (
-                    height(&changes(2, 1), Action::Stage),
-                    2.0 * theme::ROW_H + bar_h,
-                ),
-                (
-                    height(&changes(1000, 1), Action::Stage),
-                    space / 2.0 - title_h,
-                ),
-            ];
+            for (unstaged, expected) in [
+                (2, 2.0 * theme::ROW_H + bar_h),
+                (1000, space / 2.0 - title_h),
+            ] {
+                let found = height(&changes(unstaged, 1), Action::Stage);
+                assert!((found - expected).abs() < 0.01, "{found} {expected}");
+            }
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        for (height, expected) in heights {
-            assert!((height - expected).abs() < 0.01, "{height} {expected}");
-        }
     }
 
     #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
-        let ctx = theme::tests::context();
-        let key = |modifiers: egui::Modifiers| {
-            let input = egui::RawInput {
-                events: vec![
-                    egui::Event::ModifiersChanged(modifiers),
-                    egui::Event::Key {
-                        key: egui::Key::ArrowDown,
-                        modifiers,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                    },
-                ],
-                ..egui::RawInput::default()
-            };
-            let mut found = None;
-            let mut output = ctx.run_ui(input, |ui| found = navigation_key(ui.ctx()));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return found;
-        };
-        assert_eq!(
-            key(egui::Modifiers::NONE),
-            Some(Navigation::Row(Step::Forward))
-        );
-        assert_eq!(
-            key(egui::Modifiers::SHIFT),
-            None,
-            "Shift extends a text selection"
-        );
+        let mut window = show(WINDOW, (), |ui, ()| return navigation_key(ui.ctx()));
+        window.press(egui::Key::ArrowDown);
+        let down = Navigation::Row(Step::Forward);
+        assert_eq!(window.state_mut().answers(), [down]);
+        window.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+        window.run();
+        let extended = window.state_mut().answers();
+        assert_eq!(extended, [], "Shift extends a text selection");
     }
 
     #[test]
@@ -4812,6 +4640,13 @@ mod tests {
             "no round"
         );
         assert_eq!(neighbor_file(&[], None, Step::Forward), None);
+    }
+
+    /// Two hundred files: a list that needs a scroll.
+    fn numbered_files(name: &str) -> Vec<ChangedFile> {
+        return (0_u8..200)
+            .map(|index| return changed_file(&format!("{name}{index}")))
+            .collect();
     }
 
     #[test]
@@ -4879,56 +4714,15 @@ mod tests {
     #[test]
     fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = PathBuf::from("/project");
-        let ctx = theme::tests::context();
-        let frame = |state: &RepoState, is_fetching: bool, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                action = project_title(ui, &project, Some(state), true, is_fetching);
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let button = output
-                .shapes
-                .iter()
-                .filter_map(|clipped| return text_place(&clipped.shape))
-                .find(|place| return place.text.ends_with("fetch"))
-                .map(|place| return place.center);
-            return ButtonFrame { action, button };
-        };
-        let local = RepoState::Ready(empty_snapshot(&project));
-        let mut snap = empty_snapshot(&project);
-        snap.settings.remotes = vec![remote_name("fork")];
-        let remote = RepoState::Ready(snap);
-        // Each frame gives the place of "fetch"
+        let local = title(&project, None, true, false);
+        assert!(find_fetch(&local).is_none(), "no remote");
+        let fetching = title(&project, Some("fork"), true, true);
+        assert!(find_fetch(&fetching).is_none(), "in progress");
+        let mut window = title(&project, Some("fork"), true, false);
+        window.click_at(find_fetch(&window).unwrap());
+        let actions = window.state_mut().answers();
         assert!(
-            frame(&local, false, Vec::new()).button.is_none(),
-            "no remote"
-        );
-        assert!(
-            frame(&remote, true, Vec::new()).button.is_none(),
-            "in progress"
-        );
-        let pos = frame(&remote, false, Vec::new()).button.unwrap();
-        let click = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        frame(
-            &remote,
-            false,
-            vec![egui::Event::PointerMoved(pos), click(true)],
-        );
-        let action = frame(&remote, false, vec![click(false)]).action;
-        assert!(
-            matches!(action, Some(ProjectAction::Fetch(found)) if found == project),
+            matches!(actions.as_slice(), [ProjectAction::Fetch(found)] if *found == project),
             "a click fetches"
         );
     }
@@ -4936,58 +4730,23 @@ mod tests {
     #[test]
     fn project_title_shows_its_words_when_they_are_useful() {
         let project = PathBuf::from("/project");
-        let ctx = theme::tests::context();
-        let frame = |state: &RepoState, is_active: bool, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut action = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                action = project_title(ui, &project, Some(state), is_active, false);
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let words: Vec<TextPlace> = output
-                .shapes
-                .iter()
-                .filter_map(|clipped| return text_place(&clipped.shape))
-                .filter(|place| return ["add origin", "remove"].contains(&place.text.as_str()))
-                .collect();
-            return WordsFrame { action, words };
+        let words = |window: &Title<'_>| {
+            return ["add origin", "remove"].map(|word| return window.has_text(word));
         };
-        let texts = |words: &[TextPlace]| -> Vec<String> {
-            return words.iter().map(|word| return word.text.clone()).collect();
-        };
-        let mut snap = empty_snapshot(&project);
-        let without = RepoState::Ready(empty_snapshot(&project));
-        snap.settings.remotes = vec![remote_name("origin")];
-        let with = RepoState::Ready(snap);
-        assert_eq!(
-            texts(&frame(&without, true, Vec::new()).words),
-            ["add origin"]
-        );
-        assert_eq!(texts(&frame(&without, false, Vec::new()).words), [""; 0]);
-        assert_eq!(texts(&frame(&with, true, Vec::new()).words), [""; 0]);
-        let title = egui::pos2(20.0, 20.0);
-        frame(&with, false, vec![egui::Event::PointerMoved(title)]);
-        let closed = frame(&with, false, Vec::new()).words;
-        assert_eq!(texts(&closed), [""; 0], "a closed project has no button");
-        let words = frame(&with, true, Vec::new()).words;
-        assert_eq!(texts(&words), ["remove"], "under the pointer");
-        let pos = words[0].center;
-        let click = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        frame(&with, true, vec![egui::Event::PointerMoved(pos)]);
-        frame(&with, true, vec![click(true)]);
-        let action = frame(&with, true, vec![click(false)]).action;
-        assert!(matches!(action, Some(ProjectAction::Remove(found)) if found == project));
+        assert_eq!(words(&title(&project, None, true, false)), [true, false]);
+        assert_eq!(words(&title(&project, None, false, false)), [false; 2]);
+        let origin = Some("origin");
+        let pointer = egui::pos2(20.0, 20.0);
+        let mut closed = title(&project, origin, false, false);
+        closed.move_to(pointer);
+        assert_eq!(words(&closed), [false; 2], "a closed project has no button");
+        let mut open = title(&project, origin, true, false);
+        assert_eq!(words(&open), [false; 2]);
+        open.move_to(pointer);
+        assert_eq!(words(&open), [false, true], "under the pointer");
+        open.click_text("remove");
+        let actions = open.state_mut().answers();
+        assert!(matches!(actions.as_slice(), [ProjectAction::Remove(found)] if *found == project));
     }
 
     #[test]
@@ -5261,12 +5020,10 @@ mod tests {
 
     #[test]
     fn sidebar_header_has_its_line_at_the_height_of_the_graph() {
-        let mut app = empty_app();
         let mut snap = commit_menu::tests::snapshot();
         snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
-        let ctx = theme::tests::context();
-        let mut first_line = |is_graph: bool| {
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let first_line = |is_graph: bool| {
+            let window = paint(WINDOW, empty_app(), |ui, app| {
                 if is_graph {
                     // The margin of the center
                     ui.add_space(theme::PANEL_MARGIN.topf());
@@ -5276,9 +5033,7 @@ mod tests {
                 }
                 app.sidebar(ui);
             });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let lines = output.shapes.iter().filter_map(|clipped| {
+            let lines = window.output().shapes.iter().filter_map(|clipped| {
                 #[expect(clippy::wildcard_enum_match_arm, reason = "only a line has two points")]
                 match &clipped.shape {
                     egui::Shape::LineSegment { points, .. } => {
@@ -5291,7 +5046,7 @@ mod tests {
             });
             return lines.fold(f32::INFINITY, f32::min);
         };
-        let [sidebar, graph] = [false, true].map(&mut first_line);
+        let [sidebar, graph] = [false, true].map(first_line);
         assert!(sidebar.is_finite());
         assert!((sidebar - graph).abs() < 0.1, "{sidebar} {graph}");
     }
@@ -5301,38 +5056,14 @@ mod tests {
         let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
         let mut app = empty_app();
         app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
-        let ctx = theme::tests::context();
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| app.sidebar(ui));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-        };
-        let button = |pos, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
+        let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
         let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
-        let title = egui::pos2(20.0, list + theme::TITLE_H / 2.0);
         let end = egui::pos2(20.0, 200.0);
-        frame(Vec::new());
-        for events in [
-            vec![egui::Event::PointerMoved(title)],
-            vec![button(title, true)],
-            vec![egui::Event::PointerMoved(end)],
-            vec![button(end, false)],
-        ] {
-            frame(events);
-        }
-        assert_eq!(app.saved.projects, [second, third, first]);
-        assert_eq!(app.saved.active, None, "a drag is not a click");
+        window.drag(egui::pos2(20.0, list + theme::TITLE_H / 2.0), end);
+        window.release(end);
+        let saved = &window.state().data.saved;
+        assert_eq!(saved.projects, [second, third, first]);
+        assert_eq!(saved.active, None, "a drag is not a click");
     }
 
     #[test]
@@ -5356,68 +5087,37 @@ mod tests {
             }];
             app.repos.insert(project.clone(), RepoState::Ready(snap));
         }
-        let ctx = theme::tests::context();
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| app.sidebar(ui));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            let places: HashMap<String, egui::Pos2> = output
-                .shapes
+        let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
+        // Without the mark of the accordion
+        let find = |shown: &Harness<'_, Tested<GitkreeApp, ()>>, wanted: &str| {
+            return shown
+                .painted()
                 .iter()
-                .filter_map(|clipped| return text_place(&clipped.shape))
-                .map(|place| {
-                    // Without the mark of the accordion
-                    let name = place.text.rsplit(' ').next().unwrap_or_default();
-                    return (name.to_owned(), place.center);
-                })
-                .collect();
-            return places;
+                .find(|found| return found.text.ends_with(wanted))
+                .map(|found| return found.rect.center());
         };
-        let places = frame(Vec::new());
-        assert!(places.contains_key("branch-first"), "open");
-        assert!(!places.contains_key("branch-second"), "closed");
-        let title = places["title-second"];
-        let gap = places["title-third"].y - title.y;
+        assert!(find(&window, "branch-first").is_some(), "open");
+        assert!(find(&window, "branch-second").is_none(), "closed");
+        let title = find(&window, "title-second").unwrap();
+        let gap = find(&window, "title-third").unwrap().y - title.y;
         assert!(
             gap > theme::TITLE_H - 1.0,
             "the rows of the open project do not bring the titles together: {gap}"
         );
-        let click = |pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                // Far from the text: the title takes the full width
-                pos: egui::pos2(20.0, title.y),
-                pressed,
-            };
-        };
-        frame(vec![egui::Event::PointerMoved(egui::pos2(20.0, title.y))]);
-        frame(vec![click(true)]);
-        frame(vec![click(false)]);
-        let after = frame(Vec::new());
-        assert!(after.contains_key("branch-second"), "the click opens it");
-        assert!(!after.contains_key("branch-first"), "the other one closes");
+        // Far from the text: the title takes the full width
+        window.click_at(egui::pos2(20.0, title.y));
+        let second_branch = find(&window, "branch-second");
+        assert!(second_branch.is_some(), "the click opens it");
+        let first_branch = find(&window, "branch-first");
+        assert!(first_branch.is_none(), "the other one closes");
     }
 
     #[test]
     fn sidebar_panel_keeps_its_first_width_without_a_project() {
-        let mut app = empty_app();
-        let ctx = theme::tests::context();
-        let mut frame = || {
-            let mut width = 0.0;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                width = app.sidebar_panel(ui, Frame::new());
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return width;
-        };
-        frame();
-        let width = frame();
+        let window = paint(WINDOW, (empty_app(), 0.0), |ui, (app, width)| {
+            *width = app.sidebar_panel(ui, Frame::new());
+        });
+        let width = window.state().data.1;
         assert!((width - SIDEBAR_W).abs() < 2.0, "{width}");
     }
 
@@ -5427,52 +5127,19 @@ mod tests {
         app.saved.projects = (0..40_u8)
             .map(|name| return PathBuf::from(format!("/project-{name}")))
             .collect();
-        let ctx = theme::tests::context();
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1000.0, 500.0),
-                )),
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                app.sidebar_panel(ui, Frame::new());
-            });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return (output.shapes.clone(), app.saved.sidebar_w);
-        };
-        let first_title = |shapes: &[ClippedShape]| {
-            return shapes
-                .iter()
-                .filter_map(|clipped| return text_place(&clipped.shape))
-                .find(|place| return place.text == "project-10")
-                .map(|place| return place.center.y)
-                .unwrap();
-        };
-        frame(Vec::new());
-        let (before, _) = frame(Vec::new());
+        let mut window = paint(egui::vec2(1000.0, 500.0), app, |ui, shown| {
+            shown.sidebar_panel(ui, Frame::new());
+        });
+        let before = window.center("project-10").y;
         // The side of the bar that is near the border
         let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let start = egui::pos2(SIDEBAR_W - SCROLL_GAP - 1.0, list + 10.0);
         let end = start + egui::vec2(30.0, 40.0);
-        let button = |pos, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos,
-                pressed,
-            };
-        };
-        frame(vec![egui::Event::PointerMoved(start)]);
-        frame(vec![button(start, true)]);
-        frame(vec![egui::Event::PointerMoved(end)]);
-        frame(vec![button(end, false)]);
-        let (after, chosen) = frame(Vec::new());
+        window.drag(start, end);
+        window.release(end);
+        let chosen = window.state().data.saved.sidebar_w;
         assert_eq!(chosen, None, "the panel keeps its width");
-        assert!(first_title(&after) < first_title(&before), "the list moves");
+        assert!(window.center("project-10").y < before, "the list moves");
     }
 
     #[test]
@@ -5507,19 +5174,6 @@ mod tests {
             .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
         assert!(app.take_active_snapshot().is_some());
         assert!(app.repos.is_empty());
-    }
-
-    fn text_place(shape: &egui::Shape) -> Option<TextPlace> {
-        #[expect(clippy::wildcard_enum_match_arm, reason = "only a text has a text")]
-        match shape {
-            egui::Shape::Text(text) => {
-                return Some(TextPlace {
-                    center: shape.visual_bounding_rect().center(),
-                    text: text.galley.text().to_owned(),
-                });
-            }
-            _ => return None,
-        }
     }
 
     #[test]
@@ -5607,52 +5261,40 @@ mod tests {
     #[test]
     fn the_commit_form_is_above_the_files_and_stays_at_its_place() {
         let folder = PathBuf::from("/repo");
-        let many: Vec<ChangedFile> = (0_u8..200)
-            .map(|index| return changed_file(&format!("file{index}")))
-            .collect();
+        let many = numbered_files("file");
+        let (stage_all, unstage_all) = (
+            icons::stage_all(Action::Stage),
+            icons::stage_all(Action::Unstage),
+        );
         for unstaged in [Vec::new(), many.clone()] {
-            let mut app = empty_app();
             let is_alone = unstaged.is_empty();
-            let mut snap = changed_snapshot(&folder, unstaged);
-            let ctx = theme::tests::context();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(380.0, 700.0),
-                )),
-                ..Default::default()
-            };
-            let find = |tested: &mut GitkreeApp, shown: &RepoSnapshot, name: &str| {
-                let mut output = ctx.run_ui(input.clone(), |ui| {
-                    tested.worktree_details(ui, shown, &folder);
-                });
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-                return output
-                    .shapes
-                    .iter()
-                    .filter_map(|clipped| return text_place(&clipped.shape))
-                    .find(|place| return place.text == name)
-                    .map(|place| return place.center);
-            };
-            let before = find(&mut app, &snap, "Commit").unwrap();
-            snap.worktrees[0].changes.staged = many.clone();
-            let place = find(&mut app, &snap, "Commit").unwrap();
+            let shown = (empty_app(), changed_snapshot(&folder, unstaged));
+            let mut window = paint(egui::vec2(380.0, 700.0), shown, |ui, (app, snap)| {
+                app.worktree_details(ui, snap, &folder);
+            });
+            let before = window.center("Commit");
+            window.state_mut().data.1.worktrees[0].changes.staged = many.clone();
+            window.run();
+            let place = window.center("Commit");
             assert_eq!(before, place, "a staged file does not move it");
             assert!(place.x > 300.0, "on the right: {place}");
-            let unstage_all = icons::stage_all(Action::Unstage);
-            let staged = find(&mut app, &snap, unstage_all).unwrap();
+            let staged = window.center(unstage_all);
             assert!(
                 place.y < staged.y && staged.y < 680.0,
                 "under the form: {staged}"
             );
             assert!((staged.x - place.x).abs() < 40.0, "on the right: {staged}");
-            match find(&mut app, &snap, icons::stage_all(Action::Stage)) {
+            match window.rects(stage_all).first() {
                 None => assert!(is_alone, "the unstaged files show"),
-                Some(first) => assert!(first.y < staged.y, "the unstaged files are first"),
+                Some(first) => {
+                    assert!(first.center().y < staged.y, "the unstaged files are first");
+                }
             }
-            app.drafts.insert(folder.clone(), Draft::running());
-            assert!(find(&mut app, &snap, unstage_all).is_none(), "in progress");
+            let drafts = &mut window.state_mut().data.0.drafts;
+            drafts.insert(folder.clone(), Draft::running());
+            // A commit in progress has a spinner: its frames never stop
+            window.run_ok();
+            assert!(!window.has_text(unstage_all), "in progress");
         }
     }
 
@@ -5678,79 +5320,37 @@ mod tests {
     #[test]
     fn the_pencil_is_on_the_right_of_the_title_and_opens_the_edit() {
         for summary in ["short", &"a long title ".repeat(20)] {
-            let mut app = empty_app();
             let mut snap = commit_menu::tests::snapshot();
             // The commit 3 of the branch shop-cart
             let commit = &mut snap.commits[3];
             summary.clone_into(&mut commit.summary);
             let oid = commit.oid;
-            let ctx = theme::tests::context();
-            let run = |tested: &mut GitkreeApp, events: Vec<egui::Event>| {
-                let input = egui::RawInput {
-                    events,
-                    ..Default::default()
-                };
-                let mut output = ctx.run_ui(input, |ui| {
-                    ui.set_max_width(360.0);
-                    tested.commit_details(ui, &snap, oid);
-                });
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-                return output.shapes.clone();
-            };
-            let shapes = run(&mut app, Vec::new());
-            let place = |text: &str| {
-                return shapes
-                    .iter()
-                    .find(|clipped| {
-                        return text_place(&clipped.shape)
-                            .is_some_and(|found| return found.text == text);
-                    })
-                    .map(|clipped| return clipped.shape.visual_bounding_rect())
-                    .unwrap();
-            };
-            let (title, pencil) = (place(summary), place(icons::EDIT));
+            let mut window = paint(egui::vec2(360.0, 600.0), empty_app(), |ui, app| {
+                app.commit_details(ui, &snap, oid);
+            });
+            let (title, pencil) = (window.rect(summary), window.rect(icons::EDIT));
             assert!(title.right() < pencil.left(), "{title} {pencil}");
             let gap = pencil.center().y - title.top();
             assert!((0.0..20.0).contains(&gap), "on the first line: {gap}");
-            for pressed in [true, false] {
-                let event = egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                    pos: pencil.center(),
-                    pressed,
-                };
-                run(
-                    &mut app,
-                    vec![egui::Event::PointerMoved(pencil.center()), event],
-                );
-            }
-            assert!(app.edit.is_some());
+            window.click_text(icons::EDIT);
+            assert!(window.state().data.edit.is_some());
         }
     }
 
     #[test]
     fn the_smallest_window_shows_the_files() {
         // The window without the footer and the margins of the panel
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 440.0));
-        let input = egui::RawInput {
-            screen_rect: Some(screen),
-            ..Default::default()
-        };
-        let shown = |frame: &mut dyn FnMut(&mut egui::Ui)| {
-            let mut output = theme::tests::context().run_ui(input.clone(), |ui| frame(ui));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return output
-                .shapes
-                .iter()
-                .filter_map(|clipped| {
-                    let rect = clipped.shape.visual_bounding_rect();
-                    let is_visible =
-                        clipped.clip_rect.contains_rect(rect) && screen.contains_rect(rect);
-                    return text_place(&clipped.shape).filter(|_| return is_visible);
+        let size = egui::vec2(360.0, 440.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let visible = |window: &Harness<'_, Tested<GitkreeApp, ()>>| {
+            return window
+                .painted()
+                .into_iter()
+                .filter(|found| {
+                    return found.clip.contains_rect(found.rect)
+                        && screen.contains_rect(found.rect);
                 })
-                .map(|place| return place.text)
+                .map(|found| return found.text)
                 .collect::<Vec<_>>();
         };
         let mut app = empty_app();
@@ -5761,25 +5361,45 @@ mod tests {
         app.files = Some(CommitFiles {
             project: snap.path.clone(),
             range: CommitRange::one(oid),
-            state: FilesState::Ready(vec![changed_file("cart.rs"); 50]),
+            state: FilesState::Ready(numbered_files("cart")),
         });
-        let details = shown(&mut |ui| app.commit_details(ui, &snap, oid));
+        let details = visible(&paint(size, app, |ui, shown| {
+            shown.commit_details(ui, &snap, oid);
+        }));
         assert!(
-            details.iter().any(|text| return text == "cart.rs"),
+            details.iter().any(|text| return text == "cart0"),
             "{details:?}"
         );
 
         let folder = PathBuf::from("/repo");
-        let mut changed = changed_snapshot(&folder, vec![changed_file("a"); 50]);
-        changed.worktrees[0].changes.staged = vec![changed_file("b"); 50];
-        app.drafts.insert(folder.clone(), Draft::long());
-        let lists = shown(&mut |ui| app.worktree_details(ui, &changed, &folder));
-        for wanted in ["a", "b", "Commit"] {
+        let mut changed = changed_snapshot(&folder, numbered_files("a"));
+        changed.worktrees[0].changes.staged = numbered_files("b");
+        let mut drafted = empty_app();
+        drafted.drafts.insert(folder.clone(), Draft::long());
+        let lists = visible(&paint(size, drafted, |ui, shown| {
+            shown.worktree_details(ui, &changed, &folder);
+        }));
+        for wanted in ["a0", "b0", "Commit"] {
             assert!(
                 lists.iter().any(|text| return text == wanted),
                 "{wanted}: {lists:?}"
             );
         }
+    }
+
+    /// The title of a project with this remote.
+    fn title<'path>(
+        project: &'path Path,
+        remote: Option<&str>,
+        is_active: bool,
+        is_fetching: bool,
+    ) -> Title<'path> {
+        let mut snap = empty_snapshot(project);
+        "shop".clone_into(&mut snap.name);
+        snap.settings.remotes = remote.map(remote_name).into_iter().collect();
+        return show(WINDOW, RepoState::Ready(snap), move |ui, state| {
+            return project_title(ui, project, Some(state), is_active, is_fetching);
+        });
     }
 
     #[test]

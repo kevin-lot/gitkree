@@ -178,45 +178,43 @@ fn undo_text(branch: &BranchName, tip: Oid) -> String {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::Harness;
     use gitkree_core::squash::Skipped;
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
+    use crate::screen::{
+        Tested,
+        WINDOW,
+        show,
+    };
 
     #[test]
     fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
-        let mut shown = DeleteDialog::new(Path::new("/project"), branch_name("feature"));
-        let ctx = theme::tests::context();
-        let frame = |dialog: &mut DeleteDialog| {
-            let input = egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: Key::Enter,
-                    modifiers: egui::Modifiers::NONE,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                }],
-                ..Default::default()
-            };
-            let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| answer = dialog.show(ui.ctx()));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return answer;
-        };
         let project = Path::new("/project");
-        assert_eq!(frame(&mut shown), Some(Answer::Plan), "the first frame");
-        assert_eq!(frame(&mut shown), None, "one request only, and no plan");
-        shown.receive(project, &branch_name("other"), Ok(unmerged()));
-        assert_eq!(frame(&mut shown), None, "the plan of an other branch");
-        assert_eq!(frame(&mut shown), None);
-        shown.receive(project, &branch_name("feature"), Err(Refusal::Head));
-        assert_eq!(frame(&mut shown), None, "a refusal");
-        assert_eq!(frame(&mut shown), None);
-        shown.receive(project, &branch_name("feature"), Ok(unmerged()));
-        assert_eq!(frame(&mut shown), None, "the first frame with the plan");
-        assert_eq!(frame(&mut shown), Some(Answer::Run(tip)));
+        let opened = DeleteDialog::new(project, branch_name("feature"));
+        let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
+        let enter = |shown: &mut Harness<'_, Tested<DeleteDialog, Answer>>| {
+            shown.key_down(Key::Enter);
+            shown.step();
+            return shown.state_mut().answers();
+        };
+        assert_eq!(window.state_mut().answers(), [Answer::Plan]);
+        assert_eq!(enter(&mut window), [], "one request only, and no plan");
+        let (feature, other) = (branch_name("feature"), branch_name("other"));
+        for (branch, plan, reason) in [
+            (&other, Ok(unmerged()), "the plan of an other branch"),
+            (&feature, Err(Refusal::Head), "a refusal"),
+        ] {
+            window.state_mut().data.receive(project, branch, plan);
+            assert_eq!(enter(&mut window), [], "{reason}");
+            assert_eq!(enter(&mut window), [], "{reason}");
+        }
+        let dialog = &mut window.state_mut().data;
+        dialog.receive(project, &feature, Ok(unmerged()));
+        assert_eq!(enter(&mut window), [], "the first frame with the plan");
+        assert_eq!(enter(&mut window), [Answer::Run(tip)]);
     }
 
     #[test]

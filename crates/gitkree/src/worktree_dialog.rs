@@ -124,8 +124,10 @@ impl WorktreeDialog {
             ),
         };
         theme::title(ui, title);
-        ui.label(label);
-        let field = ui.add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY));
+        let name = ui.label(label);
+        let field = ui
+            .add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY))
+            .labelled_by(name.id);
         if self.is_new {
             field.request_focus();
             self.is_new = false;

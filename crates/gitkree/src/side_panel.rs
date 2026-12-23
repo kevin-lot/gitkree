@@ -54,76 +54,63 @@ impl SidePanel {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::Harness;
+
     use super::*;
-    use crate::theme;
+    use crate::screen::{
+        Screen as _,
+        Tested,
+        paint,
+    };
 
-    fn drag(ctx: &egui::Context, chosen: &mut Option<f32>, from: f32, to: f32) {
-        let button = |x, pressed| {
-            return egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-                pos: egui::pos2(x, 300.0),
-                pressed,
-            };
-        };
-        let moved = |x| return egui::Event::PointerMoved(egui::pos2(x, 300.0));
-        for events in [
-            vec![moved(from)],
-            vec![button(from, true)],
-            vec![moved(to)],
-            vec![button(to, false)],
-        ] {
-            frame(ctx, chosen, 300.0, events);
-        }
-    }
-
-    fn frame(
-        ctx: &egui::Context,
-        chosen: &mut Option<f32>,
+    #[derive(Clone, Copy)]
+    struct Panel {
+        chosen: Option<f32>,
         lowest: f32,
-        events: Vec<egui::Event>,
-    ) -> f32 {
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
-        let input = egui::RawInput {
-            events,
-            screen_rect: Some(screen),
-            ..Default::default()
-        };
-        let mut width = 0.0;
-        let mut output = ctx.run_ui(input, |ui| {
-            let side = SidePanel {
-                first: 380.0,
-                lowest,
-                name: "side",
-                panel: egui::Panel::left("side"),
-            };
-            width = side.show(ui, chosen, |_| {});
-        });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        return width;
+        width: f32,
     }
 
     #[test]
     fn the_chosen_width_comes_back_after_a_wider_content() {
-        let ctx = theme::tests::context();
-        let mut chosen = Some(400.0);
-        let widths = [300.0, 500.0, 300.0]
-            .map(|lowest| return frame(&ctx, &mut chosen, lowest, Vec::new()).round());
+        let mut window = window(Some(400.0));
+        let widths = [300.0, 500.0, 300.0].map(|lowest| {
+            window.state_mut().data.lowest = lowest;
+            window.run();
+            return window.state().data.width.round();
+        });
         assert_eq!(widths, [400.0, 500.0, 400.0]);
+        let chosen = window.state().data.chosen;
         assert_eq!(chosen, Some(400.0), "only the user changes it");
     }
 
     #[test]
     fn the_width_stays_after_the_loss_of_the_memory_of_egui() {
-        let ctx = theme::tests::context();
-        let mut chosen = None;
-        let first = frame(&ctx, &mut chosen, 300.0, Vec::new());
-        assert_eq!((first.round(), chosen), (380.0, None));
-        drag(&ctx, &mut chosen, first, 520.0);
-        assert_eq!(chosen.map(f32::round), Some(520.0));
+        let mut first = window(None);
+        let Panel { chosen, width, .. } = first.state().data;
+        assert_eq!((width.round(), chosen), (380.0, None));
+        let end = egui::pos2(520.0, 300.0);
+        first.drag(egui::pos2(width, 300.0), end);
+        first.release(end);
+        let after = first.state().data.chosen;
+        assert_eq!(after.map(f32::round), Some(520.0));
         // A new build of the app: another memory
-        let after = frame(&theme::tests::context(), &mut chosen, 300.0, Vec::new());
-        assert_eq!(after.round(), 520.0);
+        assert_eq!(window(after).state().data.width.round(), 520.0);
+    }
+
+    fn window(chosen: Option<f32>) -> Harness<'static, Tested<Panel, ()>> {
+        let opened = Panel {
+            chosen,
+            lowest: 300.0,
+            width: 0.0,
+        };
+        return paint(egui::vec2(1000.0, 600.0), opened, |ui, shown| {
+            let side = SidePanel {
+                first: 380.0,
+                lowest: shown.lowest,
+                name: "side",
+                panel: egui::Panel::left("side"),
+            };
+            shown.width = side.show(ui, &mut shown.chosen, |_| {});
+        });
     }
 }

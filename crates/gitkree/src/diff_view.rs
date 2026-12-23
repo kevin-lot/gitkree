@@ -393,7 +393,10 @@ fn split_rows(lines: &[Line]) -> Vec<SplitRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme;
+    use crate::screen::{
+        WINDOW,
+        paint,
+    };
 
     #[test]
     fn column_count_gives_the_width_of_a_tab_and_of_an_emoji() {
@@ -409,15 +412,13 @@ mod tests {
             old_number: None,
             text: "text".to_owned(),
         };
-        let mut height = 0.0;
-        let mut output = theme::tests::context().run_ui(egui::RawInput::default(), |ui| {
+        let window = paint(WINDOW, 0.0, |ui, height| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let top = ui.cursor().top();
             line_row(ui, &line, 200.0, 8.0);
-            height = ui.cursor().top() - top;
+            *height = ui.cursor().top() - top;
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
+        let height = window.state().data;
         assert!((height - ROW_H).abs() < 0.1, "{height}");
     }
 

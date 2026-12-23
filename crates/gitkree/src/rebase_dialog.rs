@@ -242,6 +242,10 @@ mod tests {
         branch_name,
         ref_name,
     };
+    use crate::screen::{
+        WINDOW,
+        show,
+    };
 
     const MAIN: &str = "refs/heads/main";
 
@@ -342,29 +346,19 @@ mod tests {
 
     #[test]
     fn the_first_frame_asks_for_the_plan() {
-        let main = MAIN.to_owned();
         let pull = RebaseDialog::of_pull(
             Path::new("/project"),
             branch_name("feature"),
-            ref_name(&main),
+            ref_name(MAIN),
         );
         let cases = [
-            (dialog(), Answer::Plan(ref_name(&main))),
-            (pull, Answer::PlanPull(ref_name(&main))),
+            (dialog(), Answer::Plan(ref_name(MAIN))),
+            (pull, Answer::PlanPull(ref_name(MAIN))),
         ];
-        for (mut shown, expected) in cases {
-            let ctx = theme::tests::context();
-            let mut frame = || {
-                let mut answer = None;
-                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    answer = shown.show(ui.ctx());
-                });
-                // egui stops the test when nothing draws the textures
-                output.textures_delta.clear();
-                return answer;
-            };
-            assert_eq!(frame(), Some(expected));
-            assert_eq!(frame(), None, "one request only");
+        for (opened, expected) in cases {
+            let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+            window.run_steps(2);
+            assert_eq!(window.state_mut().answers(), [expected], "one request only");
         }
     }
 }

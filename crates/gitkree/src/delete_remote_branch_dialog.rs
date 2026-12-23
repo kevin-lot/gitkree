@@ -100,21 +100,23 @@ impl DeleteRemoteBranchDialog {
             format!("Delete {} on {}", self.target.branch, self.target.remote),
         );
         self.summary(ui);
-        ui.label(format!("Type {} to confirm", self.target.branch));
+        let label = ui.label(format!("Type {} to confirm", self.target.branch));
         // Its own id: the lines above change with the plan, and the field must keep the focus
-        let field = ui.add(
-            TextEdit::singleline(&mut self.typed)
-                .id_salt("typed")
-                .desired_width(f32::INFINITY),
-        );
+        let field = ui
+            .add(
+                TextEdit::singleline(&mut self.typed)
+                    .id_salt("typed")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
         let asked = self.is_new.then_some(Answer::Plan);
         if self.is_new {
             field.request_focus();
             self.is_new = false;
         }
         let confirmed = self.confirmed();
-        let label = format!("Delete on {}", self.target.remote);
-        let choice = EndButtons::new(&label, confirmed.is_some()).show(ui);
+        let main = format!("Delete on {}", self.target.remote);
+        let choice = EndButtons::new(&main, confirmed.is_some()).show(ui);
         match choice {
             None => return asked,
             Some(EndChoice::Cancel) => return Some(Answer::Close),
@@ -164,6 +166,11 @@ mod tests {
     use crate::commit_menu::tests::{
         branch_name,
         remote_name,
+    };
+    use crate::screen::{
+        Screen as _,
+        WINDOW,
+        show,
     };
 
     #[test]
@@ -223,31 +230,16 @@ mod tests {
     #[test]
     fn typing_goes_to_the_field_and_enter_does_not_delete() {
         let project = Path::new("/project");
-        let mut shown = DeleteRemoteBranchDialog::new(project, target("feature"));
-        let ctx = theme::tests::context();
-        let frame = |dialog: &mut DeleteRemoteBranchDialog, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut answer = None;
-            let mut output = ctx.run_ui(input, |ui| answer = dialog.show(ui.ctx()));
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return answer;
-        };
-        assert_eq!(frame(&mut shown, Vec::new()), Some(Answer::Plan));
-        shown.receive(project, &target("feature"), Ok(plan()));
-        frame(&mut shown, vec![egui::Event::Text("feature".to_owned())]);
-        assert_eq!(shown.typed, "feature", "the field has the focus");
-        let enter = egui::Event::Key {
-            key: egui::Key::Enter,
-            modifiers: egui::Modifiers::NONE,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-        };
-        assert_eq!(frame(&mut shown, vec![enter]), None);
-        assert_eq!(frame(&mut shown, Vec::new()), None);
+        let opened = DeleteRemoteBranchDialog::new(project, target("feature"));
+        let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
+        let shown = window.state_mut();
+        assert_eq!(shown.answers(), [Answer::Plan]);
+        shown.data.receive(project, &target("feature"), Ok(plan()));
+        window.event(egui::Event::Text("feature".to_owned()));
+        window.run();
+        let typed = &window.state().data.typed;
+        assert_eq!(typed, "feature", "the field has the focus");
+        window.press(egui::Key::Enter);
+        assert_eq!(window.state_mut().answers(), []);
     }
 }

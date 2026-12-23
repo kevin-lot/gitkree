@@ -246,40 +246,41 @@ mod tests {
         Key,
         Modifiers,
     };
+    use egui_kittest::Harness;
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
+    use crate::screen::{
+        Tested,
+        WINDOW,
+        paint,
+        show,
+    };
+
+    type Form<'place> = Harness<'place, Tested<(Draft, Place<'place>), Order>>;
 
     #[test]
     fn a_long_branch_name_does_not_make_the_form_wider() {
-        let ctx = theme::tests::context();
-        let mut widths = Vec::new();
         for branch in ["main".to_owned(), "long-name-".repeat(30)] {
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let name = branch_name(&branch);
+            let window = paint(WINDOW, 0.0, |ui, width| {
                 ui.set_max_width(300.0);
                 let block = ui.scope(|form| {
-                    return Draft::default().show(
-                        form,
-                        Path::new("/a"),
-                        &on(Some(&branch_name(&branch))),
-                    );
+                    return Draft::default().show(form, Path::new("/a"), &on(Some(&name)));
                 });
-                widths.push(block.response.rect.width());
+                *width = block.response.rect.width();
             });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
+            let width = window.state().data;
+            assert!(width <= 300.5, "{branch} {width}");
         }
-        assert!(
-            widths.iter().all(|width| return *width <= 300.5),
-            "{widths:?}"
-        );
     }
 
     #[test]
     fn an_amend_has_the_last_message_and_gives_the_new_one_back() {
         let oid = Oid::from_bytes(&[1; 20]).unwrap();
+        let main = branch_name("main");
         let place = Place {
-            branch: Some(&branch_name("main")),
+            branch: Some(&main),
             has_staged: true,
             last: Some(Last {
                 is_pushed: true,
@@ -298,48 +299,42 @@ mod tests {
         draft.set_amend(None);
         assert_eq!(draft.message, "feat: next");
         draft.set_amend(place.last.as_ref());
-        let ctx = theme::tests::context();
-        frame(&ctx, &mut draft, &place, Vec::new());
-        ctx.memory_mut(|memory| {
-            memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
-        });
-        let given = frame(&ctx, &mut draft, &place, enter()).unwrap();
-        assert_eq!(
-            (given.amended, given.message.as_str()),
-            (Some(oid), "feat: old")
-        );
-        draft.finish(None);
-        assert!(!draft.is_amend() && draft.message == "feat: next");
+        let mut window = form(draft, place);
+        focus(&mut window);
+        let expected = Order {
+            amended: Some(oid),
+            message: "feat: old".to_owned(),
+        };
+        assert_eq!(enter(&mut window), [expected]);
+        let shown = &mut window.state_mut().data.0;
+        shown.finish(None);
+        assert!(!shown.is_amend() && shown.message == "feat: next");
     }
 
     #[test]
     fn an_amend_keeps_its_box_on_a_branch_without_a_commit() {
-        let mut draft = Draft::default();
-        let width = |shown: &mut Draft| {
-            let ctx = theme::tests::context();
-            let mut found = 0.0;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let width = |amended: Option<Oid>| {
+            let draft = Draft {
+                amended,
+                ..Draft::default()
+            };
+            let window = paint(WINDOW, (draft, 0.0), |ui, (shown, found)| {
                 let block =
                     ui.horizontal(|line| shown.amend_choice(line, &on(Some(&branch_name("docs")))));
-                found = block.response.rect.width();
+                *found = block.response.rect.width();
             });
-            // egui stops the test when nothing draws the textures
-            output.textures_delta.clear();
-            return found;
+            return window.state().data.1;
         };
-        assert!(width(&mut draft) < 1.0, "nothing to amend");
-        draft.amended = Some(Oid::from_bytes(&[1; 20]).unwrap());
-        assert!(width(&mut draft) > 1.0, "the user can leave the amend");
+        assert!(width(None) < 1.0, "nothing to amend");
+        let amended = Some(Oid::from_bytes(&[1; 20]).unwrap());
+        assert!(width(amended) > 1.0, "the user can leave the amend");
     }
 
-    fn enter() -> Vec<egui::Event> {
-        return vec![egui::Event::Key {
-            key: Key::Enter,
-            modifiers: Modifiers::COMMAND,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-        }];
+    /// Presses Ctrl+Enter, and gives the orders. A commit in progress has a spinner: its frames never stop.
+    fn enter(window: &mut Form<'_>) -> Vec<Order> {
+        window.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+        window.run_ok();
+        return window.state_mut().answers();
     }
 
     #[test]
@@ -356,24 +351,17 @@ mod tests {
         assert!(draft.message.is_empty() && draft.error.is_none());
     }
 
-    /// Shows the form one time, and gives its order.
-    fn frame(
-        ctx: &egui::Context,
-        draft: &mut Draft,
-        place: &Place<'_>,
-        events: Vec<egui::Event>,
-    ) -> Option<Order> {
-        let input = egui::RawInput {
-            events,
-            ..Default::default()
-        };
-        let mut order = None;
-        let mut output = ctx.run_ui(input, |ui| {
-            order = draft.show(ui, Path::new("/a"), place);
+    fn focus(window: &mut Form<'_>) {
+        window.ctx.memory_mut(|memory| {
+            memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
         });
-        // egui stops the test when nothing draws the textures
-        output.textures_delta.clear();
-        return order;
+        window.run();
+    }
+
+    fn form(draft: Draft, place: Place<'_>) -> Form<'_> {
+        return show(WINDOW, (draft, place), |ui, (shown, at)| {
+            return shown.show(ui, Path::new("/a"), at);
+        });
     }
 
     fn on(branch: Option<&BranchName>) -> Place<'_> {
@@ -386,37 +374,29 @@ mod tests {
 
     #[test]
     fn show_commits_with_the_keyboard_once_and_only_on_a_branch() {
-        let ctx = theme::tests::context();
-        let mut draft = Draft {
+        let main = branch_name("main");
+        let draft = Draft {
             error: Some("line\n".repeat(40)),
             message: "long\n".repeat(40),
             ..Draft::default()
         };
-        frame(&ctx, &mut draft, &on(None), Vec::new());
-        ctx.memory_mut(|memory| {
-            memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
-        });
-        assert_eq!(
-            frame(&ctx, &mut draft, &on(None), enter()),
-            None,
-            "no branch"
-        );
-        let main = branch_name("main");
-        let unstaged = Place {
+        let message = draft.message.clone();
+        let mut window = form(draft, on(None));
+        focus(&mut window);
+        assert_eq!(enter(&mut window), [], "no branch");
+        window.state_mut().data.1 = Place {
             has_staged: false,
             ..on(Some(&main))
         };
-        let refused = frame(&ctx, &mut draft, &unstaged, enter());
-        assert_eq!(refused, None, "no staged file");
-        let message = draft.message.clone();
-        let given = frame(&ctx, &mut draft, &on(Some(&branch_name("main"))), enter());
+        assert_eq!(enter(&mut window), [], "no staged file");
+        window.state_mut().data.1 = on(Some(&main));
         let expected = Order {
             amended: None,
             message,
         };
-        assert_eq!(given, Some(expected), "no line is added");
-        assert!(draft.is_running && draft.error.is_none());
-        let again = frame(&ctx, &mut draft, &on(Some(&branch_name("main"))), enter());
-        assert_eq!(again, None, "in progress");
+        assert_eq!(enter(&mut window), [expected], "no line is added");
+        let shown = &window.state().data.0;
+        assert!(shown.is_running && shown.error.is_none());
+        assert_eq!(enter(&mut window), [], "in progress");
     }
 }
