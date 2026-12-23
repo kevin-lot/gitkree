@@ -2,9 +2,12 @@
 
 use eframe::egui::{
     self,
+    Frame,
     Key,
+    Margin,
     Modifiers,
     RichText,
+    Stroke,
     TextEdit,
 };
 use git2::Oid;
@@ -21,6 +24,7 @@ use gitkree_exit::OrNone as _;
 use crate::commit_menu;
 use crate::rebase_dialog::pushed_warning;
 use crate::rewrite_dialog;
+use crate::theme;
 
 /// The most height of the message. A longer one scrolls.
 const FIELD_H: f32 = 260.0;
@@ -109,24 +113,32 @@ impl MessageEdit {
         let is_entered = ui.memory(|memory| return memory.has_focus(id))
             && ui.input_mut(|input| return input.consume_key(Modifiers::COMMAND, Key::Enter));
         let is_saving = self.saving.is_some();
-        let field = egui::ScrollArea::vertical()
-            .id_salt(id)
-            .max_height(FIELD_H)
-            .show(ui, |area| {
-                return area.add_enabled(
-                    !is_saving,
-                    TextEdit::multiline(&mut self.text)
-                        .desired_rows(FIELD_ROWS)
-                        .desired_width(f32::INFINITY)
-                        .id(id),
-                );
+        let visuals = ui.visuals();
+        // The frame is around the scroll area: a long message does not move it
+        let field = Frame::new()
+            .fill(visuals.window_fill)
+            .stroke(Stroke::new(1.0, theme::BLUE))
+            .corner_radius(6)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |frame| {
+                let area = egui::ScrollArea::vertical().id_salt(id).max_height(FIELD_H);
+                let text = TextEdit::multiline(&mut self.text)
+                    .desired_rows(FIELD_ROWS)
+                    .desired_width(f32::INFINITY)
+                    .frame(Frame::NONE)
+                    .id(id);
+                return area
+                    .show(frame, |inside| return inside.add_enabled(!is_saving, text))
+                    .inner;
             })
             .inner;
         if self.is_new {
             field.request_focus();
             self.is_new = false;
         }
-        self.branch_choice(ui, targets);
+        if targets.len() > 1 {
+            self.branch_choice(ui, targets);
+        }
         let target = self.target(targets);
         let pushed = target.map_or(0, |found| return found.pushed);
         if pushed > 0 {
@@ -135,9 +147,9 @@ impl MessageEdit {
         let text = self.text.trim();
         let can_save = !is_saving && target.is_some() && !text.is_empty() && text != old.trim();
         let mut answer = None;
-        ui.horizontal(|line| {
+        theme::end_buttons(ui, |line| {
             let save = line
-                .add_enabled(can_save, egui::Button::new("Save"))
+                .add_enabled(can_save, theme::main_button("Save"))
                 .on_hover_text("Write the commit again with this message (Ctrl+Enter)");
             if can_save && (save.clicked() || is_entered) {
                 answer = target.map(|found| return Answer::Save(self.order(found)));
@@ -151,6 +163,8 @@ impl MessageEdit {
             if is_saving {
                 line.spinner();
             }
+            let left = egui::Layout::left_to_right(egui::Align::Center);
+            line.with_layout(left, |start| on_branch(start, targets));
         });
         if matches!(answer, Some(Answer::Save(_))) {
             self.saving = target.map(|found| return found.depth);
@@ -167,10 +181,6 @@ impl MessageEdit {
             line.label(RichText::new("On the branch").weak());
             for target in targets {
                 let is_chosen = chosen.as_ref() == Some(&target.branch);
-                if targets.len() == 1 {
-                    line.label(RichText::new(&target.branch).weak());
-                    continue;
-                }
                 if line.selectable_label(is_chosen, &target.branch).clicked() {
                     self.branch = Some(target.branch.clone());
                 }
@@ -236,6 +246,17 @@ pub(crate) fn targets(snap: &RepoSnapshot, commit: Oid) -> Vec<Target> {
         .collect();
 }
 
+/// The name of the only branch that can get the message. A long name must not hide the buttons.
+fn on_branch(ui: &mut egui::Ui, targets: &[Target]) {
+    match targets {
+        [target] => {
+            let text = RichText::new(format!("on {}", target.branch)).weak();
+            ui.add(egui::Label::new(text).truncate());
+        }
+        [] | [_, _, ..] => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,7 +265,6 @@ mod tests {
         oid,
         snapshot,
     };
-    use crate::theme;
 
     #[test]
     fn a_save_needs_a_new_text_and_a_branch() {

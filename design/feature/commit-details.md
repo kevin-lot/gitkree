@@ -17,20 +17,20 @@ From the top to the bottom:
 
 1. The short id on the left: a click copies the full id. On the same line, the ids of the parents
    on the right, in the color of the text, each with an arrow that goes up on its right: a click on
-   a parent goes to it. A parent that is not loaded is gray.
+   a parent goes to it. A parent that is not loaded is gray. A line separates them from the summary.
 2. The summary.
-3. The description, on a background with a border. The line below it changes its height, and the
-   app keeps this height.
+3. The description, with a line on its left. It takes the height of its text, up to a limit. The line below a long
+   one changes this limit, and the app keeps it.
    A small window makes it lower, and the height comes back when the window is larger again. A commit
    without a description does not have this part.
 4. The people of the commit and the worktrees, in one block of close lines.
 5. The [files](commit-files.md).
 
 ### Change the message
-The button "edit", on the right of the summary, puts the message in a text field. "Save" or Ctrl+Enter writes the
+The pencil, next to the short id, puts the message in a text field. "Save" or Ctrl+Enter writes the
 commit again, and "Cancel" forgets the text.
 
-- The button shows when a checked out branch has the commit, and when no merge is after it.
+- The pencil shows when a checked out branch has the commit, and when no merge is after it.
 - The field gives the name of the branch. When more than one checked out branch has the commit, the user chooses one.
 - A warning shows when a remote has the commit or one after it.
 - After the write, the new commit is selected, and the notification has the button "undo".

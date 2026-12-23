@@ -95,8 +95,8 @@ impl Dialog {
             }
             Topic::ForcePush(branch) => return Self::Push(PushDialog::new(project, branch)),
             Topic::NewWorktree(start) => {
-                let parent = options.worktrees_of(project);
-                return Self::Worktree(WorktreeDialog::new(project, start, parent));
+                let pattern = options.worktrees_pattern();
+                return Self::Worktree(WorktreeDialog::new(project, start, pattern));
             }
             Topic::Pull { branch, onto } => {
                 return Self::Rebase(RebaseDialog::of_pull(project, branch, onto));

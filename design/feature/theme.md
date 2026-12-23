@@ -19,7 +19,8 @@ The gear at the bottom of the sidebar opens the options. `Theme` has six choices
 | Dark contrast | Always dark, with more contrast. |
 
 - With Auto and Auto contrast, the app follows a change of the system at once, without a restart.
-- When the system gives no theme, they are dark. The options tell it.
+- When the system gives no theme, they are dark.
+- The choices are in a list, on the right of `Theme`.
 - A click on a choice shows the theme at once. `Save` keeps it. `Cancel` and `Esc` bring the old theme back.
 - The choice is for all the projects, and it stays after a restart.
 - A theme with more contrast has darker or lighter texts, stronger lines, and a line around the buttons and the

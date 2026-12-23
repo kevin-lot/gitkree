@@ -101,9 +101,9 @@ impl RewriteDialog {
             ui.label(pushed_warning(self.pushed));
         }
         let mut answer = None;
-        ui.horizontal(|line| {
+        theme::end_buttons(ui, |line| {
             if line
-                .add_enabled(is_ready, egui::Button::new(button))
+                .add_enabled(is_ready, theme::main_button(button))
                 .clicked()
             {
                 answer = Some(Answer::Run(self.order.clone()));

@@ -99,8 +99,8 @@ impl RebaseDialog {
             .as_ref()
             .and_then(|plan| return plan.as_ref().ok());
         let mut answer = None;
-        ui.horizontal(|line| {
-            let run = line.add_enabled(plan.is_some(), egui::Button::new("Rebase"));
+        theme::end_buttons(ui, |line| {
+            let run = line.add_enabled(plan.is_some(), theme::main_button("Rebase"));
             if run.clicked() {
                 answer = plan.cloned().map(Answer::Run);
             }

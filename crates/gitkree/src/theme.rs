@@ -171,12 +171,25 @@ pub(crate) fn contrasted(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(visuals.text_color(), 0.25);
 }
 
+/// The line of the buttons at the end of a dialog or of a form. The first button is the last one on the right.
+pub(crate) fn end_buttons(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let right = egui::Layout::right_to_left(egui::Align::Center);
+    ui.add_space(4.0);
+    ui.allocate_ui_with_layout(size, right, buttons);
+}
+
 /// The color of a text or of an icon on a [`tint`], or on the page.
 pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     if visuals.dark_mode {
         return color.lerp_to_gamma(Color32::WHITE, INK);
     }
     return color.lerp_to_gamma(Color32::BLACK, INK);
+}
+
+/// The button of the main action of a dialog or of a form. An action that deletes something has a normal one.
+pub(crate) fn main_button(text: &str) -> egui::Button<'_> {
+    return egui::Button::new(text).selected(true);
 }
 
 /// A dialog over the window, with space around its content.

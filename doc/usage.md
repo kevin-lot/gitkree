@@ -93,11 +93,19 @@ gitkree refuses the switch, and changes nothing, when:
   `.gitattributes`: use git.
 
 ### New worktree
-Drag a branch onto "new worktree", and write the name of its folder. The dialog shows the full path. It is
+Drag a branch onto "new worktree", and write the name of the worktree. The dialog shows the full path. It is
 refused when the folder exists.
 
-The folder is in `.worktrees/<project>`, next to the project. To use a different folder for all the
-projects, click the gear at the bottom of the sidebar.
+The folder is `../.worktrees/{project}/{branch}`, from the folder of the project. To change it for all the projects,
+click the gear at the bottom of the sidebar, and write a different pattern in "Worktrees folder":
+
+| Pattern | Folder for `feat/cart` of `~/dev/shop` |
+|---|---|
+| `../.worktrees/{project}/{branch}` | `~/dev/.worktrees/shop/feat-cart` |
+| `../.worktrees/{project}-{branch}` | `~/dev/.worktrees/shop-feat-cart` |
+| `~/trees/{project}/{branch}` | `~/trees/shop/feat-cart` |
+
+`{branch}` is necessary. The options show an example during the typing.
 
 You can also drag a commit of the graph onto "new worktree". Write the name of a new branch: it starts at this commit,
 and the folder gets its name, with `-` in place of `/`.
@@ -127,7 +135,7 @@ Right-click a commit in the graph. The menu has a part for each branch of a work
   changes of the commits after it show as staged. No file is lost.
 - **Revert…**: a new commit does the opposite of this one, as `git revert`.
 
-To change the message, click "edit" next to the title in the panel on the right. Write the text, then click "Save" or
+To change the message, click the pencil next to the short id in the panel on the right. Write the text, then click "Save" or
 press Ctrl+Enter.
 
 To make one commit of several ones, select them with Ctrl+click, or click the first one and Shift+click the last one.

@@ -85,7 +85,7 @@ impl ResetDialog {
         let is_entered = !self.is_new && ui.input(|input| return input.key_pressed(Key::Enter));
         self.is_new = false;
         let mut answer = None;
-        ui.horizontal(|line| {
+        theme::end_buttons(ui, |line| {
             if line.button("Reset").clicked() || is_entered {
                 answer = Some(Answer::Run(order.clone()));
             }

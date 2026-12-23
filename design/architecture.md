@@ -55,7 +55,8 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/rewrite_dialog.rs` | The message of a changed commit, or the confirmation of a move. |
 | `gitkree/src/settings_dialog.rs` | The dialog of a setting. |
 | `gitkree/src/tag_dialog.rs` | The dialog of a new tag. |
-| `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: the name of its folder, or of its new branch. |
+| `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: its name, or the name of its new branch. |
+| `gitkree/src/worktree_pattern.rs` | Gives the folder of a new worktree from the pattern of the options. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |
 | `gitkree/src/icons.rs` | The icon of each kind of item. |
