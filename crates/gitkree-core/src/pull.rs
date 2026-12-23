@@ -269,7 +269,11 @@ mod tests {
             &[tip(&server, MAIN)],
         );
         let found = plan(&dir.path().join("clone"), "main", REMOTE).unwrap();
-        assert_eq!((found.commits, found.onto_tip), (1, third), "after a fetch");
+        assert_eq!(
+            (found.written.len(), found.onto_tip),
+            (1, third),
+            "after a fetch"
+        );
     }
 
     #[test]

@@ -18,7 +18,12 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::rebase;
 use crate::settings;
+use crate::squash::{
+    self,
+    Skipped,
+};
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 
@@ -42,10 +47,12 @@ pub enum Refusal {
 /// The commits of a branch that no other place has, zero or more: the user confirms their loss.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unmerged {
-    /// The number of the commits that the main worktree and the upstream do not have.
+    /// The number of the commits that the main worktree and the upstream do not have, without the skipped ones.
     pub count: usize,
     /// The name of the HEAD of the main worktree: its branch, or "HEAD".
     pub main: String,
+    /// The commits whose changes the main worktree already has, such as after a squash merge.
+    pub skipped: Vec<Skipped>,
     /// The last commit of the branch: a confirmation is for this commit only.
     pub tip: Oid,
 }
@@ -104,10 +111,12 @@ fn deletable(repo: &Repository, branch: &str) -> Result<Oid, Refusal> {
 fn unmerged(repo: &Repository, branch: &str, tip: Oid) -> Result<Unmerged, git2::Error> {
     let head = repo.head().or_error()?;
     let main = head.shorthand().unwrap_or("HEAD").to_owned();
+    let head_tip = head.peel_to_commit().or_error()?.id();
+    let own = rebase::own_commits(repo, tip, head_tip, false).or_error()?;
+    let skipped = squash::skipped(repo, &own, head_tip).or_error()?;
     let mut walk = repo.revwalk().or_error()?;
     walk.push(tip).or_error()?;
-    walk.hide(head.peel_to_commit().or_error()?.id())
-        .or_error()?;
+    walk.hide(head_tip).or_error()?;
     let upstream = repo
         .find_branch(branch, BranchType::Local)
         .and_then(|local| return local.upstream())
@@ -117,9 +126,17 @@ fn unmerged(repo: &Repository, branch: &str, tip: Oid) -> Result<Unmerged, git2:
         None => {}
         Some(oid) => walk.hide(oid).or_error()?,
     }
+    let mut count = 0_usize;
+    for oid in walk {
+        let oid = oid.or_error()?;
+        if !skipped.iter().any(|commit| return commit.oid == oid) {
+            count = count.saturating_add(1);
+        }
+    }
     return Ok(Unmerged {
-        count: walk.count(),
+        count,
         main,
+        skipped,
         tip,
     });
 }
@@ -176,6 +193,21 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_with_a_squash_merge_loses_nothing() {
+        let (dir, repo) = repository();
+        let root = repo.refname_to_id(MAIN).unwrap();
+        let first = commit(&repo, FEATURE, "login", &[("a", "2")], &[root]);
+        let fix = commit(&repo, FEATURE, "fix", &[("a", "3")], &[first]);
+        let squash = commit(&repo, MAIN, "squash", &[("a", "3")], &[root]);
+        let found = plan(dir.path(), "feature").unwrap();
+        assert_eq!((found.count, found.skipped.len()), (0, 2));
+        assert_eq!(found.skipped[1].into, squash);
+        commit(&repo, FEATURE, "new", &[("a", "4")], &[fix]);
+        let more = plan(dir.path(), "feature").unwrap();
+        assert_eq!((more.count, more.skipped.len()), (1, 2), "a later commit");
+    }
+
+    #[test]
     fn a_branch_with_commits_of_its_own_tells_what_it_loses() {
         let (dir, repo) = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
@@ -186,6 +218,7 @@ mod tests {
             Unmerged {
                 count: 1,
                 main: "main".to_owned(),
+                skipped: Vec::new(),
                 tip: own
             }
         );

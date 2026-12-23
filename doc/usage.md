@@ -172,7 +172,8 @@ To take a project out of the list, open it, hover its name, then click "remove".
 ### Delete a branch
 Drag a local branch onto "delete branch" and confirm. It deletes the branch and its
 settings, such as its upstream. The confirmation gives the number of the commits that are not in the HEAD
-of the main worktree or in the upstream of the branch.
+of the main worktree or in the upstream of the branch. After a squash merge, it tells that the main worktree has the
+changes.
 
 The notification gives the last commit of the branch: `git branch <name> <commit>` brings it back.
 gitkree refuses the deletion, and changes nothing, when a worktree has the branch, or when a rebase
@@ -224,6 +225,10 @@ password. A branch without an upstream has no arrow: push it one time with `git 
 ### Rebase
 Drag a local branch onto the name of the other branch, local or remote. gitkree tells how many commits it
 will write again, and warns when they are already pushed. Click "Rebase" to confirm.
+
+After a squash merge, the other branch already has the changes of some commits, or of all of them. gitkree finds them
+and skips them: a rebase has no conflict with its own changes. The dialog shows the skipped commits with a line
+through them. When you changed the files during the squash merge, gitkree may not find them.
 
 The branch and its files change only when all the commits apply. With a conflict, nothing changes, and
 a notification gives the commit and the files: do this rebase with git.

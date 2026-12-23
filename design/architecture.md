@@ -23,6 +23,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, the new commits in memory, then the move of the branch. |
 | `gitkree/src/message_edit.rs` | Changes the message of a commit in the details. |
 | `gitkree-core/src/rewrite.rs` | Changes the commits of a branch: move, squash, message, revert. |
+| `gitkree-core/src/squash.rs` | Finds the commits that a [squash merge](decision/0033-skip-the-commits-of-a-squash-merge.md) already has. |
 | `gitkree-core/src/settings.rs` | Reads and writes the name and the upstream of a branch, and the URL of `origin`. |
 | `gitkree-core/src/tag.rs` | Creates a tag, and pushes it. |
 | `gitkree-core/src/undo.rs` | Puts a branch back where it was before an action. |
