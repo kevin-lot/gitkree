@@ -18,15 +18,15 @@ use crate::{
 pub(crate) const FONT: f32 = 12.0;
 /// The height of a button.
 pub(crate) const HEIGHT: f32 = theme::ROW_H;
+/// The size of an icon alone in its button.
+pub(crate) const ICON_FONT: f32 = 16.0;
+/// The width of a button with an icon alone.
+pub(crate) const ICON_W: f32 = 32.0;
 
 /// The most lines of a full text in a tooltip: a tooltip cannot scroll.
 const HINT_ROWS: usize = 12;
 /// The width of the full texts in a tooltip.
 const HINT_W: f32 = 700.0;
-/// The size of an icon alone in its button.
-const ICON_FONT: f32 = 16.0;
-/// The width of a button with an icon alone.
-const ICON_W: f32 = 32.0;
 /// The space on each side of the text.
 const PAD: f32 = theme::MEDIUM;
 
