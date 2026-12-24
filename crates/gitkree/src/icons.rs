@@ -24,19 +24,12 @@ pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
-/// A linked worktree, or a branch that is checked out in one.
-pub(crate) const LINKED_WORKTREE: &str = regular::LINK;
-/// A local branch that no worktree has.
-pub(crate) const LOCAL_BRANCH: &str = regular::LAPTOP;
-/// The main worktree: the first folder of the project.
-pub(crate) const MAIN_WORKTREE: &str = regular::HOUSE;
 /// The lines of a diff that only change their place.
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
-pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
 /// The split mode of a diff: the old text on the left, the new text on the right.
 pub(crate) const SPLIT: &str = regular::COLUMNS;
 /// The unified mode of a diff: the old and the new lines in one column.

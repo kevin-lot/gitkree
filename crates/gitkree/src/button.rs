@@ -27,6 +27,8 @@ pub(crate) const ICON_W: f32 = 32.0;
 const HINT_ROWS: usize = 12;
 /// The width of the full texts in a tooltip.
 const HINT_W: f32 = 700.0;
+/// The size of the icon of a link.
+const LINK_ICON_FONT: f32 = 14.0;
 /// The space on each side of the text.
 const PAD: f32 = theme::MEDIUM;
 
@@ -119,6 +121,71 @@ pub(crate) struct Hint<'text> {
     pub text: String,
 }
 
+/// A text without a background, with its icon after it. The pointer underlines the text.
+pub(crate) struct Link<'text> {
+    pub color: Color32,
+    pub font: egui::FontId,
+    /// Empty for a text alone.
+    pub icon: &'static str,
+    /// A long text goes on the next line. False cuts it with "…".
+    pub is_wrapped: bool,
+    pub text: &'text str,
+}
+
+impl Link<'_> {
+    pub(crate) fn show(self, ui: &mut egui::Ui) -> egui::Response {
+        let Self {
+            color,
+            font,
+            icon,
+            is_wrapped,
+            text,
+        } = self;
+        let icon_w = link_icon_width(icon);
+        let mut job = LayoutJob::simple(
+            text.to_owned(),
+            font,
+            color,
+            (ui.available_width() - icon_w).max(0.0),
+        );
+        if !is_wrapped {
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+        }
+        let galley = ui.painter().layout_job(job);
+        let size = egui::vec2(galley.size().x + icon_w, galley.size().y);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        response.widget_info(|| {
+            // A commit can have an empty title
+            let name = Some(text)
+                .filter(|title| return !title.is_empty())
+                .unwrap_or(icon);
+            return egui::WidgetInfo::labeled(egui::Role::Link, true, name);
+        });
+        let is_pointed = response.hovered();
+        let mut last = rect;
+        for row in &galley.rows {
+            last = row.rect().translate(rect.min.to_vec2());
+            if is_pointed {
+                let line = egui::Stroke::new(1.0, color);
+                ui.painter().hline(last.x_range(), last.bottom(), line);
+            }
+        }
+        ui.painter().galley(rect.min, galley, color);
+        if !icon.is_empty() {
+            // The icon follows the last word
+            ui.painter().text(
+                egui::pos2(last.right() + theme::SMALL, last.center().y),
+                egui::Align2::LEFT_CENTER,
+                icon,
+                egui::FontId::proportional(LINK_ICON_FONT),
+                link_icon_color(ui.visuals(), is_pointed),
+            );
+        }
+        return response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+}
+
 /// The background and the text of a drop button.
 struct DropColors {
     fill: Color32,
@@ -132,13 +199,14 @@ pub(crate) fn copy(
     text: &CopyText<'_>,
     copied: impl FnOnce() -> String,
 ) -> egui::Response {
-    let shown = RichText::new(text.shown).monospace();
-    let icon = RichText::new(icons::COPY).monospace();
-    let button = egui::Button::new((shown, icon))
-        .frame(false)
-        .gap(theme::SMALL)
-        .truncate();
-    let response = ui.add(button).on_hover_ui(|hint| copy_hint(hint, text));
+    let link = Link {
+        color: ui.visuals().text_color(),
+        font: egui::TextStyle::Monospace.resolve(ui.style()),
+        icon: icons::COPY,
+        is_wrapped: false,
+        text: text.shown,
+    };
+    let response = link.show(ui).on_hover_ui(|hint| copy_hint(hint, text));
     if response.clicked() {
         ui.copy_text(copied());
     }
@@ -243,11 +311,29 @@ fn drop_colors(visuals: &egui::Visuals, color: Option<Color32>, is_pointed: bool
     };
 }
 
+fn link_icon_color(visuals: &egui::Visuals, is_pointed: bool) -> Color32 {
+    if is_pointed {
+        return visuals.strong_text_color();
+    }
+    return visuals.weak_text_color();
+}
+
+/// The width of the icon of a link, with the space before it.
+fn link_icon_width(icon: &str) -> f32 {
+    if icon.is_empty() {
+        return 0.0;
+    }
+    return LINK_ICON_FONT + theme::SMALL;
+}
+
 #[cfg(test)]
 mod tests {
+    use egui_kittest::Harness;
+
     use super::*;
     use crate::screen::{
         Screen as _,
+        Tested,
         WINDOW,
         paint,
     };
@@ -300,6 +386,44 @@ mod tests {
             ..EndButtons::new("Commit", false)
         };
         assert_eq!(shown(form), ["on main", "Commit"]);
+    }
+
+    #[test]
+    fn link_puts_its_icon_after_the_last_word_and_the_pointer_underlines_each_line() {
+        let long = "a title with a lot of words ".repeat(8);
+        for is_wrapped in [false, true] {
+            let mut window = paint(egui::vec2(400.0, 300.0), long.clone(), |ui, text| {
+                let link = Link {
+                    color: ui.visuals().text_color(),
+                    font: egui::TextStyle::Body.resolve(ui.style()),
+                    icon: icons::EDIT,
+                    is_wrapped,
+                    text,
+                };
+                link.show(ui);
+            });
+            let lines = |shown: &Harness<'_, Tested<String, ()>>| {
+                return shown
+                    .output()
+                    .shapes
+                    .iter()
+                    .filter(|clipped| {
+                        return matches!(clipped.shape, egui::Shape::LineSegment { .. });
+                    })
+                    .count();
+            };
+            let texts = window.painted();
+            let (title, pencil) = (&texts[0], &texts[1]);
+            assert_eq!(title.is_cut, !is_wrapped);
+            assert_eq!(title.rows > 1, is_wrapped);
+            assert!(pencil.rect.right() <= 400.0, "{:?}", pencil.rect);
+            assert!(pencil.rect.bottom() <= title.rect.bottom() + 2.0);
+            assert!(pencil.rect.bottom() > title.rect.bottom() - 16.0);
+            assert_eq!(lines(&window), 0, "no line without the pointer");
+            let rows = title.rows;
+            window.move_to(title.rect.center());
+            assert_eq!(lines(&window), rows);
+        }
     }
 
     #[test]

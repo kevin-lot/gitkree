@@ -47,6 +47,8 @@ pub(crate) const RADIUS_DIALOG: CornerRadius = CornerRadius::same(12);
 /// The corners of a menu, of its rows and of a tooltip.
 pub(crate) const RADIUS_MENU: CornerRadius = CornerRadius::same(4);
 pub(crate) const RED: Color32 = Color32::from_rgb(226, 75, 74);
+/// Around the rows of a section, under its title.
+pub(crate) const ROWS_MARGIN: Margin = Margin::symmetric(8, 4);
 /// The height of a row, of a button and of a field.
 pub(crate) const ROW_H: f32 = 28.0;
 /// The space around the content of a section of the sidebar.
@@ -185,6 +187,13 @@ struct Grays {
     surface: Color32,
     text: Color32,
     weak: Color32,
+}
+
+/// The background of a title in a list: a little nearer to the color of the texts than a card.
+pub(crate) fn band(visuals: &egui::Visuals) -> Color32 {
+    return visuals
+        .window_fill
+        .lerp_to_gamma(visuals.text_color(), 0.05);
 }
 
 /// Changes the theme. The next frame shows it.
@@ -515,7 +524,7 @@ pub(crate) mod tests {
                 let found = contrast(ink(&visuals, color), tint(&visuals, color));
                 assert!(found >= 4.5, "{choice:?} {color:?} {found}");
             }
-            for back in [visuals.panel_fill, visuals.window_fill] {
+            for back in [visuals.panel_fill, visuals.window_fill, band(&visuals)] {
                 let found = contrast(visuals.weak_text_color(), back);
                 assert!(found >= least, "{choice:?} {back:?} {found}");
             }

@@ -17,7 +17,8 @@ From the top to the bottom:
 
 1. The short id on the left: a click copies the full id. On the same line, the ids of the parents
    on the right, in the color of the text, each with an arrow that goes up on its right: a click on
-   a parent goes to it. A parent that is not loaded is gray. A line separates them from the summary.
+   a parent goes to it. The pointer underlines an id. A parent that is not loaded is gray.
+   A line separates them from the summary.
 2. The summary.
 3. The description, with a line on its left. It takes the height of its text, up to 12 lines. The line below a
    long one changes this limit, to 8 lines at least, and the app keeps it.
@@ -30,7 +31,8 @@ The same space is above and below each separator ([0031](../decision/0031-one-sc
 panel stays after a restart and after an update of the app.
 
 ### Change the message
-The pencil, on the right of the title, puts the message in a text field. "Save" or Ctrl+Enter writes the
+A click on the title, or on the pencil after its last word, puts the message in a text field. The pointer underlines the
+title ([0049](../decision/0049-one-element-for-a-text-to-click.md)). "Save" or Ctrl+Enter writes the
 commit again, and "Cancel" forgets the text.
 
 - The pencil shows when a checked out branch has the commit, and when no merge is after it.
