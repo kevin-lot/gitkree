@@ -74,8 +74,9 @@ It is a toggle, as the pilcrow, and the app keeps it for the other files and aft
 
 - A block is moved when the diff deletes it in one place and adds it in another place. The two places are gray, and they
   keep their `-` and `+`.
-- The indentation can change, by the same characters for all the lines of the block. A line that goes out of a loop stays
-  red and green. The rest of the text and the line ending cannot change.
+- The indentation can change, by the same characters for all the lines of the block. A line of the block with a
+  different change, such as a line that goes out of a loop, stays red and green. The rest of the text and the line
+  ending cannot change.
 - A block has 20 letters or digits at least, as in git: a `}` alone is not moved.
 - A deleted block goes to one place: a second copy of it is a new text, and stays green.
 - A line that changes in a moved block stays red and green.

@@ -35,12 +35,10 @@ struct Candidate<'line> {
 }
 
 impl<'line> Candidate<'line> {
-    /// The two lines have the same text, and no other block has them.
+    /// The two lines have the same text, with any indentation.
     fn is_pair(added: &Self, deleted: &Self) -> bool {
         return added.kind == LineKind::Added
             && deleted.kind == LineKind::Deleted
-            && !added.is_moved
-            && !deleted.is_moved
             && added.has_crlf_mark == deleted.has_crlf_mark
             && added.text.len() <= MAX_LINE_BYTES
             && added.text == deleted.text;
@@ -90,8 +88,8 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
                 .push(position);
         }
     }
-    // For each distance between the two places, the end of the last block that is too small: its other lines give the
-    // same block again
+    // For each distance between the two places, the end of the last block that is refused: its other lines give the same
+    // block again
     let mut refused: HashMap<usize, usize> = HashMap::new();
     for (position, line) in lines.iter().enumerate() {
         let mut longest: Option<Block> = None;
@@ -108,7 +106,9 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
             }
             let length = longest.as_ref().map_or(0, |block| return block.added.len());
             match block_around(&candidates, position, *deleted) {
-                Some(block) if !is_large(&candidates, &block) => {
+                Some(block)
+                    if !is_large(&candidates, &block) || is_shifted(&candidates, &block) =>
+                {
                     refused.insert(distance, block.added.end);
                 }
                 Some(block) if block.added.len() > length => longest = Some(block),
@@ -139,7 +139,9 @@ fn block_around(candidates: &[Candidate<'_>], added: usize, deleted: usize) -> O
     .or_none()?;
     let is_same = |new: &Candidate<'_>, old: &Candidate<'_>| {
         // A blank line often has no indentation
-        return Candidate::is_pair(new, old)
+        return !new.is_moved
+            && !old.is_moved
+            && Candidate::is_pair(new, old)
             && (new.text.is_empty() || Shift::between(new, old) == Some(shift));
     };
     let (above_added, below_added) = candidates.split_at_checked(added).or_none()?;
@@ -177,6 +179,28 @@ fn is_large(candidates: &[Candidate<'_>], block: &Block) -> bool {
         .filter(|character| return character.is_alphanumeric())
         .nth(MIN_BLOCK_CHARS.saturating_sub(1))
         .is_some();
+}
+
+/// The block touches a moved block in the two places. The two are the parts of one block, and the indentation of this
+/// part changes in a different way: this is a real change.
+fn is_shifted(candidates: &[Candidate<'_>], block: &Block) -> bool {
+    let above = block
+        .added
+        .start
+        .checked_sub(1)
+        .zip(block.deleted.start.checked_sub(1));
+    let below = Some((block.added.end, block.deleted.end));
+    return [above, below]
+        .into_iter()
+        .flatten()
+        .any(|(added, deleted)| {
+            return candidates
+                .get(added)
+                .zip(candidates.get(deleted))
+                .is_some_and(|(new, old)| {
+                    return new.is_moved && old.is_moved && Candidate::is_pair(new, old);
+                });
+        });
 }
 
 #[cfg(test)]
@@ -253,6 +277,19 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn a_long_line_that_leaves_a_loop_is_a_change() {
+        let save = "save_the_total_of_the_cart(total)";
+        let block = format!(
+            "-for item in cart.items_of_the_shop:\n-    total += item.price\n-    {save}\n x"
+        );
+        let after =
+            format!("+for item in cart.items_of_the_shop:\n+    total += item.price\n+{save}");
+        assert_eq!(moved(&format!("{block}\n{after}")), "mm. mm.");
+        // Alone, the line is a block with a new indentation
+        assert_eq!(moved(&format!("-    {save}\n x\n+{save}")), "m m");
     }
 
     #[test]
