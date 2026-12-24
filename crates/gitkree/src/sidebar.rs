@@ -1,6 +1,7 @@
 //! The items of the open project in the sidebar: a section for each worktree with its branch, then one for the
 //! local branches that no worktree has, then one for each remote. The background of its title divides it from the one before.
 
+use gitkree_core::positions::WorktreeIndex;
 use std::collections::BTreeMap;
 
 use eframe::egui::layers::ShapeIdx;
@@ -193,8 +194,7 @@ struct RowResponse {
 struct Slot<'snap> {
     /// None when the HEAD has no commit.
     item: Option<&'snap Item>,
-    /// The position of the worktree in the snapshot: 0 is the main worktree.
-    position: usize,
+    position: WorktreeIndex,
     worktree: &'snap WorktreeInfo,
 }
 
@@ -451,7 +451,7 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
 
 /// What a click or a double-click on a row asks for. The double-click wins.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
-    let is_switch = response.double_clicked() && item.worktree != Some(0);
+    let is_switch = response.double_clicked() && item.worktree != Some(WorktreeIndex::MAIN);
     let switch = item
         .full_name()
         .filter(|_| return is_switch)
@@ -561,7 +561,8 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
         .iter()
         .enumerate()
         .filter(|(_, worktree)| return !worktree.prunable)
-        .map(|(position, worktree)| {
+        .map(|(place, worktree)| {
+            let position = WorktreeIndex::new(place);
             return Slot {
                 item: snap
                     .items
@@ -872,7 +873,7 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Proj
 
 /// The badge at the end of the title of a slot: the main worktree tells that worktrees are missing.
 fn slot_badge(snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<Badge> {
-    return (slot.position == 0)
+    return (slot.position == WorktreeIndex::MAIN)
         .then(|| return prune_badge(missing_count(snap)))
         .flatten();
 }
@@ -886,7 +887,8 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     });
     let folder = worktree.path.to_string();
     // Only the main worktree has no drag: nothing removes it
-    let kind = (slot.position != 0).then(|| return DragKind::Worktree(worktree.path.clone()));
+    let kind = (slot.position != WorktreeIndex::MAIN)
+        .then(|| return DragKind::Worktree(worktree.path.clone()));
     let is_moved = kind
         .as_ref()
         .is_some_and(|kind| return is_dragged(ui, snap, kind));
@@ -981,7 +983,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
 
 /// The title of a slot: a linked worktree has the name of its folder.
 fn slot_title(slot: &Slot<'_>) -> String {
-    if slot.position == 0 {
+    if slot.position == WorktreeIndex::MAIN {
         return MAIN_TITLE.to_owned();
     }
     return folder_name(&slot.worktree.path);
@@ -1147,6 +1149,7 @@ mod tests {
     use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::ProjectPath;
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
     use std::slice::from_ref;
@@ -1362,7 +1365,7 @@ mod tests {
             kind,
             name: item_name(key).to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
-            worktree,
+            worktree: worktree.map(WorktreeIndex::new),
         };
     }
 
@@ -1401,8 +1404,8 @@ mod tests {
         assert_eq!(
             slots,
             [
-                (0, Some(item_key("refs/heads/main"))),
-                (1, Some(item_key("/wt/spike"))),
+                (WorktreeIndex::MAIN, Some(item_key("refs/heads/main"))),
+                (WorktreeIndex::new(1), Some(item_key("/wt/spike"))),
             ],
             "a missing worktree has no slot"
         );
@@ -1578,7 +1581,7 @@ mod tests {
         branch.divergence = Some(Divergence::default());
         let slot = Slot {
             item: Some(&branch),
-            position: 1,
+            position: WorktreeIndex::new(1),
             worktree: &spike,
         };
         assert_eq!(

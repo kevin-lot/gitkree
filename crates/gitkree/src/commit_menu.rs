@@ -66,7 +66,7 @@ struct MenuParts {
 pub(crate) fn checked_out(snap: &RepoSnapshot, item: &Item) -> Option<BranchName> {
     let worktree = item
         .worktree
-        .and_then(|position| return snap.worktrees.get(position))
+        .and_then(|position| return snap.worktrees.get(position.get()))
         .or_none()?;
     if worktree.prunable {
         return None;
@@ -364,6 +364,8 @@ pub(crate) mod tests {
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::ProjectPath;
     use gitkree_core::paths::WorktreePath;
+    use gitkree_core::positions::CommitIndex;
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
@@ -446,7 +448,7 @@ pub(crate) mod tests {
                 kind,
                 name: key.to_owned(),
                 tip: oid(tip),
-                worktree,
+                worktree: worktree.map(WorktreeIndex::new),
             };
         };
         let worktree = |name: &str, head: u8| {
@@ -466,8 +468,8 @@ pub(crate) mod tests {
             index: commits
                 .iter()
                 .enumerate()
-                .map(|(row, found)| return (found.oid, row))
-                .collect::<HashMap<Oid, usize>>(),
+                .map(|(row, found)| return (found.oid, CommitIndex::new(row)))
+                .collect::<HashMap<Oid, CommitIndex>>(),
             commits,
             git_dir: GitFolder::new(""),
             graph: Layout::default(),

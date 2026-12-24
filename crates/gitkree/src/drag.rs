@@ -174,7 +174,7 @@ pub(crate) fn holder<'snap>(
         .find(|item| return local.is_some() && item.local_branch() == local)
         .and_then(|item| return item.worktree)
         .or_none()?;
-    return snap.worktrees.get(position);
+    return snap.worktrees.get(position.get());
 }
 
 /// The short name of a local branch, or of the local branch that a remote branch gives.
@@ -288,6 +288,7 @@ fn reason_id() -> egui::Id {
 mod tests {
     use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
@@ -368,7 +369,7 @@ mod tests {
                 kind: ItemKind::LocalBranch,
                 name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
-                worktree,
+                worktree: worktree.map(WorktreeIndex::new),
             };
         };
         return RepoSnapshot {

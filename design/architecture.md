@@ -16,7 +16,7 @@ How gitkree is built, and the rules for new code.
 |---|---|
 | `gitkree/src/main.rs` | Reads the arguments (`--dump`, `--version`, paths) and starts eframe. |
 | `gitkree-core/src/git.rs` | Loads a repository with `git2`: worktrees, refs, the items of the sidebar, revwalk, and the reach masks. |
-| `gitkree-core/src/names.rs` | The types of the names of git: a branch, a remote, a tag, a full name. Each `new` checks the name. |
+| `gitkree-core/src/names.rs` | The types of the names of git: a branch, a remote and its URL, a tag, a full name, an upstream, a worktree. |
 | `gitkree-core/src/checkout.rs` | Switches the main worktree to a branch. |
 | `gitkree-core/src/delete_remote_branch.rs` | Deletes a branch of a remote: the plan, then the push. |
 | `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
@@ -33,6 +33,8 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/changes.rs` | Gives the files that a commit changes, and the files of a worktree that are not committed. |
 | `gitkree-core/src/people.rs` | Gives the author, the committer and the co-authors of a commit. |
 | `gitkree-core/src/colors.rs` | Gives each branch the number of its color. |
+| `gitkree-core/src/paths.rs` | The types of the paths: a project, a worktree, a git folder, a file of a repository. |
+| `gitkree-core/src/positions.rs` | The types of the positions in the lists of a snapshot. |
 | `gitkree-core/src/file_diff.rs` | Gives the diff of one file, committed or not. |
 | `gitkree-core/src/git_command.rs` | The `git` commands that the footer shows: the ones that ran, and the equivalent of what libgit2 does. |
 | `gitkree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
@@ -71,7 +73,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/tag_dialog.rs` | The dialog of a new tag. |
 | `gitkree/src/window.rs` | The [window](decision/0045-one-window-for-the-dialogs.md) of all the dialogs: title, buttons, Enter, Esc, and the answer to the app. |
 | `gitkree/src/worktree_dialog.rs` | The dialog of a new worktree: its name, or the name of its new branch. |
-| `gitkree/src/worktree_pattern.rs` | Gives the folder of a new worktree from the pattern of the options. |
+| `gitkree/src/worktree_pattern.rs` | Checks the pattern of the options, and gives the folder of a new worktree from it. |
 | `gitkree/src/side_panel.rs` | The panels on the two sides, with the [widths](decision/0032-save-the-widths-of-the-panels.md) that the user chose. |
 | `gitkree/src/sidebar.rs` | The items of a project in the sidebar: the worktree slots, the branches, the remote branches. |
 | `gitkree/src/notifications.rs` | The queue of the notifications, their time, and their card. |

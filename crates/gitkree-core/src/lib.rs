@@ -18,6 +18,7 @@ pub mod names;
 pub mod paths;
 pub mod people;
 pub mod pick;
+pub mod positions;
 pub mod pull;
 pub mod push;
 pub mod rebase;

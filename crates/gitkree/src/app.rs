@@ -1,5 +1,7 @@
 //! Application state and panels: projects/worktrees, graph, commit details.
 
+use gitkree_core::positions::RowIndex;
+use gitkree_core::positions::WorktreeIndex;
 use std::collections::{
     BTreeMap,
     BTreeSet,
@@ -241,13 +243,13 @@ pub(crate) struct GitkreeApp {
     picker: FolderPicker,
     projects: Projects,
     /// The row of the graph to bring into the view with the least scroll.
-    reveal_row: Option<usize>,
+    reveal_row: Option<RowIndex>,
     /// The file list brings the selected file into the view: the keyboard selected it.
     reveals_file: bool,
     /// The data that stays after a restart.
     saved: Persisted,
     /// The row of the graph to show.
-    scroll_to: Option<usize>,
+    scroll_to: Option<RowIndex>,
     selected: Option<ChangeSet>,
     system_theme: SystemTheme,
     /// The branches that can get a new message for the last commit that the details showed.
@@ -353,7 +355,7 @@ impl GitkreeApp {
         let commit = match snap
             .index
             .get(&oid)
-            .and_then(|&row| return snap.commits.get(row))
+            .and_then(|&row| return snap.commits.get(row.get()))
         {
             None => return,
             Some(commit) => commit,
@@ -1885,7 +1887,7 @@ struct ListedFile {
 /// A row of the graph, and what it selects: the uncommitted changes of a worktree, or a commit.
 struct NextRow {
     change_set: ChangeSet,
-    row: usize,
+    row: RowIndex,
 }
 
 /// The selected file, and its diff.
@@ -1972,7 +1974,7 @@ struct Targets {
 /// The item of a worktree, and the row of its last commit.
 struct WorktreeItem<'snap> {
     item: &'snap Item,
-    row: Option<usize>,
+    row: Option<RowIndex>,
 }
 
 /// The small button that stages or unstages the file of a row.
@@ -2668,14 +2670,14 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
     let current = selected.and_then(|change_set| return row_of(snap, change_set));
     let row = match (current, step) {
         (None, _) => 0,
-        (Some(at), Step::Back) => at.checked_sub(1).or_none()?,
-        (Some(at), Step::Forward) => at.saturating_add(1),
+        (Some(at), Step::Back) => at.get().checked_sub(1).or_none()?,
+        (Some(at), Step::Forward) => at.get().saturating_add(1),
     };
     let change_set = match row.checked_sub(snap.uncommitted.len()) {
         None => snap
             .uncommitted
             .get(row)
-            .and_then(|uncommitted| return snap.worktrees.get(uncommitted.worktree))
+            .and_then(|uncommitted| return snap.worktrees.get(uncommitted.worktree.get()))
             .map(|worktree| return ChangeSet::Worktree(worktree.path.clone())),
         Some(position) => snap
             .commits
@@ -2685,7 +2687,7 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
     return change_set.map(|found| {
         return NextRow {
             change_set: found,
-            row,
+            row: RowIndex::new(row),
         };
     });
 }
@@ -2909,7 +2911,9 @@ fn project_title(
 fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
     let active = active_commits(snap);
     let commits = snap.commits.iter().map(|commit| {
-        let color = snap.color(commit).map_or(0, git::mask_bit);
+        let color = snap
+            .color(commit)
+            .map_or(0, |found| return git::mask_bit(found.get()));
         if active.contains(&commit.oid) {
             return color | ACTIVE;
         }
@@ -2921,17 +2925,21 @@ fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
 }
 
 /// The row of the graph of a selection.
-fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
+fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<RowIndex> {
     match change_set {
         ChangeSet::Commit(oid) => return snap.graph_row(*oid),
         ChangeSet::Commits(range) => return snap.graph_row(range.newest),
         ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
-            return snap.uncommitted.iter().position(|uncommitted| {
-                return snap
-                    .worktrees
-                    .get(uncommitted.worktree)
-                    .is_some_and(|worktree| return worktree.path == *folder);
-            });
+            return snap
+                .uncommitted
+                .iter()
+                .position(|uncommitted| {
+                    return snap
+                        .worktrees
+                        .get(uncommitted.worktree.get())
+                        .is_some_and(|worktree| return worktree.path == *folder);
+                })
+                .map(RowIndex::new);
         }
     }
 }
@@ -2972,7 +2980,7 @@ fn uncommitted_rows<'snap>(
         .uncommitted
         .iter()
         .filter_map(|uncommitted| {
-            let worktree = snap.worktrees.get(uncommitted.worktree).or_none()?;
+            let worktree = snap.worktrees.get(uncommitted.worktree.get()).or_none()?;
             let item = snap
                 .items
                 .iter()
@@ -3034,6 +3042,7 @@ fn worktree_item<'snap>(
         .worktrees
         .iter()
         .position(|worktree| return worktree.path == *folder)
+        .map(WorktreeIndex::new)
         .or_none()?;
     let item = snap
         .items
@@ -3053,7 +3062,7 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
             let color = snap
                 .items
                 .iter()
-                .find(|item| return item.worktree == Some(position))
+                .find(|item| return item.worktree == Some(WorktreeIndex::new(position)))
                 .and_then(|item| return sidebar::tip_color(ui.visuals(), snap, item.tip))
                 .unwrap_or_else(|| return ui.visuals().text_color());
             ui.label(RichText::new(worktree.name.as_str()).color(color))
@@ -3067,6 +3076,11 @@ mod tests {
     use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::RepoFilePath;
+    use gitkree_core::positions::ColorIndex;
+    use gitkree_core::positions::CommitIndex;
+    use gitkree_core::positions::ItemIndex;
+    use gitkree_core::positions::RowIndex;
+    use gitkree_core::positions::WorktreeIndex;
     use std::path::Path;
     use std::path::PathBuf;
     use std::thread;
@@ -3211,7 +3225,7 @@ mod tests {
         let project = ProjectPath::new("/project");
         let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let mut snap = empty_snapshot(&project);
-        snap.index = HashMap::from([(shown, 0), (other, 1)]);
+        snap.index = HashMap::from([(shown, CommitIndex::new(0)), (other, CommitIndex::new(1))]);
         let mut app = empty_app();
         let open_path = |shown_app: &GitkreeApp| {
             return shown_app
@@ -3604,8 +3618,8 @@ mod tests {
         let mut snap = empty_snapshot(path);
         snap.items = vec![item("main", Some(0))];
         snap.uncommitted = vec![Uncommitted {
-            line_end: 1,
-            worktree: 0,
+            line_end: RowIndex::new(1),
+            worktree: WorktreeIndex::MAIN,
         }];
         snap.worktrees = vec![WorktreeInfo {
             branch: None,
@@ -4050,7 +4064,7 @@ mod tests {
             kind: ItemKind::Worktree,
             name: name.to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
-            worktree,
+            worktree: worktree.map(WorktreeIndex::new),
         };
     }
 
@@ -4063,11 +4077,11 @@ mod tests {
         );
         let row = |oid: Oid, owner: Option<usize>| {
             let mut found = git_commit(oid);
-            found.owner = owner;
+            found.owner = owner.map(ItemIndex::new);
             return found;
         };
         snap.commits = vec![row(feature, Some(0)), row(main, None)];
-        snap.index = HashMap::from([(feature, 0), (main, 1)]);
+        snap.index = HashMap::from([(feature, CommitIndex::new(0)), (main, CommitIndex::new(1))]);
         let tip = |name: &str, oid: Oid| {
             let mut found = item(name, None);
             found.tip = oid;
@@ -4078,9 +4092,9 @@ mod tests {
             tip("main", main),
             tip("origin/feature", feature),
         ];
-        snap.colors = vec![Some(3), None, None];
+        snap.colors = vec![Some(ColorIndex::new(3)), None, None];
         let visuals = egui::Visuals::dark();
-        let color = Some(branch_color(&visuals, 3));
+        let color = Some(branch_color(&visuals, ColorIndex::new(3)));
         let colors: Vec<_> = snap
             .items
             .iter()
@@ -4618,7 +4632,7 @@ mod tests {
             Oid::from_bytes(&[2; 20]).unwrap(),
         );
         snap.commits = vec![git_commit(first), git_commit(second)];
-        snap.index = HashMap::from([(first, 0), (second, 1)]);
+        snap.index = HashMap::from([(first, CommitIndex::new(0)), (second, CommitIndex::new(1))]);
         let worktree = ChangeSet::Worktree(project.main_worktree());
         let mut app = empty_app();
         app.navigate(&snap, Navigation::Row(Step::Forward));
@@ -4628,7 +4642,7 @@ mod tests {
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::Row(Step::Forward));
         assert_eq!(app.selected, Some(ChangeSet::Commit(first)));
-        assert_eq!(app.reveal_row, Some(1));
+        assert_eq!(app.reveal_row, Some(RowIndex::new(1)));
         app.close_old_diff(Some(&snap));
         assert!(app.diff.is_none(), "a new row has no selected file");
         app.navigate(&snap, Navigation::Row(Step::Forward));
@@ -4641,7 +4655,7 @@ mod tests {
         let staged = ChangeSet::Staged(project.main_worktree());
         assert_eq!(
             next_row(&snap, Some(&staged), Step::Forward).map(|next| return next.row),
-            Some(1)
+            Some(RowIndex::new(1))
         );
     }
 

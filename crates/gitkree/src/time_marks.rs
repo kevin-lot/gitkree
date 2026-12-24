@@ -1,5 +1,6 @@
 //! The time marks of the history: where the commits become older than an hour, a day, a month…
 
+use gitkree_core::positions::CommitIndex;
 use std::collections::BTreeMap;
 
 /// The ages that get a mark, in seconds. After them, each year gets one.
@@ -48,16 +49,16 @@ struct Unit {
     seconds: i64,
 }
 
-/// The text of the mark above each row that starts an age. `times` gives the time of each row.
+/// The text of the mark above each row that starts an age. `times` gives the time of each commit.
 /// The graph can put a recent commit below an old one: an age has its mark one time only.
-pub(crate) fn marks(times: impl Iterator<Item = i64>, now: i64) -> BTreeMap<usize, String> {
+pub(crate) fn marks(times: impl Iterator<Item = i64>, now: i64) -> BTreeMap<CommitIndex, String> {
     let mut oldest = 0;
     let mut marks = BTreeMap::new();
     for (row, time) in times.enumerate() {
         let age = marked_age(now.saturating_sub(time));
         if age > oldest {
             oldest = age;
-            marks.insert(row, text(age));
+            marks.insert(CommitIndex::new(row), text(age));
         }
     }
     return marks;
@@ -93,6 +94,7 @@ fn text(age: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gitkree_core::positions::CommitIndex;
 
     const NOW: i64 = 1_800_000_000;
 
@@ -100,7 +102,7 @@ mod tests {
     fn a_gap_has_only_the_mark_of_its_oldest_age() {
         assert_eq!(
             texts(&[20 * 60, 8 * DAY]),
-            BTreeMap::from([(1, "1 week ago".to_owned())])
+            BTreeMap::from([(CommitIndex::new(1), "1 week ago".to_owned())])
         );
     }
 
@@ -109,7 +111,7 @@ mod tests {
         assert!(texts(&[HOUR - 1]).is_empty());
         assert_eq!(
             texts(&[HOUR]),
-            BTreeMap::from([(0, "1 hour ago".to_owned())])
+            BTreeMap::from([(CommitIndex::new(0), "1 hour ago".to_owned())])
         );
     }
 
@@ -117,7 +119,10 @@ mod tests {
     fn a_recent_commit_below_an_old_one_adds_no_mark() {
         assert_eq!(
             texts(&[DAY, HOUR, DAY, 3 * DAY]),
-            BTreeMap::from([(0, "1 day ago".to_owned()), (3, "3 days ago".to_owned())])
+            BTreeMap::from([
+                (CommitIndex::new(0), "1 day ago".to_owned()),
+                (CommitIndex::new(3), "3 days ago".to_owned())
+            ])
         );
     }
 
@@ -157,7 +162,7 @@ mod tests {
     }
 
     /// The rows and the texts of the marks, for commits of these ages.
-    fn texts(ages: &[i64]) -> BTreeMap<usize, String> {
+    fn texts(ages: &[i64]) -> BTreeMap<CommitIndex, String> {
         return marks(ages.iter().map(|age| return NOW.saturating_sub(*age)), NOW);
     }
 }

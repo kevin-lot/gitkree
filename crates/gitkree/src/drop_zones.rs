@@ -261,6 +261,7 @@ mod tests {
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::ProjectPath;
     use gitkree_core::paths::WorktreePath;
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
     use egui_kittest::Harness;
@@ -504,7 +505,7 @@ mod tests {
                 kind: ItemKind::LocalBranch,
                 name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
-                worktree,
+                worktree: worktree.map(WorktreeIndex::new),
             };
         };
         return RepoSnapshot {
