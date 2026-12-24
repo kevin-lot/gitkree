@@ -8,8 +8,8 @@ the footer. Only the folder had a line under it with the pointer. The title of a
 panel, far from a short title, and a click on the title did nothing.
 
 ## Decision
-`button::Link` draws all of them: a text without a background, and its icon after the last word. The pointer underlines
-each line of the text, and gives a stronger color to the icon. The text and the icon are one place to click.
+`button::Link` draws all of them: a text without a background, and its icon after the last word. The pointer, or
+the focus of the keyboard, underlines each line of the text, and gives a stronger color to the icon. The text and the icon are one place to click.
 
 - The title of a commit is one, with the pencil: a click opens the field of the message.
 - `button::copy` ([0041](0041-one-element-for-a-text-to-copy.md)) uses it, and adds the tooltip and the copy.

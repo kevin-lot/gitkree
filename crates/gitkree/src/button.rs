@@ -121,7 +121,7 @@ pub(crate) struct Hint<'text> {
     pub text: String,
 }
 
-/// A text without a background, with its icon after it. The pointer underlines the text.
+/// A text without a background, with its icon after it. The pointer or the focus of the keyboard underlines the text.
 pub(crate) struct Link<'text> {
     pub color: Color32,
     pub font: egui::FontId,
@@ -162,7 +162,7 @@ impl Link<'_> {
                 .unwrap_or(icon);
             return egui::WidgetInfo::labeled(egui::Role::Link, true, name);
         });
-        let is_pointed = response.hovered();
+        let is_pointed = response.hovered() || response.has_focus();
         let mut last = rect;
         for row in &galley.rows {
             last = row.rect().translate(rect.min.to_vec2());
@@ -421,8 +421,14 @@ mod tests {
             assert!(pencil.rect.bottom() > title.rect.bottom() - 16.0);
             assert_eq!(lines(&window), 0, "no line without the pointer");
             let rows = title.rows;
-            window.move_to(title.rect.center());
+            let (inside, outside) = (title.rect.center(), egui::pos2(390.0, 290.0));
+            window.move_to(inside);
             assert_eq!(lines(&window), rows);
+            window.click_at(inside);
+            window.move_to(outside);
+            assert_eq!(lines(&window), 0, "a click leaves no line");
+            window.press(egui::Key::Tab);
+            assert_eq!(lines(&window), rows, "the focus");
         }
     }
 
