@@ -1,0 +1,54 @@
+# Remotes
+- Date: 2026-12-24
+- Status: accepted
+
+## Context
+The fetch, the pull and the push needed a terminal, in the folder of each branch.
+
+## Feature
+
+### Fetch
+"fetch" on the title of the open project fetches each remote, and removes the branches that a server does not have any
+more. A remote that fails does not stop the others. The app never fetches by itself.
+
+A spinner replaces the button during a fetch, a pull, a push or a deletion. The user can continue to work, but a
+second one of these actions is not possible before the end.
+
+### Pull
+`↓ 5` is a button. It fetches the remote of the upstream first.
+
+| Case | Result |
+|---|---|
+| No commit of its own | The branch and its files move forward. |
+| Commits of its own, `↑ 2 ↓ 5` | The [rebase](branches.md#rebase) dialog opens with its plan. |
+| The pull would lose a change that is not committed | Refused, with the names of the files. |
+
+### Push
+`↑ 2` is a button. Under the pointer, a word tells what it does.
+
+| Case | Word | Result |
+|---|---|---|
+| Only commits to push | `push` | The push, to the remote of the upstream. |
+| Commits to pull too | `pull first` | The pull, with its rebase to confirm. |
+| Pushed commits that a rebase wrote again | `force push…` | A dialog gives the commits that the remote loses and gets. |
+
+- The main branch never has `force push…`.
+- A branch whose upstream has a different name is refused.
+- The hook `pre-push` runs in the worktree of the branch, or in the main worktree when none has it.
+
+### Delete a branch
+- The dialog fetches the remote, then gives the number of the commits that are lost, and the local branch that keeps
+  them.
+- The user types the name of the branch, then clicks "Delete on origin". Enter does not delete.
+- The local branch stays. The main branch cannot be deleted.
+- When a person pushed on the branch since the fetch of the dialog, the deletion is refused.
+
+### URL of origin
+"edit url" shows during a drag of the title "origin branches". Without `origin`, the title of the open project has the
+word "add origin". The app does not test the URL, and no text shows it: it can have a password.
+
+## Examples
+Good: the user rebases `feat/login`, which is already pushed. The row shows `↑ 3 ↓ 1`, and the button is `force push…`.
+
+Bad: a colleague pushed a commit on `feat/cart`, and the button is `force push…`: the push would lose this commit. The
+button must be `pull first`.

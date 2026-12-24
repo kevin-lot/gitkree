@@ -1,0 +1,48 @@
+# Window
+- Date: 2026-12-24
+- Status: accepted
+
+## Context
+The user must know which project is active, what the last action did, and how to do it with git.
+
+## Feature
+
+### Footer
+A thin line at the bottom shows the active project.
+
+- On the left: its name, the branch of the main worktree, the number of the commits, and its folder. A click opens the
+  folder in the file manager. A right-click has "Copy path".
+- On the right: the last `git` command of the project. A click copies the full command.
+- The tooltip of the command tells "run by git", or "equivalent command: gitkree did it with libgit2".
+- An action with more than one command shows the last one, and `+1` for the others.
+- A command that failed also shows. The equivalent of a refused action does not show.
+
+### Notifications
+A notification is a card at the bottom right, with the name of the project and the text. An error is red.
+
+| Kind | Time on the screen |
+|---|---|
+| Information | 5 s |
+| Error, or a card with "undo" | 10 s |
+
+- The pointer on the card stops the time.
+- One card shows at a time. The next one waits for its end.
+- An action gives no notification when it starts: the user knows it.
+
+### Theme
+The gear opens the options.
+
+| List | Choices |
+|---|---|
+| Theme | Auto (the default), Light, Dark |
+| Contrast | Normal (the default), High |
+
+- Auto follows a change of the system at once. When the system gives no theme, Auto is dark.
+- A click on a choice shows the theme at once. "Save" keeps it. "Cancel" and Esc bring the old theme back.
+
+## Examples
+Good: two switches are refused one after the other. The first refusal shows for 10 s, then the second one takes its
+place for 10 s.
+
+Bad: the footer shows the branch of the selected worktree. The user cannot know the branch of the main worktree, which
+is the one that a double-click changes.

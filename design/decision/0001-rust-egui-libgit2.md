@@ -1,6 +1,6 @@
 # 0001. A native Rust app with egui and a static libgit2
 - Date: 2026-12-08
-- Status: draft
+- Status: accepted
 
 ## Context
 The git clients show one repository at a time, and they show the worktrees badly. The user works
