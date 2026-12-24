@@ -13,6 +13,7 @@ use std::path::{
     Path,
     PathBuf,
 };
+use std::rc::Rc;
 
 use eframe::egui::text::{
     LayoutJob,
@@ -87,6 +88,10 @@ use crate::options_dialog::{
     OptionsDialog,
 };
 use crate::project_order;
+use crate::projects::{
+    Project,
+    Projects,
+};
 use crate::rebase_dialog::commits_text;
 use crate::report::{
     self,
@@ -136,7 +141,6 @@ use gitkree_core::git::{
     CommitRow,
     Item,
     ItemKind,
-    LoadError,
     RepoSnapshot,
 };
 use gitkree_core::git_command::GitCommand;
@@ -237,7 +241,7 @@ pub(crate) struct GitkreeApp {
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
-    repos: BTreeMap<PathBuf, Repo>,
+    projects: Projects,
     /// The row of the graph to bring into the view with the least scroll.
     reveal_row: Option<usize>,
     /// The file list brings the selected file into the view: the keyboard selected it.
@@ -274,7 +278,7 @@ impl GitkreeApp {
             colors: HashMap::new(),
             commands: HashMap::new(),
             saved,
-            repos: BTreeMap::new(),
+            projects: Projects::default(),
             picker: FolderPicker::new(cc.egui_ctx.clone()),
             worker,
             selected: None,
@@ -304,6 +308,12 @@ impl GitkreeApp {
             app.add_project(path);
         }
         return Ok(app);
+    }
+
+    /// The snapshot of the open project, when the worker read it. A panel keeps it while it changes the app.
+    fn active_snapshot(&self) -> Option<Rc<RepoSnapshot>> {
+        let project = self.saved.active.as_ref().or_none()?;
+        return self.projects.snapshot(project).cloned();
     }
 
     fn add_project(&mut self, path: PathBuf) {
@@ -502,24 +512,18 @@ impl GitkreeApp {
             (Some(project), Some(below)) => (project, below),
         };
         let shown = drop_zones::pinned(below, list);
-        let dropped = match self.repos.get(&project) {
-            None | Some(Loaded::Error(_) | Loaded::Loading) => None,
-            Some(Loaded::Ready(snap)) => drop_zones::show(ctx, shown, snap),
-        };
+        let dropped = self
+            .projects
+            .snapshot(&project)
+            .and_then(|snap| return drop_zones::show(ctx, shown, snap));
         self.open_dropped(&project, dropped);
     }
 
     /// The branch and the project of the example in the options.
     fn example(&self) -> Example {
-        let state = self
-            .saved
-            .active
-            .as_ref()
-            .and_then(|project| return self.repos.get(project));
-        match state {
-            None | Some(Loaded::Error(_) | Loaded::Loading) => return Example::default(),
-            Some(Loaded::Ready(snap)) => return Example::of(snap),
-        }
+        return self
+            .active_snapshot()
+            .map_or_default(|snap| return Example::of(&snap));
     }
 
     /// Ends the change of a message. A refused change keeps the text of the user.
@@ -589,18 +593,13 @@ impl GitkreeApp {
     /// The line at the bottom of the window: the active project, the branch of its main worktree and
     /// the number of commits on the left, its folder on the right.
     fn footer(&mut self, ui: &mut egui::Ui) {
-        let snap = match self
-            .saved
-            .active
-            .as_ref()
-            .and_then(|active| return self.repos.get(active))
-        {
-            None | Some(Loaded::Error(_) | Loaded::Loading) => {
+        let snap = match self.active_snapshot() {
+            None => {
                 // The footer keeps its height without a project
                 ui.label(" ");
                 return;
             }
-            Some(Loaded::Ready(snap)) => snap,
+            Some(snap) => snap,
         };
         let commands = self.commands.get(&snap.path).map_or_default(Vec::as_slice);
         let mut action = None;
@@ -608,7 +607,7 @@ impl GitkreeApp {
         ui.horizontal(|line| {
             // The text has its own spaces around each "·"
             line.spacing_mut().item_spacing.x = 0.0;
-            line.label(RichText::new(format!("{}   ·   ", footer_text(snap))).weak());
+            line.label(RichText::new(format!("{}   ·   ", footer_text(&snap))).weak());
             let mut folder_w = line.available_width();
             // The last command keeps the other half
             if !commands.is_empty() {
@@ -760,18 +759,11 @@ impl GitkreeApp {
     /// Moves the selection of the active project with a key. The keys act on the selection of this
     /// frame, without the diff of an old selection.
     fn navigate_active(&mut self, key: Option<Navigation>) {
-        let active = self.saved.active.clone();
-        let taken = self.take_active_snapshot();
-        self.close_old_diff(taken.as_deref());
-        match (active, taken, key) {
-            (Some(project), Some(snap), pressed) => {
-                match pressed {
-                    None => {}
-                    Some(navigation) => self.navigate(&snap, navigation),
-                }
-                self.repos.insert(project, Loaded::Ready(snap));
-            }
-            (None, _, _) | (_, None, _) => {}
+        let active = self.active_snapshot();
+        self.close_old_diff(active.as_deref());
+        match (active, key) {
+            (None, _) | (_, None) => {}
+            (Some(snap), Some(navigation)) => self.navigate(&snap, navigation),
         }
     }
 
@@ -818,9 +810,9 @@ impl GitkreeApp {
 
     /// Opens a dialog for a loaded project.
     fn open_dialog(&mut self, project: &Path, topic: Topic) {
-        match self.repos.get(project) {
-            None | Some(Loaded::Error(_) | Loaded::Loading) => {}
-            Some(Loaded::Ready(snap)) => {
+        match self.projects.snapshot(project) {
+            None => {}
+            Some(snap) => {
                 self.dialog = Some(Dialog::open(project, snap, &self.saved.options, topic));
             }
         }
@@ -916,7 +908,7 @@ impl GitkreeApp {
             }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
-                    self.repos.insert(path, Loaded::Error(error));
+                    self.projects.receive(path, Err(error));
                 }
             }
             Response::Fetched(project, result) => {
@@ -1155,7 +1147,7 @@ impl GitkreeApp {
         // with the root of the main repository.
         let root = snap.path.clone();
         if root != requested {
-            self.repos.remove(requested);
+            self.projects.remove(requested);
             self.worker.send(Request::Forget(requested.to_path_buf()));
             self.saved
                 .projects
@@ -1175,7 +1167,7 @@ impl GitkreeApp {
             return files.project != root || !files.state.is_error();
         });
         self.reload_diff(&snap);
-        self.repos.insert(root, Loaded::Ready(snap));
+        self.projects.receive(root, Ok(snap));
     }
 
     fn receive_stage(&mut self, project: &Path, result: &Result<usize, stage::Refusal>) {
@@ -1259,7 +1251,7 @@ impl GitkreeApp {
         self.saved.projects.retain(|project| return project != path);
         self.colors.remove(path);
         self.commands.remove(path);
-        self.repos.remove(path);
+        self.projects.remove(path);
         self.worker.send(Request::Forget(path.to_path_buf()));
         if self.saved.active.as_deref() == Some(path) {
             self.saved.active = self.saved.projects.first().cloned();
@@ -1268,10 +1260,10 @@ impl GitkreeApp {
 
     /// Shows what an action did.
     fn report(&mut self, project: &Path, report: Report) {
-        let name = match self.repos.get(project) {
-            Some(Loaded::Ready(snap)) => snap.name.clone(),
-            None | Some(Loaded::Error(_) | Loaded::Loading) => project.display().to_string(),
-        };
+        let name = self.projects.snapshot(project).map_or_else(
+            || return project.display().to_string(),
+            |snap| return snap.name.clone(),
+        );
         self.notifications
             .push(Notification::new(name, project, report));
     }
@@ -1301,13 +1293,13 @@ impl GitkreeApp {
     }
 
     fn request_load(&mut self, path: PathBuf) {
-        self.repos.entry(path.clone()).or_insert(Loaded::Loading);
+        self.projects.start(path.clone());
         self.worker.send(Request::Load(path));
     }
 
     /// Nothing watches a folder that is not a repository: only the user can load it again.
     fn retry(&mut self, path: PathBuf) {
-        self.repos.remove(&path);
+        self.projects.remove(&path);
         self.request_load(path);
     }
 
@@ -1425,10 +1417,10 @@ impl GitkreeApp {
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
     /// it.
     fn show_tip(&mut self, project: PathBuf, tip: Oid) {
-        let row = match self.repos.get(&project) {
-            Some(Loaded::Ready(snap)) => snap.graph_row(tip),
-            None | Some(Loaded::Error(_) | Loaded::Loading) => None,
-        };
+        let row = self
+            .projects
+            .snapshot(&project)
+            .and_then(|snap| return snap.graph_row(tip));
         self.diff = None;
         self.saved.active = Some(project);
         self.selected = Some(ChangeSet::Commit(tip));
@@ -1437,10 +1429,10 @@ impl GitkreeApp {
 
     /// Selects the last commit of a worktree, and shows its row.
     fn show_worktree(&mut self, project: &Path, worktree: &Path) {
-        let found = match self.repos.get(project) {
-            None | Some(Loaded::Error(_) | Loaded::Loading) => None,
-            Some(Loaded::Ready(snap)) => worktree_item(snap, worktree),
-        };
+        let found = self
+            .projects
+            .snapshot(project)
+            .and_then(|snap| return worktree_item(snap, worktree));
         match found {
             None => {}
             Some(found_item) => {
@@ -1482,7 +1474,7 @@ impl GitkreeApp {
             let mut rows = Vec::new();
             for project in &self.saved.projects {
                 let top = list.cursor().top();
-                let state = self.repos.get(project);
+                let state = self.projects.get(project);
                 // An accordion: only the active project is open
                 if self.saved.active.as_ref() != Some(project) {
                     action = project_title(list, project, state, false, false)
@@ -1536,7 +1528,7 @@ impl GitkreeApp {
             Some(ProjectAction::Remove(project)) => self.remove_project(&project),
             Some(ProjectAction::Retry(project)) => self.retry(project),
             Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
-            Some(ProjectAction::Switch(project, full)) => self.switch_in(project, full),
+            Some(ProjectAction::Switch(project, full)) => self.switch_in(&project, full),
             Some(ProjectAction::SwitchIn(project, worktree, full)) => {
                 self.worker.send(Request::Switch(project, worktree, full));
             }
@@ -1589,15 +1581,9 @@ impl GitkreeApp {
     /// The lowest width of the sidebar: it shows the names of the active project without a cut, up to
     /// a limit.
     fn sidebar_width(&self, ui: &egui::Ui) -> f32 {
-        let state = self
-            .saved
-            .active
-            .as_ref()
-            .and_then(|project| return self.repos.get(project));
-        let content = match state {
-            None | Some(Loaded::Error(_) | Loaded::Loading) => 0.0,
-            Some(Loaded::Ready(snap)) => sidebar::content_width(ui, snap),
-        };
+        let content = self
+            .active_snapshot()
+            .map_or(0.0, |snap| return sidebar::content_width(ui, &snap));
         let sides = ui.spacing().scroll.allocated_width() + SCROLL_GAP;
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
@@ -1621,30 +1607,10 @@ impl GitkreeApp {
     }
 
     /// Switches the main worktree of a loaded project to a branch.
-    fn switch_in(&mut self, project: PathBuf, full: RefName) {
-        let snap = match self.repos.remove(&project) {
-            None => return,
-            Some(Loaded::Ready(snap)) => snap,
-            Some(other) => {
-                self.repos.insert(project, other);
-                return;
-            }
-        };
-        self.switch_branch(&snap, full);
-        self.repos.insert(project, Loaded::Ready(snap));
-    }
-
-    /// Takes the snapshot of the active project out of the list. A project without a snapshot stays in
-    /// the list.
-    fn take_active_snapshot(&mut self) -> Option<Box<RepoSnapshot>> {
-        let project = self.saved.active.as_ref().or_none()?;
-        let state = self.repos.remove(project).or_none()?;
-        match state {
-            Loaded::Error(_) | Loaded::Loading => {
-                self.repos.insert(project.clone(), state);
-                return None;
-            }
-            Loaded::Ready(snap) => return Some(snap),
+    fn switch_in(&self, project: &Path, full: RefName) {
+        match self.projects.snapshot(project) {
+            None => {}
+            Some(snap) => self.switch_branch(snap, full),
         }
     }
 
@@ -1811,12 +1777,9 @@ impl eframe::App for GitkreeApp {
 
         self.sidebar_panel(ui, panel_frame.inner_margin(0));
 
-        // Take the active snapshot out for a short time, so that the panels
-        // can borrow `self` as mutable.
-        let active = self.saved.active.clone();
-        let taken = self.take_active_snapshot();
+        let active = self.active_snapshot();
 
-        match &taken {
+        match &active {
             None => {}
             Some(snap) => {
                 let side = SidePanel {
@@ -1830,7 +1793,7 @@ impl eframe::App for GitkreeApp {
                 self.saved.details_w = chosen;
             }
         }
-        self.close_old_diff(taken.as_deref());
+        self.close_old_diff(active.as_deref());
 
         egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(theme::PANEL_MARGIN))
@@ -1846,26 +1809,22 @@ impl eframe::App for GitkreeApp {
                     }
                     None | Some(_) => {}
                 }
-                match &taken {
+                match &active {
                     None => {}
                     Some(snap) => {
                         self.graph(panel, snap);
                         return;
                     }
                 }
-                let state = active
+                let state = self
+                    .saved
+                    .active
                     .as_ref()
-                    .and_then(|project| return self.repos.get(project));
+                    .and_then(|project| return self.projects.get(project));
                 empty_view(panel, state);
             });
         drag::ghost(ui.ctx());
 
-        match (active, taken) {
-            (None, _) | (_, None) => {}
-            (Some(project), Some(snap)) => {
-                self.repos.insert(project, Loaded::Ready(snap));
-            }
-        }
         self.show_dialog(ui.ctx());
         // The open dialog shows the theme before the user saves it
         let shown = self.dialog.as_ref().and_then(Dialog::theme);
@@ -1877,9 +1836,6 @@ impl eframe::App for GitkreeApp {
         }
     }
 }
-
-/// The history of a project.
-type Repo = Loaded<Box<RepoSnapshot>, LoadError>;
 
 /// What the user asks with the folder in the footer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2409,11 +2365,8 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
 }
 
 /// Keeps the place of the drop buttons under the items of the project, during a drag that has some.
-fn drop_place(ui: &mut egui::Ui, state: Option<&Repo>) -> Option<egui::Rect> {
-    let snap = match state {
-        None | Some(Loaded::Error(_) | Loaded::Loading) => return None,
-        Some(Loaded::Ready(snap)) => snap,
-    };
+fn drop_place(ui: &mut egui::Ui, state: Option<&Project>) -> Option<egui::Rect> {
+    let snap = state.and_then(Loaded::ready).or_none()?;
     let height = drop_zones::height(ui.ctx(), snap).or_none()?;
     return Some(sidebar::section(ui, |part| {
         let size = egui::vec2(part.available_width(), height);
@@ -2422,7 +2375,7 @@ fn drop_place(ui: &mut egui::Ui, state: Option<&Repo>) -> Option<egui::Rect> {
 }
 
 /// What the center shows when no repository is ready.
-fn empty_view(ui: &mut egui::Ui, state: Option<&Repo>) {
+fn empty_view(ui: &mut egui::Ui, state: Option<&Project>) {
     ui.centered_and_justified(|center| match state {
         None | Some(Loaded::Ready(_)) => {
             return center.label(
@@ -2870,7 +2823,11 @@ fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
 }
 
 /// Shows the items of a project, its error or its load, and gives what the user asks for.
-fn project_body(ui: &mut egui::Ui, project: &Path, state: Option<&Repo>) -> Option<ProjectAction> {
+fn project_body(
+    ui: &mut egui::Ui,
+    project: &Path,
+    state: Option<&Project>,
+) -> Option<ProjectAction> {
     match state {
         None | Some(Loaded::Loading) => {
             sidebar::section(ui, |part| {
@@ -2901,7 +2858,7 @@ fn project_body(ui: &mut egui::Ui, project: &Path, state: Option<&Repo>) -> Opti
 fn project_card(
     ui: &mut egui::Ui,
     project: &Path,
-    state: Option<&Repo>,
+    state: Option<&Project>,
     is_fetching: bool,
 ) -> ProjectCard {
     let band = Frame::new().fill(ui.visuals().selection.bg_fill);
@@ -2930,19 +2887,21 @@ fn project_card(
 fn project_header(
     ui: &mut egui::Ui,
     project: &Path,
-    state: Option<&Repo>,
+    state: Option<&Project>,
     is_active: bool,
 ) -> Option<ProjectAction> {
-    let title = match state {
-        None | Some(Loaded::Error(_) | Loaded::Loading) => project
-            .file_name()
-            .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
-        Some(Loaded::Ready(snap)) => snap.name.clone(),
-    };
+    let title = state.and_then(Loaded::ready).map_or_else(
+        || {
+            return project
+                .file_name()
+                .map_or_default(|folder| return folder.to_string_lossy().into_owned());
+        },
+        |snap| return snap.name.clone(),
+    );
     // The same look when it is open: only the frame changes
     let mut text = theme::strong(&title).color(ui.visuals().strong_text_color());
     // The error itself shows only when the project is open
-    if matches!(state, Some(Loaded::Error(_))) {
+    if state.is_some_and(Loaded::is_error) {
         text = text.color(ui.visuals().error_fg_color);
     }
     // The empty text on the right puts the name on the left
@@ -2971,14 +2930,14 @@ fn project_header(
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
-    state: Option<&Repo>,
+    state: Option<&Project>,
     is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
-    let remotes = match state {
-        Some(Loaded::Ready(snap)) if is_active => Some(&snap.settings.remotes),
-        None | Some(Loaded::Error(_) | Loaded::Loading | Loaded::Ready(_)) => None,
-    };
+    let remotes = state
+        .and_then(Loaded::ready)
+        .filter(|_| return is_active)
+        .map(|snap| return &snap.settings.remotes);
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     // From the right: the name takes the width that the buttons leave
     let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -3178,6 +3137,7 @@ mod tests {
     use crate::graph_view::branch_color;
     use gitkree_core::git::{
         ItemKind,
+        LoadError,
         Uncommitted,
         WorktreeInfo,
     };
@@ -3205,7 +3165,7 @@ mod tests {
         show,
     };
 
-    type Title<'path> = Harness<'path, Tested<Repo, ProjectAction>>;
+    type Title<'path> = Harness<'path, Tested<Project, ProjectAction>>;
 
     #[test]
     fn a_changed_message_selects_the_new_commit_after_the_load() {
@@ -3446,10 +3406,10 @@ mod tests {
     fn a_project_is_loading_after_a_retry() {
         let folder = PathBuf::from("/project");
         let mut app = empty_app();
-        app.repos
-            .insert(folder.clone(), Loaded::Error(LoadError::NoMainWorktree));
+        app.projects
+            .receive(folder.clone(), Err(LoadError::NoMainWorktree));
         app.retry(folder.clone());
-        assert!(matches!(app.repos.get(&folder), Some(Loaded::Loading)));
+        assert!(matches!(app.projects.get(&folder), Some(Loaded::Loading)));
         let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
         let mut response = None;
         while response.is_none() && Instant::now() < end {
@@ -3465,10 +3425,10 @@ mod tests {
         let mut app = empty_app();
         let failed = || return Response::Failed(folder.clone(), LoadError::NoMainWorktree);
         app.receive(failed());
-        assert!(app.repos.is_empty(), "not in the list");
+        assert!(app.projects.get(&folder).is_none(), "not in the list");
         app.saved.projects.push(folder.clone());
         app.receive(failed());
-        assert!(matches!(app.repos.get(&folder), Some(Loaded::Error(_))));
+        assert!(matches!(app.projects.get(&folder), Some(Loaded::Error(_))));
     }
 
     #[test]
@@ -3772,7 +3732,7 @@ mod tests {
             system_theme: SystemTheme::default(),
             targets: None,
             touchpad: Touchpad::default(),
-            repos: BTreeMap::new(),
+            projects: Projects::default(),
             reveal_row: None,
             reveals_file: false,
             saved: Persisted::default(),
@@ -3919,8 +3879,8 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
-        app.repos
-            .insert(project.clone(), Loaded::Ready(empty_snapshot(&project)));
+        app.projects
+            .receive(project.clone(), Ok(empty_snapshot(&project)));
         let name = "a-long-name-".repeat(20);
         app.receive(Response::Ran(
             project.clone(),
@@ -3954,8 +3914,8 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
-        app.repos
-            .insert(project.clone(), Loaded::Ready(empty_snapshot(&project)));
+        app.projects
+            .receive(project.clone(), Ok(empty_snapshot(&project)));
         let mut commands = git_command::prune(&project);
         commands.extend(git_command::delete_branch(&project, &branch_name("fix")));
         app.receive(Response::Ran(project, commands));
@@ -4166,9 +4126,9 @@ mod tests {
     fn open_dropped_deletes_on_remote_only_after_the_fetch() {
         let mut app = empty_app();
         let project = Path::new("/project");
-        app.repos.insert(
+        app.projects.receive(
             project.to_path_buf(),
-            Loaded::Ready(changed_snapshot(project, Vec::new())),
+            Ok(changed_snapshot(project, Vec::new())),
         );
         let topic = || return Some(Topic::DeleteOnRemote(remote_branch("fix")));
         app.fetching.insert(project.to_path_buf());
@@ -4249,8 +4209,8 @@ mod tests {
     fn pull_asks_the_worker_or_opens_the_dialog_and_waits_for_the_fetch() {
         let mut app = empty_app();
         let project = PathBuf::from("/repo");
-        let ready = Loaded::Ready(empty_snapshot(&project));
-        app.repos.insert(project.clone(), ready);
+        let ready = Ok(empty_snapshot(&project));
+        app.projects.receive(project.clone(), ready);
         let order = |rebase_onto: Option<&str>| {
             return PullOrder {
                 branch: branch_name("feature"),
@@ -4311,8 +4271,8 @@ mod tests {
     fn receive_delete_plan_opens_no_dialog() {
         let mut app = empty_app();
         let project = Path::new("/repo");
-        let ready = Loaded::Ready(empty_snapshot(project));
-        app.repos.insert(project.to_path_buf(), ready);
+        let ready = Ok(empty_snapshot(project));
+        app.projects.receive(project.to_path_buf(), ready);
         app.receive_delete_plan(project, &branch_name("fix"), Err(delete::Refusal::Head));
         assert!(app.dialog.is_none(), "the user closed it");
         app.open_dialog(project, Topic::DeleteBranch(branch_name("fix")));
@@ -4341,7 +4301,7 @@ mod tests {
         let tip = linked.tip;
         snap.items = vec![linked];
         let mut app = empty_app();
-        app.repos.insert(project.clone(), Loaded::Ready(snap));
+        app.projects.receive(project.clone(), Ok(snap));
         app.receive_switch(&project, &Ok(branch_name("feature")));
         assert_eq!(app.notifications.texts(), ["Switched to feature"]);
         let refused = SwitchError::CheckedOut(branch_name("feat-w"), PathBuf::from("/linked"));
@@ -4461,7 +4421,7 @@ mod tests {
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
                 worktree: None,
             }];
-            app.repos.insert(project.clone(), Loaded::Ready(snap));
+            app.projects.receive(project.clone(), Ok(snap));
         }
         let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
         // Without the mark of the accordion
@@ -4521,22 +4481,6 @@ mod tests {
     /// The number of the spinners on the screen.
     fn spinners(window: &Harness<'_, Tested<GitkreeApp, ()>>) -> usize {
         return window.query_all_by_role(Role::ProgressIndicator).count();
-    }
-
-    #[test]
-    fn take_active_snapshot_takes_only_a_loaded_project() {
-        let project = PathBuf::from("/project");
-        let mut app = empty_app();
-        assert!(app.take_active_snapshot().is_none(), "no active project");
-        app.saved.active = Some(project.clone());
-        assert!(app.take_active_snapshot().is_none(), "not in the list");
-        app.repos.insert(project.clone(), Loaded::Loading);
-        assert!(app.take_active_snapshot().is_none(), "not loaded");
-        assert!(matches!(app.repos.get(&project), Some(Loaded::Loading)));
-        app.repos
-            .insert(project.clone(), Loaded::Ready(empty_snapshot(&project)));
-        assert!(app.take_active_snapshot().is_some());
-        assert!(app.repos.is_empty());
     }
 
     #[test]
@@ -4760,7 +4704,7 @@ mod tests {
         let mut snap = empty_snapshot(project);
         "shop".clone_into(&mut snap.name);
         snap.settings.remotes = remote.map(remote_name).into_iter().collect();
-        return show(WINDOW, Loaded::Ready(snap), move |ui, state| {
+        return show(WINDOW, Loaded::Ready(Rc::from(snap)), move |ui, state| {
             return project_title(ui, project, Some(state), is_active, is_fetching);
         });
     }
