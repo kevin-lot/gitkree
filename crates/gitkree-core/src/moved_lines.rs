@@ -27,9 +27,10 @@ struct Block {
 /// A line of the diff, during the search.
 struct Candidate<'line> {
     has_crlf_mark: bool,
+    indentation: &'line str,
     is_moved: bool,
     kind: LineKind,
-    /// The text without its indentation: a block that moves can have a new one.
+    /// The text after the indentation.
     text: &'line str,
 }
 
@@ -46,12 +47,33 @@ impl<'line> Candidate<'line> {
     }
 
     fn new(line: &'line Line) -> Self {
+        let text = line.text.trim_start();
         return Self {
             has_crlf_mark: line.has_crlf_mark,
+            indentation: line.text.strip_suffix(text).unwrap_or_default(),
             is_moved: false,
             kind: line.kind,
-            text: line.text.trim_start(),
+            text,
         };
+    }
+}
+
+/// How the indentation of a line changes. It is the same for all the lines of a block: a line that goes out of a loop
+/// is a real change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shift<'line> {
+    /// The deleted line has these characters more.
+    Less(&'line str),
+    /// The added line has these characters more, or none.
+    More(&'line str),
+}
+
+impl<'line> Shift<'line> {
+    /// None when the two indentations have different characters, such as tabs and spaces.
+    fn between(added: &Candidate<'line>, deleted: &Candidate<'line>) -> Option<Self> {
+        let more = added.indentation.strip_suffix(deleted.indentation);
+        let less = deleted.indentation.strip_suffix(added.indentation);
+        return more.map(Self::More).or_else(|| return less.map(Self::Less));
     }
 }
 
@@ -60,32 +82,46 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
     let mut candidates: Vec<Candidate<'_>> = lines.iter().map(Candidate::new).collect();
     let mut places: HashMap<&str, Vec<usize>> = HashMap::new();
     for (position, line) in lines.iter().enumerate() {
-        if line.kind == LineKind::Deleted {
+        // A blank line does not start a block: it has no indentation to compare
+        if line.kind == LineKind::Deleted && !line.text.trim_start().is_empty() {
             places
                 .entry(line.text.trim_start())
                 .or_default()
                 .push(position);
         }
     }
+    // For each distance between the two places, the end of the last block that is too small: its other lines give the
+    // same block again
+    let mut refused: HashMap<usize, usize> = HashMap::new();
     for (position, line) in lines.iter().enumerate() {
-        let longest = places
+        let mut longest: Option<Block> = None;
+        let found = places
             .get(line.text.trim_start())
-            .filter(|found| return found.len() <= MAX_PLACES)
-            .into_iter()
-            .flatten()
-            .filter_map(|deleted| return block_around(&candidates, position, *deleted))
-            // The first one of the longest blocks
-            .rev()
-            .max_by_key(|block| return block.added.len());
-        match longest {
-            Some(block) if is_large(&candidates, &block) => {
-                for range in [block.added, block.deleted] {
-                    for candidate in candidates.get_mut(range).into_iter().flatten() {
-                        candidate.is_moved = true;
-                    }
-                }
+            .filter(|found| return found.len() <= MAX_PLACES);
+        for deleted in found.into_iter().flatten() {
+            let distance = position.wrapping_sub(*deleted);
+            if refused
+                .get(&distance)
+                .is_some_and(|end| return position < *end)
+            {
+                continue;
             }
-            None | Some(_) => {}
+            let length = longest.as_ref().map_or(0, |block| return block.added.len());
+            match block_around(&candidates, position, *deleted) {
+                Some(block) if !is_large(&candidates, &block) => {
+                    refused.insert(distance, block.added.end);
+                }
+                Some(block) if block.added.len() > length => longest = Some(block),
+                None | Some(_) => {}
+            }
+        }
+        for range in longest
+            .into_iter()
+            .flat_map(|block| return [block.added, block.deleted])
+        {
+            for candidate in candidates.get_mut(range).into_iter().flatten() {
+                candidate.is_moved = true;
+            }
         }
     }
     return candidates
@@ -96,12 +132,22 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
 
 /// The lines above and below these two that are also the same. None when these two are different.
 fn block_around(candidates: &[Candidate<'_>], added: usize, deleted: usize) -> Option<Block> {
+    let shift = Shift::between(
+        candidates.get(added).or_none()?,
+        candidates.get(deleted).or_none()?,
+    )
+    .or_none()?;
+    let is_same = |new: &Candidate<'_>, old: &Candidate<'_>| {
+        // A blank line often has no indentation
+        return Candidate::is_pair(new, old)
+            && (new.text.is_empty() || Shift::between(new, old) == Some(shift));
+    };
     let (above_added, below_added) = candidates.split_at_checked(added).or_none()?;
     let (above_deleted, below_deleted) = candidates.split_at_checked(deleted).or_none()?;
     let below = below_added
         .iter()
         .zip(below_deleted)
-        .take_while(|(new, old)| return Candidate::is_pair(new, old))
+        .take_while(|(new, old)| return is_same(new, old))
         .count();
     if below == 0 {
         return None;
@@ -110,7 +156,7 @@ fn block_around(candidates: &[Candidate<'_>], added: usize, deleted: usize) -> O
         .iter()
         .rev()
         .zip(above_deleted.iter().rev())
-        .take_while(|(new, old)| return Candidate::is_pair(new, old))
+        .take_while(|(new, old)| return is_same(new, old))
         .count();
     let around = |position: usize| {
         return position.saturating_sub(above)..position.saturating_add(below);
@@ -135,6 +181,11 @@ fn is_large(candidates: &[Candidate<'_>], block: &Block) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{
+        Duration,
+        Instant,
+    };
+
     use super::*;
 
     #[test]
@@ -154,9 +205,54 @@ mod tests {
     }
 
     #[test]
+    fn a_block_with_blank_lines_can_have_a_new_indentation() {
+        let diff = "-let total = cart.total_of_items();\n-\n-save(total);\n x\n+\tlet total = cart.total_of_items();\n+\n+\tsave(total);";
+        assert_eq!(moved(diff), "mmm mmm");
+    }
+
+    #[test]
     fn a_changed_line_in_a_block_is_not_moved() {
         let diff = "-let first = cart.first_item();\n-let a = 1;\n-let last = cart.last_item_of();\n x\n+let first = cart.first_item();\n+let a = 2;\n+let last = cart.last_item_of();";
         assert_eq!(moved(diff), "m.m m.m");
+    }
+
+    #[test]
+    fn a_line_with_its_own_indentation_is_a_change() {
+        let block =
+            "-for item in cart.items_of_the_shop:\n-    total += item.price\n-    save(total)\n x";
+        for (last, expected) in [
+            ("save(total)", "mm. mm."),
+            ("    save(total)", "mmm mmm"),
+            ("\tsave(total)", "mm. mm."),
+        ] {
+            let diff = format!(
+                "{block}\n+for item in cart.items_of_the_shop:\n+    total += item.price\n+{last}"
+            );
+            assert_eq!(moved(&diff), expected, "{last:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_block_without_letters_is_compared_one_time() {
+        // 13 characters, `#` or `-`: 125 different lines, 64 times each one
+        let text = |index: usize| {
+            return format!("{:013b}", index % 125)
+                .replace('0', "-")
+                .replace('1', "#");
+        };
+        let part = |sign: &str| {
+            return (0..8000)
+                .map(|index| return format!("{sign}{}\n", text(index)))
+                .collect::<String>();
+        };
+        let diff = format!("{} x\n{}", part("-"), part("+"));
+        let start = Instant::now();
+        assert!(!moved(diff.trim_end()).contains('m'));
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
