@@ -83,6 +83,7 @@ fn content_text(snap: &RepoSnapshot, folder: &WorktreePath) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::RepoFilePath;
     use std::collections::HashMap;
@@ -136,7 +137,7 @@ mod tests {
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,
-                name: "linked".to_owned(),
+                name: WorktreeName::new("linked".to_owned()),
                 path: WorktreePath::new("/linked"),
                 prunable: false,
                 versus_main: None,

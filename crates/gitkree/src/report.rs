@@ -371,6 +371,7 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
 #[cfg(test)]
 mod tests {
     use gitkree_core::branch_move;
+    use gitkree_core::names::RemoteUrl;
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -597,10 +598,9 @@ mod tests {
 
     #[test]
     fn set_does_not_show_the_url() {
-        let change = Change::Origin("https://me:secret@example.invalid/a.git".to_owned());
+        let change =
+            Change::Origin(RemoteUrl::new("https://me:secret@example.invalid/a.git").unwrap());
         assert_eq!(set(&change, &Ok(())).text, "Changed the URL of origin");
-        let refused = set(&change, &Err(WriteError::InvalidUrl)).text;
-        assert!(!refused.contains("secret"), "{refused}");
     }
 
     #[test]

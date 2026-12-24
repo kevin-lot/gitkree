@@ -21,7 +21,11 @@ use gitkree_core::git::{
     ItemKind,
     RepoSnapshot,
 };
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RemoteUrl,
+    Upstream,
+};
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::settings::{
     Change,
@@ -65,8 +69,7 @@ impl SettingsDialog {
                 .settings
                 .upstreams
                 .get(branch)
-                .cloned()
-                .unwrap_or_default(),
+                .map_or_default(Upstream::to_string),
         };
         let (choices, text) = match &field {
             Field::Create(..) | Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
@@ -102,7 +105,13 @@ impl SettingsDialog {
                     return with_name(written, |name| return Change::Create { at: *at, name });
                 });
             }
-            Field::Origin => return filled.map(|url| return Ok(Change::Origin(url))),
+            Field::Origin => {
+                return filled.map(|url| {
+                    return RemoteUrl::new(&url)
+                        .map(Change::Origin)
+                        .map_err(|error| return error.to_string());
+                });
+            }
             Field::Rename(from) => {
                 return filled.map(|written| {
                     return with_name(written, |to| {
@@ -116,7 +125,7 @@ impl SettingsDialog {
             Field::Upstream(branch) => {
                 return Some(Ok(Change::Upstream {
                     branch: branch.clone(),
-                    upstream: filled,
+                    upstream: filled.map(Upstream::new),
                 }));
             }
         }
@@ -235,6 +244,7 @@ fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::Upstream;
     use gitkree_core::paths::GitFolder;
     use std::collections::HashMap;
 
@@ -271,7 +281,7 @@ mod tests {
         window.press(Key::Enter);
         let expected = Change::Upstream {
             branch: branch_name("feature"),
-            upstream: Some("origin/main".to_owned()),
+            upstream: Some(Upstream::new("origin/main")),
         };
         assert_eq!(window.state_mut().answers(), [set(expected)]);
     }
@@ -316,6 +326,8 @@ mod tests {
         let refused = Err("\"a b\" is not a valid branch name".to_owned());
         assert_eq!(written(Field::Create(at, None), "a b"), Some(refused));
         assert_eq!(written(Field::Origin, ""), None);
+        let wrong_url = "the URL is empty, or has a character that is not valid".to_owned();
+        assert_eq!(written(Field::Origin, "-x"), Some(Err(wrong_url)));
         assert_eq!(written(upstream.clone(), "origin/main"), None);
         let removed = Change::Upstream {
             branch: branch_name("main"),
@@ -348,7 +360,7 @@ mod tests {
             settings: Settings {
                 origin: Some(URL.to_owned()),
                 remotes: vec![remote_name("origin")],
-                upstreams: HashMap::from([(branch_name("main"), "origin/main".to_owned())]),
+                upstreams: HashMap::from([(branch_name("main"), Upstream::new("origin/main"))]),
             },
             truncated: false,
             uncommitted: Vec::new(),

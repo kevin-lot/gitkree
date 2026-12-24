@@ -625,7 +625,11 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
     let onto = snap
         .items
         .iter()
-        .find_map(|other| return other.full_name().filter(|_| return other.name == *upstream))
+        .find_map(|other| {
+            return other
+                .full_name()
+                .filter(|_| return other.name == upstream.as_str());
+        })
         .or_none()?;
     return Some(PullOrder {
         branch,
@@ -1139,6 +1143,8 @@ fn versus_main_hint(divergence: Divergence) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::Upstream;
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::ProjectPath;
     use std::collections::HashMap;
@@ -1304,7 +1310,7 @@ mod tests {
         let mut snap = snapshot();
         snap.settings
             .upstreams
-            .insert(branch_name("fix"), "origin/main".to_owned());
+            .insert(branch_name("fix"), Upstream::new("origin/main"));
         let mut badges = |ahead: usize, behind: usize, is_rewritten: bool| {
             snap.items[0].divergence = Some(Divergence { ahead, behind });
             snap.items[0].is_rewritten = is_rewritten;
@@ -1453,7 +1459,7 @@ mod tests {
     #[test]
     fn pull_order_asks_for_a_rebase_only_with_commits_of_its_own() {
         let mut snap = snapshot();
-        let main = Some("origin/main".to_owned());
+        let main = Some(Upstream::new("origin/main"));
         snap.settings.upstreams = main
             .map(|upstream| return (branch_name("fix"), upstream))
             .into_iter()
@@ -1735,7 +1741,7 @@ mod tests {
             changes: WorktreeStatus::default(),
             head: None,
             locked: false,
-            name: name.to_owned(),
+            name: WorktreeName::new(name.to_owned()),
             path: WorktreePath::new(format!("/wt/{name}")),
             prunable,
             versus_main: None,

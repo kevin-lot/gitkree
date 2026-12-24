@@ -36,11 +36,13 @@ use crate::window::{
 use crate::worktree_pattern::{
     self,
     PatternError,
+    WorktreePattern,
 };
 use gitkree_core::paths::{
     ProjectPath,
     WorktreePath,
 };
+use gitkree_exit::OrError as _;
 
 /// The contrasts of the themes: true for the ones with more contrast.
 const CONTRASTS: [ListChoice<bool>; 2] = [
@@ -121,15 +123,19 @@ pub(crate) struct Options {
 
 impl Options {
     /// The pattern of the folder of the new worktrees. A saved one that is not correct is not used.
-    pub(crate) fn worktrees_pattern(&self) -> &str {
-        let is_correct = |text: &&str| {
-            return worktree_pattern::folder(text, &ProjectPath::new("/project"), "branch").is_ok();
+    pub(crate) fn worktrees_pattern(&self) -> WorktreePattern {
+        // A computer without a home folder cannot use `~/`
+        let gives_a_folder = |pattern: &WorktreePattern| {
+            return pattern
+                .folder(&ProjectPath::new("/project"), "branch")
+                .is_ok();
         };
         return self
             .worktrees
             .as_deref()
-            .filter(is_correct)
-            .unwrap_or(worktree_pattern::DEFAULT);
+            .and_then(|text| return WorktreePattern::new(text).ok())
+            .filter(gives_a_folder)
+            .unwrap_or_default();
     }
 }
 
@@ -159,7 +165,9 @@ impl OptionsDialog {
     /// The folder of the example, or why the pattern gives none.
     fn folder(&self) -> Result<WorktreePath, PatternError> {
         let name = worktree_pattern::directory(&self.example.branch);
-        return worktree_pattern::folder(self.pattern(), &self.example.project, &name);
+        return WorktreePattern::new(self.pattern())
+            .or_error()?
+            .folder(&self.example.project, &name);
     }
 
     fn options(&self) -> Options {
@@ -393,7 +401,10 @@ mod tests {
         assert_eq!(shown.options(), Options::default(), "empty");
         " /trees/{branch} ".clone_into(shown.worktrees.text_mut());
         assert_eq!(shown.folder(), Ok(WorktreePath::new("/trees/feat-cart")));
-        assert_eq!(shown.options().worktrees_pattern(), "/trees/{branch}");
+        assert_eq!(
+            shown.options().worktrees_pattern().as_str(),
+            "/trees/{branch}"
+        );
         "/trees".clone_into(shown.worktrees.text_mut());
         assert_eq!(shown.folder(), Err(PatternError::NoBranch));
     }
@@ -412,6 +423,6 @@ mod tests {
             theme: Choice::default(),
             worktrees: Some("/trees".to_owned()),
         };
-        assert_eq!(options.worktrees_pattern(), worktree_pattern::DEFAULT);
+        assert_eq!(options.worktrees_pattern(), WorktreePattern::default());
     }
 }

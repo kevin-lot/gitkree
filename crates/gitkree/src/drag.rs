@@ -286,6 +286,7 @@ fn reason_id() -> egui::Id {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use std::collections::HashMap;
 
@@ -390,7 +391,7 @@ mod tests {
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,
-                name: "cart".to_owned(),
+                name: WorktreeName::new("cart".to_owned()),
                 path: WorktreePath::new("/wt/cart"),
                 prunable: false,
                 versus_main: None,

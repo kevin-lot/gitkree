@@ -257,6 +257,7 @@ fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::ProjectPath;
     use gitkree_core::paths::WorktreePath;
@@ -533,7 +534,7 @@ mod tests {
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,
-                name: "cart".to_owned(),
+                name: WorktreeName::new("cart".to_owned()),
                 path: WorktreePath::new("/wt/cart"),
                 prunable: false,
                 versus_main: None,

@@ -35,6 +35,7 @@ use crate::graph::{
 use crate::names::{
     BranchName,
     RefName,
+    WorktreeName,
 };
 use crate::paths::{
     GitFolder,
@@ -335,7 +336,7 @@ pub struct WorktreeInfo {
     pub head: Option<Oid>,
     pub locked: bool,
     /// "main" for the main worktree, or the git name of the worktree.
-    pub name: String,
+    pub name: WorktreeName,
     pub path: WorktreePath,
     pub prunable: bool,
     /// The distance of the HEAD of this worktree to the HEAD of the main worktree. None for the main
@@ -683,7 +684,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
     );
     let main_head = head_info(main);
     let mut out = vec![WorktreeInfo {
-        name: "main".into(),
+        name: WorktreeName::main(),
         changes: changes::uncommitted_files(&main_path).unwrap_or_default(),
         path: main_path,
         branch: main_head.branch,
@@ -700,7 +701,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         match main.find_worktree(name) {
             Err(_) => {}
             Ok(worktree) => {
-                out.push(worktree_info(name, &worktree));
+                out.push(worktree_info(WorktreeName::new(name), &worktree));
             }
         }
     }
@@ -948,10 +949,10 @@ fn walk(
     });
 }
 
-fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
+fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
     let prunable = worktree.validate().is_err();
     let mut info = WorktreeInfo {
-        name: name.to_owned(),
+        name,
         path: WorktreePath::new(worktree.path()),
         branch: None,
         changes: WorktreeStatus::default(),
@@ -1483,7 +1484,7 @@ mod tests {
 
     fn worktree(name: &str, branch: Option<&str>, head: Option<u8>) -> WorktreeInfo {
         return WorktreeInfo {
-            name: name.to_owned(),
+            name: WorktreeName::new(name.to_owned()),
             path: WorktreePath::new(format!("/wt/{name}")),
             branch: branch.map(branch_name),
             changes: WorktreeStatus::default(),

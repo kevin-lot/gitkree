@@ -360,6 +360,7 @@ fn squash_action(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::ProjectPath;
     use gitkree_core::paths::WorktreePath;
@@ -454,7 +455,7 @@ pub(crate) mod tests {
                 changes: WorktreeStatus::default(),
                 head: Some(oid(head)),
                 locked: false,
-                name: name.to_owned(),
+                name: WorktreeName::new(name.to_owned()),
                 path: WorktreePath::new(format!("/wt/{name}")),
                 prunable: false,
                 versus_main: None,

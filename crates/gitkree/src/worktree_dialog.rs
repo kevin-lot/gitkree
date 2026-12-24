@@ -29,7 +29,10 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
-use crate::worktree_pattern;
+use crate::worktree_pattern::{
+    self,
+    WorktreePattern,
+};
 use gitkree_core::paths::{
     ProjectPath,
     WorktreePath,
@@ -48,20 +51,20 @@ pub(crate) struct WorktreeDialog {
     /// The name of the folder, or the name of the new branch at a commit.
     name: NameField,
     /// The pattern of the folder of the new worktrees.
-    pattern: String,
+    pattern: WorktreePattern,
     place: Place,
     project: ProjectPath,
 }
 
 impl WorktreeDialog {
-    pub(crate) fn new(project: &ProjectPath, place: Place, pattern: &str) -> Self {
+    pub(crate) fn new(project: &ProjectPath, place: Place, pattern: WorktreePattern) -> Self {
         let name = match &place {
             Place::Branch(full) => worktree_pattern::directory(local_name(full)),
             Place::Commit(_) => String::new(),
         };
         return Self {
             name: NameField::new(name),
-            pattern: pattern.to_owned(),
+            pattern,
             place,
             project: project.clone(),
         };
@@ -79,7 +82,7 @@ impl WorktreeDialog {
         if !is_name {
             return None;
         }
-        return worktree_pattern::folder(&self.pattern, &self.project, &name).ok();
+        return self.pattern.folder(&self.project, &name).ok();
     }
 
     /// Where the worktree starts, or why the app refuses the name of the branch.
@@ -148,14 +151,16 @@ mod tests {
         branch_name,
         ref_name,
     };
-    use crate::worktree_pattern::DEFAULT;
 
     #[test]
     fn a_commit_asks_for_the_branch_and_gives_the_folder() {
         let at = Oid::from_bytes(&[1; 20]).unwrap();
         let parent = PathBuf::from("/dev/.worktrees/shop");
-        let mut shown =
-            WorktreeDialog::new(&ProjectPath::new("/dev/shop"), Place::Commit(at), DEFAULT);
+        let mut shown = WorktreeDialog::new(
+            &ProjectPath::new("/dev/shop"),
+            Place::Commit(at),
+            WorktreePattern::default(),
+        );
         assert_eq!(shown.name.written(), "", "the app does not guess a name");
         assert_eq!(shown.folder(), None);
         " fix/typo ".clone_into(shown.name.text_mut());
@@ -179,7 +184,7 @@ mod tests {
         let mut shown = WorktreeDialog::new(
             &ProjectPath::new("/dev/shop"),
             Place::Branch(ref_name("refs/heads/feat/cart")),
-            DEFAULT,
+            WorktreePattern::default(),
         );
         assert_eq!(
             shown.folder(),
@@ -190,7 +195,11 @@ mod tests {
             assert_eq!(shown.folder(), None, "{name}");
         }
         let remote = Place::Branch(ref_name("refs/remotes/origin/feat/cart"));
-        let from_remote = WorktreeDialog::new(&ProjectPath::new("/dev/shop"), remote, DEFAULT);
+        let from_remote = WorktreeDialog::new(
+            &ProjectPath::new("/dev/shop"),
+            remote,
+            WorktreePattern::default(),
+        );
         assert_eq!(
             from_remote.folder(),
             Some(WorktreePath::new(parent.join("feat-cart")))

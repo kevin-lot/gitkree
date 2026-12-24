@@ -94,6 +94,7 @@ fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::WorktreePath;
     use std::collections::HashMap;
@@ -137,7 +138,7 @@ mod tests {
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,
-                name: "main".to_owned(),
+                name: WorktreeName::new("main".to_owned()),
                 path: WorktreePath::new("/project"),
                 prunable: false,
                 versus_main: None,

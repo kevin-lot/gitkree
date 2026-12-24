@@ -38,6 +38,8 @@ use crate::git::{
 use crate::names::{
     BranchName,
     RefName,
+    Upstream,
+    WorktreeName,
 };
 use crate::paths::{
     ProjectPath,
@@ -364,13 +366,13 @@ pub(crate) fn worktree_of(repo: &Repository, local: &BranchName) -> Option<Workt
 fn add_linked(
     repo: &Repository,
     local: &BranchName,
-    name: &str,
+    name: &WorktreeName,
     folder: &WorktreePath,
 ) -> Result<(), git2::Error> {
     let reference = repo.find_reference(local.full().as_str()).or_error()?;
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(&reference));
-    repo.worktree(name, folder.as_path(), Some(&options))
+    repo.worktree(name.as_str(), folder.as_path(), Some(&options))
         .or_error()?;
     return Ok(());
 }
@@ -410,14 +412,14 @@ fn create_branch(
     repo: &Repository,
     local: &BranchName,
     commit: &Commit<'_>,
-    upstream: &str,
+    upstream: &Upstream,
 ) -> Result<(), SwitchError> {
     let mut branch = repo
         .branch(local.as_str(), commit, false)
         .map_err(SwitchError::Git)
         .or_error()?;
     return branch
-        .set_upstream(Some(upstream))
+        .set_upstream(Some(upstream.as_str()))
         .map_err(SwitchError::Git);
 }
 
@@ -450,7 +452,12 @@ fn create_target(
         None => return Ok(false),
         Some(upstream) => upstream,
     };
-    match create_branch(repo, &target.local, commit, upstream.short()) {
+    match create_branch(
+        repo,
+        &target.local,
+        commit,
+        &Upstream::new(upstream.short()),
+    ) {
         Err(error) => {
             delete_branch(repo, &target.local);
             return Err(error);
@@ -476,14 +483,15 @@ fn filter_drivers(repo: &Repository) -> Vec<String> {
     return read_filter_drivers(repo).unwrap_or_default();
 }
 
-/// A name that no worktree of the repository has: `name`, or `name` with a number, as git does. Two
+/// A name that no worktree of the repository has: the name of its folder, or this name with a number, as git does. Two
 /// worktrees in different places can have folders with the same name.
-fn free_name(repo: &Repository, name: &str) -> String {
+fn free_name(repo: &Repository, folder_name: &str) -> WorktreeName {
     let known = repo.commondir().join("worktrees");
-    return iter::once(name.to_owned())
-        .chain((1_u32..1000).map(|number| return format!("{name}{number}")))
-        .find(|free| return known.join(free).symlink_metadata().is_err())
-        .unwrap_or_else(|| return name.to_owned());
+    let free = iter::once(folder_name.to_owned())
+        .chain((1_u32..1000).map(|number| return format!("{folder_name}{number}")))
+        .find(|name| return known.join(name).symlink_metadata().is_err())
+        .unwrap_or_else(|| return folder_name.to_owned());
+    return WorktreeName::new(free);
 }
 
 /// The global attributes file: `core.attributesFile`, or `git/attributes` in the XDG config folder.

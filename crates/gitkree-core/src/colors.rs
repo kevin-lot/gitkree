@@ -102,6 +102,7 @@ fn shared_name(item: &Item, remotes: &[RemoteName]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::names::Upstream;
     use git2::Oid;
 
     use super::*;
@@ -124,7 +125,7 @@ mod tests {
         .map(item);
         let settings = Settings {
             remotes: vec![remote_name("my/fork"), remote_name("origin")],
-            upstreams: HashMap::from([(branch_name("mine"), "origin/theirs".to_owned())]),
+            upstreams: HashMap::from([(branch_name("mine"), Upstream::new("origin/theirs"))]),
             ..Settings::default()
         };
         let found = assign(&items, &HashSet::from([0, 1, 2, 3, 4]), &settings);

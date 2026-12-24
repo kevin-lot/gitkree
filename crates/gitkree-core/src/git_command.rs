@@ -29,6 +29,7 @@ use crate::names::{
     RefName,
     RemoteName,
     TAG_PREFIX,
+    Upstream,
 };
 use crate::paths::{
     ProjectPath,
@@ -285,7 +286,7 @@ pub fn set(project: &ProjectPath, change: &Change) -> Vec<GitCommand> {
             return equivalent(
                 &project.main_worktree(),
                 &["remote", action, "origin"],
-                &[&without_secret(url)],
+                &[&without_secret(url.as_str())],
             );
         }
         Change::Rename { from, to } => {
@@ -430,15 +431,16 @@ fn literal(path: &RepoFilePath) -> String {
 }
 
 /// The upstream when it does not exist yet. None when it exists.
-fn missing_upstream(project: &ProjectPath, name: &str) -> Option<MissingUpstream> {
+fn missing_upstream(project: &ProjectPath, name: &Upstream) -> Option<MissingUpstream> {
     let repo = git::open_main(project).ok().or_none()?;
     let exists = [BranchType::Local, BranchType::Remote]
         .into_iter()
-        .any(|kind| return repo.find_branch(name, kind).is_ok());
+        .any(|kind| return repo.find_branch(name.as_str(), kind).is_ok());
     if exists {
         return None;
     }
-    let UpstreamName { branch, remote } = settings::parse_upstream(&repo, name).or_none()?;
+    let UpstreamName { branch, remote } =
+        settings::parse_upstream(&repo, name.as_str()).or_none()?;
     return Some(MissingUpstream {
         merge: BranchName::new(branch).ok().or_none()?.full(),
         remote,
@@ -477,7 +479,7 @@ fn quoted(word: &str) -> String {
 }
 
 /// The equivalent of a new upstream. `git branch` refuses one that does not exist yet: the config accepts it.
-fn set_upstream(project: &ProjectPath, branch: &BranchName, name: &str) -> Vec<GitCommand> {
+fn set_upstream(project: &ProjectPath, branch: &BranchName, name: &Upstream) -> Vec<GitCommand> {
     return missing_upstream(project, name).map_or_else(
         || {
             let option = format!("--set-upstream-to={name}");
@@ -583,6 +585,7 @@ fn without_secret(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::names::RemoteUrl;
     use git2::Signature;
     use tempfile::TempDir;
 
@@ -930,14 +933,14 @@ mod tests {
         );
         assert_eq!(
             one(&Change::Origin(
-                "https://ann:secret@example.invalid/b".to_owned()
+                RemoteUrl::new("https://ann:secret@example.invalid/b").unwrap()
             )),
             "git remote set-url origin https://example.invalid/b"
         );
         let upstream = |name: Option<&str>| {
             return Change::Upstream {
                 branch: branch_name("fix"),
-                upstream: name.map(str::to_owned),
+                upstream: name.map(Upstream::new),
             };
         };
         assert_eq!(

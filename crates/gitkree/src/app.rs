@@ -3056,7 +3056,7 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
                 .find(|item| return item.worktree == Some(position))
                 .and_then(|item| return sidebar::tip_color(ui.visuals(), snap, item.tip))
                 .unwrap_or_else(|| return ui.visuals().text_color());
-            ui.label(RichText::new(&worktree.name).color(color))
+            ui.label(RichText::new(worktree.name.as_str()).color(color))
                 .on_hover_text(worktree.path.to_string());
         }
     }
@@ -3064,6 +3064,7 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::paths::RepoFilePath;
     use std::path::Path;
@@ -3614,7 +3615,7 @@ mod tests {
             },
             head: None,
             locked: false,
-            name: "main".to_owned(),
+            name: WorktreeName::new("main".to_owned()),
             path: path.main_worktree(),
             prunable: false,
             versus_main: None,
@@ -3987,7 +3988,7 @@ mod tests {
             changes: WorktreeStatus::default(),
             head: None,
             locked: false,
-            name: "main".to_owned(),
+            name: WorktreeName::new("main".to_owned()),
             path: project.main_worktree(),
             prunable: false,
             versus_main: None,
@@ -4320,7 +4321,7 @@ mod tests {
                     changes: WorktreeStatus::default(),
                     head: None,
                     locked: false,
-                    name: folder.to_owned(),
+                    name: WorktreeName::new(folder.to_owned()),
                     path: WorktreePath::new(folder),
                     prunable: false,
                     versus_main: None,
