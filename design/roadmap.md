@@ -16,8 +16,8 @@ data **and** a behaviour. One pull request for each item, and no change of the b
 4. **Dialog** ([0045](decision/0045-one-window-for-the-dialogs.md)): `Window` has the title, the buttons, Esc and the
    rule for Enter, and `Answer` is what the app does. `Planned` is a plan to confirm, and `NameField` a name to write.
    The code is written.
-5. **Data that loads**: it loads, it has an error, or it is ready. Now there are three enums (`RepoState`,
-   `FilesState`, `DiffState`), and `app.rs` has the same `match` 12 times to get the snapshot of a project.
+5. **Data that loads** ([0046](decision/0046-one-type-for-the-data-that-loads.md)): `Loaded` loads, has an error, or is
+   ready. `Projects` gives the snapshot of a project in one call. The code is written.
 6. **Action on a project**: `ProjectAction` copies the 8 cases of `ItemAction` only to add the project. A drop has
    two types for one idea, `Offer` and `Zone`: a label, a color, and what it does or why it cannot.
 7. **Message of a commit**: the text field of several lines, its height, its focus and its button. The commit form

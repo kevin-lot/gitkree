@@ -46,6 +46,7 @@
 - [decision/0043-the-commit-form-above-the-files.md](decision/0043-the-commit-form-above-the-files.md)
 - [decision/0044-egui-kittest-for-the-tests-of-the-ui.md](decision/0044-egui-kittest-for-the-tests-of-the-ui.md)
 - [decision/0045-one-window-for-the-dialogs.md](decision/0045-one-window-for-the-dialogs.md)
+- [decision/0046-one-type-for-the-data-that-loads.md](decision/0046-one-type-for-the-data-that-loads.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)
