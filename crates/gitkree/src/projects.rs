@@ -11,16 +11,14 @@ use gitkree_core::git::{
 use crate::loaded::Loaded;
 use gitkree_core::paths::ProjectPath;
 
-/// The snapshot does not change: a new one takes its place. A panel shares it with the list during its frame.
-pub(crate) type Project = Loaded<Rc<RepoSnapshot>, LoadError>;
-
 #[derive(Default)]
 pub(crate) struct Projects {
-    loaded: BTreeMap<ProjectPath, Project>,
+    /// A snapshot does not change: a new one takes its place. A panel shares it with the list during its frame.
+    loaded: BTreeMap<ProjectPath, Loaded<Rc<RepoSnapshot>, LoadError>>,
 }
 
 impl Projects {
-    pub(crate) fn get(&self, path: &ProjectPath) -> Option<&Project> {
+    pub(crate) fn get(&self, path: &ProjectPath) -> Option<&Loaded<Rc<RepoSnapshot>, LoadError>> {
         return self.loaded.get(path);
     }
 

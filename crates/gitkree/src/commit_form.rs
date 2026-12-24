@@ -259,7 +259,11 @@ mod tests {
         show,
     };
 
-    type Form<'place> = Harness<'place, Tested<(Draft, Place<'place>), Order>>;
+    /// What the form shows.
+    struct Form<'place> {
+        draft: Draft,
+        place: Place<'place>,
+    }
 
     #[test]
     fn a_long_branch_name_does_not_make_the_form_wider() {
@@ -308,7 +312,7 @@ mod tests {
             message: "feat: old".to_owned(),
         };
         assert_eq!(enter(&mut window), [expected]);
-        let shown = &mut window.state_mut().data.0;
+        let shown = &mut window.state_mut().data.draft;
         shown.finish(None);
         assert!(!shown.is_amend() && shown.message == "feat: next");
     }
@@ -333,7 +337,7 @@ mod tests {
     }
 
     /// Presses Ctrl+Enter, and gives the orders. A commit in progress has a spinner: its frames never stop.
-    fn enter(window: &mut Form<'_>) -> Vec<Order> {
+    fn enter(window: &mut Harness<'_, Tested<Form<'_>, Order>>) -> Vec<Order> {
         window.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
         window.run_ok();
         return window.state_mut().answers();
@@ -353,16 +357,16 @@ mod tests {
         assert!(draft.message.is_empty() && draft.error.is_none());
     }
 
-    fn focus(window: &mut Form<'_>) {
+    fn focus(window: &mut Harness<'_, Tested<Form<'_>, Order>>) {
         window.ctx.memory_mut(|memory| {
             memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
         });
         window.run();
     }
 
-    fn form(draft: Draft, place: Place<'_>) -> Form<'_> {
-        return show(WINDOW, (draft, place), |ui, (shown, at)| {
-            return shown.show(ui, &WorktreePath::new("/a"), at);
+    fn form(draft: Draft, place: Place<'_>) -> Harness<'_, Tested<Form<'_>, Order>> {
+        return show(WINDOW, Form { draft, place }, |ui, shown| {
+            return shown.draft.show(ui, &WorktreePath::new("/a"), &shown.place);
         });
     }
 
@@ -386,18 +390,18 @@ mod tests {
         let mut window = form(draft, on(None));
         focus(&mut window);
         assert_eq!(enter(&mut window), [], "no branch");
-        window.state_mut().data.1 = Place {
+        window.state_mut().data.place = Place {
             has_staged: false,
             ..on(Some(&main))
         };
         assert_eq!(enter(&mut window), [], "no staged file");
-        window.state_mut().data.1 = on(Some(&main));
+        window.state_mut().data.place = on(Some(&main));
         let expected = Order {
             amended: None,
             message,
         };
         assert_eq!(enter(&mut window), [expected], "no line is added");
-        let shown = &window.state().data.0;
+        let shown = &window.state().data.draft;
         assert!(shown.is_running && shown.error.is_none());
         assert_eq!(enter(&mut window), [], "in progress");
     }

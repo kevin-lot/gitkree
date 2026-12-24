@@ -168,6 +168,13 @@ impl DiffText {
     }
 }
 
+/// A side of the split mode.
+#[derive(Clone, Copy)]
+enum Side {
+    New,
+    Old,
+}
+
 /// The colors of a line, and its sign.
 struct LineLook {
     fill: Color32,
@@ -203,13 +210,6 @@ impl LineLook {
             },
         };
     }
-}
-
-/// A side of the split mode.
-#[derive(Clone, Copy)]
-enum Side {
-    New,
-    Old,
 }
 
 /// A row of the split mode: the positions of its lines in the diff. The two sides of a context line

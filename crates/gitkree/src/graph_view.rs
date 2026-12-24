@@ -21,9 +21,11 @@ use eframe::egui::{
         TextWrapping,
     },
 };
-use gitkree_core::positions::ColorIndex;
-use gitkree_core::positions::LaneIndex;
-use gitkree_core::positions::RowIndex;
+use gitkree_core::positions::{
+    ColorIndex,
+    LaneIndex,
+    RowIndex,
+};
 use std::collections::{
     BTreeMap,
     HashSet,
@@ -1178,8 +1180,6 @@ mod tests {
     /// The height of the window.
     const HEIGHT: f32 = 400.0;
 
-    type Window = Harness<'static, Tested<View, ProjectAction>>;
-
     struct View {
         selected: Option<ChangeSet>,
         snap: RepoSnapshot,
@@ -1304,7 +1304,7 @@ mod tests {
         let mut window = window(laid_out(snapshot()), 600.0);
         let still = window.rect("message 6");
         let title = window.rect(TITLE_BRANCH);
-        let drag = |shown: &mut Window, commits: Vec<Oid>| {
+        let drag = |shown: &mut Harness<'_, Tested<View, ProjectAction>>, commits: Vec<Oid>| {
             let payload = drag::Dragged {
                 holders: Vec::new(),
                 kind: DragKind::Commits(commits),
@@ -1482,7 +1482,7 @@ mod tests {
     }
 
     /// The graph in a view of this width.
-    fn window(snap: RepoSnapshot, width: f32) -> Window {
+    fn window(snap: RepoSnapshot, width: f32) -> Harness<'static, Tested<View, ProjectAction>> {
         let view = View {
             selected: None,
             snap,

@@ -19,6 +19,19 @@ use crate::git::{
 use crate::names::BranchName;
 use crate::paths::WorktreePath;
 
+/// Why a branch does not move.
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("cannot write the files: {0}")]
+    Checkout(#[source] SwitchError),
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    #[error("the branch moved after the confirmation: start again")]
+    Moved,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+}
+
 /// The move of a branch. The caller checks before that its worktree permits it.
 pub(crate) struct BranchMove<'order> {
     pub branch: &'order BranchName,
@@ -86,19 +99,6 @@ impl BranchMove<'_> {
     }
 }
 
-/// Why a branch does not move.
-#[derive(Debug, thiserror::Error)]
-pub enum Refusal {
-    #[error("cannot write the files: {0}")]
-    Checkout(#[source] SwitchError),
-    #[error("git refuses: {}", .0.message())]
-    Git(#[source] git2::Error),
-    #[error("the branch moved after the confirmation: start again")]
-    Moved,
-    #[error(transparent)]
-    Open(#[from] OpenError),
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -110,12 +110,12 @@ mod tests {
         history,
     };
 
+    type Run = fn(&BranchMove<'_>, &Repository) -> Result<(), Refusal>;
+
     const RUNS: [Run; 2] = [
         |order, repo| return order.branch_only(repo),
         |order, repo| return order.with_files(repo),
     ];
-
-    type Run = fn(&BranchMove<'_>, &Repository) -> Result<(), Refusal>;
 
     #[test]
     fn a_branch_moves_with_its_files_or_without_them() {

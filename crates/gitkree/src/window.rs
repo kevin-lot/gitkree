@@ -19,6 +19,19 @@ use gitkree_core::paths::ProjectPath;
 /// The width of most of the dialogs.
 pub(crate) const WIDTH: f32 = 420.0;
 
+/// What is different in each dialog. A dialog writes nothing in the repository: the worker does it.
+pub(crate) trait Content {
+    /// What the first frame asks for.
+    fn ask(&mut self) -> Option<Request> {
+        return None;
+    }
+
+    fn layout(&self) -> Layout;
+
+    /// Draws the content between the title and the buttons.
+    fn show(&mut self, ui: &mut egui::Ui) -> Body;
+}
+
 /// What the app does after a frame of a dialog. Only `Ask` keeps the dialog open.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Answer {
@@ -49,26 +62,6 @@ impl Answer {
     }
 }
 
-/// What a frame of the content gives to its window.
-pub(crate) struct Body {
-    /// The answer of the main button. The button is off without it.
-    pub answer: Option<Answer>,
-    pub enter: Enter,
-}
-
-/// What is different in each dialog. A dialog writes nothing in the repository: the worker does it.
-pub(crate) trait Content {
-    /// What the first frame asks for.
-    fn ask(&mut self) -> Option<Request> {
-        return None;
-    }
-
-    fn layout(&self) -> Layout;
-
-    /// Draws the content between the title and the buttons.
-    fn show(&mut self, ui: &mut egui::Ui) -> Body;
-}
-
 /// What Enter does.
 pub(crate) enum Enter {
     /// Nothing: the action needs a click.
@@ -79,6 +72,13 @@ pub(crate) enum Enter {
     Message(bool),
     /// Confirms what a frame before showed: not the Enter that opened the dialog.
     Read,
+}
+
+/// What a frame of the content gives to its window.
+pub(crate) struct Body {
+    /// The answer of the main button. The button is off without it.
+    pub answer: Option<Answer>,
+    pub enter: Enter,
 }
 
 /// The texts of a window, and its size.

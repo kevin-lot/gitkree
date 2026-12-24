@@ -95,8 +95,10 @@ fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::WorktreePath;
+    use gitkree_core::paths::{
+        GitFolder,
+        WorktreePath,
+    };
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;

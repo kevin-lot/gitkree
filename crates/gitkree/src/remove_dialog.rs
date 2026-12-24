@@ -84,8 +84,10 @@ fn content_text(snap: &RepoSnapshot, folder: &WorktreePath) -> String {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::RepoFilePath;
+    use gitkree_core::paths::{
+        GitFolder,
+        RepoFilePath,
+    };
     use std::collections::HashMap;
 
     use gitkree_core::changes::{

@@ -11,8 +11,10 @@ use crate::git::{
     self,
     OpenError,
 };
-use crate::names::RemoteName;
-use crate::names::TagName;
+use crate::names::{
+    RemoteName,
+    TagName,
+};
 use crate::paths::ProjectPath;
 use crate::push;
 

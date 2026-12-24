@@ -1,7 +1,9 @@
 //! Application state and panels: projects/worktrees, graph, commit details.
 
-use gitkree_core::positions::RowIndex;
-use gitkree_core::positions::WorktreeIndex;
+use gitkree_core::positions::{
+    RowIndex,
+    WorktreeIndex,
+};
 use std::collections::{
     BTreeMap,
     BTreeSet,
@@ -88,10 +90,7 @@ use crate::options_dialog::{
     OptionsDialog,
 };
 use crate::project_order;
-use crate::projects::{
-    Project,
-    Projects,
-};
+use crate::projects::Projects;
 use crate::rebase_dialog::commits_text;
 use crate::report::{
     self,
@@ -137,6 +136,7 @@ use gitkree_core::git::{
     CommitRow,
     Item,
     ItemKind,
+    LoadError,
     RepoSnapshot,
 };
 use gitkree_core::git_command::GitCommand;
@@ -2322,7 +2322,10 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
 }
 
 /// Keeps the place of the drop buttons under the items of the project, during a drag that has some.
-fn drop_place(ui: &mut egui::Ui, state: Option<&Project>) -> Option<egui::Rect> {
+fn drop_place(
+    ui: &mut egui::Ui,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) -> Option<egui::Rect> {
     let snap = state.and_then(Loaded::ready).or_none()?;
     let height = drop_zones::height(ui.ctx(), snap).or_none()?;
     return Some(sidebar::section(ui, |part| {
@@ -2332,7 +2335,7 @@ fn drop_place(ui: &mut egui::Ui, state: Option<&Project>) -> Option<egui::Rect> 
 }
 
 /// What the center shows when no repository is ready.
-fn empty_view(ui: &mut egui::Ui, state: Option<&Project>) {
+fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>) {
     ui.centered_and_justified(|center| match state {
         None | Some(Loaded::Ready(_)) => {
             return center.label(
@@ -2767,7 +2770,10 @@ fn person_text(person: &Person) -> String {
 }
 
 /// Shows the items of a project, its error or its load, and gives what the user asks for.
-fn project_body(ui: &mut egui::Ui, state: Option<&Project>) -> Option<ProjectAction> {
+fn project_body(
+    ui: &mut egui::Ui,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) -> Option<ProjectAction> {
     match state {
         None | Some(Loaded::Loading) => {
             sidebar::section(ui, |part| {
@@ -2797,7 +2803,7 @@ fn project_body(ui: &mut egui::Ui, state: Option<&Project>) -> Option<ProjectAct
 fn project_card(
     ui: &mut egui::Ui,
     project: &ProjectPath,
-    state: Option<&Project>,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_fetching: bool,
 ) -> ProjectCard {
     let band = Frame::new().fill(ui.visuals().selection.bg_fill);
@@ -2826,7 +2832,7 @@ fn project_card(
 fn project_header(
     ui: &mut egui::Ui,
     project: &ProjectPath,
-    state: Option<&Project>,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
 ) -> Option<ProjectAction> {
     let title = state.and_then(Loaded::ready).map_or_else(
@@ -2870,7 +2876,7 @@ fn project_header(
 fn project_title(
     ui: &mut egui::Ui,
     project: &ProjectPath,
-    state: Option<&Project>,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
@@ -3074,13 +3080,17 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::RepoFilePath;
-    use gitkree_core::positions::ColorIndex;
-    use gitkree_core::positions::CommitIndex;
-    use gitkree_core::positions::ItemIndex;
-    use gitkree_core::positions::RowIndex;
-    use gitkree_core::positions::WorktreeIndex;
+    use gitkree_core::paths::{
+        GitFolder,
+        RepoFilePath,
+    };
+    use gitkree_core::positions::{
+        ColorIndex,
+        CommitIndex,
+        ItemIndex,
+        RowIndex,
+        WorktreeIndex,
+    };
     use std::path::Path;
     use std::path::PathBuf;
     use std::thread;
@@ -3150,8 +3160,6 @@ mod tests {
             self.0 = Some(value);
         }
     }
-
-    type Title<'path> = Harness<'path, Tested<Project, ProjectAction>>;
 
     #[test]
     fn a_changed_message_selects_the_new_commit_after_the_load() {
@@ -3895,7 +3903,9 @@ mod tests {
     }
 
     /// The place of the button "fetch".
-    fn find_fetch(window: &Title<'_>) -> Option<egui::Pos2> {
+    fn find_fetch(
+        window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>,
+    ) -> Option<egui::Pos2> {
         return window
             .painted()
             .iter()
@@ -4231,9 +4241,10 @@ mod tests {
     #[test]
     fn project_title_shows_its_words_when_they_are_useful() {
         let project = ProjectPath::new("/project");
-        let words = |window: &Title<'_>| {
-            return ["add origin", "remove"].map(|word| return window.has_text(word));
-        };
+        let words =
+            |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
+                return ["add origin", "remove"].map(|word| return window.has_text(word));
+            };
         assert_eq!(words(&title(&project, None, true, false)), [true, false]);
         assert_eq!(words(&title(&project, None, false, false)), [false; 2]);
         let origin = Some("origin");
@@ -4845,7 +4856,7 @@ mod tests {
         remote: Option<&str>,
         is_active: bool,
         is_fetching: bool,
-    ) -> Title<'path> {
+    ) -> Harness<'path, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>> {
         let mut snap = empty_snapshot(project);
         "shop".clone_into(&mut snap.name);
         snap.settings.remotes = remote.map(remote_name).into_iter().collect();

@@ -258,9 +258,11 @@ fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::ProjectPath;
-    use gitkree_core::paths::WorktreePath;
+    use gitkree_core::paths::{
+        GitFolder,
+        ProjectPath,
+        WorktreePath,
+    };
     use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 

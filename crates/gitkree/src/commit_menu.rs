@@ -360,12 +360,15 @@ fn squash_action(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::ProjectPath;
-    use gitkree_core::paths::WorktreePath;
-    use gitkree_core::positions::CommitIndex;
-    use gitkree_core::positions::WorktreeIndex;
+    use gitkree_core::paths::{
+        GitFolder,
+        ProjectPath,
+        WorktreePath,
+    };
+    use gitkree_core::positions::{
+        CommitIndex,
+        WorktreeIndex,
+    };
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
@@ -379,6 +382,7 @@ pub(crate) mod tests {
         RefName,
         RemoteName,
         TagName,
+        WorktreeName,
     };
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;

@@ -1145,10 +1145,14 @@ fn versus_main_hint(divergence: Divergence) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gitkree_core::names::Upstream;
-    use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::ProjectPath;
+    use gitkree_core::names::{
+        Upstream,
+        WorktreeName,
+    };
+    use gitkree_core::paths::{
+        GitFolder,
+        ProjectPath,
+    };
     use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
@@ -1177,8 +1181,6 @@ mod tests {
         paint,
         show,
     };
-
-    type Window = Harness<'static, Tested<RepoSnapshot, ProjectAction>>;
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
@@ -1711,7 +1713,7 @@ mod tests {
         let origin = window.center("origin branches");
         window.move_to(origin);
         assert!(!window.has_text("edit url"), "no word");
-        let fills = |shown: &Window| {
+        let fills = |shown: &Harness<'_, Tested<RepoSnapshot, ProjectAction>>| {
             return shown
                 .output()
                 .shapes
@@ -1734,7 +1736,7 @@ mod tests {
         assert_eq!(fills(&window), 1, "only the background of the title");
     }
 
-    fn window(snap: RepoSnapshot) -> Window {
+    fn window(snap: RepoSnapshot) -> Harness<'static, Tested<RepoSnapshot, ProjectAction>> {
         return show(WINDOW, snap, |ui, shown| return project_items(ui, shown));
     }
 
