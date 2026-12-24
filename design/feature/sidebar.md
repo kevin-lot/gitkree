@@ -1,0 +1,79 @@
+# Sidebar
+- Date: 2026-12-24
+- Status: accepted
+
+## Context
+git has two rules that the user does not see: a worktree has one branch at a time, and a branch is in one worktree only.
+The user finds them when git refuses a checkout. The sidebar shows a worktree as a slot that holds one branch: the rules
+become visible.
+
+## Feature
+
+### Projects
+- The sidebar is an accordion: a click on the title of a project opens it, and closes the others.
+- The title of the open project has a soft blue background, and the button ["fetch"](remotes.md#fetch) on its right. A
+  project with an error has a title in the error color.
+- "Add repository…" and the gear are at the top, and stay there when the list scrolls.
+- A drag of the title of a project changes the order of the projects.
+- The word "remove" shows on the title of the open project under the pointer: the project leaves the list, and its
+  folder stays.
+- The sidebar is wide enough for the names of the open project, up to a limit. The width that the user chose stays after
+  a restart.
+
+### Sections
+The open project shows these sections, in this order. In a section, the branches have the order of their names.
+
+| Section | Title | Rows |
+|---|---|---|
+| Main worktree | "main worktree" | Its branch. |
+| Each linked worktree | The name of its folder | Its branch. |
+| Local branches | "local branches" | The ones that no worktree has. |
+| Each remote, `origin` first | "origin branches" | Its branches, without the name of the remote. |
+
+- A branch that is checked out is only under the title of its worktree.
+- A section without a row does not show. The tags are not in the sidebar.
+- A worktree without a branch shows "detached at <short id>", in the warning color.
+- "prune 2" is on the title "main worktree" when the folders of two worktrees are missing. A click forgets these
+  worktrees.
+
+### Rows
+A row has a dot in the [color of the branch](graph.md#colors), its name, then its counts. A count of zero does not show.
+
+| Count | Meaning |
+|---|---|
+| Pencil | The files that are not committed in the worktree. |
+| `↑ 2` | The commits to push. A click [pushes](remotes.md#push). |
+| `↓ 5` | The commits to pull. A click [pulls](remotes.md#pull). |
+
+- The arrows compare the branch with its upstream, since the last fetch. A branch without an upstream has none.
+- The tooltip gives the folder, the counts in words, and the distance to the main worktree.
+- A click on a row shows its last commit. A double-click [switches](branches.md#switch) the main worktree.
+- The sidebar has no menu: a drag does the actions of a branch.
+
+### Drag and drop
+The screen tells the result before the drop:
+- Each place that accepts the drop shows the name of the action, from the start of the drag.
+- Buttons show under the remote branches. For a commit, they show over the graph, in the place of its titles.
+- A button that is off is gray. With the pointer on it, the reason is under the name that follows the pointer.
+
+| Drag | Drop on | Result |
+|---|---|---|
+| A branch that no worktree has | The title of a worktree | The [switch](branches.md#switch) of this worktree. |
+| A local branch | A different branch, also of a remote | The dialog of the [rebase](branches.md#rebase). |
+| A branch | "new branch", "new worktree" | The dialog of the [name](branches.md#create). |
+| A local branch | "rename", "set upstream" | The dialog of the [setting](branches.md#settings). |
+| A branch | "delete branch" | A confirmation: [local](branches.md#delete), or on its [remote](remotes.md#delete-a-branch). |
+| The title of a linked worktree | "remove worktree" | A confirmation. The branch stays. |
+| The title "origin branches" | "edit url" | The dialog of the [URL](remotes.md#url-of-origin). |
+| Commits of the graph | A local branch that does not have them | A [cherry-pick](commit-actions.md#cherry-pick). |
+| One commit of the graph | "new branch", "new worktree", "new tag" | The dialog of the name, empty. |
+
+A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go into a
+worktree.
+
+## Examples
+Good: the section `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`. `feat/cart` is not in "local
+branches": it is in one place only.
+
+Bad: a clean worktree shows "clean", and a branch that is up to date shows `↑ 0`. The user reads texts that ask for
+nothing.

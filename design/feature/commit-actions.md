@@ -1,0 +1,63 @@
+# Actions on the commits
+- Date: 2026-12-24
+- Status: accepted
+
+## Context
+The user prepares a branch before its pull request: the order of the commits, their number and their messages.
+
+## Feature
+
+### Selection
+| Gesture on a commit | Result |
+|---|---|
+| Click | Selects this commit only. |
+| Ctrl+click (Cmd on macOS) | Adds the commit to the selection, or takes it away. |
+| Shift+click | Selects the commits between the two, by the first parents. |
+| Right-click on a different commit | Selects this commit only, then opens the menu. |
+
+### Menu of one commit
+The menu has the actions of each checked out branch that has the commit. The actions of `main` are first, and each other
+branch has a submenu. A branch that is alone has no submenu. An action that is not possible does not show.
+
+| Action | Shows when | Result |
+|---|---|---|
+| Move up | The commit has a commit after it. | The commit goes after its child. |
+| Move down | Its parent is not the first commit, and is not a merge. | The commit goes before its parent. |
+| Reset to here… | The commit is not the last one. | The [soft reset](branches.md#reset). |
+| Revert… | The commit is not a merge. | A new commit does the opposite, at the end of the branch. |
+
+A move has a dialog only when a remote has the commits, for the warning.
+
+### Several commits
+- The panel on the right shows their titles, the files that they change together, and one diff. The commits must follow
+  each other.
+- "Squash N commits…" makes one commit of them. The dialog has their messages, the oldest first.
+
+### Cherry-pick
+Commits dropped on a local branch are applied on it, the oldest first, also when no worktree has it. All of them
+apply, or none.
+
+### Tag
+"new tag" shows over the graph during the drag of one commit. The dialog has the name, and can push the tag to one
+remote. The tag is lightweight. A name that a tag has is refused. When the push fails, the tag stays in the
+repository.
+
+### Refusals
+Nothing changes when:
+- a commit has a conflict: the notification gives the commit and the files;
+- the two commits of a move change the same lines;
+- the worktree has changes that are not committed;
+- the branch moved after the click;
+- `commit.gpgsign` is on: gitkree does not sign.
+
+### Undo
+The notification of a rebase, of a cherry-pick, of a reset, of an amend and of the actions of the menu has the button
+"undo". It puts the branch back at its old commit. It is refused when the branch moved in the meantime, or when its
+worktree has changes. The undo of a reset or of an amend keeps the files, and stages the changes again.
+
+## Examples
+Good: the user selects "login form" and "fix the login form", and squashes them. `feat/login` has one commit less, and
+its files are the same. "undo" brings the two commits back.
+
+Bad: the menu of a commit shows "Move up" for `fix/typo`, a branch that no worktree has. The user does not see which
+files the move changes.

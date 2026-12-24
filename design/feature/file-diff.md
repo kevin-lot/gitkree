@@ -1,0 +1,40 @@
+# Diff of a file
+- Date: 2026-12-24
+- Status: accepted
+
+## Context
+The list of the files does not tell what changes in them.
+
+## Feature
+A click on a file shows its diff in the center, in place of the graph. The list stays on the right. The cross, `Esc`
+or a second click hides the diff: the file stays selected, and the graph comes back at the same place.
+
+- The diff has 3 lines of context, and the old and the new line numbers. A copy takes only the text of the lines.
+- When a commit changes the line endings, a changed line that ends with CRLF shows `^M`.
+- When there is no text to show, a message tells why: a binary file, an empty file, a new type, a file that is too
+  large…
+- There are no syntax colors.
+
+### Buttons
+The app keeps each choice for the other files, and after a restart.
+
+| Button | Effect |
+|---|---|
+| Unified or Split | One text, or the old one on the left and the new one on the right. In Split, a selection stays in its side. |
+| Whitespace (¶) | Hides the changes that are only whitespace, and the blank lines. |
+| Moved lines | Shows in gray the lines that only change their place. |
+| All the file | Shows all the lines of the file. |
+
+### Moved lines
+- A block is moved when the diff deletes it in one place and adds it in another place of the same file.
+- The indentation can change, by the same characters for all the lines of the block. A line with a different change
+  stays red and green.
+- A block has 20 letters or digits at least, as in git: a `}` alone is not moved.
+- A deleted block goes to one place: a second copy of it stays green.
+
+libgit2 does not have `git diff --color-moved`: `moved_lines.rs` finds these lines.
+
+## Examples
+Good: the user reads the diff of `app.rs`, then clicks `worker.rs`: the center shows the diff of `worker.rs`.
+
+Bad: the diff hides the list of the files. The user must close it before each file.

@@ -1,0 +1,31 @@
+# 0053. Write in a repository without a loss
+- Date: 2026-12-24
+- Status: accepted
+
+## Context
+At first, gitkree only read the repositories ([0001](0001-rust-egui-libgit2.md)). Now it writes in them: a branch, an
+index, the files of a worktree. A mistake can lose work that is not committed, or commits.
+
+## Decision
+- **An action does all or nothing.** A refusal changes nothing, and tells the reason.
+- **No action loses a change that is not committed.** The checkout is in safe mode. There is no `--force`, no hard reset
+  and no stash made by the app.
+- **A branch is in one worktree only**, as in git. The app reads the HEAD of the worktrees in the `.git` folder: a
+  worktree whose folder is missing keeps its branch until a prune.
+- **An operation in progress** (merge, rebase, bisect…) refuses the action.
+- **A sparse checkout, or a filter with a driver** such as Git LFS, refuses an action that writes files or the index:
+  libgit2 does not run the drivers. A driver alone in the global config does not refuse it.
+- **A deletion asks for a confirmation**, with the commits that are lost. The write is for the commit that the dialog
+  showed: when the branch moved since, nothing changes.
+- An upstream can be a remote branch that does not exist yet. libgit2 refuses it, so the app writes
+  `branch.<name>.remote` and `branch.<name>.merge` itself.
+
+## Other options
+- A `--force` choice in the dialogs: a click could lose work. The user can use git for this rare case.
+- A mixed reset: the soft reset then "unstage all" does the same.
+- A prune at each load: the app would write without a request of the user.
+
+## Consequences
+- A new kind of write needs a decision.
+- The hooks of git do not run for the actions of libgit2, such as `post-checkout`. The submodules do not change.
+- The removal of a worktree checks the changes, then deletes the folder: a file written between the two is lost.

@@ -4,7 +4,7 @@
 
 ## Context
 egui follows the theme of the system when winit gives it. On Linux, winit gives none, on Wayland and on X11, so
-egui takes the dark theme. The choice Auto of the [theme](../feature/theme.md) would do nothing.
+egui takes the dark theme. The choice Auto of the [theme](../feature/window.md#theme) would do nothing.
 
 ## Decision
 On Linux, the app reads the setting `color-scheme` of the XDG portal (`org.freedesktop.portal.Settings`), on D-Bus.
