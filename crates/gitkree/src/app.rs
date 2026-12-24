@@ -3211,7 +3211,9 @@ mod tests {
         Instant,
     };
 
+    use eframe::App as _;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable as _;
 
     use crate::graph_view::branch_color;
     use gitkree_core::git::{
@@ -3507,6 +3509,85 @@ mod tests {
         app.saved.projects.push(folder.clone());
         app.receive(failed());
         assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
+    }
+
+    #[test]
+    fn a_project_shows_its_load_then_its_error_then_its_graph() {
+        let project = PathBuf::from("/wt/shop");
+        let snap = named_snapshot(&project);
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.request_load(project.clone());
+        let mut window = window(app);
+        assert!(window.has_text("Loading…"));
+        assert_eq!(spinners(&window), 2, "in the sidebar and in the center");
+        let failed = Response::Failed(project.clone(), LoadError::NoMainWorktree);
+        window.state_mut().data.receive(failed);
+        window.run_ok();
+        let error = LoadError::NoMainWorktree.to_string();
+        assert_eq!(window.rects(&error).len(), 2, "in the two places");
+        assert_eq!(spinners(&window), 0);
+        window.click_text("Retry");
+        assert!(window.has_text("Loading…") && !window.has_text(&error));
+        let tip = snap.commits.first().unwrap().clone();
+        window
+            .state_mut()
+            .data
+            .receive(Response::Loaded(project, Box::new(snap)));
+        for _ in 0..2_u8 {
+            window.run_ok();
+            assert!(window.has_text(&tip.summary), "the graph stays");
+            assert_eq!(spinners(&window), 0);
+        }
+    }
+
+    #[test]
+    fn a_selected_commit_shows_the_load_the_error_and_the_text_of_its_files() {
+        let project = PathBuf::from("/wt/shop");
+        let snap = named_snapshot(&project);
+        let oid = snap.commits.first().unwrap().oid;
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.receive(Response::Loaded(project.clone(), Box::new(snap)));
+        app.show_tip(project.clone(), oid);
+        let mut window = window(app);
+        assert_eq!(spinners(&window), 1, "the files");
+        let range = CommitRange::one(oid);
+        let files = |result| return Response::Files(project.clone(), range, result);
+        let error = FilesError::ReadHead(git2::Error::from_str("broken"));
+        let reason = error.to_string();
+        window.state_mut().data.receive(files(Err(error)));
+        window.run_ok();
+        assert!(window.has_text(&reason));
+        assert_eq!(spinners(&window), 0);
+        window
+            .state_mut()
+            .data
+            .receive(files(Ok(vec![changed_file("cart")])));
+        window.run_ok();
+        assert!(!window.has_text(&reason));
+        window.click_text("cart");
+        assert_eq!(spinners(&window), 1, "the diff");
+        let diff = |result| {
+            return Response::Diff(
+                project.clone(),
+                ChangeSet::Commit(oid),
+                changed_file("cart"),
+                View::default(),
+                result,
+            );
+        };
+        window
+            .state_mut()
+            .data
+            .receive(diff(Err(DiffError::NoChange)));
+        window.run_ok();
+        assert!(window.has_text("this file has no change"));
+        window.state_mut().data.receive(diff(Ok(FileDiff::Binary)));
+        window.run_ok();
+        assert!(!window.has_text("this file has no change"));
+        assert_eq!(spinners(&window), 0);
     }
 
     #[test]
@@ -4062,6 +4143,15 @@ mod tests {
         });
     }
 
+    /// A snapshot with commits, for the full window.
+    fn named_snapshot(path: &Path) -> RepoSnapshot {
+        let mut snap = commit_menu::tests::snapshot();
+        "shop".clone_into(&mut snap.name);
+        snap.path = path.to_path_buf();
+        snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
+        return snap;
+    }
+
     #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
         let mut window = show(WINDOW, (), |ui, ()| return navigation_key(ui.ctx()));
@@ -4468,6 +4558,13 @@ mod tests {
         assert!(window.center("project-10").y < before, "the list moves");
     }
 
+    /// The number of the spinners on the screen.
+    fn spinners(window: &Harness<'_, Tested<GitkreeApp, ()>>) -> usize {
+        return window
+            .query_all_by_role(egui::accesskit::Role::ProgressIndicator)
+            .count();
+    }
+
     #[test]
     fn take_active_snapshot_takes_only_a_loaded_project() {
         let project = PathBuf::from("/project");
@@ -4722,5 +4819,12 @@ mod tests {
         // The last commit of the worktree is not in a branch: gray
         let gray = visuals.weak_text_color();
         assert_eq!(rows, [("main".to_owned(), gray, 1)]);
+    }
+
+    /// The full window of the app.
+    fn window(app: GitkreeApp) -> Harness<'static, Tested<GitkreeApp, ()>> {
+        return paint(egui::vec2(1200.0, 800.0), app, |ui, shown| {
+            shown.ui(ui, &mut eframe::Frame::_new_kittest());
+        });
     }
 }
