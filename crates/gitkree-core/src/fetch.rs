@@ -2,7 +2,6 @@
 //! helpers of the user.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use git2::{
     Config,
@@ -26,6 +25,7 @@ use crate::names::{
     InvalidName,
     RemoteName,
 };
+use crate::paths::ProjectPath;
 
 /// Why a fetch fails.
 #[derive(Debug, thiserror::Error)]
@@ -63,7 +63,7 @@ pub struct RemoteFailure {
 ///
 /// # Errors
 /// When the project has no remote, or for the remotes that fail: see [`remote`].
-pub fn all(project: &Path) -> Result<usize, Refusal> {
+pub fn all(project: &ProjectPath) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let names = repo.remotes().map_err(Refusal::Git).or_error()?;
     if names.is_empty() {
@@ -98,7 +98,7 @@ pub fn all(project: &Path) -> Result<usize, Refusal> {
 ///
 /// # Errors
 /// When the remote is a mirror, or when the fetch fails, for example without the network.
-pub fn remote(project: &Path, name: &RemoteName) -> Result<usize, Refusal> {
+pub fn remote(project: &ProjectPath, name: &RemoteName) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let remote = match repo.find_remote(name.as_str()) {
         // The config can also give a URL in place of a name
@@ -237,7 +237,7 @@ mod tests {
         repo.remote("backup", "/no/such/repository").unwrap();
         repo.remote("fork", server.path().to_str().unwrap())
             .unwrap();
-        let failed = all(&project).unwrap_err();
+        let failed = all(&ProjectPath::new(&project)).unwrap_err();
         assert!(
             matches!(&failed, Refusal::Remotes(names) if names.len() == 1 && names[0].name == "backup"),
             "{failed}"
@@ -254,7 +254,11 @@ mod tests {
         ] {
             config.set_bool(key, true).unwrap();
             commit(&server, MAIN, &[server.refname_to_id(MAIN).unwrap()]);
-            assert_eq!(all(&project).unwrap(), 2, "main of the two remotes");
+            assert_eq!(
+                all(&ProjectPath::new(&project)).unwrap(),
+                2,
+                "main of the two remotes"
+            );
             config.remove(key).unwrap();
         }
     }
@@ -282,7 +286,11 @@ mod tests {
             server,
         } = repositories();
         repo.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
-        let failed = remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap_err();
+        let failed = remote(
+            &ProjectPath::new(dir.path().join("clone")),
+            &remote_name(ORIGIN),
+        )
+        .unwrap_err();
         assert!(
             matches!(&failed, Refusal::Failed(text) if text.contains("/no/such/repository")),
             "{failed}"
@@ -308,7 +316,11 @@ mod tests {
                 "test",
             )
             .unwrap();
-        remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap();
+        remote(
+            &ProjectPath::new(dir.path().join("clone")),
+            &remote_name(ORIGIN),
+        )
+        .unwrap();
         assert_eq!(repo.refname_to_id("refs/tags/draft").unwrap(), own);
         repo.find_reference("refs/tags/v1").unwrap();
     }
@@ -320,15 +332,15 @@ mod tests {
         } = repositories();
         let project = dir.path().join("clone");
         repo.remote_add_fetch(ORIGIN, "+refs/*:refs/*").unwrap();
-        let mirror = remote(&project, &remote_name(ORIGIN)).unwrap_err();
+        let mirror = remote(&ProjectPath::new(&project), &remote_name(ORIGIN)).unwrap_err();
         assert!(matches!(mirror, Refusal::Mirror), "{mirror}");
         repo.remote_delete(ORIGIN).unwrap();
-        let none = remote(&project, &remote_name(ORIGIN)).unwrap_err();
+        let none = remote(&ProjectPath::new(&project), &remote_name(ORIGIN)).unwrap_err();
         assert!(
             matches!(&none, Refusal::Unknown(name) if name == ORIGIN),
             "{none}"
         );
-        let empty = all(&project).unwrap_err();
+        let empty = all(&ProjectPath::new(&project)).unwrap_err();
         assert!(matches!(empty, Refusal::NoRemote), "{empty}");
     }
 
@@ -343,12 +355,12 @@ mod tests {
         let root = server.refname_to_id(MAIN).unwrap();
         server.reference(FEATURE, root, false, "test").unwrap();
         assert_eq!(
-            remote(&project, &remote_name(ORIGIN)).unwrap(),
+            remote(&ProjectPath::new(&project), &remote_name(ORIGIN)).unwrap(),
             2,
             "main and feature are new"
         );
         assert_eq!(
-            remote(&project, &remote_name(ORIGIN)).unwrap(),
+            remote(&ProjectPath::new(&project), &remote_name(ORIGIN)).unwrap(),
             0,
             "nothing new"
         );
@@ -356,7 +368,7 @@ mod tests {
         let next = commit(&server, MAIN, &[root]);
         server.find_reference(FEATURE).unwrap().delete().unwrap();
         assert_eq!(
-            remote(&project, &remote_name(ORIGIN)).unwrap(),
+            remote(&ProjectPath::new(&project), &remote_name(ORIGIN)).unwrap(),
             2,
             "main moved, feature is gone"
         );

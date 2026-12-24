@@ -1,10 +1,5 @@
 //! The dialog that is open over the window.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui;
 use git2::Oid;
 use gitkree_core::delete_remote_branch::Target;
@@ -43,6 +38,10 @@ use crate::worktree_dialog::{
     Place,
     WorktreeDialog,
 };
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 
 pub(crate) enum Dialog {
     Delete(Window<DeleteDialog>),
@@ -61,7 +60,7 @@ pub(crate) enum Dialog {
 impl Dialog {
     /// Opens the dialog of a topic.
     pub(crate) fn open(
-        project: &Path,
+        project: &ProjectPath,
         snap: &RepoSnapshot,
         options: &Options,
         topic: Topic,
@@ -160,7 +159,7 @@ pub(crate) enum Topic {
         onto: RefName,
     },
     /// The removal of a linked worktree: its folder.
-    RemoveWorktree(PathBuf),
+    RemoveWorktree(WorktreePath),
     /// The soft reset of a local branch to a commit.
     Reset(reset::Order),
     /// A change in the history of a local branch.
@@ -256,7 +255,7 @@ mod tests {
 
     #[test]
     fn enter_confirms_only_what_a_frame_showed() {
-        let folder = PathBuf::from("/wt/shop-cart");
+        let folder = WorktreePath::new("/wt/shop-cart");
         let order = reset_order();
         let cases = [
             (
@@ -302,7 +301,7 @@ mod tests {
                         at,
                         name: branch_name("v1"),
                     },
-                    PathBuf::from("/wt/.worktrees/shop/v1"),
+                    WorktreePath::new("/wt/.worktrees/shop/v1"),
                 ),
             ),
             (
@@ -353,7 +352,7 @@ mod tests {
                 branch: branch_name("shop-cart"),
                 onto: ref_name("refs/heads/shop"),
             },
-            Topic::RemoveWorktree(PathBuf::from("/wt/shop-cart")),
+            Topic::RemoveWorktree(WorktreePath::new("/wt/shop-cart")),
             Topic::Reset(reset_order()),
             Topic::Rewrite(rewrite_order()),
             Topic::Setting(Field::Origin),
@@ -396,8 +395,8 @@ mod tests {
         assert_eq!(window.state_mut().answers(), [saved]);
     }
 
-    fn project() -> PathBuf {
-        return PathBuf::from(PROJECT);
+    fn project() -> ProjectPath {
+        return ProjectPath::new(PROJECT);
     }
 
     fn push_plan() -> ForcePlan {

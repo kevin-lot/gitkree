@@ -77,14 +77,29 @@ mod tests {
         show,
     };
 
+    /// The text that the data shows.
+    struct Case {
+        data: Loaded<&'static str, &'static str>,
+        text: Option<&'static str>,
+    }
+
     #[test]
     fn it_shows_a_spinner_then_the_error_or_the_data() {
-        let cases: [(Loaded<&str, &str>, Option<&str>); 3] = [
-            (Loaded::Loading, None),
-            (Loaded::of(Err("refused")), Some("refused")),
-            (Loaded::of(Ok("2 files")), Some("2 files")),
+        let cases = [
+            Case {
+                data: Loaded::Loading,
+                text: None,
+            },
+            Case {
+                data: Loaded::of(Err("refused")),
+                text: Some("refused"),
+            },
+            Case {
+                data: Loaded::of(Ok("2 files")),
+                text: Some("2 files"),
+            },
         ];
-        for (data, text) in cases {
+        for Case { data, text } in cases {
             let (is_loading, ready) = (matches!(data, Loaded::Loading), data.ready().copied());
             let mut window = show(WINDOW, data, |ui, shown| {
                 return shown.show(ui, |inside, files| {

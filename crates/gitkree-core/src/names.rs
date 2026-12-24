@@ -58,6 +58,11 @@ impl Display for BranchName {
 #[error("\"{0}\" is not a valid name")]
 pub struct InvalidName(pub String);
 
+/// A URL that `origin` cannot have. It does not keep the text: a URL can have a password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the URL is empty, or has a character that is not valid")]
+pub struct InvalidUrl;
+
 /// The full name of a branch or of a tag, such as `refs/heads/feat/cart`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RefName(String);
@@ -149,6 +154,29 @@ impl Display for RemoteName {
     }
 }
 
+/// The URL of a remote. It has no `Display`: it can have a password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteUrl(String);
+
+impl RemoteUrl {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        return &self.0;
+    }
+
+    /// Checks a URL.
+    ///
+    /// # Errors
+    /// When the URL is empty, or has a control character or a `-` at the start.
+    pub fn new(url: &str) -> Result<Self, InvalidUrl> {
+        // A URL that starts with "-" is an option for the programs that git runs
+        if url.is_empty() || url.starts_with('-') || url.contains(char::is_control) {
+            return Err(InvalidUrl);
+        }
+        return Ok(Self(url.to_owned()));
+    }
+}
+
 /// The name of a tag, such as `v1.2.0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagName(String);
@@ -178,6 +206,61 @@ impl TagName {
 }
 
 impl Display for TagName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return f.pad(&self.0);
+    }
+}
+
+/// The short name of the upstream of a branch: `origin/main`, or `main` for a local branch. The config
+/// can have any text there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upstream(String);
+
+impl Upstream {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        return &self.0;
+    }
+
+    pub fn new<N>(name: N) -> Self
+    where
+        N: Into<String>,
+    {
+        return Self(name.into());
+    }
+}
+
+impl Display for Upstream {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return f.pad(&self.0);
+    }
+}
+
+/// The name that git gives to a worktree, or `main` for the main one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeName(String);
+
+impl WorktreeName {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        return &self.0;
+    }
+
+    /// The name of the main worktree. Git gives it none.
+    #[must_use]
+    pub fn main() -> Self {
+        return Self("main".to_owned());
+    }
+
+    pub fn new<N>(name: N) -> Self
+    where
+        N: Into<String>,
+    {
+        return Self(name.into());
+    }
+}
+
+impl Display for WorktreeName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         return f.pad(&self.0);
     }
@@ -254,6 +337,16 @@ mod tests {
                 Err(InvalidName(name.to_owned())),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_url_is_refused_without_its_text() {
+        let url = "https://me:secret@example.invalid/a.git";
+        assert_eq!(RemoteUrl::new(url).unwrap().as_str(), url);
+        for wrong in ["", "-x", "a\nsecret"] {
+            let error = RemoteUrl::new(wrong).unwrap_err().to_string();
+            assert!(!error.contains("secret"), "{error}");
         }
     }
 }

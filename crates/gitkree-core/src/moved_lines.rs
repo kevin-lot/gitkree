@@ -18,6 +18,25 @@ const MAX_PLACES: usize = 64;
 /// The letters and the digits of the smallest block, as in git: a `}` or an empty line did not move.
 const MIN_BLOCK_CHARS: usize = 20;
 
+/// How the indentation of a line changes. It is the same for all the lines of a block: a line that goes out of a loop
+/// is a real change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shift<'line> {
+    /// The deleted line has these characters more.
+    Less(&'line str),
+    /// The added line has these characters more, or none.
+    More(&'line str),
+}
+
+impl<'line> Shift<'line> {
+    /// None when the two indentations have different characters, such as tabs and spaces.
+    fn between(added: &Candidate<'line>, deleted: &Candidate<'line>) -> Option<Self> {
+        let more = added.indentation.strip_suffix(deleted.indentation);
+        let less = deleted.indentation.strip_suffix(added.indentation);
+        return more.map(Self::More).or_else(|| return less.map(Self::Less));
+    }
+}
+
 /// The same lines in the two versions: their positions in the diff.
 struct Block {
     added: Range<usize>,
@@ -53,25 +72,6 @@ impl<'line> Candidate<'line> {
             kind: line.kind,
             text,
         };
-    }
-}
-
-/// How the indentation of a line changes. It is the same for all the lines of a block: a line that goes out of a loop
-/// is a real change.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shift<'line> {
-    /// The deleted line has these characters more.
-    Less(&'line str),
-    /// The added line has these characters more, or none.
-    More(&'line str),
-}
-
-impl<'line> Shift<'line> {
-    /// None when the two indentations have different characters, such as tabs and spaces.
-    fn between(added: &Candidate<'line>, deleted: &Candidate<'line>) -> Option<Self> {
-        let more = added.indentation.strip_suffix(deleted.indentation);
-        let less = deleted.indentation.strip_suffix(added.indentation);
-        return more.map(Self::More).or_else(|| return less.map(Self::Less));
     }
 }
 

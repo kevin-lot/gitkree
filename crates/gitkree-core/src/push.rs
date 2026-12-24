@@ -1,8 +1,6 @@
 //! Pushes a local branch to its upstream, with the `git` program. A branch whose pushed commits
 //! were written again needs a force push, which the user confirms.
 
-use std::path::Path;
-
 use git2::{
     ErrorCode,
     Oid,
@@ -28,6 +26,7 @@ use crate::names::{
     RefName,
     RemoteName,
 };
+use crate::paths::ProjectPath;
 use crate::settings::{
     self,
     UpstreamRemote,
@@ -96,7 +95,7 @@ struct Target {
 ///
 /// # Errors
 /// When the upstream has commits that the branch does not have, or when the server refuses.
-pub fn branch(project: &Path, branch: &BranchName) -> Result<usize, Refusal> {
+pub fn branch(project: &ProjectPath, branch: &BranchName) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = target(&repo, branch).or_error()?;
     if target.behind > 0 {
@@ -115,7 +114,7 @@ pub fn branch(project: &Path, branch: &BranchName) -> Result<usize, Refusal> {
 ///
 /// # Errors
 /// When a branch moved after the plan, or for a reason of [`plan`] or of [`branch`].
-pub fn force(project: &Path, confirmed: &ForcePlan) -> Result<(), Refusal> {
+pub fn force(project: &ProjectPath, confirmed: &ForcePlan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let branch = &confirmed.branch;
     if make_plan(&repo, branch).or_error()? != *confirmed {
@@ -153,7 +152,7 @@ pub(crate) fn lease(branch: &BranchName, old: Oid) -> String {
 ///
 /// # Errors
 /// When it is the main branch, or when its upstream has a commit that the branch never had.
-pub fn plan(project: &Path, branch: &BranchName) -> Result<ForcePlan, Refusal> {
+pub fn plan(project: &ProjectPath, branch: &BranchName) -> Result<ForcePlan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch);
 }
@@ -311,7 +310,6 @@ fn upstream_tip(repo: &Repository, full: &RefName) -> Result<Oid, Refusal> {
 mod tests {
     use std::env;
     use std::fs;
-    use std::path::PathBuf;
 
     use git2::{
         BranchType,
@@ -525,8 +523,8 @@ mod tests {
         return oid;
     }
 
-    fn project(dir: &TempDir) -> PathBuf {
-        return dir.path().join("clone");
+    fn project(dir: &TempDir) -> ProjectPath {
+        return ProjectPath::new(dir.path().join("clone"));
     }
 
     /// A bare server with one commit on `feature`, and a clone whose `feature` follows it.
@@ -535,7 +533,7 @@ mod tests {
         let folder = dir.path().join("server");
         let server = Repository::init_bare(&folder).unwrap();
         let root = commit(&server, FEATURE, "root", &[]);
-        let clone = Repository::init(project(&dir)).unwrap();
+        let clone = Repository::init(project(&dir).as_path()).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         clone.reference(FEATURE, root, false, "clone").unwrap();

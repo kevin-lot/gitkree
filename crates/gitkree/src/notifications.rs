@@ -2,10 +2,6 @@
 //! is left. The pointer on the card stops the time. The next notification comes after it.
 
 use std::collections::VecDeque;
-use std::path::{
-    Path,
-    PathBuf,
-};
 
 use eframe::egui::{
     self,
@@ -23,6 +19,7 @@ use crate::report::{
 };
 use crate::theme;
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 use gitkree_exit::OrNone as _;
 
 /// The seconds that an error stays on the screen.
@@ -40,15 +37,15 @@ const WIDTH: f32 = 320.0;
 pub(crate) struct Notification {
     /// The name of the project.
     name: String,
-    project: PathBuf,
+    project: ProjectPath,
     report: Report,
 }
 
 impl Notification {
-    pub(crate) fn new(name: String, project: &Path, report: Report) -> Self {
+    pub(crate) fn new(name: String, project: &ProjectPath, report: Report) -> Self {
         return Self {
             name,
-            project: project.to_path_buf(),
+            project: project.clone(),
             report,
         };
     }
@@ -222,6 +219,7 @@ mod tests {
     use egui_kittest::Harness;
     use git2::Oid;
     use gitkree_core::undo;
+    use std::path::Path;
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
@@ -260,7 +258,7 @@ mod tests {
     }
 
     fn notification(report: Report) -> Notification {
-        return Notification::new("demo".to_owned(), Path::new("/demo"), report);
+        return Notification::new("demo".to_owned(), &ProjectPath::new("/demo"), report);
     }
 
     #[test]
@@ -297,7 +295,7 @@ mod tests {
         window.click_text("undo");
         let requests = window.state_mut().answers();
         assert!(
-            matches!(requests.as_slice(), [Request::Undo(project, back)] if project == Path::new("/demo") && *back == order)
+            matches!(requests.as_slice(), [Request::Undo(project, back)] if project.as_path() == Path::new("/demo") && *back == order)
         );
         assert_eq!(window.state().data.texts(), Vec::<&str>::new());
     }

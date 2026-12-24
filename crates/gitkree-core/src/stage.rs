@@ -1,10 +1,7 @@
 //! Stages and unstages the files of a worktree, as `git add` and `git restore --staged`.
 //! Only the index changes: the files on the disk stay.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::Path;
 
 use git2::{
     AttrCheckFlags,
@@ -23,6 +20,10 @@ use crate::changes::{
 use crate::git::{
     self,
     OpenError,
+};
+use crate::paths::{
+    RepoFilePath,
+    WorktreePath,
 };
 
 /// What the index gets.
@@ -46,8 +47,8 @@ pub enum Refusal {
     #[error(transparent)]
     Files(#[from] FilesError),
     /// libgit2 does not run the drivers: the index would get the file without its filter.
-    #[error("{} uses the filter {driver}, and gitkree does not run filters: stage it with git", .path.display())]
-    Filter { driver: String, path: PathBuf },
+    #[error("{path} uses the filter {driver}, and gitkree does not run filters: stage it with git")]
+    Filter { driver: String, path: RepoFilePath },
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
     #[error(transparent)]
@@ -60,7 +61,7 @@ pub struct Order {
     pub action: Action,
     pub files: Files,
     /// The folder of the worktree.
-    pub worktree: PathBuf,
+    pub worktree: WorktreePath,
 }
 
 /// Changes the index of the worktree of the order, and gives the number of the paths that change.
@@ -77,8 +78,8 @@ pub fn apply(order: &Order) -> Result<usize, Refusal> {
 }
 
 /// The paths of a file in the index: a renamed file has its old path too.
-pub(crate) fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &Path> {
-    return [Some(file.path.as_path()), file.old_path.as_deref()]
+pub(crate) fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &RepoFilePath> {
+    return [Some(&file.path), file.old_path.as_ref()]
         .into_iter()
         .flatten();
 }
@@ -93,8 +94,12 @@ fn files_of(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
 }
 
 /// A link counts, also when its target is missing.
-fn is_on_disk(folder: &Path, path: &Path) -> bool {
-    return folder.join(path).symlink_metadata().is_ok();
+fn is_on_disk(folder: &WorktreePath, path: &RepoFilePath) -> bool {
+    return folder
+        .as_path()
+        .join(path.as_path())
+        .symlink_metadata()
+        .is_ok();
 }
 
 /// All the files of the list of the action: the unstaged files to stage, or the staged files.
@@ -108,9 +113,9 @@ fn listed(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
 
 /// Refuses a file whose filter has a driver, such as Git LFS: the index would get the file as it is
 /// on the disk.
-fn refuse_filter(repo: &Repository, path: &Path) -> Result<(), Refusal> {
+fn refuse_filter(repo: &Repository, path: &RepoFilePath) -> Result<(), Refusal> {
     let value = repo
-        .get_attr_bytes(path, "filter", AttrCheckFlags::FILE_THEN_INDEX)
+        .get_attr_bytes(path.as_path(), "filter", AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(Refusal::Git)
         .or_error()?;
     let driver = match AttrValue::from_bytes(value) {
@@ -125,14 +130,18 @@ fn refuse_filter(repo: &Repository, path: &Path) -> Result<(), Refusal> {
     if has_driver {
         return Err(Refusal::Filter {
             driver,
-            path: path.to_path_buf(),
+            path: path.clone(),
         });
     }
     return Ok(());
 }
 
 /// Puts the text of each file on the disk in the index, or removes a file that is not on the disk.
-fn stage(repo: &Repository, folder: &Path, files: &[ChangedFile]) -> Result<usize, Refusal> {
+fn stage(
+    repo: &Repository,
+    folder: &WorktreePath,
+    files: &[ChangedFile],
+) -> Result<usize, Refusal> {
     // A removal from the index runs no filter
     for file in files
         .iter()
@@ -152,11 +161,15 @@ fn stage(repo: &Repository, folder: &Path, files: &[ChangedFile]) -> Result<usiz
     return Ok(count);
 }
 
-fn stage_path(index: &mut Index, folder: &Path, path: &Path) -> Result<(), git2::Error> {
+fn stage_path(
+    index: &mut Index,
+    folder: &WorktreePath,
+    path: &RepoFilePath,
+) -> Result<(), git2::Error> {
     if is_on_disk(folder, path) {
-        return index.add_path(path);
+        return index.add_path(path.as_path());
     }
-    match index.remove_path(path) {
+    match index.remove_path(path.as_path()) {
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
         Err(error) => return Err(error),
         Ok(()) => return Ok(()),
@@ -166,7 +179,11 @@ fn stage_path(index: &mut Index, folder: &Path, path: &Path) -> Result<(), git2:
 /// Puts the text of the last commit of each file back in the index. Without a commit, the files
 /// leave the index.
 fn unstage(repo: &Repository, files: &[ChangedFile]) -> Result<usize, Refusal> {
-    let paths: Vec<&Path> = files.iter().flat_map(paths_of).collect();
+    let paths: Vec<&Path> = files
+        .iter()
+        .flat_map(paths_of)
+        .map(RepoFilePath::as_path)
+        .collect();
     if paths.is_empty() {
         return Ok(0);
     }
@@ -228,7 +245,7 @@ mod tests {
         ))
         .unwrap_err();
         assert!(
-            matches!(&error, Refusal::Filter { driver, path } if driver == "lfs" && path == Path::new("big.bin")),
+            matches!(&error, Refusal::Filter { driver, path } if driver == "lfs" && path.as_path() == Path::new("big.bin")),
             "{error}"
         );
         assert_eq!(
@@ -261,7 +278,7 @@ mod tests {
         return ChangedFile {
             kind,
             old_path: None,
-            path: PathBuf::from(path),
+            path: RepoFilePath::new(path),
         };
     }
 
@@ -269,14 +286,14 @@ mod tests {
         return Order {
             action,
             files,
-            worktree: dir.path().to_path_buf(),
+            worktree: WorktreePath::new(dir.path()),
         };
     }
 
     fn paths(files: &[ChangedFile]) -> Vec<String> {
         return files
             .iter()
-            .map(|file| return file.path.display().to_string())
+            .map(|file| return file.path.to_string())
             .collect();
     }
 
@@ -310,7 +327,7 @@ mod tests {
     }
 
     fn status(dir: &TempDir) -> WorktreeStatus {
-        return changes::uncommitted_files(dir.path()).unwrap();
+        return changes::uncommitted_files(&WorktreePath::new(dir.path())).unwrap();
     }
 
     #[test]

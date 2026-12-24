@@ -1,10 +1,5 @@
 //! The dialog of a new tag: its name, and the remote that gets it. It writes nothing: the worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use crate::name_field::NameField;
 use crate::window::{
     self,
@@ -26,6 +21,7 @@ use gitkree_core::names::{
     RemoteName,
     TagName,
 };
+use gitkree_core::paths::ProjectPath;
 use gitkree_core::tag::{
     Order,
     Refusal,
@@ -34,18 +30,18 @@ use gitkree_core::tag::{
 pub(crate) struct TagDialog {
     at: Oid,
     name: NameField,
-    project: PathBuf,
+    project: ProjectPath,
     /// The remote that gets the tag.
     remote: Option<RemoteName>,
     remotes: Vec<RemoteName>,
 }
 
 impl TagDialog {
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, at: Oid) -> Self {
+    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, at: Oid) -> Self {
         return Self {
             at,
             name: NameField::new(String::new()),
-            project: project.to_path_buf(),
+            project: project.clone(),
             remote: None,
             remotes: snap.settings.remotes.clone(),
         };
@@ -117,7 +113,7 @@ mod tests {
 
     #[test]
     fn order_needs_a_name() {
-        let mut shown = TagDialog::new(Path::new("/wt/shop"), &snapshot(), oid(4));
+        let mut shown = TagDialog::new(&ProjectPath::new("/wt/shop"), &snapshot(), oid(4));
         assert_eq!(shown.order(), None);
         " v1.0 ".clone_into(shown.name.text_mut());
         shown.remote = Some(remote_name("origin"));

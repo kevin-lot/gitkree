@@ -32,6 +32,13 @@ const LINK_ICON_FONT: f32 = 14.0;
 /// The space on each side of the text.
 const PAD: f32 = theme::MEDIUM;
 
+/// What the user chooses at the end of a dialog or of a form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EndChoice {
+    Cancel,
+    Main,
+}
+
 /// A text to copy, and what its tooltip shows.
 pub(crate) struct CopyText<'text> {
     /// The last line of the tooltip: what the click copies.
@@ -105,13 +112,6 @@ impl<'text> EndButtons<'text> {
         });
         return choice;
     }
-}
-
-/// What the user chooses at the end of a dialog or of a form.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EndChoice {
-    Cancel,
-    Main,
 }
 
 /// A full text in the tooltip of a text to copy.

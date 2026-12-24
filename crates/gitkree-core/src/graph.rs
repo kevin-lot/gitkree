@@ -8,6 +8,14 @@ use std::slice;
 
 use git2::Oid;
 
+use crate::positions::{
+    LaneIndex,
+    RowIndex,
+};
+
+/// The lane of the main branch.
+const MAIN_LANE: LaneIndex = LaneIndex::new(0);
+
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub max_lanes: usize,
@@ -26,13 +34,13 @@ pub struct Row {
     /// A line comes from the top into the lane of the node (a child waits for it).
     pub has_top: bool,
     /// Other lanes that go from the top to the node (end of a merged branch).
-    pub incoming: Vec<usize>,
+    pub incoming: Vec<LaneIndex>,
     /// Lane of the commit node.
-    pub lane: usize,
+    pub lane: LaneIndex,
     /// Lanes of the edges that go down to the parents.
-    pub outgoing: Vec<usize>,
+    pub outgoing: Vec<LaneIndex>,
     /// Lanes that cross the row and do not touch the node.
-    pub passing: Vec<usize>,
+    pub passing: Vec<LaneIndex>,
 }
 
 /// What the bottom of a lane waits for.
@@ -63,7 +71,7 @@ pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64
     for (position, row) in rows.iter().enumerate() {
         tops.push(lanes.iter().map(|lane| return lane.unwrap_or(0)).collect());
         for &ended in iter::once(&row.lane).chain(&row.incoming) {
-            match lanes.get_mut(ended) {
+            match lanes.get_mut(ended.get()) {
                 None => {}
                 Some(lane) => {
                     *lane = None;
@@ -72,10 +80,10 @@ pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64
         }
         let mask = masks.get(position).copied().unwrap_or(0);
         for (rank, &started) in row.outgoing.iter().enumerate() {
-            if lanes.len() <= started {
-                lanes.resize(started.saturating_add(1), None);
+            if lanes.len() <= started.get() {
+                lanes.resize(started.get().saturating_add(1), None);
             }
-            match lanes.get_mut(started) {
+            match lanes.get_mut(started.get()) {
                 None => {}
                 Some(lane) => {
                     let edge = edge_mask(mask, rank, first_parent);
@@ -98,8 +106,8 @@ where
     S: BuildHasher,
 {
     // The first lane that a branch other than the main branch can take
-    let first_free = usize::from(!main.is_empty());
-    let mut lanes: Vec<Option<Waiting>> = vec![None; first_free];
+    let first_free = LaneIndex::new(usize::from(!main.is_empty()));
+    let mut lanes: Vec<Option<Waiting>> = vec![None; first_free.get()];
     let mut rows = Vec::new();
     let mut max_lanes = 0;
 
@@ -113,11 +121,11 @@ where
         });
         let is_main = oid.is_some_and(|found| return main.contains(&found));
         let (lane, has_top) = match (is_main, matching.first()) {
-            (true, _) => (0, matching.contains(&0)),
+            (true, _) => (MAIN_LANE, matching.contains(&MAIN_LANE)),
             (false, None) => (free_slot(&mut lanes, first_free), false),
             (false, Some(&first)) => (first, true),
         };
-        let incoming: Vec<usize> = matching
+        let incoming: Vec<LaneIndex> = matching
             .iter()
             .copied()
             .filter(|&other| return other != lane)
@@ -128,7 +136,7 @@ where
         }
 
         let passing = lanes_where(&lanes, |waiting| return waiting.is_some());
-        let outgoing: Vec<usize> = parents
+        let outgoing: Vec<LaneIndex> = parents
             .iter()
             .enumerate()
             .map(|(rank, &parent)| {
@@ -138,8 +146,8 @@ where
                 };
                 // The main branch goes straight down, also when another lane waits for its parent
                 if is_main && rank == 0 && main.contains(&parent) {
-                    set_lane(&mut lanes, 0, Some(waiting));
-                    return 0;
+                    set_lane(&mut lanes, MAIN_LANE, Some(waiting));
+                    return MAIN_LANE;
                 }
                 return parent_lane(&mut lanes, lane, rank == 0, waiting, first_free);
             })
@@ -150,8 +158,8 @@ where
             .chain(outgoing.iter().copied())
             .chain(passing.iter().copied())
             .max()
-            .unwrap_or(0);
-        max_lanes = max_lanes.max(widest.saturating_add(1));
+            .unwrap_or_default();
+        max_lanes = max_lanes.max(widest.get().saturating_add(1));
 
         rows.push(Row {
             has_top,
@@ -161,7 +169,7 @@ where
             passing,
         });
 
-        while lanes.len() > first_free && matches!(lanes.last(), Some(None)) {
+        while lanes.len() > first_free.get() && matches!(lanes.last(), Some(None)) {
             lanes.pop();
         }
     }
@@ -172,30 +180,34 @@ where
 /// The row where the line from `start` to its first parent ends: the row of the parent. Gives the
 /// number of rows when the line has no end.
 #[must_use]
-pub fn line_end(rows: &[Row], start: usize) -> usize {
-    let lane = match rows.get(start).and_then(|row| return row.outgoing.first()) {
+pub fn line_end(rows: &[Row], start: RowIndex) -> RowIndex {
+    let lane = match rows
+        .get(start.get())
+        .and_then(|row| return row.outgoing.first())
+    {
         None => return start,
         Some(&lane) => lane,
     };
-    return rows
+    let end = rows
         .iter()
         .enumerate()
-        .skip(start.saturating_add(1))
+        .skip(start.get().saturating_add(1))
         .find(|(_, row)| return row.lane == lane || row.incoming.contains(&lane))
         .map_or(rows.len(), |(position, _)| return position);
+    return RowIndex::new(end);
 }
 
 /// The first empty lane from `first_free`, or a new lane.
-fn free_slot(lanes: &mut Vec<Option<Waiting>>, first_free: usize) -> usize {
+fn free_slot(lanes: &mut Vec<Option<Waiting>>, first_free: LaneIndex) -> LaneIndex {
     let empty = lanes
         .iter()
         .enumerate()
-        .skip(first_free)
+        .skip(first_free.get())
         .find(|(_, waiting)| return waiting.is_none())
-        .map(|(slot, _)| return slot);
+        .map(|(slot, _)| return LaneIndex::new(slot));
     match empty {
         None => {
-            let slot = lanes.len();
+            let slot = LaneIndex::new(lanes.len());
             lanes.push(None);
             return slot;
         }
@@ -204,7 +216,7 @@ fn free_slot(lanes: &mut Vec<Option<Waiting>>, first_free: usize) -> usize {
 }
 
 /// The positions of the lanes that match `keep`.
-fn lanes_where<F>(lanes: &[Option<Waiting>], keep: F) -> Vec<usize>
+fn lanes_where<F>(lanes: &[Option<Waiting>], keep: F) -> Vec<LaneIndex>
 where
     F: Fn(Option<Waiting>) -> bool,
 {
@@ -212,7 +224,7 @@ where
         .iter()
         .enumerate()
         .filter(|(_, waiting)| return keep(**waiting))
-        .map(|(position, _)| return position)
+        .map(|(position, _)| return LaneIndex::new(position))
         .collect();
 }
 
@@ -220,20 +232,20 @@ where
 /// `first_free` or after.
 fn parent_lane(
     lanes: &mut Vec<Option<Waiting>>,
-    lane: usize,
+    lane: LaneIndex,
     is_first: bool,
     next: Waiting,
-    first_free: usize,
-) -> usize {
+    first_free: LaneIndex,
+) -> LaneIndex {
     // Another lane waits for the parent: join that lane
     match lanes.iter().position(|waiting| {
         return waiting.is_some_and(|found| return found.is_shared && found.parent == next.parent);
     }) {
         None => {}
-        Some(existing) => return existing,
+        Some(existing) => return LaneIndex::new(existing),
     }
     // First parent: the branch continues straight down
-    if is_first && lanes.get(lane).is_some_and(Option::is_none) {
+    if is_first && lanes.get(lane.get()).is_some_and(Option::is_none) {
         set_lane(lanes, lane, Some(next));
         return lane;
     }
@@ -242,8 +254,8 @@ fn parent_lane(
     return slot;
 }
 
-fn set_lane(lanes: &mut [Option<Waiting>], lane: usize, waiting: Option<Waiting>) {
-    match lanes.get_mut(lane) {
+fn set_lane(lanes: &mut [Option<Waiting>], lane: LaneIndex, waiting: Option<Waiting>) {
+    match lanes.get_mut(lane.get()) {
         None => {}
         Some(slot) => {
             *slot = waiting;
@@ -260,8 +272,8 @@ mod tests {
         // The commits of the lanes 0 and 1 have the same parent: the second line joins the lane 0
         let start = |lane: usize| {
             return Row {
-                lane,
-                outgoing: vec![0],
+                lane: LaneIndex::new(lane),
+                outgoing: lanes([0]),
                 ..Row::default()
             };
         };
@@ -276,7 +288,7 @@ mod tests {
         // A merge in lane 0: its second parent is in lane 1
         let rows = [
             Row {
-                outgoing: vec![0, 1],
+                outgoing: lanes([0, 1]),
                 ..Row::default()
             },
             Row::default(),
@@ -290,11 +302,11 @@ mod tests {
         // The view cuts the lanes, but it draws a part of the curves that come from the last ones
         let rows = [
             Row {
-                outgoing: vec![0, 99],
+                outgoing: lanes([0, 99]),
                 ..Row::default()
             },
             Row {
-                incoming: vec![99],
+                incoming: lanes([99]),
                 ..Row::default()
             },
         ];
@@ -319,7 +331,7 @@ mod tests {
         );
         assert_eq!(
             graph.rows[1].outgoing,
-            [0],
+            lanes([0]),
             "the branch joins the main lane"
         );
         let tops = lane_masks(&graph.rows, &[0, 0b1, 0], 0);
@@ -364,9 +376,13 @@ mod tests {
                 .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0], 0);
-        assert_eq!(graph.rows[1].passing, [0]);
+        assert_eq!(graph.rows[1].passing, lanes([0]));
         // The lane of the second branch has an empty mask: it is gray
         assert_eq!(tops, [vec![], vec![0b1], vec![0b1, 0], vec![0, 0]]);
+    }
+
+    fn lanes<const N: usize>(positions: [usize; N]) -> Vec<LaneIndex> {
+        return positions.map(LaneIndex::new).to_vec();
     }
 
     #[test]
@@ -380,13 +396,14 @@ mod tests {
             data.iter()
                 .map(|(id, parents)| return Node { oid: *id, parents }),
         );
-        let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
+        let found: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         // No edge joins the lanes of the changes
-        assert_eq!(lanes, [0, 1, 2, 3, 0]);
-        assert_eq!(graph.rows[3].outgoing, [3]);
-        assert_eq!(graph.rows[4].incoming, [1, 3]);
-        assert_eq!([0, 1].map(|row| return line_end(&graph.rows, row)), [4, 4]);
-        assert_eq!(line_end(&graph.rows, 2), 5, "the commit is not loaded");
+        assert_eq!(found, lanes([0, 1, 2, 3, 0]));
+        assert_eq!(graph.rows[3].outgoing, lanes([3]));
+        assert_eq!(graph.rows[4].incoming, lanes([1, 3]));
+        let end = |row: usize| return line_end(&graph.rows, RowIndex::new(row)).get();
+        assert_eq!([0, 1].map(end), [4, 4]);
+        assert_eq!(end(2), 5, "the commit is not loaded");
     }
 
     #[test]
@@ -404,7 +421,7 @@ mod tests {
                 .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(graph.max_lanes, 1);
-        assert!(graph.rows.iter().all(|row| return row.lane == 0));
+        assert!(graph.rows.iter().all(|row| return row.lane == MAIN_LANE));
     }
 
     #[test]
@@ -427,18 +444,18 @@ mod tests {
             data.iter()
                 .map(|(id, parents)| return Node { oid: *id, parents }),
         );
-        let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
+        let found: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         // The changes of the feature, the feature and the side are not in lane 0
-        assert_eq!(lanes, [1, 1, 0, 0, 1, 0, 0]);
+        assert_eq!(found, lanes([1, 1, 0, 0, 1, 0, 0]));
         assert_eq!(
             graph.rows[2].incoming,
-            [1],
+            lanes([1]),
             "the feature joins main at its tip"
         );
         assert!(!graph.rows[2].has_top, "nothing is above the tip of main");
         assert!(graph.rows[3].has_top);
         // As before, the side joins lane 0, which waits for the base
-        assert_eq!(graph.rows[4].outgoing, [0]);
+        assert_eq!(graph.rows[4].outgoing, lanes([0]));
         assert_eq!(graph.max_lanes, 2);
     }
 
@@ -458,10 +475,10 @@ mod tests {
             data.iter()
                 .map(|(id, parents)| return Node { oid: *id, parents }),
         );
-        let lanes: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
-        assert_eq!(lanes, [1, 0, 0]);
-        assert_eq!(graph.rows[1].outgoing, [0]);
-        assert_eq!(graph.rows[2].incoming, [1]);
+        let found: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
+        assert_eq!(found, lanes([1, 0, 0]));
+        assert_eq!(graph.rows[1].outgoing, lanes([0]));
+        assert_eq!(graph.rows[2].incoming, lanes([1]));
     }
 
     #[test]
@@ -481,11 +498,11 @@ mod tests {
                 .map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(graph.max_lanes, 2);
-        assert_eq!(graph.rows[0].outgoing, vec![0, 1]);
-        assert_eq!(graph.rows[2].lane, 1);
+        assert_eq!(graph.rows[0].outgoing, lanes([0, 1]));
+        assert_eq!(graph.rows[2].lane, LaneIndex::new(1));
         // The second side joins lane 0, which waits for the root
-        assert_eq!(graph.rows[2].outgoing, vec![0]);
-        assert_eq!(graph.rows[3].lane, 0);
+        assert_eq!(graph.rows[2].outgoing, lanes([0]));
+        assert_eq!(graph.rows[3].lane, MAIN_LANE);
     }
 
     fn oid(byte: u8) -> Oid {

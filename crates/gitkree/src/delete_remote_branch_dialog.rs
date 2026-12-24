@@ -1,11 +1,6 @@
 //! The confirmation of the deletion of a branch of a remote: the user types its name. It writes nothing: the
 //! worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui;
 use gitkree_core::delete_remote_branch::{
     Plan,
@@ -25,29 +20,35 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 pub(crate) struct DeleteRemoteBranchDialog {
     /// What the deletion loses, or why it is refused.
     plan: Planned<Plan, Refusal>,
-    project: PathBuf,
+    project: ProjectPath,
     target: Target,
     /// The name that the user types to confirm.
     typed: NameField,
 }
 
 impl DeleteRemoteBranchDialog {
-    pub(crate) fn new(project: &Path, target: Target) -> Self {
+    pub(crate) fn new(project: &ProjectPath, target: Target) -> Self {
         return Self {
             plan: Planned::new(),
-            project: project.to_path_buf(),
+            project: project.clone(),
             target,
             typed: NameField::new(String::new()),
         };
     }
 
     /// Keeps the plan, when it is the one of this dialog.
-    pub(crate) fn receive(&mut self, project: &Path, target: &Target, plan: Result<Plan, Refusal>) {
-        if self.project == project && self.target == *target {
+    pub(crate) fn receive(
+        &mut self,
+        project: &ProjectPath,
+        target: &Target,
+        plan: Result<Plan, Refusal>,
+    ) {
+        if self.project == *project && self.target == *target {
             self.plan.receive(plan);
         }
     }
@@ -168,7 +169,7 @@ mod tests {
 
     #[test]
     fn the_name_and_the_plan_are_necessary_to_confirm() {
-        let project = Path::new("/project");
+        let project = &ProjectPath::new("/project");
         let mut shown = DeleteRemoteBranchDialog::new(project, target("feature"));
         "feature".clone_into(shown.typed.text_mut());
         assert_eq!(shown.confirmed(), None, "no plan");
@@ -186,10 +187,10 @@ mod tests {
 
     #[test]
     fn typing_goes_to_the_field_and_enter_does_not_delete() {
-        let project = Path::new("/project");
+        let project = &ProjectPath::new("/project");
         let opened = Window::new(DeleteRemoteBranchDialog::new(project, target("feature")));
         let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
-        let asked = Request::PlanDeleteOnRemote(project.to_path_buf(), target("feature"));
+        let asked = Request::PlanDeleteOnRemote(project.clone(), target("feature"));
         let shown = window.state_mut();
         assert_eq!(shown.answers(), [Answer::Ask(asked)]);
         shown

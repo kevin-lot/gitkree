@@ -1,7 +1,6 @@
 //! The dialog that asks for a folder. The UI polls it at each frame and never waits for it.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{
@@ -12,11 +11,12 @@ use std::task::{
 };
 
 use eframe::egui;
+use gitkree_core::paths::ProjectPath;
 use gitkree_exit::OrNone as _;
 
 pub(crate) struct FolderPicker {
     /// The open dialog. It gives no folder when the user cancels.
-    dialog: Option<Pin<Box<dyn Future<Output = Option<PathBuf>>>>>,
+    dialog: Option<Pin<Box<dyn Future<Output = Option<ProjectPath>>>>>,
     waker: Waker,
 }
 
@@ -38,12 +38,12 @@ impl FolderPicker {
         self.start(async move {
             return answer
                 .await
-                .map(|folder| return folder.path().to_path_buf());
+                .map(|folder| return ProjectPath::new(folder.path()));
         });
     }
 
     /// The folder, one time, when the user has chosen it.
-    pub(crate) fn take_folder(&mut self) -> Option<PathBuf> {
+    pub(crate) fn take_folder(&mut self) -> Option<ProjectPath> {
         let dialog = self.dialog.as_mut().or_none()?;
         match dialog.as_mut().poll(&mut Context::from_waker(&self.waker)) {
             Poll::Pending => return None,
@@ -56,7 +56,7 @@ impl FolderPicker {
 
     fn start<F>(&mut self, dialog: F)
     where
-        F: Future<Output = Option<PathBuf>> + 'static,
+        F: Future<Output = Option<ProjectPath>> + 'static,
     {
         self.dialog = Some(Box::pin(dialog));
         // The first poll shows the dialog: it needs a new frame
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_given_one_time() {
-        let folder = PathBuf::from("/project");
+        let folder = ProjectPath::new("/project");
         let mut picker = FolderPicker::new(egui::Context::default());
         picker.start(future::ready(Some(folder.clone())));
         assert_eq!(picker.take_folder(), Some(folder));

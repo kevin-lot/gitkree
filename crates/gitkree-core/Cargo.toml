@@ -1,6 +1,7 @@
 [dependencies]
 git2.workspace = true
 gitkree-exit = { path = "../gitkree-exit" }
+serde = { features = ["derive"], version = "1" }
 tempfile = "3"
 thiserror.workspace = true
 

@@ -1,10 +1,6 @@
 //! The window of a dialog: its title, its buttons, and the rules for Enter and for Esc.
 
 use std::mem;
-use std::path::{
-    Path,
-    PathBuf,
-};
 
 use eframe::egui::{
     self,
@@ -18,46 +14,10 @@ use crate::button::{
 use crate::options_dialog::Options;
 use crate::theme;
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 /// The width of most of the dialogs.
 pub(crate) const WIDTH: f32 = 420.0;
-
-/// What the app does after a frame of a dialog. Only `Ask` keeps the dialog open.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Answer {
-    /// Ask the worker for what the dialog must show.
-    Ask(Request),
-    Close,
-    /// Tell why the app refuses the text of the user.
-    Refuse {
-        project: PathBuf,
-        text: String,
-    },
-    Run(Request),
-    Save(Options),
-}
-
-impl Answer {
-    /// The answer of a text of the user: its request, or why the app refuses it.
-    pub(crate) fn of(project: &Path, written: Result<Request, String>) -> Self {
-        return written.map_or_else(
-            |text| {
-                return Self::Refuse {
-                    project: project.to_path_buf(),
-                    text,
-                };
-            },
-            Self::Run,
-        );
-    }
-}
-
-/// What a frame of the content gives to its window.
-pub(crate) struct Body {
-    /// The answer of the main button. The button is off without it.
-    pub answer: Option<Answer>,
-    pub enter: Enter,
-}
 
 /// What is different in each dialog. A dialog writes nothing in the repository: the worker does it.
 pub(crate) trait Content {
@@ -72,6 +32,36 @@ pub(crate) trait Content {
     fn show(&mut self, ui: &mut egui::Ui) -> Body;
 }
 
+/// What the app does after a frame of a dialog. Only `Ask` keeps the dialog open.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Answer {
+    /// Ask the worker for what the dialog must show.
+    Ask(Request),
+    Close,
+    /// Tell why the app refuses the text of the user.
+    Refuse {
+        project: ProjectPath,
+        text: String,
+    },
+    Run(Request),
+    Save(Options),
+}
+
+impl Answer {
+    /// The answer of a text of the user: its request, or why the app refuses it.
+    pub(crate) fn of(project: &ProjectPath, written: Result<Request, String>) -> Self {
+        return written.map_or_else(
+            |text| {
+                return Self::Refuse {
+                    project: project.clone(),
+                    text,
+                };
+            },
+            Self::Run,
+        );
+    }
+}
+
 /// What Enter does.
 pub(crate) enum Enter {
     /// Nothing: the action needs a click.
@@ -82,6 +72,13 @@ pub(crate) enum Enter {
     Message(bool),
     /// Confirms what a frame before showed: not the Enter that opened the dialog.
     Read,
+}
+
+/// What a frame of the content gives to its window.
+pub(crate) struct Body {
+    /// The answer of the main button. The button is off without it.
+    pub answer: Option<Answer>,
+    pub enter: Enter,
 }
 
 /// The texts of a window, and its size.

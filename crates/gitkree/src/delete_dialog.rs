@@ -1,11 +1,6 @@
 //! The confirmation of the deletion of a branch: it tells the commits that no other place has. It writes
 //! nothing: the worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui::{
     self,
     RichText,
@@ -32,31 +27,32 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 pub(crate) struct DeleteDialog {
     branch: BranchName,
     /// The commits that the deletion loses, or why it is refused.
     plan: Planned<Unmerged, Refusal>,
-    project: PathBuf,
+    project: ProjectPath,
 }
 
 impl DeleteDialog {
-    pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
+    pub(crate) fn new(project: &ProjectPath, branch: BranchName) -> Self {
         return Self {
             branch,
             plan: Planned::new(),
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 
     /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         branch: &BranchName,
         plan: Result<Unmerged, Refusal>,
     ) {
-        if self.project == project && self.branch == *branch {
+        if self.project == *project && self.branch == *branch {
             self.plan.receive(plan);
         }
     }
@@ -160,7 +156,7 @@ mod tests {
     #[test]
     fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
-        let project = Path::new("/project");
+        let project = &ProjectPath::new("/project");
         let opened = Window::new(DeleteDialog::new(project, branch_name("feature")));
         let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
         let enter = |shown: &mut Harness<'_, Tested<Window<DeleteDialog>, Answer>>| {
@@ -168,7 +164,7 @@ mod tests {
             shown.step();
             return shown.state_mut().answers();
         };
-        let asked = Request::PlanDelete(project.to_path_buf(), branch_name("feature"));
+        let asked = Request::PlanDelete(project.clone(), branch_name("feature"));
         assert_eq!(window.state_mut().answers(), [Answer::Ask(asked)]);
         assert_eq!(enter(&mut window), [], "one request only, and no plan");
         let (feature, other) = (branch_name("feature"), branch_name("other"));
@@ -187,7 +183,7 @@ mod tests {
         let dialog = window.state_mut().data.content_mut();
         dialog.receive(project, &feature, Ok(unmerged()));
         assert_eq!(enter(&mut window), [], "the first frame with the plan");
-        let deleted = Request::DeleteBranch(project.to_path_buf(), feature, tip);
+        let deleted = Request::DeleteBranch(project.clone(), feature, tip);
         assert_eq!(enter(&mut window), [Answer::Run(deleted)]);
     }
 

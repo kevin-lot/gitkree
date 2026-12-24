@@ -16,18 +16,6 @@ use crate::theme;
 /// A window that is large enough for a dialog.
 pub(crate) const WINDOW: Vec2 = Vec2::new(800.0, 600.0);
 
-/// A text of the last frame.
-#[derive(Clone, Debug)]
-pub(crate) struct Painted {
-    /// The part of the window that can show it.
-    pub clip: Rect,
-    /// The end of the text is not shown.
-    pub is_cut: bool,
-    pub rect: Rect,
-    pub rows: usize,
-    pub text: String,
-}
-
 /// The actions of the user in a window, and what the window then shows. Each action runs the frames until the UI is
 /// still, or some frames when it always moves, for example with a spinner.
 pub(crate) trait Screen {
@@ -81,6 +69,18 @@ pub(crate) trait Screen {
     }
 
     fn release(&mut self, pos: Pos2);
+}
+
+/// A text of the last frame.
+#[derive(Clone, Debug)]
+pub(crate) struct Painted {
+    /// The part of the window that can show it.
+    pub clip: Rect,
+    /// The end of the text is not shown.
+    pub is_cut: bool,
+    pub rect: Rect,
+    pub rows: usize,
+    pub text: String,
 }
 
 /// What a window has during a test.
