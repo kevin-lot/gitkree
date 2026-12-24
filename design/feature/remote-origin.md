@@ -6,7 +6,7 @@
 A repository moves, or starts without a remote. The URL of `origin` needed a terminal.
 
 ## Feature
-The user drags the title of `origin`, in the sidebar. The button "edit url" then shows under the remote branches: a drop
+The user drags the title "origin branches", in the sidebar. The button "edit url" then shows under the remote branches: a drop
 on it opens a dialog with the URL of `origin` ([0035](../decision/0035-edit-the-url-of-origin-with-a-drag.md)). Without
 `origin`, the line of the open project has the word "add origin": a click opens the same dialog. See
 [0004](../decision/0004-write-the-settings-of-the-branches.md).

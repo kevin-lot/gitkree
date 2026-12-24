@@ -22,13 +22,13 @@ The app saves the projects every 30 seconds, and when it stops.
 
 ### Sidebar
 The sidebar is an accordion: click the title of a project to open it, and the others close. The active
-project is always open, in a frame. A line separates its parts:
+project is always open, in a frame. Each part has a small gray title:
 
-1. **The main worktree.** The name of its folder, then its branch.
-2. **The linked worktrees.** One part for each of them, with a link icon before the name.
-3. **local branches**, with a laptop icon: the ones that are checked out in no worktree.
-4. **The remotes.** One part for each remote that has a branch, `origin` first: a cloud icon and the name of
-   the remote, then its branches.
+1. **main worktree.** Its branch.
+2. **The linked worktrees.** One part for each of them: the name of its folder, then its branch.
+3. **local branches**: the ones that are checked out in no worktree.
+4. **The remotes.** One part for each remote that has a branch, `origin` first, such as
+   **origin branches**.
 
 A branch can be in one worktree only, and a worktree has one branch at a time. A worktree without a
 branch shows "detached at <id>" in orange.
@@ -43,10 +43,7 @@ A count of zero does not show. The arrows compare the branch with its upstream, 
 [fetch](#fetch). Hover the branch of a linked worktree to see its distance to the main worktree.
 
 The dot of an item has the color of its branch in the graph. Click an item to see its last commit: the graph
-scrolls to it, and the details show it. Hover the name of a worktree to see its folder.
-
-In the graph, a link is a branch that is checked out in a linked worktree, and a cloud is a remote
-branch.
+scrolls to it, and the details show it. Hover the title of a worktree to see its folder.
 
 To change the order of the projects, drag the title of a project up or down: a blue line shows its new place.
 
@@ -63,7 +60,7 @@ Drag a branch of the sidebar. Each place that accepts it shows what the drop doe
 
 | Drop on | Result |
 |---|---|
-| The name of a worktree: "switch" | The worktree [switches](#switch) to the branch. |
+| The title of a worktree: "switch" | The worktree [switches](#switch) to the branch. |
 | The name of a branch: "rebase onto" | The [rebase](#rebase) dialog opens. |
 | "new branch", under the branches | A [new branch](#new-branch) from the dragged one. |
 | "new worktree", under the branches | A [new worktree](#new-worktree) for the branch. |
@@ -138,7 +135,7 @@ the commit has one row: put the pointer on it to open its actions. A branch alon
   changes of the commits after it show as staged. No file is lost.
 - **Revert…**: a new commit does the opposite of this one, as `git revert`.
 
-To change the message, click the pencil on the right of the title of the commit. Write the text, then click "Save" or
+To change the message, click its title, or the pencil after it. Write the text, then click "Save" or
 press Ctrl+Enter.
 
 To make one commit of several ones, select them with Ctrl+click, or click the first one and Shift+click the last one.
@@ -164,7 +161,7 @@ Drag a local branch of the sidebar onto a gray button under the branches:
 - "set upstream" chooses the remote branch that `git pull` and `git push` use. It can be a branch
   that does not exist yet, such as `origin/feat-x`. An empty field removes the upstream.
 
-Drag the title of `origin` onto "edit url", under the branches, to change its URL. A project without `origin` has the word
+Drag the title "origin branches" onto "edit url", under the branches, to change its URL. A project without `origin` has the word
 "add origin" on its line. gitkree does not test the URL, and a separate push URL (`pushurl`) stays the same. Fetch
 then, to get the branches of the new repository.
 

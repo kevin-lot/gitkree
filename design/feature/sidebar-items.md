@@ -27,37 +27,40 @@ it active, and closes the others. A click on the title of the open project does 
   the list scrolls.
 - The button "Add repository…" and the gear are at the top of the sidebar, and stay there when the list scrolls. The line
   below them is at the height of the one of the [titles of the graph](graph-titles.md).
-- The projects touch the two sides of the sidebar: lines divide the sections.
+- The projects touch the two sides of the sidebar.
   The window has no toolbar.
 
 ### Items
-The open project shows sections, in this order, with a line between them. In a section, the items have the order by name (case does
+The open project shows sections, in this order. In a section, the items have the order by name (case does
 not count). The [worktree slots](worktree-slots.md) give the reason of this layout.
 
-| Section | Content | Icon |
+| Section | Title | Rows |
 |---|---|---|
-| Main worktree | The name of its folder, which stands out, then its branch. | Phosphor `house` before the name of the folder |
-| Each linked worktree | The same. | Phosphor `link` before the name of the folder |
-| Local branches | The title "local branches", then the local branches that no worktree has. | Phosphor `laptop` before the title |
-| Each remote | The name of the remote, which stands out, then its branches without this name. | Phosphor `cloud` before the name of the remote |
+| Main worktree | "main worktree" | Its branch. |
+| Each linked worktree | The name of its folder | Its branch. |
+| Local branches | "local branches" | The local branches that no worktree has. |
+| Each remote | Its name, then "branches", such as "origin branches" | Its branches, without the name of the remote. |
 
+- A title is a small gray text on a very light background, without an icon
+  ([0048](../decision/0048-quiet-titles-in-the-sidebar.md)). The background divides the sections.
 - A local branch that is checked out is not in "local branches": it is under the name of its worktree.
 - `origin` is the first remote, then the others by name. `feat/cart` of the remote `fork` shows as `feat/cart` in
-  the section `fork`. The branches of a deleted remote keep their section.
+  the section "fork branches". The branches of a deleted remote keep their section.
 - A section without an item does not show: a remote without a branch has no section. A worktree whose folder is
   missing has no section.
 - A worktree without a branch shows "detached at <short id>", with the Phosphor `warning` icon in the
   warning color. A worktree without a commit shows "no commit".
 - The tags are not items.
-- The icons and the dots have one column, with the same center, and the names have the next one.
-- The title of a linked worktree and the one of `origin` have no background under the pointer: a click on them does
+- The name of the project, the titles and the dots start at the same place. The names of the branches have the next
+  column.
+- The title of a linked worktree and the one of `origin` do not change under the pointer: a click on them does
   nothing. The shape of the pointer tells that a drag is possible.
 
 The icons come from the Phosphor icon font (crate `egui-phosphor`, regular weight).
 
 ### Row
 A row shows a dot in the color of the branch in the graph (see [branch colors](branch-colors.md)), then the
-name of the branch in gray. On its right, it shows these counts. A count of zero does not show.
+name of the branch in the color of the texts. On its right, it shows these counts. A count of zero does not show.
 
 | Count | Rows | Meaning |
 |---|---|---|

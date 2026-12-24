@@ -34,9 +34,9 @@ The footer shows the last command of the active project, such as `git push origi
 - The tooltip shows each full command, and under it "run by git" or "equivalent command: gitkree did it with
   libgit2".
 - A command of more than 12 lines in the tooltip is cut with "…": a tooltip cannot scroll.
-- A click on the command or on its icon copies the full commands, with `&&` between them. They work in any folder. It
-  is the same element as the short id in the [details](commit-details.md): see
-  [0041](../decision/0041-one-element-for-a-text-to-copy.md).
+- The pointer underlines the command. A click on the command or on its icon copies the full commands, with `&&`
+  between them. They work in any folder. It is the same element as the short id in the
+  [details](commit-details.md): see [0041](../decision/0041-one-element-for-a-text-to-copy.md).
 - A command that ran also shows when it failed. The equivalent of a refused action does not show.
 - Nothing shows before the first action. The app does not save the commands.
 - The message of a commit goes to `git` through its input. The command shows it with `--message`.
@@ -44,7 +44,7 @@ The footer shows the last command of the active project, such as `git push origi
 
 ### Folder
 The folder is a link: when the pointer is on it, the pointer is a hand and a line is
-under the path.
+under the path ([0049](../decision/0049-one-element-for-a-text-to-click.md)). The tooltip has the full path.
 
 | Action | Result |
 |---|---|

@@ -48,6 +48,8 @@
 - [decision/0045-one-window-for-the-dialogs.md](decision/0045-one-window-for-the-dialogs.md)
 - [decision/0046-one-type-for-the-data-that-loads.md](decision/0046-one-type-for-the-data-that-loads.md)
 - [decision/0047-one-type-for-the-actions-on-a-project.md](decision/0047-one-type-for-the-actions-on-a-project.md)
+- [decision/0048-quiet-titles-in-the-sidebar.md](decision/0048-quiet-titles-in-the-sidebar.md)
+- [decision/0049-one-element-for-a-text-to-click.md](decision/0049-one-element-for-a-text-to-click.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)

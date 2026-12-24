@@ -47,6 +47,7 @@ use crate::button::{
     self,
     CopyText,
     Hint,
+    Link,
 };
 use crate::commit_form::{
     Draft,
@@ -441,7 +442,7 @@ impl GitkreeApp {
         }
     }
 
-    /// The title of a commit, and the pencil that changes its message on the right, when a branch can get it.
+    /// The title of a commit. A click on it or on its pencil changes the message, when a branch can get it.
     fn commit_title(&mut self, ui: &mut egui::Ui, commit: &CommitRow) {
         let can_edit = self
             .targets
@@ -451,26 +452,14 @@ impl GitkreeApp {
             ui.heading(&commit.summary);
             return;
         }
-        let place = ui.available_rect_before_wrap();
-        // The icon ends at the end of the panel: the space around it goes out
-        let right = place.right() + (button::ICON_W - button::ICON_FONT) / 2.0;
-        let title = ui.scope(|line| {
-            line.set_max_width(right - button::ICON_W - theme::SMALL - place.left());
-            return line.heading(&commit.summary).rect;
-        });
-        // A long title has more than one line: the pencil is on the first one
-        let line_h = ui.text_style_height(&egui::TextStyle::Heading);
-        let first = title.inner.top() + line_h / 2.0;
-        let button = egui::Rect::from_center_size(
-            egui::pos2(right - button::ICON_W / 2.0, first),
-            egui::vec2(button::ICON_W, button::HEIGHT),
-        );
-        // Out of the layout: the pencil does not make the line of the title higher
-        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(button));
-        if button::icon(&mut over, icons::EDIT, false)
-            .on_hover_text("Edit the message")
-            .clicked()
-        {
+        let title = Link {
+            color: ui.visuals().text_color(),
+            font: egui::TextStyle::Heading.resolve(ui.style()),
+            icon: icons::EDIT,
+            is_wrapped: true,
+            text: &commit.summary,
+        };
+        if title.show(ui).on_hover_text("Edit the message").clicked() {
             self.edit = Some(MessageEdit::new(commit));
         }
     }
@@ -807,23 +796,27 @@ impl GitkreeApp {
     /// on the left. A click on a parent selects it, when the history has it.
     fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
         for (rank, parent) in commit.parents.iter().enumerate().rev() {
-            let text = format!("{} {}", git::short_id(*parent), icons::PARENT);
+            let id = git::short_id(*parent);
             let hint = parent_hint(rank, commit.parents.len());
             match snap.graph_row(*parent) {
                 None => {
+                    let text = format!("{id} {}", icons::PARENT);
                     ui.label(RichText::new(text).monospace().weak())
                         .on_hover_text(format!("{hint}, not loaded"));
                 }
                 Some(row) => {
-                    let color = ui.visuals().strong_text_color();
-                    let label = egui::Label::new(RichText::new(text).monospace().color(color))
-                        .selectable(false)
-                        .sense(egui::Sense::click());
-                    let response = ui
-                        .add(label)
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(format!("{hint}: click to show it"));
-                    if response.clicked() {
+                    let link = Link {
+                        color: ui.visuals().text_color(),
+                        font: egui::TextStyle::Monospace.resolve(ui.style()),
+                        icon: icons::PARENT,
+                        is_wrapped: false,
+                        text: &id,
+                    };
+                    let shown = link.show(ui);
+                    if shown
+                        .on_hover_text(format!("{hint}: click to show it"))
+                        .clicked()
+                    {
                         self.selected = Some(ChangeSet::Commit(*parent));
                         self.scroll_to = Some(row);
                     }
@@ -2496,21 +2489,18 @@ fn file_text(file: &ChangedFile) -> String {
 /// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
 /// in the file manager, and the menu of a right-click copies its path.
 fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
-    let text = RichText::new(path.display().to_string()).weak();
-    let response = ui
-        .add(
-            egui::Label::new(text)
-                .truncate()
-                .sense(egui::Sense::click()),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Open the folder. Right-click to copy its path.");
-    if response.hovered() {
-        // The line under the text tells that it is a link
-        let rect = response.rect;
-        let stroke = Stroke::new(1.0, ui.visuals().weak_text_color());
-        ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
-    }
+    let folder = path.display().to_string();
+    let link = Link {
+        color: ui.visuals().weak_text_color(),
+        font: egui::TextStyle::Body.resolve(ui.style()),
+        icon: "",
+        is_wrapped: false,
+        text: &folder,
+    };
+    // The path can be cut: the tooltip has all of it
+    let response = link.show(ui).on_hover_text(format!(
+        "{folder}\nOpen the folder. Right-click to copy its path."
+    ));
     let mut action = response.clicked().then_some(FolderAction::Open);
     response.context_menu(|menu| {
         theme::menu_rows(menu);
@@ -4706,26 +4696,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pencil_is_on_the_right_of_the_title_and_opens_the_edit() {
-        for summary in ["short", &"a long title ".repeat(20)] {
-            let mut snap = commit_menu::tests::snapshot();
-            // The commit 3 of the branch shop-cart
-            let commit = &mut snap.commits[3];
-            summary.clone_into(&mut commit.summary);
-            let oid = commit.oid;
-            let mut window = paint(egui::vec2(360.0, 600.0), empty_app(), |ui, app| {
-                app.commit_details(ui, &snap, oid);
-            });
-            let (title, pencil) = (window.rect(summary), window.rect(icons::EDIT));
-            assert!(title.right() < pencil.left(), "{title} {pencil}");
-            let gap = pencil.center().y - title.top();
-            assert!((0.0..20.0).contains(&gap), "on the first line: {gap}");
-            window.click_text(icons::EDIT);
-            assert!(window.state().data.edit.is_some());
-        }
-    }
-
-    #[test]
     fn the_smallest_window_shows_the_files() {
         // The window without the footer and the margins of the panel
         let size = egui::vec2(360.0, 440.0);
@@ -4776,6 +4746,26 @@ mod tests {
     }
 
     /// The title of a project with this remote.
+    #[test]
+    fn the_title_and_its_pencil_open_the_edit() {
+        for summary in ["short", &"a long title ".repeat(20)] {
+            let mut snap = commit_menu::tests::snapshot();
+            // The commit 3 of the branch shop-cart
+            let commit = &mut snap.commits[3];
+            summary.clone_into(&mut commit.summary);
+            let oid = commit.oid;
+            let mut window = paint(egui::vec2(360.0, 600.0), empty_app(), |ui, app| {
+                app.commit_details(ui, &snap, oid);
+            });
+            for part in [summary, icons::EDIT] {
+                window.click_text(part);
+                assert!(window.state().data.edit.is_some(), "{part}");
+                window.state_mut().data.edit = None;
+                window.run_ok();
+            }
+        }
+    }
+
     fn title<'path>(
         project: &'path Path,
         remote: Option<&str>,
