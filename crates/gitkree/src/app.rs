@@ -70,6 +70,7 @@ use crate::folder_picker::FolderPicker;
 use crate::graph_view::{
     self,
     ACTIVE,
+    Calculated,
 };
 use crate::icons;
 use crate::loaded::Loaded;
@@ -140,7 +141,6 @@ use gitkree_core::git::{
     RepoSnapshot,
 };
 use gitkree_core::git_command::GitCommand;
-use gitkree_core::graph;
 use gitkree_core::names::{
     BranchName,
     RefName,
@@ -211,8 +211,8 @@ const SIDEBAR_MIN_W: f32 = 288.0;
 const SIDEBAR_W: f32 = 348.0;
 
 pub(crate) struct GitkreeApp {
-    /// project -> the colors of the rows, calculated one time for each load.
-    colors: HashMap<ProjectPath, Colors>,
+    /// project -> what its graph calculated for the last load.
+    calculated: HashMap<ProjectPath, Calculated>,
     /// project -> its last `git` commands, or the equivalent of what libgit2 did.
     commands: HashMap<ProjectPath, Vec<GitCommand>>,
     /// The dialog that is open.
@@ -275,7 +275,7 @@ impl GitkreeApp {
         let worker =
             Worker::spawn(cc.egui_ctx.clone(), saved.options.history.commits()).or_error()?;
         let mut app = Self {
-            colors: HashMap::new(),
+            calculated: HashMap::new(),
             commands: HashMap::new(),
             saved,
             projects: Projects::default(),
@@ -640,13 +640,10 @@ impl GitkreeApp {
     /// Shows the graph, with the colors of the branches.
     fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
         self.check_marks(snap);
-        let colors = self.colors.entry(snap.path.clone()).or_insert_with(|| {
-            let masks = row_masks(snap);
-            return Colors {
-                lane_masks: graph::lane_masks(&snap.graph.rows, &masks, ACTIVE),
-                masks,
-            };
-        });
+        let calculated = self
+            .calculated
+            .entry(snap.path.clone())
+            .or_insert_with(|| return Calculated::new(snap, row_masks(snap)));
         let uncommitted = uncommitted_rows(snap, ui.visuals());
         let mut action = None;
         graph_view::show(
@@ -654,9 +651,8 @@ impl GitkreeApp {
             snap,
             graph_view::ViewState {
                 action: &mut action,
-                lane_masks: &colors.lane_masks,
+                calculated,
                 marked: &mut self.marked,
-                masks: &colors.masks,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
@@ -1126,7 +1122,7 @@ impl GitkreeApp {
             }
             self.worker.send(Request::Load(root.clone()));
         }
-        self.colors.remove(&root);
+        self.calculated.remove(&root);
         self.targets = None;
         // The change can correct an error: the details then ask for the files again
         self.files = self.files.take().filter(|files| {
@@ -1215,7 +1211,7 @@ impl GitkreeApp {
 
     fn remove_project(&mut self, path: &ProjectPath) {
         self.saved.projects.retain(|project| return project != path);
-        self.colors.remove(path);
+        self.calculated.remove(path);
         self.commands.remove(path);
         self.projects.remove(path);
         self.worker.send(Request::Forget(path.clone()));
@@ -1863,13 +1859,6 @@ struct ChangeLabel {
     color: Color32,
     icon: &'static str,
     name: &'static str,
-}
-
-/// The colors of the rows of a project: bit k of a mask is the color k of the branches.
-struct Colors {
-    /// For each row, the masks of the lanes at its top.
-    lane_masks: Vec<Vec<u64>>,
-    masks: Vec<u64>,
 }
 
 /// The files that commits change together.
@@ -3124,6 +3113,7 @@ mod tests {
         WorktreeInfo,
     };
     use gitkree_core::git_command;
+    use gitkree_core::graph;
     use gitkree_core::people::Person;
     use gitkree_core::reset::Order;
     use gitkree_core::settings::Settings;
@@ -3797,7 +3787,7 @@ mod tests {
 
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
-            colors: HashMap::new(),
+            calculated: HashMap::new(),
             commands: HashMap::new(),
             diff: None,
             dialog: None,

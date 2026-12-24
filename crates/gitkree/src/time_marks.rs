@@ -49,19 +49,33 @@ struct Unit {
     seconds: i64,
 }
 
-/// The text of the mark above each row that starts an age. `times` gives the time of each commit.
-/// The graph can put a recent commit below an old one: an age has its mark one time only.
-pub(crate) fn marks(times: impl Iterator<Item = i64>, now: i64) -> BTreeMap<CommitIndex, String> {
+/// The text of the mark above each row that starts an age, from the result of [`oldest_times`].
+/// The graph calls it at each frame: it does not read all the commits.
+pub(crate) fn marks(oldest_times: &[i64], now: i64) -> BTreeMap<CommitIndex, String> {
+    let age_of = |time: &i64| return marked_age(now.saturating_sub(*time));
     let mut oldest = 0;
     let mut marks = BTreeMap::new();
-    for (row, time) in times.enumerate() {
-        let age = marked_age(now.saturating_sub(time));
-        if age > oldest {
-            oldest = age;
-            marks.insert(CommitIndex::new(row), text(age));
+    loop {
+        let row = oldest_times.partition_point(|time| return age_of(time) <= oldest);
+        match oldest_times.get(row) {
+            None => return marks,
+            Some(time) => {
+                oldest = age_of(time);
+                marks.insert(CommitIndex::new(row), text(oldest));
+            }
         }
     }
-    return marks;
+}
+
+/// For each commit, the oldest time from the first commit to this one.
+/// The graph can put a recent commit below an old one: an age has its mark one time only.
+pub(crate) fn oldest_times(times: impl Iterator<Item = i64>) -> Vec<i64> {
+    return times
+        .scan(i64::MAX, |oldest, time| {
+            *oldest = time.min(*oldest);
+            return Some(*oldest);
+        })
+        .collect();
 }
 
 /// The last age with a mark that a commit has reached, or 0.
@@ -129,10 +143,10 @@ mod tests {
     #[test]
     fn a_time_out_of_range_or_in_the_future_is_accepted() {
         assert_eq!(
-            marks([NOW + DAY, i64::MAX].into_iter(), NOW),
+            marks(&oldest_times([NOW + DAY, i64::MAX].into_iter()), NOW),
             BTreeMap::new()
         );
-        assert_eq!(marks([i64::MIN].into_iter(), NOW).len(), 1);
+        assert_eq!(marks(&oldest_times([i64::MIN].into_iter()), NOW).len(), 1);
     }
 
     #[test]
@@ -163,6 +177,7 @@ mod tests {
 
     /// The rows and the texts of the marks, for commits of these ages.
     fn texts(ages: &[i64]) -> BTreeMap<CommitIndex, String> {
-        return marks(ages.iter().map(|age| return NOW.saturating_sub(*age)), NOW);
+        let times = ages.iter().map(|age| return NOW.saturating_sub(*age));
+        return marks(&oldest_times(times), NOW);
     }
 }
