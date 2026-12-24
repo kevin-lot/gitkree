@@ -12,7 +12,8 @@ index, the files of a worktree. A mistake can lose work that is not committed, o
   and no stash made by the app.
 - **A branch is in one worktree only**, as in git. The app reads the HEAD of the worktrees in the `.git` folder: a
   worktree whose folder is missing keeps its branch until a prune.
-- **An operation in progress** (merge, rebase, bisect…) refuses the action.
+- **An operation in progress** (merge, rebase, bisect…) refuses a switch, a commit and the move of a branch. It does not
+  refuse the staging of a file: this resolves a conflict.
 - **A sparse checkout, or a filter with a driver** such as Git LFS, refuses an action that writes files or the index:
   libgit2 does not run the drivers. A driver alone in the global config does not refuse it.
 - **A deletion asks for a confirmation**, with the commits that are lost. The write is for the commit that the dialog

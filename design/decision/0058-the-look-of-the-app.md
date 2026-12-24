@@ -16,7 +16,8 @@ The app had the font, the colors and the spaces of egui. Each file had its own s
 - The corners of a dialog are round (12 px), and the ones of a menu are almost square (4 px).
 - **Four palettes**: light and dark, each one with a normal and a high contrast. No pure black and no pure white for the
   page and the texts: it is too much contrast for the user.
-- The words of an action have no capital letter, such as "fetch". The "…" tells that a confirmation follows.
+- The words of the sidebar, of a drag and of the lists of files have no capital letter, such as "fetch". The menus, the
+  dialogs and "Add repository…" have one.
 
 ## Other options
 - A graph in gray and white only: two lines side by side are difficult to follow.

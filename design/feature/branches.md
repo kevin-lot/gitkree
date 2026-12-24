@@ -32,7 +32,7 @@ and the message names the files.
 ### Settings
 - "rename": the worktrees and the upstream follow the new name. The branch on the remote keeps its name.
 - "set upstream": the field starts with `origin/<branch>`, and a list gives the remote branches. The remote branch can
-  be missing: the first push creates it. An empty field removes the upstream.
+  be missing: `git push` in a terminal creates it. An empty field removes the upstream.
 
 ### Rebase
 The dialog gives the number of the commits to write again, and a warning for the ones that a remote already has. Enter
