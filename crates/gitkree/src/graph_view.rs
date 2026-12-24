@@ -29,6 +29,7 @@ use gitkree_core::positions::{
 };
 use std::collections::{
     BTreeMap,
+    HashMap,
     HashSet,
 };
 use std::f32::consts::TAU;
@@ -41,6 +42,7 @@ use gitkree_core::changes::ChangeSet;
 use gitkree_core::colors::COLOR_COUNT;
 use gitkree_core::git::{
     CommitRow,
+    ItemKind,
     RefKind,
     RefLabel,
     RepoSnapshot,
@@ -58,6 +60,7 @@ use gitkree_core::names::{
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
+use crate::commit_menu::MenuBlocks;
 use crate::drag::{
     self,
     DragKind,
@@ -156,11 +159,24 @@ pub(crate) struct Calculated {
     /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
     /// main branch have none: they are gray. The bit [`ACTIVE`] is apart.
     masks: Vec<u64>,
+    menu: MenuBlocks,
     /// See [`time_marks::oldest_times`].
     oldest_times: Vec<i64>,
+    /// Whether a remote has these commits.
+    pushed: HashMap<Oid, bool>,
 }
 
 impl Calculated {
+    /// Whether a remote has the commit.
+    pub(crate) fn is_pushed(&mut self, snap: &RepoSnapshot, oid: Oid) -> bool {
+        return *self.pushed.entry(oid).or_insert_with(|| {
+            return snap
+                .items_with(oid)
+                .iter()
+                .any(|item| return item.kind == ItemKind::RemoteBranch);
+        });
+    }
+
     pub(crate) fn new(snap: &RepoSnapshot, masks: Vec<u64>) -> Self {
         return Self {
             labelled: snap
@@ -172,9 +188,11 @@ impl Calculated {
                 .collect(),
             lane_masks: graph::lane_masks(&snap.graph.rows, &masks, ACTIVE),
             masks,
+            menu: MenuBlocks::default(),
             oldest_times: time_marks::oldest_times(
                 snap.commits.iter().map(|commit| return commit.time),
             ),
+            pushed: HashMap::new(),
         };
     }
 }
@@ -194,7 +212,7 @@ pub(crate) struct UncommittedRow<'view> {
 pub(crate) struct ViewState<'view> {
     /// What the user asks for: the menu of the commits, a double-click on a branch, or the drop of a commit on a button.
     pub action: &'view mut Option<ProjectAction>,
-    pub calculated: &'view Calculated,
+    pub calculated: &'view mut Calculated,
     /// The commits that the user selected together, the last one first. Empty for one commit.
     pub marked: &'view mut Vec<Oid>,
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
@@ -873,15 +891,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             let id = list.scope_id().with(("row", kind.key()));
             let area_response = list.interact(rect, id, Sense::click_and_drag());
             let response = area_response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            // A commit dropped on a branch goes on it
-            match &kind {
-                RowKind::Commit(commit) => {
-                    let mut commits = acted_on(commit.oid, marked);
-                    commits.reverse();
-                    drag::start(&response, snap, DragKind::Commits(commits));
-                }
-                RowKind::Uncommitted(_) => {}
-            }
+            drag_commits(&response, snap, kind, marked);
             if !list.is_rect_visible(rect) {
                 continue;
             }
@@ -905,8 +915,15 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
             }
 
-            *action =
-                row_menu(&response, snap, kind, selected, marked).or_else(|| return action.take());
+            *action = row_menu(
+                &response,
+                snap,
+                &mut calculated.menu,
+                kind,
+                selected,
+                marked,
+            )
+            .or_else(|| return action.take());
             let mask = calculated.masks.get(row.get()).copied().unwrap_or(0);
             let view = RowView {
                 is_hovered: response.hovered(),
@@ -1002,6 +1019,18 @@ fn dashes(path: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
     return egui::Shape::dashed_line(path, stroke, DASH, DASH_GAP);
 }
 
+/// Drags the commit of a row, or the marked commits with it: a commit dropped on a branch goes on it.
+fn drag_commits(response: &egui::Response, snap: &RepoSnapshot, kind: RowKind<'_>, marked: &[Oid]) {
+    match kind {
+        RowKind::Commit(commit) => {
+            let mut commits = acted_on(commit.oid, marked);
+            commits.reverse();
+            drag::start(response, snap, DragKind::Commits(commits));
+        }
+        RowKind::Uncommitted(_) => {}
+    }
+}
+
 /// The start of a text, on one line.
 fn first_words(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().take(DESCRIPTION_WORDS).collect();
@@ -1087,6 +1116,7 @@ fn row_kind<'view>(
 fn row_menu(
     response: &egui::Response,
     snap: &RepoSnapshot,
+    menu: &mut MenuBlocks,
     kind: RowKind<'_>,
     selected: &mut Option<ChangeSet>,
     marked: &mut Vec<Oid>,
@@ -1100,12 +1130,12 @@ fn row_menu(
         marked.clear();
     }
     let commits = acted_on(commit.oid, marked);
-    if response.secondary_clicked() && !commit_menu::has_menu(snap, &commits) {
+    if response.secondary_clicked() && !menu.has_menu(snap, &commits) {
         return None;
     }
     let mut action = None;
-    response.context_menu(|menu| {
-        action = commit_menu::show(menu, snap, &commits);
+    response.context_menu(|ui| {
+        action = commit_menu::show(ui, snap, menu, &commits);
     });
     return action;
 }
@@ -1373,6 +1403,14 @@ mod tests {
         assert_eq!(first_words(&"a ".repeat(100)).len(), 79);
     }
 
+    #[test]
+    fn is_pushed_tells_if_a_remote_branch_has_the_commit() {
+        let snap = commit_menu::tests::snapshot();
+        let mut calculated = Calculated::new(&snap, Vec::new());
+        let of = |id: u8| return calculated.is_pushed(&snap, commit_menu::tests::oid(id));
+        assert_eq!([2, 4, 2].map(of), [true, false, true]);
+    }
+
     fn label(full: &str, kind: RefKind) -> RefLabel {
         return RefLabel {
             name: ref_name(full),
@@ -1538,7 +1576,7 @@ mod tests {
                 &shown.snap,
                 ViewState {
                     action: &mut action,
-                    calculated: &Calculated::new(&shown.snap, Vec::new()),
+                    calculated: &mut Calculated::new(&shown.snap, Vec::new()),
                     marked: &mut Vec::new(),
                     reveal: &mut None,
                     scroll_to: &mut None,

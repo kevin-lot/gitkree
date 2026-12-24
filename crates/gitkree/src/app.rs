@@ -136,7 +136,6 @@ use gitkree_core::git::{
     self,
     CommitRow,
     Item,
-    ItemKind,
     LoadError,
     RepoSnapshot,
 };
@@ -640,10 +639,7 @@ impl GitkreeApp {
     /// Shows the graph, with the colors of the branches.
     fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
         self.check_marks(snap);
-        let calculated = self
-            .calculated
-            .entry(snap.path.clone())
-            .or_insert_with(|| return Calculated::new(snap, row_masks(snap)));
+        let calculated = calculated(&mut self.calculated, snap);
         let uncommitted = uncommitted_rows(snap, ui.visuals());
         let mut action = None;
         graph_view::show(
@@ -1655,7 +1651,12 @@ impl GitkreeApp {
         theme::separator(ui);
         let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
         let draft = self.drafts.entry(folder.clone()).or_default();
-        let place = commit_place(snap, folder, draft.is_amend());
+        let known = calculated(&mut self.calculated, snap);
+        // Only an amend needs to know it
+        let is_amend = draft.is_amend();
+        let place = commit_place(snap, folder, |oid| {
+            return is_amend && known.is_pushed(snap, oid);
+        });
         // A change of the index during the hooks would go in the commit
         let can_stage = !draft.is_running();
         let lists = [
@@ -2007,6 +2008,16 @@ fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
     return found;
 }
 
+/// What the graph of a project calculated for the last load.
+fn calculated<'app>(
+    known: &'app mut HashMap<ProjectPath, Calculated>,
+    snap: &RepoSnapshot,
+) -> &'app mut Calculated {
+    return known
+        .entry(snap.path.clone())
+        .or_insert_with(|| return Calculated::new(snap, row_masks(snap)));
+}
+
 fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
     let (name, color) = match kind {
         ChangeKind::Added => ("Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
@@ -2099,11 +2110,11 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
     return button::copy(ui, &text, || return full);
 }
 
-/// Where the commit of a worktree goes. Only an amend needs to know if a remote has the last commit.
+/// Where the commit of a worktree goes. `is_pushed` tells if a remote has the last commit.
 fn commit_place<'snap>(
     snap: &'snap RepoSnapshot,
     folder: &WorktreePath,
-    is_amend: bool,
+    is_pushed: impl FnOnce(Oid) -> bool,
 ) -> Place<'snap> {
     let worktree = match snap
         .worktrees
@@ -2118,11 +2129,7 @@ fn commit_place<'snap>(
         .and_then(|oid| return snap.commit(oid))
         .map(|commit| {
             return Last {
-                is_pushed: is_amend
-                    && snap
-                        .items_with(commit.oid)
-                        .iter()
-                        .any(|item| return item.kind == ItemKind::RemoteBranch),
+                is_pushed: is_pushed(commit.oid),
                 message: &commit.message,
                 oid: commit.oid,
             };

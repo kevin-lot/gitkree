@@ -40,14 +40,38 @@ pub(crate) struct Marks {
     pub shown: Oid,
 }
 
+/// The blocks of the last menu. They read all the history: an open menu does not calculate them again at each frame.
+/// A load needs a new value.
+#[derive(Default)]
+pub(crate) struct MenuBlocks {
+    blocks: Vec<Block>,
+    commits: Vec<Oid>,
+}
+
+impl MenuBlocks {
+    /// Whether the menu of the `commits` has something to show. More than one commit has at least the reason why
+    /// there is no squash.
+    pub(crate) fn has_menu(&mut self, snap: &RepoSnapshot, commits: &[Oid]) -> bool {
+        return commits.len() > 1 || !self.of(snap, commits).is_empty();
+    }
+
+    fn of(&mut self, snap: &RepoSnapshot, commits: &[Oid]) -> &[Block] {
+        if self.commits != commits {
+            self.blocks = blocks(snap, commits);
+            self.commits = commits.to_vec();
+        }
+        return &self.blocks;
+    }
+}
+
 /// The actions on a branch.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Block {
     branch: BranchName,
     buttons: Vec<MenuButton>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MenuButton {
     action: ProjectAction,
     text: String,
@@ -72,12 +96,6 @@ pub(crate) fn checked_out(snap: &RepoSnapshot, item: &Item) -> Option<BranchName
         return None;
     }
     return item.local_branch();
-}
-
-/// Whether the menu of the `commits` has something to show. More than one commit has at least the reason why
-/// there is no squash.
-pub(crate) fn has_menu(snap: &RepoSnapshot, commits: &[Oid]) -> bool {
-    return commits.len() > 1 || !blocks(snap, commits).is_empty();
 }
 
 /// The marked commits after a click with Ctrl or Shift. `selected` is the commit of the details before the click:
@@ -147,11 +165,12 @@ pub(crate) fn range(snap: &RepoSnapshot, marked: &[Oid]) -> Option<CommitRange> 
 pub(crate) fn show(
     ui: &mut egui::Ui,
     snap: &RepoSnapshot,
+    known: &mut MenuBlocks,
     commits: &[Oid],
 ) -> Option<ProjectAction> {
     theme::menu_rows(ui);
     let mut chosen = None;
-    let MenuParts { first, others } = menu_parts(blocks(snap, commits));
+    let MenuParts { first, others } = menu_parts(known.of(snap, commits).to_vec());
     let is_empty = first.is_none() && others.is_empty();
     match first {
         None => {}
@@ -567,6 +586,17 @@ pub(crate) mod tests {
             "fix/typo has no worktree"
         );
         assert_eq!(of(6), [""; 0], "a merge at the end");
+    }
+
+    #[test]
+    fn a_menu_calculates_its_blocks_again_only_for_other_commits() {
+        let snap = snapshot();
+        let mut known = MenuBlocks::default();
+        assert_eq!(known.of(&snap, &[oid(4)]), blocks(&snap, &[oid(4)]));
+        let mut empty = snapshot();
+        empty.items.clear();
+        assert_eq!(known.of(&empty, &[oid(4)]), blocks(&snap, &[oid(4)]));
+        assert_eq!(known.of(&snap, &[oid(2)]), blocks(&snap, &[oid(2)]));
     }
 
     #[test]
