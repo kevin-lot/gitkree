@@ -5,6 +5,10 @@ use std::path::Path;
 use git2::Oid;
 use gitkree_exit::OrError as _;
 
+use crate::branch_move::{
+    self,
+    BranchMove,
+};
 use crate::checkout;
 use crate::git;
 use crate::git::OpenError;
@@ -16,6 +20,8 @@ use crate::settings;
 /// Why an undo is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
+    #[error(transparent)]
+    Move(#[from] branch_move::Refusal),
     #[error(transparent)]
     Open(#[from] OpenError),
     #[error(transparent)]
@@ -59,8 +65,13 @@ pub fn apply(project: &Path, order: &Order) -> Result<(), Refusal> {
         Some(folder) => rebase::check_worktree(&folder, order.to).or_error()?,
     }
     let message = format!("undo: moving to {}", order.to);
-    return rebase::finish(&repo, &order.branch, [order.from, order.to], &message)
-        .map_err(Refusal::Rebase);
+    let branch_move = BranchMove {
+        branch: &order.branch,
+        message: &message,
+        new: order.to,
+        old: order.from,
+    };
+    return branch_move.with_files(&repo).map_err(Refusal::Move);
 }
 
 #[cfg(test)]
@@ -145,7 +156,7 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "first");
         let again = apply(dir.path(), &order).unwrap_err();
         assert!(
-            matches!(again, Refusal::Rebase(rebase::Refusal::Moved)),
+            matches!(again, Refusal::Move(branch_move::Refusal::Moved)),
             "{again}"
         );
     }

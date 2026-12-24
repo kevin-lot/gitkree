@@ -9,6 +9,10 @@ use git2::{
 };
 use gitkree_exit::OrError as _;
 
+use crate::branch_move::{
+    self,
+    BranchMove,
+};
 use crate::checkout;
 use crate::fetch;
 use crate::git::{
@@ -35,6 +39,8 @@ pub enum Refusal {
     Fetch(#[from] fetch::Refusal),
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
+    #[error(transparent)]
+    Move(#[from] branch_move::Refusal),
     #[error("the branch has no upstream, or the server does not have it any more")]
     NoUpstream,
     #[error(transparent)]
@@ -100,7 +106,13 @@ pub fn forward(project: &Path, branch: &BranchName) -> Result<Pulled, Refusal> {
         Some(folder) => rebase::check_state(&folder, new).or_error()?,
     }
     let message = format!("pull: fast-forward to {upstream}");
-    rebase::finish(&repo, branch, [old, new], &message).or_error()?;
+    let branch_move = BranchMove {
+        branch,
+        message: &message,
+        new,
+        old,
+    };
+    branch_move.with_files(&repo).or_error()?;
     return Ok(Pulled {
         commits: behind,
         old,
@@ -212,7 +224,7 @@ mod tests {
         );
         let refused = pull(&dir, "main").unwrap_err();
         assert!(
-            matches!(&refused, Refusal::Rebase(rebase::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            matches!(&refused, Refusal::Move(branch_move::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
             "{refused}"
         );
         assert_eq!(tip(&clone, MAIN), second);
@@ -342,7 +354,7 @@ mod tests {
         let staged = index.get_path(Path::new("b"), 0).unwrap().id;
         let refused = pull(&dir, "main").unwrap_err();
         assert!(
-            matches!(&refused, Refusal::Rebase(rebase::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            matches!(&refused, Refusal::Move(branch_move::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
             "{refused}"
         );
         assert_eq!(tip(&clone, MAIN), root);

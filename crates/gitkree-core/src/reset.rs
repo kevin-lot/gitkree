@@ -9,13 +9,16 @@ use git2::{
 };
 use gitkree_exit::OrError as _;
 
+use crate::branch_move::{
+    self,
+    BranchMove,
+};
 use crate::checkout;
 use crate::git::{
     self,
     OpenError,
 };
 use crate::names::BranchName;
-use crate::rebase;
 
 /// Why a reset is refused.
 #[derive(Debug, thiserror::Error)]
@@ -25,8 +28,8 @@ pub enum Refusal {
     /// The operation of git that is not finished in the worktree of the branch.
     #[error("a {0} is in progress: finish it first")]
     InProgress(&'static str),
-    #[error("the branch moved after the confirmation: start again")]
-    Moved,
+    #[error(transparent)]
+    Move(#[from] branch_move::Refusal),
     #[error(transparent)]
     Open(#[from] OpenError),
     #[error("the branch is already at this commit")]
@@ -57,29 +60,18 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
         return Err(Refusal::UpToDate);
     }
     let repo = git::open_main(project).or_error()?;
-    let full = branch.full();
-    // The lock first: git cannot move the branch between the check and the write
-    let mut lock = rebase::lock_ref(&repo, &full)
-        .map_err(Refusal::Git)
-        .or_error()?;
-    if repo
-        .refname_to_id(full.as_str())
-        .map_err(Refusal::Git)
-        .or_error()?
-        != *tip
-    {
-        return Err(Refusal::Moved);
-    }
-    repo.find_commit(*target).map_err(Refusal::Git).or_error()?;
     match checkout::worktree_of(&repo, branch) {
         None => {}
         Some(folder) => check_worktree(&folder).or_error()?,
     }
     let message = format!("reset: moving to {target}");
-    lock.set_target(full.as_str(), *target, None, &message)
-        .map_err(Refusal::Git)
-        .or_error()?;
-    return lock.commit().map_err(Refusal::Git);
+    let branch_move = BranchMove {
+        branch,
+        message: &message,
+        new: *target,
+        old: *tip,
+    };
+    return branch_move.branch_only(&repo).map_err(Refusal::Move);
 }
 
 /// Refuses a worktree with an operation of git in progress: git refuses `reset --soft` in a merge.
@@ -95,29 +87,22 @@ fn check_worktree(folder: &Path) -> Result<(), Refusal> {
 mod tests {
     use std::fs;
 
-    use git2::{
-        Signature,
-        WorktreeAddOptions,
-    };
-    use tempfile::TempDir;
+    use git2::WorktreeAddOptions;
 
     use super::*;
     use crate::changes::{
         self,
         ChangedFile,
     };
-    use crate::fixture::branch_name;
-
-    /// A repository with its two commits, the oldest one first.
-    struct History {
-        commits: [Oid; 2],
-        dir: TempDir,
-        repo: Repository,
-    }
+    use crate::fixture::{
+        TestHistory,
+        branch_name,
+        history,
+    };
 
     #[test]
     fn a_branch_in_no_worktree_only_moves() {
-        let History {
+        let TestHistory {
             commits: [first, second],
             dir,
             repo,
@@ -135,7 +120,7 @@ mod tests {
 
     #[test]
     fn a_reset_in_a_linked_worktree_keeps_its_files() {
-        let History {
+        let TestHistory {
             commits: [first, second],
             dir,
             repo,
@@ -159,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_reset_is_refused_when_it_is_not_safe() {
-        let History {
+        let TestHistory {
             commits: [first, second],
             dir,
             repo,
@@ -167,14 +152,20 @@ mod tests {
         let moved = soft(dir.path(), &order("main", first, first)).unwrap_err();
         assert!(matches!(moved, Refusal::UpToDate), "{moved}");
         let stale = soft(dir.path(), &order("main", first, second)).unwrap_err();
-        assert!(matches!(stale, Refusal::Moved), "{stale}");
+        assert!(
+            matches!(stale, Refusal::Move(branch_move::Refusal::Moved)),
+            "{stale}"
+        );
         fs::write(dir.path().join(".git/MERGE_HEAD"), format!("{first}\n")).unwrap();
         let merging = soft(dir.path(), &order("main", second, first)).unwrap_err();
         assert!(matches!(merging, Refusal::InProgress("merge")), "{merging}");
         fs::remove_file(dir.path().join(".git/MERGE_HEAD")).unwrap();
         let lost = Oid::from_bytes(&[7; 20]).unwrap();
         let missing = soft(dir.path(), &order("main", second, lost)).unwrap_err();
-        assert!(matches!(missing, Refusal::Git(_)), "{missing}");
+        assert!(
+            matches!(missing, Refusal::Move(branch_move::Refusal::Git(_))),
+            "{missing}"
+        );
         assert_eq!(
             repo.refname_to_id("refs/heads/main").unwrap(),
             second,
@@ -184,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_reset_keeps_the_files_and_stages_the_difference() {
-        let History {
+        let TestHistory {
             commits: [first, second],
             dir,
             repo,
@@ -201,39 +192,6 @@ mod tests {
             second,
             "the reflog keeps it"
         );
-    }
-
-    /// A repository whose `main` has the commits `first` then `second`: each one writes the file `f`.
-    fn history() -> History {
-        let dir = TempDir::new().unwrap();
-        let repo = Repository::init(dir.path()).unwrap();
-        repo.set_head("refs/heads/main").unwrap();
-        let author = Signature::now("Test", "test@example.com").unwrap();
-        let mut parent = None;
-        let mut oids = Vec::new();
-        for text in ["first", "second"] {
-            fs::write(dir.path().join("f"), text).unwrap();
-            let mut index = repo.index().unwrap();
-            index.add_path(Path::new("f")).unwrap();
-            index.write().unwrap();
-            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-            let parents: Vec<_> = parent
-                .map(|oid| return repo.find_commit(oid).unwrap())
-                .into_iter()
-                .collect();
-            let parents: Vec<_> = parents.iter().collect();
-            let oid = repo
-                .commit(Some("HEAD"), &author, &author, text, &tree, &parents)
-                .unwrap();
-            parent = Some(oid);
-            oids.push(oid);
-        }
-        let [first, second] = oids.try_into().unwrap();
-        return History {
-            commits: [first, second],
-            dir,
-            repo,
-        };
     }
 
     fn order(branch: &str, tip: Oid, target: Oid) -> Order {

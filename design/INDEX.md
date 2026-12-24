@@ -51,6 +51,7 @@
 - [decision/0048-quiet-titles-in-the-sidebar.md](decision/0048-quiet-titles-in-the-sidebar.md)
 - [decision/0049-one-element-for-a-text-to-click.md](decision/0049-one-element-for-a-text-to-click.md)
 - [decision/0050-one-field-for-the-message-of-a-commit.md](decision/0050-one-field-for-the-message-of-a-commit.md)
+- [decision/0051-one-type-for-the-move-of-a-branch.md](decision/0051-one-type-for-the-move-of-a-branch.md)
 - [feature/branch-colors.md](feature/branch-colors.md)
 - [feature/branch-create.md](feature/branch-create.md)
 - [feature/branch-delete-on-remote.md](feature/branch-delete-on-remote.md)
