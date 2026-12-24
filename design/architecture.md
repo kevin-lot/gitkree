@@ -52,10 +52,12 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/dialog.rs` | The dialog that is open. |
 | `gitkree/src/drag.rs` | The drag of a branch, of commits, of `origin` or of a worktree: what a drop does in each place of the sidebar. |
 | `gitkree/src/drop_zones.rs` | The buttons of a drag: over the graph for a commit, under the sidebar for the others. |
+| `gitkree/src/loaded.rs` | The [data that loads](decision/0046-one-type-for-the-data-that-loads.md): it loads, it has an error, or it is ready. |
 | `gitkree/src/name_field.rs` | The text field of a dialog, and its focus. |
 | `gitkree/src/options_dialog.rs` | The options of the app, and their dialog. |
 | `gitkree/src/planned.rs` | What a dialog waits for before the user can confirm: it waits, it is refused, or it is ready. |
 | `gitkree/src/project_order.rs` | The drag of a project to another place of the sidebar. |
+| `gitkree/src/projects.rs` | The list of the projects, and their snapshots. |
 | `gitkree/src/push_dialog.rs` | The confirmation of a force push. |
 | `gitkree/src/rebase_dialog.rs` | The dialog of a rebase: the plan, the confirmation. |
 | `gitkree/src/report.rs` | What an action did: its text, success or error, and its undo. One function for each action. |
