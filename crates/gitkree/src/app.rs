@@ -69,6 +69,7 @@ use crate::graph_view::{
     ACTIVE,
 };
 use crate::icons;
+use crate::loaded::Loaded;
 use crate::message_edit::{
     self,
     Answer,
@@ -236,7 +237,7 @@ pub(crate) struct GitkreeApp {
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
     picker: FolderPicker,
-    repos: BTreeMap<PathBuf, RepoState>,
+    repos: BTreeMap<PathBuf, Repo>,
     /// The row of the graph to bring into the view with the least scroll.
     reveal_row: Option<usize>,
     /// The file list brings the selected file into the view: the keyboard selected it.
@@ -502,8 +503,8 @@ impl GitkreeApp {
         };
         let shown = drop_zones::pinned(below, list);
         let dropped = match self.repos.get(&project) {
-            None | Some(RepoState::Error(_) | RepoState::Loading) => None,
-            Some(RepoState::Ready(snap)) => drop_zones::show(ctx, shown, snap),
+            None | Some(Loaded::Error(_) | Loaded::Loading) => None,
+            Some(Loaded::Ready(snap)) => drop_zones::show(ctx, shown, snap),
         };
         self.open_dropped(&project, dropped);
     }
@@ -516,8 +517,8 @@ impl GitkreeApp {
             .as_ref()
             .and_then(|project| return self.repos.get(project));
         match state {
-            None | Some(RepoState::Error(_) | RepoState::Loading) => return Example::default(),
-            Some(RepoState::Ready(snap)) => return Example::of(snap),
+            None | Some(Loaded::Error(_) | Loaded::Loading) => return Example::default(),
+            Some(Loaded::Ready(snap)) => return Example::of(snap),
         }
     }
 
@@ -578,7 +579,7 @@ impl GitkreeApp {
         match &mut self.diff {
             Some(diff) if diff.view != wanted => {
                 diff.view = wanted;
-                diff.state = DiffState::Loading;
+                diff.state = Loaded::Loading;
                 diff.load(&self.worker);
             }
             None | Some(_) => {}
@@ -594,12 +595,12 @@ impl GitkreeApp {
             .as_ref()
             .and_then(|active| return self.repos.get(active))
         {
-            None | Some(RepoState::Error(_) | RepoState::Loading) => {
+            None | Some(Loaded::Error(_) | Loaded::Loading) => {
                 // The footer keeps its height without a project
                 ui.label(" ");
                 return;
             }
-            Some(RepoState::Ready(snap)) => snap,
+            Some(Loaded::Ready(snap)) => snap,
         };
         let commands = self.commands.get(&snap.path).map_or_default(Vec::as_slice);
         let mut action = None;
@@ -768,7 +769,7 @@ impl GitkreeApp {
                     None => {}
                     Some(navigation) => self.navigate(&snap, navigation),
                 }
-                self.repos.insert(project, RepoState::Ready(snap));
+                self.repos.insert(project, Loaded::Ready(snap));
             }
             (None, _, _) | (_, None, _) => {}
         }
@@ -818,8 +819,8 @@ impl GitkreeApp {
     /// Opens a dialog for a loaded project.
     fn open_dialog(&mut self, project: &Path, topic: Topic) {
         match self.repos.get(project) {
-            None | Some(RepoState::Error(_) | RepoState::Loading) => {}
-            Some(RepoState::Ready(snap)) => {
+            None | Some(Loaded::Error(_) | Loaded::Loading) => {}
+            Some(Loaded::Ready(snap)) => {
                 self.dialog = Some(Dialog::open(project, snap, &self.saved.options, topic));
             }
         }
@@ -915,7 +916,7 @@ impl GitkreeApp {
             }
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
-                    self.repos.insert(path, RepoState::Error(error));
+                    self.repos.insert(path, Loaded::Error(error));
                 }
             }
             Response::Fetched(project, result) => {
@@ -1040,10 +1041,7 @@ impl GitkreeApp {
                     && diff.file == *file
                     && diff.view == shown_view =>
             {
-                diff.state = match result {
-                    Err(error) => DiffState::Error(error),
-                    Ok(read) => DiffState::Ready(DiffText::new(read)),
-                };
+                diff.state = Loaded::of(result.map(DiffText::new));
             }
             None | Some(_) => {}
         }
@@ -1058,10 +1056,7 @@ impl GitkreeApp {
     ) {
         match &mut self.files {
             Some(files) if files.range == range && files.project == project => {
-                files.state = match result {
-                    Err(error) => FilesState::Error(error),
-                    Ok(changed) => FilesState::Ready(changed),
-                };
+                files.state = Loaded::of(result);
             }
             None | Some(_) => {}
         }
@@ -1177,10 +1172,10 @@ impl GitkreeApp {
         self.targets = None;
         // The change can correct an error: the details then ask for the files again
         self.files = self.files.take().filter(|files| {
-            return files.project != root || !matches!(files.state, FilesState::Error(_));
+            return files.project != root || !files.state.is_error();
         });
         self.reload_diff(&snap);
-        self.repos.insert(root, RepoState::Ready(snap));
+        self.repos.insert(root, Loaded::Ready(snap));
     }
 
     fn receive_stage(&mut self, project: &Path, result: &Result<usize, stage::Refusal>) {
@@ -1230,10 +1225,10 @@ impl GitkreeApp {
             None => return,
             Some(diff) => diff,
         };
-        let is_error = matches!(diff.state, DiffState::Error(_));
+        let is_error = diff.state.is_error();
         let file = match &diff.change_set {
             ChangeSet::Commit(_) | ChangeSet::Commits(_) if is_error => {
-                diff.state = DiffState::Loading;
+                diff.state = Loaded::Loading;
                 diff.load(&self.worker);
                 self.diff = Some(diff);
                 return;
@@ -1274,8 +1269,8 @@ impl GitkreeApp {
     /// Shows what an action did.
     fn report(&mut self, project: &Path, report: Report) {
         let name = match self.repos.get(project) {
-            Some(RepoState::Ready(snap)) => snap.name.clone(),
-            None | Some(RepoState::Error(_) | RepoState::Loading) => project.display().to_string(),
+            Some(Loaded::Ready(snap)) => snap.name.clone(),
+            None | Some(Loaded::Error(_) | Loaded::Loading) => project.display().to_string(),
         };
         self.notifications
             .push(Notification::new(name, project, report));
@@ -1299,14 +1294,14 @@ impl GitkreeApp {
         self.files = Some(CommitFiles {
             project: project.to_path_buf(),
             range,
-            state: FilesState::Loading,
+            state: Loaded::Loading,
         });
         self.worker
             .send(Request::Files(project.to_path_buf(), range));
     }
 
     fn request_load(&mut self, path: PathBuf) {
-        self.repos.entry(path.clone()).or_insert(RepoState::Loading);
+        self.repos.entry(path.clone()).or_insert(Loaded::Loading);
         self.worker.send(Request::Load(path));
     }
 
@@ -1328,7 +1323,7 @@ impl GitkreeApp {
             file,
             project: project.to_path_buf(),
             shown,
-            state: DiffState::Loading,
+            state: Loaded::Loading,
             view: view(&self.saved),
         };
         diff.load(&self.worker);
@@ -1431,8 +1426,8 @@ impl GitkreeApp {
     /// it.
     fn show_tip(&mut self, project: PathBuf, tip: Oid) {
         let row = match self.repos.get(&project) {
-            Some(RepoState::Ready(snap)) => snap.graph_row(tip),
-            None | Some(RepoState::Error(_) | RepoState::Loading) => None,
+            Some(Loaded::Ready(snap)) => snap.graph_row(tip),
+            None | Some(Loaded::Error(_) | Loaded::Loading) => None,
         };
         self.diff = None;
         self.saved.active = Some(project);
@@ -1443,8 +1438,8 @@ impl GitkreeApp {
     /// Selects the last commit of a worktree, and shows its row.
     fn show_worktree(&mut self, project: &Path, worktree: &Path) {
         let found = match self.repos.get(project) {
-            None | Some(RepoState::Error(_) | RepoState::Loading) => None,
-            Some(RepoState::Ready(snap)) => worktree_item(snap, worktree),
+            None | Some(Loaded::Error(_) | Loaded::Loading) => None,
+            Some(Loaded::Ready(snap)) => worktree_item(snap, worktree),
         };
         match found {
             None => {}
@@ -1600,8 +1595,8 @@ impl GitkreeApp {
             .as_ref()
             .and_then(|project| return self.repos.get(project));
         let content = match state {
-            None | Some(RepoState::Error(_) | RepoState::Loading) => 0.0,
-            Some(RepoState::Ready(snap)) => sidebar::content_width(ui, snap),
+            None | Some(Loaded::Error(_) | Loaded::Loading) => 0.0,
+            Some(Loaded::Ready(snap)) => sidebar::content_width(ui, snap),
         };
         let sides = ui.spacing().scroll.allocated_width() + SCROLL_GAP;
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
@@ -1629,14 +1624,14 @@ impl GitkreeApp {
     fn switch_in(&mut self, project: PathBuf, full: RefName) {
         let snap = match self.repos.remove(&project) {
             None => return,
-            Some(RepoState::Ready(snap)) => snap,
+            Some(Loaded::Ready(snap)) => snap,
             Some(other) => {
                 self.repos.insert(project, other);
                 return;
             }
         };
         self.switch_branch(&snap, full);
-        self.repos.insert(project, RepoState::Ready(snap));
+        self.repos.insert(project, Loaded::Ready(snap));
     }
 
     /// Takes the snapshot of the active project out of the list. A project without a snapshot stays in
@@ -1645,11 +1640,11 @@ impl GitkreeApp {
         let project = self.saved.active.as_ref().or_none()?;
         let state = self.repos.remove(project).or_none()?;
         match state {
-            RepoState::Error(_) | RepoState::Loading => {
+            Loaded::Error(_) | Loaded::Loading => {
                 self.repos.insert(project.clone(), state);
                 return None;
             }
-            RepoState::Ready(snap) => return Some(snap),
+            Loaded::Ready(snap) => return Some(snap),
         }
     }
 
@@ -1677,10 +1672,10 @@ impl GitkreeApp {
                 // The file of a worktree can change while its diff is hidden
                 if diff.view != wanted || diff.change_set.worktree().is_some() {
                     diff.view = wanted;
-                    diff.state = DiffState::Loading;
+                    diff.state = Loaded::Loading;
                 }
-                if matches!(diff.state, DiffState::Loading | DiffState::Error(_)) {
-                    diff.state = DiffState::Loading;
+                if diff.state.ready().is_none() {
+                    diff.state = Loaded::Loading;
                     diff.load(&self.worker);
                 }
             }
@@ -1868,7 +1863,7 @@ impl eframe::App for GitkreeApp {
         match (active, taken) {
             (None, _) | (_, None) => {}
             (Some(project), Some(snap)) => {
-                self.repos.insert(project, RepoState::Ready(snap));
+                self.repos.insert(project, Loaded::Ready(snap));
             }
         }
         self.show_dialog(ui.ctx());
@@ -1883,17 +1878,8 @@ impl eframe::App for GitkreeApp {
     }
 }
 
-enum DiffState {
-    Error(DiffError),
-    Loading,
-    Ready(DiffText),
-}
-
-enum FilesState {
-    Error(FilesError),
-    Loading,
-    Ready(Vec<ChangedFile>),
-}
+/// The history of a project.
+type Repo = Loaded<Box<RepoSnapshot>, LoadError>;
 
 /// What the user asks with the folder in the footer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1948,12 +1934,6 @@ enum ProjectAction {
     SwitchIn(PathBuf, PathBuf, RefName),
 }
 
-enum RepoState {
-    Error(LoadError),
-    Loading,
-    Ready(Box<RepoSnapshot>),
-}
-
 /// A move to the item before or after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -1979,7 +1959,7 @@ struct Colors {
 struct CommitFiles {
     project: PathBuf,
     range: CommitRange,
-    state: FilesState,
+    state: Loaded<Vec<ChangedFile>, FilesError>,
 }
 
 /// A list of files of a change set, with its title and the most height that it takes.
@@ -2014,7 +1994,7 @@ struct OpenDiff {
     project: PathBuf,
     /// The diff takes the place of the graph. A hidden diff keeps the file selected.
     shown: bool,
-    state: DiffState,
+    state: Loaded<DiffText, DiffError>,
     /// The whitespace and the context of the diff that the worker reads.
     view: View,
 }
@@ -2159,20 +2139,18 @@ const fn command_origin(command: &GitCommand) -> &'static str {
 
 /// The files of the commits with their change set, when the worker read them.
 fn commit_file_list(commit: &CommitFiles) -> Vec<ListedFile> {
-    match &commit.state {
-        FilesState::Error(_) | FilesState::Loading => return Vec::new(),
-        FilesState::Ready(files) => {
-            return files
-                .iter()
-                .map(|file| {
-                    return ListedFile {
-                        change_set: commit.range.change_set(),
-                        file: file.clone(),
-                    };
-                })
-                .collect();
-        }
-    }
+    return commit
+        .state
+        .ready()
+        .into_iter()
+        .flatten()
+        .map(|file| {
+            return ListedFile {
+                change_set: commit.range.change_set(),
+                file: file.clone(),
+            };
+        })
+        .collect();
 }
 
 /// Shows the files of the commits, and gives the one that the user clicks.
@@ -2182,16 +2160,9 @@ fn commit_files(
     open: Option<&ChangedFile>,
     reveals_open: bool,
 ) -> Option<ChangedFile> {
-    match &commit.state {
-        FilesState::Error(error) => {
-            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
-            return None;
-        }
-        FilesState::Loading => {
-            ui.spinner();
-            return None;
-        }
-        FilesState::Ready(files) => {
+    return commit
+        .state
+        .show(ui, |list_ui, files| {
             let list = FileList {
                 action: None,
                 change_set: &commit.range.change_set(),
@@ -2200,10 +2171,10 @@ fn commit_files(
                 reveals_open,
                 title: "Files",
             };
-            let click = file_list(ui, &list, open).or_none()?;
+            let click = file_list(list_ui, &list, open).or_none()?;
             return opened(click);
-        }
-    }
+        })
+        .flatten();
 }
 
 /// The short id of a commit. A click copies the full id.
@@ -2391,20 +2362,12 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Pe
         })
         .inner;
     theme::separator(ui);
-    match &diff.state {
-        DiffState::Error(error) => {
-            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
-        }
-        DiffState::Loading => {
-            ui.spinner();
-        }
-        // Each file has its own scroll position
-        DiffState::Ready(text) => {
-            ui.push_id((&diff.change_set, &diff.file.path), |body| {
-                text.show(body, diff.file.kind, saved.diff_mode);
-            });
-        }
-    }
+    // Each file has its own scroll position
+    diff.state.show(ui, |center, text| {
+        center.push_id((&diff.change_set, &diff.file.path), |body| {
+            text.show(body, diff.file.kind, saved.diff_mode);
+        });
+    });
     return is_closed;
 }
 
@@ -2446,10 +2409,10 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
 }
 
 /// Keeps the place of the drop buttons under the items of the project, during a drag that has some.
-fn drop_place(ui: &mut egui::Ui, state: Option<&RepoState>) -> Option<egui::Rect> {
+fn drop_place(ui: &mut egui::Ui, state: Option<&Repo>) -> Option<egui::Rect> {
     let snap = match state {
-        None | Some(RepoState::Error(_) | RepoState::Loading) => return None,
-        Some(RepoState::Ready(snap)) => snap,
+        None | Some(Loaded::Error(_) | Loaded::Loading) => return None,
+        Some(Loaded::Ready(snap)) => snap,
     };
     let height = drop_zones::height(ui.ctx(), snap).or_none()?;
     return Some(sidebar::section(ui, |part| {
@@ -2459,17 +2422,17 @@ fn drop_place(ui: &mut egui::Ui, state: Option<&RepoState>) -> Option<egui::Rect
 }
 
 /// What the center shows when no repository is ready.
-fn empty_view(ui: &mut egui::Ui, state: Option<&RepoState>) {
+fn empty_view(ui: &mut egui::Ui, state: Option<&Repo>) {
     ui.centered_and_justified(|center| match state {
-        None | Some(RepoState::Ready(_)) => {
+        None | Some(Loaded::Ready(_)) => {
             return center.label(
                 RichText::new("Drop a git folder here, or click \"Add repository…\"").weak(),
             );
         }
-        Some(RepoState::Error(error)) => {
+        Some(Loaded::Error(error)) => {
             return center.colored_label(center.visuals().error_fg_color, error.to_string());
         }
-        Some(RepoState::Loading) => return center.spinner(),
+        Some(Loaded::Loading) => return center.spinner(),
     });
 }
 
@@ -2907,13 +2870,9 @@ fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
 }
 
 /// Shows the items of a project, its error or its load, and gives what the user asks for.
-fn project_body(
-    ui: &mut egui::Ui,
-    project: &Path,
-    state: Option<&RepoState>,
-) -> Option<ProjectAction> {
+fn project_body(ui: &mut egui::Ui, project: &Path, state: Option<&Repo>) -> Option<ProjectAction> {
     match state {
-        None | Some(RepoState::Loading) => {
+        None | Some(Loaded::Loading) => {
             sidebar::section(ui, |part| {
                 part.horizontal(|line| {
                     line.spinner();
@@ -2922,7 +2881,7 @@ fn project_body(
             });
             return None;
         }
-        Some(RepoState::Error(error)) => {
+        Some(Loaded::Error(error)) => {
             return sidebar::section(ui, |part| {
                 part.colored_label(part.visuals().error_fg_color, error.to_string());
                 return part
@@ -2931,7 +2890,7 @@ fn project_body(
                     .then(|| return ProjectAction::Retry(project.to_path_buf()));
             });
         }
-        Some(RepoState::Ready(snap)) => {
+        Some(Loaded::Ready(snap)) => {
             return sidebar::project_items(ui, snap)
                 .map(|asked| return project_action(project.to_path_buf(), asked));
         }
@@ -2942,7 +2901,7 @@ fn project_body(
 fn project_card(
     ui: &mut egui::Ui,
     project: &Path,
-    state: Option<&RepoState>,
+    state: Option<&Repo>,
     is_fetching: bool,
 ) -> ProjectCard {
     let band = Frame::new().fill(ui.visuals().selection.bg_fill);
@@ -2971,19 +2930,19 @@ fn project_card(
 fn project_header(
     ui: &mut egui::Ui,
     project: &Path,
-    state: Option<&RepoState>,
+    state: Option<&Repo>,
     is_active: bool,
 ) -> Option<ProjectAction> {
     let title = match state {
-        None | Some(RepoState::Error(_) | RepoState::Loading) => project
+        None | Some(Loaded::Error(_) | Loaded::Loading) => project
             .file_name()
             .map_or_default(|folder| return folder.to_string_lossy().into_owned()),
-        Some(RepoState::Ready(snap)) => snap.name.clone(),
+        Some(Loaded::Ready(snap)) => snap.name.clone(),
     };
     // The same look when it is open: only the frame changes
     let mut text = theme::strong(&title).color(ui.visuals().strong_text_color());
     // The error itself shows only when the project is open
-    if matches!(state, Some(RepoState::Error(_))) {
+    if matches!(state, Some(Loaded::Error(_))) {
         text = text.color(ui.visuals().error_fg_color);
     }
     // The empty text on the right puts the name on the left
@@ -3012,13 +2971,13 @@ fn project_header(
 fn project_title(
     ui: &mut egui::Ui,
     project: &Path,
-    state: Option<&RepoState>,
+    state: Option<&Repo>,
     is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
     let remotes = match state {
-        Some(RepoState::Ready(snap)) if is_active => Some(&snap.settings.remotes),
-        None | Some(RepoState::Error(_) | RepoState::Loading | RepoState::Ready(_)) => None,
+        Some(Loaded::Ready(snap)) if is_active => Some(&snap.settings.remotes),
+        None | Some(Loaded::Error(_) | Loaded::Loading | Loaded::Ready(_)) => None,
     };
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     // From the right: the name takes the width that the buttons leave
@@ -3212,6 +3171,7 @@ mod tests {
     };
 
     use eframe::App as _;
+    use eframe::egui::accesskit::Role;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable as _;
 
@@ -3245,7 +3205,7 @@ mod tests {
         show,
     };
 
-    type Title<'path> = Harness<'path, Tested<RepoState, ProjectAction>>;
+    type Title<'path> = Harness<'path, Tested<Repo, ProjectAction>>;
 
     #[test]
     fn a_changed_message_selects_the_new_commit_after_the_load() {
@@ -3299,7 +3259,7 @@ mod tests {
             return shown_app
                 .diff
                 .as_ref()
-                .is_some_and(|diff| return matches!(diff.state, DiffState::Loading));
+                .is_some_and(|diff| return matches!(diff.state, Loaded::Loading));
         };
         assert!(is_loading(&app), "the diff of another file is ignored");
         app.receive_diff(
@@ -3373,7 +3333,7 @@ mod tests {
             return shown_app
                 .diff
                 .as_ref()
-                .map(|diff| return (diff.view, matches!(diff.state, DiffState::Loading)));
+                .map(|diff| return (diff.view, matches!(diff.state, Loaded::Loading)));
         };
         assert_eq!(state(&app), Some((NEW_VIEW, true)), "asked again");
         app.receive_diff(
@@ -3478,7 +3438,7 @@ mod tests {
         let state = app
             .diff
             .as_ref()
-            .map(|diff| return (diff.shown, matches!(diff.state, DiffState::Loading)));
+            .map(|diff| return (diff.shown, matches!(diff.state, Loaded::Loading)));
         assert_eq!(state, Some((true, true)), "the file can change on the disk");
     }
 
@@ -3487,9 +3447,9 @@ mod tests {
         let folder = PathBuf::from("/project");
         let mut app = empty_app();
         app.repos
-            .insert(folder.clone(), RepoState::Error(LoadError::NoMainWorktree));
+            .insert(folder.clone(), Loaded::Error(LoadError::NoMainWorktree));
         app.retry(folder.clone());
-        assert!(matches!(app.repos.get(&folder), Some(RepoState::Loading)));
+        assert!(matches!(app.repos.get(&folder), Some(Loaded::Loading)));
         let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
         let mut response = None;
         while response.is_none() && Instant::now() < end {
@@ -3508,7 +3468,7 @@ mod tests {
         assert!(app.repos.is_empty(), "not in the list");
         app.saved.projects.push(folder.clone());
         app.receive(failed());
-        assert!(matches!(app.repos.get(&folder), Some(RepoState::Error(_))));
+        assert!(matches!(app.repos.get(&folder), Some(Loaded::Error(_))));
     }
 
     #[test]
@@ -3758,7 +3718,7 @@ mod tests {
         app.files = Some(CommitFiles {
             project: snap.path.clone(),
             range: CommitRange::one(oid),
-            state: FilesState::Ready(numbered_files("cart")),
+            state: Loaded::Ready(numbered_files("cart")),
         });
         let window = paint(egui::vec2(380.0, 900.0), app, |ui, shown| {
             shown.commit_details(ui, &snap, oid);
@@ -3914,7 +3874,7 @@ mod tests {
             return shown_app
                 .files
                 .as_ref()
-                .is_some_and(|files| return matches!(files.state, FilesState::Ready(_)));
+                .is_some_and(|files| return files.state.ready().is_some());
         };
         assert!(!is_ready(&app), "the files of another commit or project");
         app.receive_files(project, CommitRange::one(shown), Ok(Vec::new()));
@@ -3960,7 +3920,7 @@ mod tests {
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
         app.repos
-            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+            .insert(project.clone(), Loaded::Ready(empty_snapshot(&project)));
         let name = "a-long-name-".repeat(20);
         app.receive(Response::Ran(
             project.clone(),
@@ -3995,7 +3955,7 @@ mod tests {
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
         app.repos
-            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+            .insert(project.clone(), Loaded::Ready(empty_snapshot(&project)));
         let mut commands = git_command::prune(&project);
         commands.extend(git_command::delete_branch(&project, &branch_name("fix")));
         app.receive(Response::Ran(project, commands));
@@ -4208,7 +4168,7 @@ mod tests {
         let project = Path::new("/project");
         app.repos.insert(
             project.to_path_buf(),
-            RepoState::Ready(changed_snapshot(project, Vec::new())),
+            Loaded::Ready(changed_snapshot(project, Vec::new())),
         );
         let topic = || return Some(Topic::DeleteOnRemote(remote_branch("fix")));
         app.fetching.insert(project.to_path_buf());
@@ -4289,7 +4249,7 @@ mod tests {
     fn pull_asks_the_worker_or_opens_the_dialog_and_waits_for_the_fetch() {
         let mut app = empty_app();
         let project = PathBuf::from("/repo");
-        let ready = RepoState::Ready(empty_snapshot(&project));
+        let ready = Loaded::Ready(empty_snapshot(&project));
         app.repos.insert(project.clone(), ready);
         let order = |rebase_onto: Option<&str>| {
             return PullOrder {
@@ -4351,7 +4311,7 @@ mod tests {
     fn receive_delete_plan_opens_no_dialog() {
         let mut app = empty_app();
         let project = Path::new("/repo");
-        let ready = RepoState::Ready(empty_snapshot(project));
+        let ready = Loaded::Ready(empty_snapshot(project));
         app.repos.insert(project.to_path_buf(), ready);
         app.receive_delete_plan(project, &branch_name("fix"), Err(delete::Refusal::Head));
         assert!(app.dialog.is_none(), "the user closed it");
@@ -4381,7 +4341,7 @@ mod tests {
         let tip = linked.tip;
         snap.items = vec![linked];
         let mut app = empty_app();
-        app.repos.insert(project.clone(), RepoState::Ready(snap));
+        app.repos.insert(project.clone(), Loaded::Ready(snap));
         app.receive_switch(&project, &Ok(branch_name("feature")));
         assert_eq!(app.notifications.texts(), ["Switched to feature"]);
         let refused = SwitchError::CheckedOut(branch_name("feat-w"), PathBuf::from("/linked"));
@@ -4501,7 +4461,7 @@ mod tests {
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
                 worktree: None,
             }];
-            app.repos.insert(project.clone(), RepoState::Ready(snap));
+            app.repos.insert(project.clone(), Loaded::Ready(snap));
         }
         let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
         // Without the mark of the accordion
@@ -4560,9 +4520,7 @@ mod tests {
 
     /// The number of the spinners on the screen.
     fn spinners(window: &Harness<'_, Tested<GitkreeApp, ()>>) -> usize {
-        return window
-            .query_all_by_role(egui::accesskit::Role::ProgressIndicator)
-            .count();
+        return window.query_all_by_role(Role::ProgressIndicator).count();
     }
 
     #[test]
@@ -4572,11 +4530,11 @@ mod tests {
         assert!(app.take_active_snapshot().is_none(), "no active project");
         app.saved.active = Some(project.clone());
         assert!(app.take_active_snapshot().is_none(), "not in the list");
-        app.repos.insert(project.clone(), RepoState::Loading);
+        app.repos.insert(project.clone(), Loaded::Loading);
         assert!(app.take_active_snapshot().is_none(), "not loaded");
-        assert!(matches!(app.repos.get(&project), Some(RepoState::Loading)));
+        assert!(matches!(app.repos.get(&project), Some(Loaded::Loading)));
         app.repos
-            .insert(project.clone(), RepoState::Ready(empty_snapshot(&project)));
+            .insert(project.clone(), Loaded::Ready(empty_snapshot(&project)));
         assert!(app.take_active_snapshot().is_some());
         assert!(app.repos.is_empty());
     }
@@ -4766,7 +4724,7 @@ mod tests {
         app.files = Some(CommitFiles {
             project: snap.path.clone(),
             range: CommitRange::one(oid),
-            state: FilesState::Ready(numbered_files("cart")),
+            state: Loaded::Ready(numbered_files("cart")),
         });
         let details = visible(&paint(size, app, |ui, shown| {
             shown.commit_details(ui, &snap, oid);
@@ -4802,7 +4760,7 @@ mod tests {
         let mut snap = empty_snapshot(project);
         "shop".clone_into(&mut snap.name);
         snap.settings.remotes = remote.map(remote_name).into_iter().collect();
-        return show(WINDOW, RepoState::Ready(snap), move |ui, state| {
+        return show(WINDOW, Loaded::Ready(snap), move |ui, state| {
             return project_title(ui, project, Some(state), is_active, is_fetching);
         });
     }

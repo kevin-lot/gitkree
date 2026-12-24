@@ -15,6 +15,7 @@ mod dump;
 mod folder_picker;
 mod graph_view;
 mod icons;
+mod loaded;
 mod message_edit;
 mod message_field;
 mod name_field;

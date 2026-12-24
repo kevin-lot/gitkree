@@ -7,29 +7,30 @@ use eframe::egui::{
     self,
     RichText,
 };
-use gitkree_exit::OrNone as _;
+
+use crate::loaded::Loaded;
 
 pub(crate) struct Planned<T, E> {
     is_asked: bool,
     /// The plan, or why the action is refused.
-    result: Option<Result<T, E>>,
+    plan: Loaded<T, E>,
 }
 
 impl<T, E: Display> Planned<T, E> {
     pub(crate) const fn new() -> Self {
         return Self {
             is_asked: false,
-            result: None,
+            plan: Loaded::Loading,
         };
     }
 
     /// The plan that the user can confirm.
-    pub(crate) fn ready(&self) -> Option<&T> {
-        return self.result.as_ref().or_none()?.as_ref().ok();
+    pub(crate) const fn ready(&self) -> Option<&T> {
+        return self.plan.ready();
     }
 
     pub(crate) fn receive(&mut self, result: Result<T, E>) {
-        self.result = Some(result);
+        self.plan = Loaded::of(result);
     }
 
     /// Shows the text to wait, the refusal, or the plan.
@@ -39,16 +40,13 @@ impl<T, E: Display> Planned<T, E> {
         waiting: &str,
         ready: impl FnOnce(&mut egui::Ui, &T),
     ) {
-        match &self.result {
-            None => {
-                ui.label(RichText::new(waiting).weak());
-            }
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color));
-            }
-            Some(Ok(plan)) => ready(ui, plan),
-        }
+        self.plan.show_with(
+            ui,
+            |text| {
+                text.label(RichText::new(waiting).weak());
+            },
+            ready,
+        );
     }
 
     /// True one time: the dialog then asks for the plan.
