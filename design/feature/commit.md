@@ -1,49 +1,52 @@
 # Commit
-- Date: 2026-12-22
+- Date: 2026-12-24
 - Status: accepted
 
 ## Context
-The user stages the files in the app. The commit is the next step, and it needed a terminal. See
-[0015](../decision/0015-commit-the-staged-files.md).
+The user had to run `git status` in each worktree to find the work that is not committed, then stage and commit it in a
+terminal.
 
 ## Feature
-The uncommitted changes of a worktree have a form above the lists of the files
-([0043](../decision/0043-the-commit-form-above-the-files.md)). It is always there: a staged file does not move the
-lists.
+A click on "Uncommitted changes" in the graph shows the worktree on the right: the form, then two lists of files.
 
-- A field for the message, the same as the one that [changes a message](commit-details.md). The blue button "Commit",
-  on the right, or Ctrl+Enter commits.
-- A long message makes the field higher, up to a limit. A low window makes the field lower: the lists stay visible.
-- The box "amend" and the branch that gets the commit are on the left of the button.
-- During the commit, a spinner shows, and the field and the button are off. The buttons that stage and
-  unstage are not there: a change of the index would go in the commit.
-- After the commit, the field is empty, and the notification gives the short id and the branch.
-- Each worktree has its own message. It stays when the user selects something else, but not after a
+### Lists
+| List | Comparison | Button of a file | Button of the list |
+|---|---|---|---|
+| Not staged | The disk and the index | ⊕ stages it | "stage all" |
+| Staged | The index and the last commit | ⊖ unstages it | "unstage all" |
+
+- A file that is staged, then changed again, is in the two lists, with a different diff in each one.
+- A file in conflict is in "Not staged" only. To stage it marks the conflict as resolved.
+- The changes in a submodule do not show.
+- A file with a filter driver, such as Git LFS, cannot be staged.
+- The files on the disk never change.
+
+### Form
+- The form is always there: a staged file does not move the lists.
+- "Commit" or Ctrl+Enter commits the staged files. The hooks run, and git signs when the config asks for it.
+- The branch that gets the commit is next to the button.
+- During the commit, the form and the buttons that stage are off.
+- Each worktree has its own message. It stays after a failure, and when the user selects something else, but not after a
   restart.
 
 ### Amend
-The box "amend" adds the staged files to the last commit, as `git commit --amend`.
-
-- The field gets the message of the last commit, and the button becomes "Amend". Without the box, the message
-  of the new commit comes back.
-- A warning shows when a remote has the commit.
-- The notification has the button "undo": the old commit comes back, and the files are staged again.
-- A branch without a commit does not have the box, except to leave an amend that started before.
+The box "amend" adds the staged files to the last commit, and the field gets its message. A warning shows when a
+remote has the commit. The notification has an [undo](commit-actions.md#undo).
 
 ### Refusals
 | Case | Result |
 |---|---|
-| No staged file | The button is off, and its tooltip tells why, as in the next two cases. |
-| An empty message | The button is off. |
-| A worktree without a branch | The button is off. |
+| No staged file, an empty message, or a worktree without a branch | The button is off, and its tooltip tells why. |
 | A merge or a rebase in progress | Refused: "finish it with git". |
-| An amend, when the last commit is a different one now | Refused: the user checks the box again. |
 | A staged submodule | Refused: the list does not show it. |
-| A hook fails, or git cannot sign | The messages show under the button. The message of the commit stays. |
+| A hook fails, or git cannot sign | The messages show under the button. |
+
+### Refresh
+The app reads the worktrees of the active project again every 5 seconds when the window has the focus, and at once
+when the window gets the focus.
 
 ## Examples
-Good: the user stages two files, writes "fix: a" and "Enter" two times, then the description, and
-presses Ctrl+Enter. The hooks run, and the new commit is at the top of the graph.
+Good: after a soft reset of two commits, the user clicks "unstage all", then stages the files of the first new commit
+one by one.
 
-Bad: the pre-commit hook finds an error, and the message of the user is lost. The app keeps it: the user
-corrects the file, stages it again, and clicks "Commit".
+Bad: the pre-commit hook finds an error, and the message of the user is lost.
