@@ -39,6 +39,10 @@ use serde::{
     Serialize,
 };
 
+use crate::action::{
+    ProjectAction,
+    PullOrder,
+};
 use crate::button::{
     self,
     CopyText,
@@ -49,10 +53,7 @@ use crate::commit_form::{
     Last,
     Place,
 };
-use crate::commit_menu::{
-    self,
-    CommitAction,
-};
+use crate::commit_menu;
 use crate::console;
 use crate::dialog::{
     Dialog,
@@ -99,11 +100,7 @@ use crate::report::{
 };
 use crate::settings_dialog::Field;
 use crate::side_panel::SidePanel;
-use crate::sidebar::{
-    self,
-    ItemAction,
-    PullOrder,
-};
+use crate::sidebar;
 use crate::system_theme::SystemTheme;
 use crate::theme;
 use crate::touchpad::Touchpad;
@@ -516,7 +513,10 @@ impl GitkreeApp {
             .projects
             .snapshot(&project)
             .and_then(|snap| return drop_zones::show(ctx, shown, snap));
-        self.open_dropped(&project, dropped);
+        match dropped {
+            None => {}
+            Some(action) => self.run(&project, action),
+        }
     }
 
     /// The branch and the project of the example in the options.
@@ -657,40 +657,25 @@ impl GitkreeApp {
             };
         });
         let uncommitted = uncommitted_rows(snap, ui.visuals());
-        let (mut switch, mut action, mut dropped) = (None, None, None);
+        let mut action = None;
         graph_view::show(
             ui,
             snap,
             graph_view::ViewState {
                 action: &mut action,
-                dropped: &mut dropped,
                 lane_masks: &colors.lane_masks,
                 marked: &mut self.marked,
                 masks: &colors.masks,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
-                switch: &mut switch,
                 uncommitted: &uncommitted,
             },
         );
         self.marked_shown = self.selected.as_ref().and_then(graph_view::selected_commit);
-        // Not `open_dialog`: the snapshot is not in `repos` during the drawing of the graph
-        self.dialog = dropped
-            .map(|topic| return Dialog::open(&snap.path, snap, &self.saved.options, topic))
-            .or_else(|| return self.dialog.take());
-        match switch {
+        match action {
             None => {}
-            Some(full) => self.switch_branch(snap, full),
-        }
-        match (action, &self.saved.active) {
-            (None, _) | (_, None) => {}
-            (Some(CommitAction::Run(order)), Some(project)) => {
-                self.worker.send(Request::Rewrite(project.clone(), order));
-            }
-            (Some(CommitAction::Open(chosen)), Some(project)) => {
-                self.dialog = Some(Dialog::open(project, snap, &self.saved.options, chosen));
-            }
+            Some(asked) => self.run(&snap.path, asked),
         }
     }
 
@@ -815,20 +800,6 @@ impl GitkreeApp {
             Some(snap) => {
                 self.dialog = Some(Dialog::open(project, snap, &self.saved.options, topic));
             }
-        }
-    }
-
-    /// Opens the dialog of a drop on a button of the sidebar.
-    fn open_dropped(&mut self, project: &Path, dropped: Option<Topic>) {
-        match dropped {
-            None => {}
-            // One fetch or push of a project at a time: this dialog starts with a fetch
-            Some(Topic::DeleteOnRemote(target)) if !self.fetching.insert(project.to_path_buf()) => {
-                let text =
-                    format!("No deletion of {target}: wait for the end of the fetch or push");
-                self.report(project, Report::failed(text));
-            }
-            Some(topic) => self.open_dialog(project, topic),
         }
     }
 
@@ -1303,6 +1274,48 @@ impl GitkreeApp {
         self.request_load(path);
     }
 
+    /// Does what the user asks for with a project.
+    fn run(&mut self, project: &Path, action: ProjectAction) {
+        let path = project.to_path_buf();
+        match action {
+            ProjectAction::Activate => {
+                if self.saved.active.as_deref() != Some(project) {
+                    self.selected = None;
+                }
+                self.saved.active = Some(path);
+            }
+            ProjectAction::Fetch => {
+                self.fetching.insert(path.clone());
+                self.worker.send(Request::Fetch(path));
+            }
+            // One fetch or push of a project at a time
+            ProjectAction::Open(Topic::ForcePush(_)) if self.fetching.contains(project) => {}
+            // This dialog starts with a fetch
+            ProjectAction::Open(Topic::DeleteOnRemote(target))
+                if !self.fetching.insert(project.to_path_buf()) =>
+            {
+                let text =
+                    format!("No deletion of {target}: wait for the end of the fetch or push");
+                self.report(project, Report::failed(text));
+            }
+            ProjectAction::Open(topic) => self.open_dialog(project, topic),
+            ProjectAction::Pick(commits, branch) => {
+                self.worker.send(Request::Pick(path, commits, branch));
+            }
+            ProjectAction::Prune => self.worker.send(Request::Prune(path)),
+            ProjectAction::Pull(order) => self.pull(path, order),
+            ProjectAction::Push(branch) => self.push(path, branch),
+            ProjectAction::Remove => self.remove_project(project),
+            ProjectAction::Retry => self.retry(path),
+            ProjectAction::Rewrite(order) => self.worker.send(Request::Rewrite(path, order)),
+            ProjectAction::Show(tip) => self.show_tip(path, tip),
+            ProjectAction::Switch(full) => self.switch_main(project, full),
+            ProjectAction::SwitchIn(worktree, full) => {
+                self.worker.send(Request::Switch(path, worktree, full));
+            }
+        }
+    }
+
     /// Selects a file of a change set. Its diff takes the place of the graph when it is `shown`.
     fn select_file(
         &mut self,
@@ -1478,6 +1491,7 @@ impl GitkreeApp {
                 // An accordion: only the active project is open
                 if self.saved.active.as_ref() != Some(project) {
                     action = project_title(list, project, state, false, false)
+                        .map(|asked| return (project.clone(), asked))
                         .or_else(|| return action.take());
                     rows.push(Rangef::new(top, list.min_rect().bottom()));
                     continue;
@@ -1489,7 +1503,10 @@ impl GitkreeApp {
                         return project_card(inside, project, state, is_fetching);
                     })
                     .inner;
-                action = card.action.or_else(|| return action.take());
+                action = card
+                    .action
+                    .map(|asked| return (project.clone(), asked))
+                    .or_else(|| return action.take());
                 place = card.drop_place;
                 rows.push(Rangef::new(top, list.min_rect().bottom()));
             }
@@ -1505,33 +1522,7 @@ impl GitkreeApp {
         self.drop_buttons(ui.ctx(), place, shown.inner_rect);
         match action {
             None => {}
-            Some(ProjectAction::Activate(project)) => {
-                if self.saved.active.as_ref() != Some(&project) {
-                    self.selected = None;
-                }
-                self.saved.active = Some(project);
-            }
-            Some(ProjectAction::Fetch(project)) => {
-                self.fetching.insert(project.clone());
-                self.worker.send(Request::Fetch(project));
-            }
-            // One fetch or push of a project at a time
-            Some(ProjectAction::Open(project, Topic::ForcePush(_)))
-                if self.fetching.contains(&project) => {}
-            Some(ProjectAction::Open(project, topic)) => self.open_dialog(&project, topic),
-            Some(ProjectAction::Pick(project, commits, branch)) => {
-                self.worker.send(Request::Pick(project, commits, branch));
-            }
-            Some(ProjectAction::Prune(project)) => self.worker.send(Request::Prune(project)),
-            Some(ProjectAction::Pull(project, order)) => self.pull(project, order),
-            Some(ProjectAction::Push(project, branch)) => self.push(project, branch),
-            Some(ProjectAction::Remove(project)) => self.remove_project(&project),
-            Some(ProjectAction::Retry(project)) => self.retry(project),
-            Some(ProjectAction::Show(project, tip)) => self.show_tip(project, tip),
-            Some(ProjectAction::Switch(project, full)) => self.switch_in(&project, full),
-            Some(ProjectAction::SwitchIn(project, worktree, full)) => {
-                self.worker.send(Request::Switch(project, worktree, full));
-            }
+            Some((project, asked)) => self.run(&project, asked),
         }
     }
 
@@ -1588,30 +1579,23 @@ impl GitkreeApp {
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
-    /// Asks the worker to switch the main worktree to a branch. The branch of the main worktree needs
-    /// no switch.
-    fn switch_branch(&self, snap: &RepoSnapshot, full: RefName) {
-        let main_branch = snap
-            .worktrees
-            .first()
-            .and_then(|main| return main.branch.as_ref());
-        if main_branch.is_some_and(|branch| return full == branch.full()) {
+    /// Asks the worker to switch the main worktree of a loaded project to a branch. The branch of the main worktree
+    /// needs no switch.
+    fn switch_main(&self, project: &Path, full: RefName) {
+        let main = match self.projects.snapshot(project) {
+            None => return,
+            Some(snap) => snap.worktrees.first(),
+        };
+        let branch = main.and_then(|worktree| return worktree.branch.as_ref());
+        if branch.is_some_and(|current| return full == current.full()) {
             return;
         }
-        let main = snap
-            .worktrees
-            .first()
-            .map_or_else(|| return snap.path.clone(), |main| return main.path.clone());
-        self.worker
-            .send(Request::Switch(snap.path.clone(), main, full));
-    }
-
-    /// Switches the main worktree of a loaded project to a branch.
-    fn switch_in(&self, project: &Path, full: RefName) {
-        match self.projects.snapshot(project) {
-            None => {}
-            Some(snap) => self.switch_branch(snap, full),
-        }
+        let folder = main.map_or(project, |worktree| return &worktree.path);
+        self.worker.send(Request::Switch(
+            project.to_path_buf(),
+            folder.to_path_buf(),
+            full,
+        ));
     }
 
     /// Selects a file and shows its diff. A click on the selected file shows its diff or hides it.
@@ -1861,33 +1845,6 @@ enum Navigation {
     Row(Step),
     /// Enter: shows the diff of the selected file, or hides it.
     Toggle,
-}
-
-/// What the user asks for with the title of a project.
-enum ProjectAction {
-    Activate(PathBuf),
-    /// Fetch the remotes of a project.
-    Fetch(PathBuf),
-    /// Open a dialog for a project.
-    Open(PathBuf, Topic),
-    /// Apply commits of a project on a local branch, the oldest first.
-    Pick(PathBuf, Vec<Oid>, BranchName),
-    /// Forget the worktrees of a project whose folder is missing.
-    Prune(PathBuf),
-    /// Pull a branch of a project.
-    Pull(PathBuf, PullOrder),
-    /// Push a branch of a project.
-    Push(PathBuf, BranchName),
-    Remove(PathBuf),
-    /// Load a project again after an error.
-    Retry(PathBuf),
-    /// Show the last commit of a branch or of a worktree of a project.
-    Show(PathBuf, Oid),
-    /// Switch the main worktree of a project to a branch.
-    Switch(PathBuf, RefName),
-    /// Switch a worktree of a project to a branch: the folder of the worktree, and the full name of
-    /// the branch.
-    SwitchIn(PathBuf, PathBuf, RefName),
 }
 
 /// A move to the item before or after.
@@ -2804,30 +2761,8 @@ fn person_text(person: &Person) -> String {
     return format!("{} <{}>", person.name, person.email);
 }
 
-/// Adds the project to what the user asks for with one of its items.
-fn project_action(project: PathBuf, asked: ItemAction) -> ProjectAction {
-    match asked {
-        ItemAction::Open(topic) => return ProjectAction::Open(project, topic),
-        ItemAction::Pick(commits, branch) => {
-            return ProjectAction::Pick(project, commits, branch);
-        }
-        ItemAction::Prune => return ProjectAction::Prune(project),
-        ItemAction::Pull(order) => return ProjectAction::Pull(project, order),
-        ItemAction::Push(branch) => return ProjectAction::Push(project, branch),
-        ItemAction::Show(tip) => return ProjectAction::Show(project, tip),
-        ItemAction::Switch(full) => return ProjectAction::Switch(project, full),
-        ItemAction::SwitchIn(worktree, full) => {
-            return ProjectAction::SwitchIn(project, worktree, full);
-        }
-    }
-}
-
 /// Shows the items of a project, its error or its load, and gives what the user asks for.
-fn project_body(
-    ui: &mut egui::Ui,
-    project: &Path,
-    state: Option<&Project>,
-) -> Option<ProjectAction> {
+fn project_body(ui: &mut egui::Ui, state: Option<&Project>) -> Option<ProjectAction> {
     match state {
         None | Some(Loaded::Loading) => {
             sidebar::section(ui, |part| {
@@ -2844,12 +2779,11 @@ fn project_body(
                 return part
                     .add(button::normal("Retry"))
                     .clicked()
-                    .then(|| return ProjectAction::Retry(project.to_path_buf()));
+                    .then(|| return ProjectAction::Retry);
             });
         }
         Some(Loaded::Ready(snap)) => {
-            return sidebar::project_items(ui, snap)
-                .map(|asked| return project_action(project.to_path_buf(), asked));
+            return sidebar::project_items(ui, snap);
         }
     }
 }
@@ -2870,7 +2804,7 @@ fn project_card(
                 return project_title(line, project, state, true, is_fetching);
             });
             return ProjectCard {
-                action: project_body(card, project, state).or(title.inner),
+                action: project_body(card, state).or(title.inner),
                 drop_place: drop_place(card, state),
             };
         });
@@ -2922,7 +2856,7 @@ fn project_header(
     return response
         .on_hover_text(project.display().to_string())
         .clicked()
-        .then(|| return ProjectAction::Activate(project.to_path_buf()));
+        .then(|| return ProjectAction::Activate);
 }
 
 /// Shows the line of a project: its name, and the buttons of the open project. "fetch" needs a remote, "add origin"
@@ -2946,18 +2880,18 @@ fn project_title(
             let is_pointed = line.rect_contains_pointer(line.max_rect());
             let has_remote = remotes.is_some_and(|names| return !names.is_empty());
             let fetch = (has_remote && fetch_button(line, is_fetching))
-                .then(|| return ProjectAction::Fetch(project.to_path_buf()));
+                .then(|| return ProjectAction::Fetch);
             let has_no_origin = remotes.is_some_and(|names| {
                 return !names.iter().any(|name| return name.as_str() == "origin");
             });
             let add = (has_no_origin && title_word(line, "add origin", "Give the URL of origin"))
                 .then(|| {
                     let topic = Topic::Setting(Field::Origin);
-                    return ProjectAction::Open(project.to_path_buf(), topic);
+                    return ProjectAction::Open(topic);
                 });
             let hint = "Remove the project from the list: its folder stays";
             let remove = (is_active && is_pointed && title_word(line, "remove", hint))
-                .then(|| return ProjectAction::Remove(project.to_path_buf()));
+                .then(|| return ProjectAction::Remove);
             return project_header(line, project, state, is_active)
                 .or(fetch)
                 .or(add)
@@ -4198,30 +4132,6 @@ mod tests {
     }
 
     #[test]
-    fn open_dropped_deletes_on_remote_only_after_the_fetch() {
-        let mut app = empty_app();
-        let project = Path::new("/project");
-        app.projects.receive(
-            project.to_path_buf(),
-            Ok(changed_snapshot(project, Vec::new())),
-        );
-        let topic = || return Some(Topic::DeleteOnRemote(remote_branch("fix")));
-        app.fetching.insert(project.to_path_buf());
-        app.open_dropped(project, topic());
-        assert!(app.dialog.is_none());
-        app.fetching.clear();
-        app.open_dropped(project, topic());
-        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
-        assert!(app.fetching.contains(project), "the plan does a fetch");
-        app.receive(Response::DeletePlannedOnRemote(
-            project.to_path_buf(),
-            remote_branch("fix"),
-            Err(delete_remote_branch::Refusal::Gone),
-        ));
-        assert!(app.fetching.is_empty(), "also after a refusal");
-    }
-
-    #[test]
     fn parent_hint_names_the_first_parent_of_a_merge() {
         assert_eq!(parent_hint(0, 1), "Parent");
         assert_eq!(parent_hint(0, 2), "First parent");
@@ -4253,7 +4163,7 @@ mod tests {
         window.click_at(find_fetch(&window).unwrap());
         let actions = window.state_mut().answers();
         assert!(
-            matches!(actions.as_slice(), [ProjectAction::Fetch(found)] if *found == project),
+            matches!(actions.as_slice(), [ProjectAction::Fetch]),
             "a click fetches"
         );
     }
@@ -4277,7 +4187,7 @@ mod tests {
         assert_eq!(words(&open), [false, true], "under the pointer");
         open.click_text("remove");
         let actions = open.state_mut().answers();
-        assert!(matches!(actions.as_slice(), [ProjectAction::Remove(found)] if *found == project));
+        assert!(matches!(actions.as_slice(), [ProjectAction::Remove]));
     }
 
     #[test]
@@ -4412,6 +4322,54 @@ mod tests {
     }
 
     #[test]
+    fn run_deletes_on_remote_only_after_the_fetch() {
+        let mut app = empty_app();
+        let project = Path::new("/project");
+        app.projects.receive(
+            project.to_path_buf(),
+            Ok(changed_snapshot(project, Vec::new())),
+        );
+        let action = || return ProjectAction::Open(Topic::DeleteOnRemote(remote_branch("fix")));
+        app.fetching.insert(project.to_path_buf());
+        app.run(project, action());
+        assert!(app.dialog.is_none());
+        app.fetching.clear();
+        app.run(project, action());
+        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
+        assert!(app.fetching.contains(project), "the plan does a fetch");
+        app.receive(Response::DeletePlannedOnRemote(
+            project.to_path_buf(),
+            remote_branch("fix"),
+            Err(delete_remote_branch::Refusal::Gone),
+        ));
+        assert!(app.fetching.is_empty(), "also after a refusal");
+    }
+
+    /// The app with one project that has commits, and with what `change` puts in it.
+    fn shop_app(change: impl FnOnce(&mut RepoSnapshot)) -> GitkreeApp {
+        let project = PathBuf::from(SHOP);
+        let mut snap = named_snapshot(&project);
+        snap.commits[1].refs = vec![RefLabel {
+            kind: RefKind::LocalBranch,
+            name: ref_name("refs/heads/fix/typo"),
+        }];
+        let mut remote = snap.items[0].clone();
+        remote.key = item_key("refs/remotes/origin/new");
+        remote.kind = ItemKind::RemoteBranch;
+        snap.items.push(remote);
+        for item in &mut snap.items {
+            item.name = item.full_name().unwrap().short().to_owned();
+        }
+        snap.settings.remotes = vec![remote_name("origin")];
+        change(&mut snap);
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.receive(Response::Loaded(project, Box::new(snap)));
+        return app;
+    }
+
+    #[test]
     fn shows_diff_ties_the_diff_of_a_file_to_its_worktree() {
         let (here, other) = (PathBuf::from("/here"), PathBuf::from("/other"));
         let worktree = Some(ChangeSet::Worktree(here.clone()));
@@ -4475,30 +4433,6 @@ mod tests {
         let saved = &window.state().data.saved;
         assert_eq!(saved.projects, [second, third, first]);
         assert_eq!(saved.active, None, "a drag is not a click");
-    }
-
-    /// The app with one project that has commits, and with what `change` puts in it.
-    fn shop_app(change: impl FnOnce(&mut RepoSnapshot)) -> GitkreeApp {
-        let project = PathBuf::from(SHOP);
-        let mut snap = named_snapshot(&project);
-        snap.commits[1].refs = vec![RefLabel {
-            kind: RefKind::LocalBranch,
-            name: ref_name("refs/heads/fix/typo"),
-        }];
-        let mut remote = snap.items[0].clone();
-        remote.key = item_key("refs/remotes/origin/new");
-        remote.kind = ItemKind::RemoteBranch;
-        snap.items.push(remote);
-        for item in &mut snap.items {
-            item.name = item.full_name().unwrap().short().to_owned();
-        }
-        snap.settings.remotes = vec![remote_name("origin")];
-        change(&mut snap);
-        let mut app = empty_app();
-        app.saved.projects = vec![project.clone()];
-        app.saved.active = Some(project.clone());
-        app.receive(Response::Loaded(project, Box::new(snap)));
-        return app;
     }
 
     #[test]
@@ -4724,6 +4658,26 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_of_a_commit_changes_the_history_or_opens_a_dialog() {
+        let mut window = window(shop_app(|_| {}));
+        let mut choose = |action: &str| {
+            // The title of the details is painted before the graph
+            let row = window.rects("message 3").last().unwrap().center();
+            window.press_button(row, egui::PointerButton::Secondary);
+            window.click_text(action);
+        };
+        choose("Move up");
+        choose("Revert…");
+        let app = &window.state().data;
+        assert!(matches!(app.dialog, Some(Dialog::Rewrite(_))));
+        let is_asked = is_answered(app, |response| {
+            return matches!(response, Response::Rewritten(project, order, Err(_))
+                if project == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
+        });
+        assert!(is_asked);
+    }
+
+    #[test]
     fn the_pencil_is_on_the_right_of_the_title_and_opens_the_edit() {
         for summary in ["short", &"a long title ".repeat(20)] {
             let mut snap = commit_menu::tests::snapshot();
@@ -4820,26 +4774,6 @@ mod tests {
         // The last commit of the worktree is not in a branch: gray
         let gray = visuals.weak_text_color();
         assert_eq!(rows, [("main".to_owned(), gray, 1)]);
-    }
-
-    #[test]
-    fn the_menu_of_a_commit_changes_the_history_or_opens_a_dialog() {
-        let mut window = window(shop_app(|_| {}));
-        let mut choose = |action: &str| {
-            // The title of the details is painted before the graph
-            let row = window.rects("message 3").last().unwrap().center();
-            window.press_button(row, egui::PointerButton::Secondary);
-            window.click_text(action);
-        };
-        choose("Move up");
-        choose("Revert…");
-        let app = &window.state().data;
-        assert!(matches!(app.dialog, Some(Dialog::Rewrite(_))));
-        let is_asked = is_answered(app, |response| {
-            return matches!(response, Response::Rewritten(project, order, Err(_))
-                if project == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
-        });
-        assert!(is_asked);
     }
 
     /// The full window of the app.

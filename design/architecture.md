@@ -46,6 +46,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree/src/theme.rs` | The fonts, the colors and the [spaces](decision/0031-one-scale-for-the-spaces.md) of the app. |
 | `gitkree/src/time_marks.rs` | Finds the rows that get a time mark, and its text. |
 | `gitkree/src/touchpad.rs` | Corrects the scroll of a touchpad on Wayland, and continues it. |
+| `gitkree/src/action.rs` | The [actions](decision/0047-one-type-for-the-actions-on-a-project.md) of the user on a project, from all the panels. |
 | `gitkree/src/app.rs` | State, panels, persistence. |
 | `gitkree/src/commit_menu.rs` | The selection of several commits, and the menu of the graph. |
 | `gitkree/src/delete_remote_branch_dialog.rs` | The confirmation of the deletion of a branch of a remote: its name. |

@@ -1,0 +1,51 @@
+//! What the user asks for with a project. The panels give these actions, and `GitkreeApp::run` does them: the caller
+//! knows the project.
+
+use std::path::PathBuf;
+
+use git2::Oid;
+use gitkree_core::names::{
+    BranchName,
+    RefName,
+};
+use gitkree_core::rewrite;
+
+use crate::dialog::Topic;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectAction {
+    /// Show this project, and close the others.
+    Activate,
+    /// Fetch the remotes.
+    Fetch,
+    /// Open a dialog.
+    Open(Topic),
+    /// Apply commits on a local branch, the oldest first.
+    Pick(Vec<Oid>, BranchName),
+    /// Forget the worktrees whose folder is missing.
+    Prune,
+    /// Bring the new commits of the upstream of a branch.
+    Pull(PullOrder),
+    /// Send the new commits of a branch to its upstream.
+    Push(BranchName),
+    /// Remove the project from the list. Its folder stays.
+    Remove,
+    /// Load the project again after an error.
+    Retry,
+    /// Change the history of a branch without a dialog.
+    Rewrite(rewrite::Order),
+    /// Show the last commit of a branch or of a worktree.
+    Show(Oid),
+    /// Switch the main worktree to the branch.
+    Switch(RefName),
+    /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
+    SwitchIn(PathBuf, RefName),
+}
+
+/// The pull of a local branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PullOrder {
+    pub branch: BranchName,
+    /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
+    pub rebase_onto: Option<RefName>,
+}

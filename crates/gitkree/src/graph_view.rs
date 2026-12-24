@@ -51,16 +51,13 @@ use gitkree_core::names::{
 
 use gitkree_exit::OrNone as _;
 
-use crate::commit_menu::{
-    self,
-    CommitAction,
-};
-use crate::dialog::Topic;
+use crate::action::ProjectAction;
 use crate::drag::{
     self,
     DragKind,
 };
 use crate::{
+    commit_menu,
     drop_zones,
     theme,
     time_marks,
@@ -156,10 +153,8 @@ pub(crate) struct UncommittedRow<'view> {
 }
 
 pub(crate) struct ViewState<'view> {
-    /// What the user chooses in the menu of the commits.
-    pub action: &'view mut Option<CommitAction>,
-    /// The dialog that the drop of a commit on a button opens.
-    pub dropped: &'view mut Option<Topic>,
+    /// What the user asks for: the menu of the commits, a double-click on a branch, or the drop of a commit on a button.
+    pub action: &'view mut Option<ProjectAction>,
     /// For each row, the masks of the lanes at its top.
     pub lane_masks: &'view [Vec<u64>],
     /// The commits that the user selected together, the last one first. Empty for one commit.
@@ -171,8 +166,6 @@ pub(crate) struct ViewState<'view> {
     pub reveal: &'view mut Option<usize>,
     pub scroll_to: &'view mut Option<usize>,
     pub selected: &'view mut Option<ChangeSet>,
-    /// The full name of the branch that the user double-clicks.
-    pub switch: &'view mut Option<RefName>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
 }
@@ -565,24 +558,24 @@ impl<'view> Scene<'view> {
         ));
     }
 
-    /// Draws the titles of the columns, or the buttons of a dragged commit in their place. It gives the dialog that a
-    /// drop on a button opens.
+    /// Draws the titles of the columns, or the buttons of a dragged commit in their place. It gives what a drop
+    /// on a button asks for.
     fn header(
         &self,
         ui: &mut egui::Ui,
         snap: &RepoSnapshot,
         view: Rect,
         row: Rangef,
-    ) -> Option<Topic> {
+    ) -> Option<ProjectAction> {
         let line = view.bottom() - 0.5;
         ui.painter().hline(view.x_range(), line, self.mark_stroke);
         let place = Rect::from_min_size(view.min, Vec2::new(view.width(), theme::ROW_H));
-        match drop_zones::commit_zones(ui.ctx(), snap) {
+        match drop_zones::commit_offers(ui.ctx(), snap) {
             None => {
                 self.draw_titles(ui.painter(), place, row);
                 return None;
             }
-            Some(zones) => return drop_zones::show_line(ui, place, zones),
+            Some(offers) => return drop_zones::show_line(ui, place, offers),
         }
     }
 
@@ -784,14 +777,12 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     }
     let ViewState {
         action,
-        dropped,
         lane_masks,
         marked,
         masks,
         reveal,
         scroll_to,
         selected,
-        switch,
         uncommitted,
     } = state;
     let scene = Scene::new(ui, snap, uncommitted);
@@ -860,8 +851,9 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                     let branches = split_refs(&commit.refs, &scene.active_branches).branches;
                     // Under the pointer, all the labels have the width of the widest one
                     let label_w = widest_w(&painter, &branches);
-                    *switch = branch_at(&branches, label_w, clicked_at.x - rect.left())
-                        .or_else(|| return switch.take());
+                    *action = branch_at(&branches, label_w, clicked_at.x - rect.left())
+                        .map(ProjectAction::Switch)
+                        .or_else(|| return action.take());
                 }
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
             }
@@ -886,7 +878,9 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     });
     let left = shown.inner_rect.left() - shown.state.unclamped_offset().x;
     let row = Rangef::new(left, left + shown.inner);
-    *dropped = scene.header(ui, snap, titles_rect, row);
+    *action = scene
+        .header(ui, snap, titles_rect, row)
+        .or_else(|| return action.take());
 }
 
 /// The commits of an action on a row: the marked ones when it is one of them.
@@ -1044,7 +1038,7 @@ fn row_menu(
     kind: RowKind<'_>,
     selected: &mut Option<ChangeSet>,
     marked: &mut Vec<Oid>,
-) -> Option<CommitAction> {
+) -> Option<ProjectAction> {
     let commit = match kind {
         RowKind::Commit(commit) => commit,
         RowKind::Uncommitted(_) => return None,
@@ -1152,6 +1146,7 @@ mod tests {
         ref_name,
         snapshot,
     };
+    use crate::dialog::Topic;
     use crate::screen::{
         Screen as _,
         Tested,
@@ -1164,7 +1159,7 @@ mod tests {
     /// The height of the window.
     const HEIGHT: f32 = 400.0;
 
-    type Window = Harness<'static, Tested<View, CommitAction>>;
+    type Window = Harness<'static, Tested<View, ProjectAction>>;
 
     struct View {
         selected: Option<ChangeSet>,
@@ -1215,7 +1210,7 @@ mod tests {
         assert!(
             matches!(
                 actions.as_slice(),
-                [CommitAction::Open(Topic::Rewrite(order))] if order.branch == branch_name("shop-cart")
+                [ProjectAction::Open(Topic::Rewrite(order))] if order.branch == branch_name("shop-cart")
             ),
             "{actions:?}"
         );
@@ -1238,7 +1233,7 @@ mod tests {
             tip: oid(7),
         };
         let actions = window.state_mut().answers();
-        assert_eq!(actions, [CommitAction::Run(expected)]);
+        assert_eq!(actions, [ProjectAction::Rewrite(expected)]);
     }
 
     #[test]
@@ -1480,14 +1475,12 @@ mod tests {
                 &shown.snap,
                 ViewState {
                     action: &mut action,
-                    dropped: &mut None,
                     lane_masks: &[],
                     marked: &mut Vec::new(),
                     masks: &[],
                     reveal: &mut None,
                     scroll_to: &mut None,
                     selected: &mut shown.selected,
-                    switch: &mut None,
                     uncommitted: &[],
                 },
             );

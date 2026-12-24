@@ -2,10 +2,7 @@
 //! local branches that no worktree has, then one for each remote. A line separates them.
 
 use std::collections::BTreeMap;
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::Path;
 
 use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
@@ -22,12 +19,12 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
 use gitkree_exit::OrNone as _;
 
+use crate::action::{
+    ProjectAction,
+    PullOrder,
+};
 use crate::dialog::Topic;
 use crate::drag::{
     self,
@@ -70,35 +67,6 @@ const NAME_LEFT: f32 = theme::SMALL;
 const SHELF_TITLE: &str = "local branches";
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
-
-/// What the user asks for with a branch or a worktree of the sidebar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ItemAction {
-    /// Open a dialog for the branch or the worktree.
-    Open(Topic),
-    /// Apply commits on a local branch, the oldest first.
-    Pick(Vec<Oid>, BranchName),
-    /// Forget the worktrees whose folder is missing.
-    Prune,
-    /// Bring the new commits of the upstream of a branch.
-    Pull(PullOrder),
-    /// Send the new commits of a branch to its upstream.
-    Push(BranchName),
-    /// Show its last commit.
-    Show(Oid),
-    /// Switch the main worktree to the branch.
-    Switch(RefName),
-    /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
-    SwitchIn(PathBuf, RefName),
-}
-
-/// The pull of a local branch.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PullOrder {
-    pub branch: BranchName,
-    /// The full name of its upstream, when the branch has commits of its own: a rebase onto it.
-    pub rebase_onto: Option<RefName>,
-}
 
 /// The parts of a name such as `origin/feat/x`.
 pub(crate) struct RemoteParts<'name> {
@@ -158,7 +126,7 @@ impl Badge {
 /// What a click on a badge does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BadgeButton {
-    action: ItemAction,
+    action: ProjectAction,
     color: Color32,
     /// The tooltip.
     hint: String,
@@ -214,7 +182,7 @@ struct RowLook {
 
 /// A row on the screen, and what a click on one of its badges asks for.
 struct RowResponse {
-    action: Option<ItemAction>,
+    action: Option<ProjectAction>,
     row: egui::Response,
 }
 
@@ -230,7 +198,7 @@ struct Slot<'snap> {
 /// The badge of the title of a slot.
 struct TitleButton {
     /// What a click on it asks for.
-    action: Option<ItemAction>,
+    action: Option<ProjectAction>,
     /// The width that the title leaves for it.
     width: f32,
 }
@@ -272,7 +240,7 @@ pub(crate) fn folder_name(path: &Path) -> String {
 
 /// Shows the worktrees, the local branches and the remote branches of a project.
 /// A double-click asks for a switch, except on the branch of the main worktree.
-pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ItemAction> {
+pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectAction> {
     let parts = parts(snap);
     let mut action = None;
     for slot in &parts.slots {
@@ -377,7 +345,7 @@ fn branch_row(
     item: &Item,
     look: &RowLook,
     hint: &str,
-) -> Option<ItemAction> {
+) -> Option<ProjectAction> {
     let dragged = drag::current(ui.ctx(), snap);
     let offer = dragged
         .as_ref()
@@ -391,7 +359,8 @@ fn branch_row(
         None => {}
         Some(full) => drag::start(&response, snap, DragKind::Branch(full.clone())),
     }
-    return drag::accept(&response, offer)
+    return offer
+        .and_then(|found| return found.accept(&response))
         .or(shown.action)
         .or_else(|| return item_action(&response, item));
 }
@@ -435,7 +404,7 @@ fn divergence_badges(snap: &RepoSnapshot, item: &Item) -> Vec<Badge> {
             color: ACTION_COLOR,
             hint: pull_hint(&order),
             word: "pull",
-            action: ItemAction::Pull(order),
+            action: ProjectAction::Pull(order),
         };
     });
     return [
@@ -471,16 +440,16 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
 }
 
 /// What a click or a double-click on a row asks for. The double-click wins.
-fn item_action(response: &egui::Response, item: &Item) -> Option<ItemAction> {
+fn item_action(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
     let is_switch = response.double_clicked() && item.worktree != Some(0);
     let switch = item
         .full_name()
         .filter(|_| return is_switch)
         .cloned()
-        .map(ItemAction::Switch);
+        .map(ProjectAction::Switch);
     let show = response
         .clicked()
-        .then(|| return ItemAction::Show(item.tip));
+        .then(|| return ProjectAction::Show(item.tip));
     return switch.or(show);
 }
 
@@ -609,7 +578,7 @@ fn prune_badge(missing: usize) -> Option<Badge> {
     return (missing > 0).then(|| {
         return Badge {
             button: Some(BadgeButton {
-                action: ItemAction::Prune,
+                action: ProjectAction::Prune,
                 color: ACTION_COLOR,
                 hint: format!("Forget the worktrees whose folder is missing: {missing}"),
                 word: "",
@@ -667,7 +636,7 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
         .or_none()?;
     if item.is_rewritten {
         return Some(BadgeButton {
-            action: ItemAction::Open(Topic::ForcePush(branch)),
+            action: ProjectAction::Open(Topic::ForcePush(branch)),
             color: FORCE_COLOR,
             hint: "The pushed commits were written again: replace them, after a confirmation"
                 .to_owned(),
@@ -676,7 +645,7 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     }
     if distance.behind == 0 {
         return Some(BadgeButton {
-            action: ItemAction::Push(branch),
+            action: ProjectAction::Push(branch),
             color: ACTION_COLOR,
             hint: "Push the commits to the upstream of the branch".to_owned(),
             word: "push",
@@ -687,7 +656,7 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
         color: ACTION_COLOR,
         hint: format!("The upstream has new commits. {}", pull_hint(&order)),
         word: "pull first",
-        action: ItemAction::Pull(order),
+        action: ProjectAction::Pull(order),
     });
 }
 
@@ -696,7 +665,7 @@ fn remote_content(
     ui: &mut egui::Ui,
     snap: &RepoSnapshot,
     remote: &Remote<'_>,
-) -> Option<ItemAction> {
+) -> Option<ProjectAction> {
     match remote.name {
         ORIGIN => origin_title(ui, snap),
         name => {
@@ -723,7 +692,7 @@ fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> Row
 }
 
 /// Draws a remote branch.
-fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ItemAction> {
+fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ProjectAction> {
     let hint = format!("{}: {}", icons::item_hint(item.kind), item.name);
     return branch_row(
         ui,
@@ -858,7 +827,7 @@ fn section_title(ui: &mut egui::Ui, icon: &str, name: &str) -> egui::Rect {
 }
 
 /// The inside of the section of the local branches that no worktree has.
-fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ItemAction> {
+fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ProjectAction> {
     section_title(ui, icons::LOCAL_BRANCH, SHELF_TITLE);
     let mut action = None;
     for item in items {
@@ -879,7 +848,7 @@ fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowL
 }
 
 /// Draws a local branch that no worktree has.
-fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ItemAction> {
+fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ProjectAction> {
     let kind = icons::item_hint(ItemKind::LocalBranch);
     let hint = item.divergence.map_or_else(
         || return kind.to_owned(),
@@ -897,7 +866,7 @@ fn slot_badge(snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<Badge> {
 
 /// The inside of the section of a worktree: its folder with its badge, then its branch. A drop on the folder switches the
 /// worktree, and the drag of the folder of a linked worktree removes it.
-fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
+fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ProjectAction> {
     let worktree = slot.worktree;
     // Under the name: the background of a drop
     let back = ui.painter().add(egui::Shape::Noop);
@@ -961,7 +930,7 @@ const fn slot_icon(slot: &Slot<'_>) -> &'static str {
 }
 
 /// Draws the item of a slot, and gives what the user asks for with it.
-fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ItemAction> {
+fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ProjectAction> {
     let look = slot_look(ui.visuals(), snap, slot);
     let hint = slot_hint(slot);
     match slot.item {
@@ -1097,7 +1066,7 @@ fn title_drop(
     offer: Option<Offer>,
     title: egui::Rect,
     back: ShapeIdx,
-) -> Option<ItemAction> {
+) -> Option<ProjectAction> {
     let offer = offer.or_none()?;
     // The full width of the section, as the rows
     let rect = title.with_max_x(ui.max_rect().right());
@@ -1118,7 +1087,7 @@ fn title_drop(
         egui::FontId::proportional(BADGE_FONT),
         theme::ink(ui.visuals(), offer.color),
     );
-    return drag::accept(&response, Some(offer));
+    return offer.accept(&response);
 }
 
 /// The width that the title of a slot leaves at its end: for the text of a drag, or for its badge.
@@ -1169,6 +1138,7 @@ fn versus_main_hint(divergence: Divergence) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::path::PathBuf;
     use std::slice::from_ref;
 
     use egui_kittest::Harness;
@@ -1195,7 +1165,7 @@ mod tests {
         show,
     };
 
-    type Window = Harness<'static, Tested<RepoSnapshot, ItemAction>>;
+    type Window = Harness<'static, Tested<RepoSnapshot, ProjectAction>>;
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
@@ -1213,14 +1183,14 @@ mod tests {
             return (window.state_mut().answers().pop(), labels);
         };
         let rebase = |branch: &str, onto: &str| {
-            return Some(ItemAction::Open(Topic::Rebase {
+            return Some(ProjectAction::Open(Topic::Rebase {
                 branch: branch_name(branch),
                 onto: ref_name(onto),
             }));
         };
         let switch = |to: &str| {
             let full = "refs/heads/fix".to_owned();
-            return Some(ItemAction::SwitchIn(PathBuf::from(to), ref_name(&full)));
+            return Some(ProjectAction::SwitchIn(PathBuf::from(to), ref_name(&full)));
         };
         let of_fix = [2, 2, 1];
         assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
@@ -1340,14 +1310,14 @@ mod tests {
         };
         let (up, down) = (icons::AHEAD, icons::BEHIND);
         let pull = |rebase_onto: Option<&str>| {
-            return ItemAction::Pull(PullOrder {
+            return ProjectAction::Pull(PullOrder {
                 branch: branch_name("fix"),
                 rebase_onto: rebase_onto.map(ref_name),
             });
         };
         let rebase = pull(Some("refs/remotes/origin/main"));
         assert_eq!(badges(0, 0, false), [], "up to date");
-        let push = ItemAction::Push(branch_name("fix"));
+        let push = ProjectAction::Push(branch_name("fix"));
         assert_eq!(badges(2, 0, false), [(format!("push {up} 2"), push)]);
         assert_eq!(
             badges(0, 5, false),
@@ -1360,7 +1330,7 @@ mod tests {
                 (format!("pull {down} 5"), rebase.clone()),
             ]
         );
-        let force = ItemAction::Open(Topic::ForcePush(branch_name("fix")));
+        let force = ProjectAction::Open(Topic::ForcePush(branch_name("fix")));
         assert_eq!(
             badges(2, 5, true),
             [
@@ -1505,7 +1475,7 @@ mod tests {
         window.move_to(arrow);
         assert!(window.has_text(&word));
         assert!(!window.has_text(&badge), "one time");
-        let pull = ItemAction::Pull(PullOrder {
+        let pull = ProjectAction::Pull(PullOrder {
             branch: branch_name("fix"),
             rebase_onto: None,
         });
@@ -1520,7 +1490,7 @@ mod tests {
         window.click_at(name);
         let actions = window.state_mut().answers();
         assert!(
-            matches!(actions.as_slice(), [ItemAction::Show(_)]),
+            matches!(actions.as_slice(), [ProjectAction::Show(_)]),
             "{actions:?}"
         );
         window.press_button(arrow, egui::PointerButton::Secondary);
@@ -1723,7 +1693,7 @@ mod tests {
         let snap = snapshot();
         let mut window = window(snapshot());
         window.click_text("prune 1");
-        assert_eq!(window.state_mut().answers(), [ItemAction::Prune]);
+        assert_eq!(window.state_mut().answers(), [ProjectAction::Prune]);
         let origin = window.center(ORIGIN);
         window.move_to(origin);
         assert!(!window.has_text("edit url"), "no word");

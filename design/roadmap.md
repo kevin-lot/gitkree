@@ -18,8 +18,9 @@ data **and** a behaviour. One pull request for each item, and no change of the b
    The code is written.
 5. **Data that loads** ([0046](decision/0046-one-type-for-the-data-that-loads.md)): `Loaded` loads, has an error, or is
    ready. `Projects` gives the snapshot of a project in one call. The code is written.
-6. **Action on a project**: `ProjectAction` copies the 8 cases of `ItemAction` only to add the project. A drop has
-   two types for one idea, `Offer` and `Zone`: a label, a color, and what it does or why it cannot.
+6. **Action on a project** ([0047](decision/0047-one-type-for-the-actions-on-a-project.md)): the panels give a
+   `ProjectAction`, and `run` does it. `Offer` is a drop: a label, a color, and the action or the reason of the refusal.
+   The code is written.
 7. **Message of a commit**: the text field of several lines, its height, its focus and its button. The commit form
    and the edit of a message have `message_field.rs`. The dialog that changes the history still has its own.
 8. **Move of a branch** (core): the branch, its old commit, its new commit and the text of the reflog.
