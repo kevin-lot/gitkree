@@ -29,11 +29,11 @@ use gitkree_core::names::{
 };
 use gitkree_exit::OrNone as _;
 
+use crate::action::ProjectAction;
 use crate::dialog::Topic;
 use crate::project_order;
 use crate::rebase_dialog::commits_text;
 use crate::sidebar::{
-    ItemAction,
     ORIGIN,
     folder_name,
 };
@@ -68,19 +68,41 @@ pub(crate) struct Dragged {
     pub project: PathBuf,
 }
 
-/// What a drop does in a place: the place shows its name in its color.
+/// What a drop does in a place: a row of the sidebar, or a button of the drag.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Offer {
-    pub action: ItemAction,
+    /// What the drop asks for, or why the place refuses it.
+    pub action: Result<ProjectAction, String>,
     pub color: Color32,
     pub label: &'static str,
 }
 
-/// Gives the action of the offer when the user drops the thing on the place.
-pub(crate) fn accept(response: &egui::Response, offer: Option<Offer>) -> Option<ItemAction> {
-    let accepted = offer.or_none()?;
-    response.dnd_release_payload::<Dragged>().or_none()?;
-    return Some(accepted.action);
+impl Offer {
+    /// Gives the action when the user drops the thing on the place. With the pointer on a place that refuses it, the
+    /// name that follows the pointer tells why.
+    pub(crate) fn accept(self, response: &egui::Response) -> Option<ProjectAction> {
+        match self.action {
+            Err(reason) => {
+                if response.contains_pointer() {
+                    explain(&response.ctx, reason);
+                }
+                return None;
+            }
+            Ok(action) => {
+                response.dnd_release_payload::<Dragged>().or_none()?;
+                return Some(action);
+            }
+        }
+    }
+
+    /// A drop that opens a dialog.
+    pub(crate) const fn open(label: &'static str, color: Color32, topic: Topic) -> Self {
+        return Self {
+            action: Ok(ProjectAction::Open(topic)),
+            color,
+            label,
+        };
+    }
 }
 
 /// What a drop on the name of a branch does: a local branch is rebased onto it, and commits are applied on
@@ -94,17 +116,14 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
                 .filter(|other| return *other != full)
                 .cloned()
                 .or_none()?;
-            return Some(Offer {
-                action: ItemAction::Open(Topic::Rebase { branch, onto }),
-                color: REBASE_COLOR,
-                label: "rebase onto",
-            });
+            let topic = Topic::Rebase { branch, onto };
+            return Some(Offer::open("rebase onto", REBASE_COLOR, topic));
         }
         DragKind::Commits(commits) => {
             let branch = item.local_branch().or_none()?;
             return (!dragged.holders.contains(&branch.full())).then(|| {
                 return Offer {
-                    action: ItemAction::Pick(commits.clone(), branch),
+                    action: Ok(ProjectAction::Pick(commits.clone(), branch)),
                     color: PICK_COLOR,
                     label: "cherry-pick",
                 };
@@ -126,11 +145,6 @@ pub(crate) fn commits_name(commits: &[Oid]) -> String {
 pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Arc<Dragged>> {
     return egui::DragAndDrop::payload::<Dragged>(ctx)
         .filter(|dragged| return dragged.project == snap.path);
-}
-
-/// Tells why a place under the pointer does not accept the dragged thing. [`ghost`] shows it in the same frame.
-pub(crate) fn explain(ctx: &egui::Context, reason: String) {
-    ctx.data_mut(|data| return data.insert_temp(reason_id(), reason));
 }
 
 /// Draws the name of the dragged thing next to the pointer, and the text of [`explain`] under it.
@@ -191,7 +205,7 @@ pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind
         DragKind::Branch(full) => {
             return holder(snap, full).is_none().then(|| {
                 return Offer {
-                    action: ItemAction::SwitchIn(folder.to_path_buf(), full.clone()),
+                    action: Ok(ProjectAction::SwitchIn(folder.to_path_buf(), full.clone())),
                     color: SWITCH_COLOR,
                     label: "switch",
                 };
@@ -199,6 +213,11 @@ pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind
         }
         DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => return None,
     }
+}
+
+/// Tells why a place under the pointer does not accept the dragged thing. [`ghost`] shows it in the same frame.
+fn explain(ctx: &egui::Context, reason: String) {
+    ctx.data_mut(|data| return data.insert_temp(reason_id(), reason));
 }
 
 fn ghost_at(ctx: &egui::Context, name: &str, reason: Option<&str>, pos: egui::Pos2) {
@@ -290,7 +309,7 @@ mod tests {
             return branch_offer(item, thing).map(|found| return found.action);
         };
         for (item, name) in snap.items.iter().zip(["feat/cart", "fix"]) {
-            let picked = Some(ItemAction::Pick(vec![oid], branch_name(name)));
+            let picked = Some(Ok(ProjectAction::Pick(vec![oid], branch_name(name))));
             assert_eq!(on(item, &dragged), picked);
         }
         let mut remote = snap.items[1].clone();

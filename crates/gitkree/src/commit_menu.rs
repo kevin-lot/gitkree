@@ -23,20 +23,13 @@ use gitkree_core::{
 };
 use gitkree_exit::OrNone as _;
 
+use crate::action::ProjectAction;
 use crate::dialog::Topic;
 use crate::rewrite_dialog;
 use crate::theme;
 
 /// The branch whose actions show without a submenu.
 const MAIN: &str = "main";
-
-/// What the user chooses in the menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CommitAction {
-    Open(Topic),
-    /// Change the history of a branch without a dialog.
-    Run(rewrite::Order),
-}
 
 /// The commits that a click marks.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,7 +49,7 @@ struct Block {
 
 #[derive(Debug, PartialEq, Eq)]
 struct MenuButton {
-    action: CommitAction,
+    action: ProjectAction,
     text: String,
 }
 
@@ -155,7 +148,7 @@ pub(crate) fn show(
     ui: &mut egui::Ui,
     snap: &RepoSnapshot,
     commits: &[Oid],
-) -> Option<CommitAction> {
+) -> Option<ProjectAction> {
     theme::menu_rows(ui);
     let mut chosen = None;
     let MenuParts { first, others } = menu_parts(blocks(snap, commits));
@@ -234,7 +227,7 @@ fn blocks(snap: &RepoSnapshot, commits: &[Oid]) -> Vec<Block> {
 }
 
 /// Shows the actions of a branch, and gives the one that the user clicks.
-fn buttons(ui: &mut egui::Ui, buttons: Vec<MenuButton>) -> Option<CommitAction> {
+fn buttons(ui: &mut egui::Ui, buttons: Vec<MenuButton>) -> Option<ProjectAction> {
     let mut chosen = None;
     for button in buttons {
         if ui.button(button.text).clicked() {
@@ -259,7 +252,7 @@ fn commit_actions(snap: &RepoSnapshot, branch: &BranchName, tip: Oid, at: Oid) -
     };
     let open = |text: &str, edit: Edit| {
         return MenuButton {
-            action: CommitAction::Open(Topic::Rewrite(order(edit))),
+            action: ProjectAction::Open(Topic::Rewrite(order(edit))),
             text: text.to_owned(),
         };
     };
@@ -269,7 +262,7 @@ fn commit_actions(snap: &RepoSnapshot, branch: &BranchName, tip: Oid, at: Oid) -
     let parent = commit.parents.first().copied();
     let can_go_down =
         is_in_line && parent.is_some_and(|oid| return snap.commit_line(tip, oid).is_some());
-    let reset = CommitAction::Open(Topic::Reset(reset::Order {
+    let reset = ProjectAction::Open(Topic::Reset(reset::Order {
         branch: branch.clone(),
         target: at,
         tip,
@@ -313,12 +306,12 @@ fn menu_parts(mut blocks: Vec<Block>) -> MenuParts {
 fn moved(snap: &RepoSnapshot, text: &str, order: rewrite::Order) -> MenuButton {
     if rewrite_dialog::pushed(snap, &order) == 0 {
         return MenuButton {
-            action: CommitAction::Run(order),
+            action: ProjectAction::Rewrite(order),
             text: text.to_owned(),
         };
     }
     return MenuButton {
-        action: CommitAction::Open(Topic::Rewrite(order)),
+        action: ProjectAction::Open(Topic::Rewrite(order)),
         text: format!("{text}…"),
     };
 }
@@ -360,7 +353,7 @@ fn squash_action(
         tip,
     };
     return Some(MenuButton {
-        action: CommitAction::Open(Topic::Rewrite(order)),
+        action: ProjectAction::Open(Topic::Rewrite(order)),
         text: format!("Squash {} commits…", commits.len()),
     });
 }
@@ -662,7 +655,7 @@ pub(crate) mod tests {
             [Block {
                 branch: branch_name("shop-cart"),
                 buttons: vec![MenuButton {
-                    action: CommitAction::Open(Topic::Rewrite(expected)),
+                    action: ProjectAction::Open(Topic::Rewrite(expected)),
                     text: "Squash 2 commits…".to_owned(),
                 }],
             }]

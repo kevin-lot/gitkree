@@ -13,12 +13,13 @@ use gitkree_core::names::{
 };
 use gitkree_exit::OrNone as _;
 
+use crate::action::ProjectAction;
 use crate::button;
 use crate::dialog::Topic;
 use crate::drag::{
     self,
     DragKind,
-    Dragged,
+    Offer,
 };
 use crate::settings_dialog::Field;
 use crate::sidebar::{
@@ -34,26 +35,14 @@ const GAP: f32 = theme::SMALL;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
 
-/// A button that accepts the dragged thing, or tells why it does not.
-pub(crate) struct Zone {
-    color: Color32,
-    label: &'static str,
-    /// What a drop opens, or why the button is off.
-    state: Result<Topic, String>,
-}
-
 /// The buttons for a dragged commit. More than one commit has none: only a branch gets them.
-pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[Zone; 3]> {
+pub(crate) fn commit_offers(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[Offer; 3]> {
     let dragged = drag::current(ctx, snap).or_none()?;
     match &dragged.kind {
         DragKind::Commits(commits) if commits.len() == 1 => {
             let at = commits.first().copied().or_none()?;
-            let [branch, worktree] = new_zones(Field::Create(at, None), Ok(Place::Commit(at)));
-            let tag = Zone {
-                color: NEUTRAL,
-                label: "new tag",
-                state: Ok(Topic::Tag(at)),
-            };
+            let [branch, worktree] = new_offers(Field::Create(at, None), Ok(Place::Commit(at)));
+            let tag = Offer::open("new tag", NEUTRAL, Topic::Tag(at));
             return Some([branch, worktree, tag]);
         }
         DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => {
@@ -65,7 +54,7 @@ pub(crate) fn commit_zones(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[
 /// The height of the buttons for the dragged thing. None without a button.
 pub(crate) fn height(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<f32> {
     let dragged = drag::current(ctx, snap).or_none()?;
-    let lines = zones(snap, &dragged.kind).or_none()?;
+    let lines = offers(snap, &dragged.kind).or_none()?;
     let buttons: f32 = lines.iter().map(|_| return button::HEIGHT + GAP).sum();
     // The margin of the section is after the last line
     return Some(buttons - GAP);
@@ -80,10 +69,14 @@ pub(crate) fn pinned(place: egui::Rect, list: egui::Rect) -> egui::Rect {
     return place.translate(egui::vec2(0.0, top - place.top()));
 }
 
-/// Shows the buttons in `place` during a drag, and gives the dialog that a drop opens.
-pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) -> Option<Topic> {
+/// Shows the buttons in `place` during a drag, and gives what a drop asks for.
+pub(crate) fn show(
+    ctx: &egui::Context,
+    place: egui::Rect,
+    snap: &RepoSnapshot,
+) -> Option<ProjectAction> {
     let dragged = drag::current(ctx, snap).or_none()?;
-    let lines = zones(snap, &dragged.kind).or_none()?;
+    let lines = offers(snap, &dragged.kind).or_none()?;
     return egui::Area::new(egui::Id::unique("drop_zones"))
         .order(egui::Order::Foreground)
         .fixed_pos(place.min)
@@ -95,7 +88,7 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
                 .show(area, |card| {
                     card.set_min_size(place.size());
                     card.set_max_width(place.width());
-                    return zone_lines(card, lines);
+                    return button_lines(card, lines);
                 })
                 .inner;
         })
@@ -103,11 +96,15 @@ pub(crate) fn show(ctx: &egui::Context, place: egui::Rect, snap: &RepoSnapshot) 
 }
 
 /// Shows the buttons of a commit from the left of `place`, each one as wide as its text. A button without space goes on
-/// the next line, over the rows. It gives the dialog that a drop opens.
-pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) -> Option<Topic> {
+/// the next line, over the rows. It gives what a drop asks for.
+pub(crate) fn show_line(
+    ui: &mut egui::Ui,
+    place: egui::Rect,
+    offers: [Offer; 3],
+) -> Option<ProjectAction> {
     let mut found = None;
     let mut start = place.min;
-    for shown in zones {
+    for shown in offers {
         let size = egui::vec2(button::width(ui, shown.label), button::HEIGHT);
         if start.x > place.left() && start.x + size.x > place.right() {
             start = egui::pos2(place.left(), start.y + button::HEIGHT + GAP);
@@ -115,13 +112,13 @@ pub(crate) fn show_line(ui: &mut egui::Ui, place: egui::Rect, zones: [Zone; 3]) 
         let rect = egui::Rect::from_min_size(start, size);
         start.x = rect.right() + GAP;
         let response = ui.allocate_rect(rect, egui::Sense::hover());
-        found = zone(ui, shown, &response).or_else(|| return found.take());
+        found = drop_button(ui, shown, &response).or_else(|| return found.take());
     }
     return found;
 }
 
 /// The buttons for a branch: its full name. None when the snapshot does not have it any more.
-fn branch_zones(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Zone>>> {
+fn branch_offers(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Offer>>> {
     let item = snap
         .items
         .iter()
@@ -134,16 +131,16 @@ fn branch_zones(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Zone>>> {
             folder_name(&worktree.path)
         );
     });
-    let new = new_zones(
+    let new = new_offers(
         Field::Create(item.tip, Some(full.short().to_owned())),
         taken
             .clone()
             .map_or_else(|| return Ok(Place::Branch(full.clone())), Err),
     );
-    let delete = Zone {
+    let delete = Offer {
+        action: deletion(snap, full, taken).map(ProjectAction::Open),
         color: theme::RED,
         label: "delete branch",
-        state: deletion(snap, full, taken),
     };
     match item.local_branch() {
         None => return Some(vec![new.into_iter().chain([delete]).collect()]),
@@ -153,15 +150,42 @@ fn branch_zones(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Zone>>> {
                 ("set upstream", Field::Upstream(branch)),
             ]
             .map(|(label, field)| {
-                return Zone {
-                    color: NEUTRAL,
-                    label,
-                    state: Ok(Topic::Setting(field)),
-                };
+                return Offer::open(label, NEUTRAL, Topic::Setting(field));
             });
             return Some(vec![new.into(), vec![rename, upstream, delete]]);
         }
     }
+}
+
+/// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
+fn button_line(ui: &mut egui::Ui, offers: Vec<Offer>) -> Option<ProjectAction> {
+    let count: f32 = offers.iter().map(|_| return 1.0).sum();
+    let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
+    let width = match offers.as_slice() {
+        [alone] => button::width(ui, alone.label),
+        [] | [_, _, ..] => shared,
+    };
+    let size = egui::vec2(width, button::HEIGHT);
+    let mut found = None;
+    ui.horizontal(|line| {
+        let used = count * width + (count - 1.0) * GAP;
+        line.add_space((line.available_width() - used) / 2.0);
+        for shown in offers {
+            let (_, response) = line.allocate_exact_size(size, egui::Sense::hover());
+            found = drop_button(line, shown, &response).or_else(|| return found.take());
+        }
+    });
+    return found;
+}
+
+/// Draws the lines of buttons.
+fn button_lines(ui: &mut egui::Ui, lines: Vec<Vec<Offer>>) -> Option<ProjectAction> {
+    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+    let mut found = None;
+    for offers in lines {
+        found = button_line(ui, offers).or_else(|| return found.take());
+    }
+    return found;
 }
 
 /// What deletes the branch, or why nothing can. `taken` tells which worktree has a local branch: a branch of a
@@ -190,90 +214,43 @@ fn deletion(snap: &RepoSnapshot, full: &RefName, taken: Option<String>) -> Resul
     }
 }
 
+/// Draws one button, and gives its action when the user drops the thing on it.
+fn drop_button(ui: &egui::Ui, offer: Offer, response: &egui::Response) -> Option<ProjectAction> {
+    let color = offer.action.is_ok().then_some(offer.color);
+    button::drop(ui, response, offer.label, color);
+    return offer.accept(response);
+}
+
 /// The buttons that create a branch or a worktree. `start` is where the worktree starts, or why it cannot.
-fn new_zones(branch: Field, start: Result<Place, String>) -> [Zone; 2] {
+fn new_offers(branch: Field, start: Result<Place, String>) -> [Offer; 2] {
     return [
-        Zone {
-            color: theme::BLUE,
-            label: "new branch",
-            state: Ok(Topic::Setting(branch)),
-        },
-        Zone {
+        Offer::open("new branch", theme::BLUE, Topic::Setting(branch)),
+        Offer {
+            action: start.map(|place| return ProjectAction::Open(Topic::NewWorktree(place))),
             color: theme::GREEN,
             label: "new worktree",
-            state: start.map(Topic::NewWorktree),
         },
     ];
 }
 
-/// Draws one button, and gives its dialog when the user drops the thing on it. With the pointer on a button that is off,
-/// the name that follows the pointer tells why.
-fn zone(ui: &egui::Ui, shown: Zone, response: &egui::Response) -> Option<Topic> {
-    let color = shown.state.is_ok().then_some(shown.color);
-    button::drop(ui, response, shown.label, color);
-    match shown.state {
-        Err(reason) => {
-            if response.contains_pointer() {
-                drag::explain(ui.ctx(), reason);
-            }
-            return None;
-        }
-        Ok(topic) => {
-            response.dnd_release_payload::<Dragged>().or_none()?;
-            return Some(topic);
-        }
-    }
-}
-
-/// Draws a line of buttons that share the width. A button alone is as wide as its text, in the middle.
-fn zone_line(ui: &mut egui::Ui, zones: Vec<Zone>) -> Option<Topic> {
-    let count: f32 = zones.iter().map(|_| return 1.0).sum();
-    let shared = (ui.available_width() - (count - 1.0) * GAP) / count;
-    let width = match zones.as_slice() {
-        [alone] => button::width(ui, alone.label),
-        [] | [_, _, ..] => shared,
-    };
-    let size = egui::vec2(width, button::HEIGHT);
-    let mut found = None;
-    ui.horizontal(|line| {
-        let used = count * width + (count - 1.0) * GAP;
-        line.add_space((line.available_width() - used) / 2.0);
-        for shown in zones {
-            let (_, response) = line.allocate_exact_size(size, egui::Sense::hover());
-            found = zone(line, shown, &response).or_else(|| return found.take());
-        }
-    });
-    return found;
-}
-
-/// Draws the lines of buttons.
-fn zone_lines(ui: &mut egui::Ui, lines: Vec<Vec<Zone>>) -> Option<Topic> {
-    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
-    let mut found = None;
-    for zones in lines {
-        found = zone_line(ui, zones).or_else(|| return found.take());
-    }
-    return found;
-}
-
 /// The lines of buttons of the sidebar for the dragged thing. A commit has none.
-fn zones(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Zone>>> {
+fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
     match kind {
-        DragKind::Branch(full) => return branch_zones(snap, full),
+        DragKind::Branch(full) => return branch_offers(snap, full),
         DragKind::Commits(_) => return None,
         DragKind::Origin => {
-            return Some(vec![vec![Zone {
-                color: NEUTRAL,
-                label: "edit url",
-                state: Ok(Topic::Setting(Field::Origin)),
-            }]]);
+            return Some(vec![vec![Offer::open(
+                "edit url",
+                NEUTRAL,
+                Topic::Setting(Field::Origin),
+            )]]);
         }
         DragKind::Worktree(folder) => {
-            return Some(vec![vec![Zone {
-                color: theme::RED,
-                label: "remove worktree",
-                state: Ok(Topic::RemoveWorktree(folder.clone())),
-            }]]);
+            return Some(vec![vec![Offer::open(
+                "remove worktree",
+                theme::RED,
+                Topic::RemoveWorktree(folder.clone()),
+            )]]);
         }
     }
 }
@@ -301,6 +278,7 @@ mod tests {
         ref_name,
         remote_name,
     };
+    use crate::drag::Dragged;
     use crate::screen::{
         Screen as _,
         Tested,
@@ -319,8 +297,120 @@ mod tests {
         return DragKind::Branch(ref_name(full));
     }
 
+    #[test]
+    fn button_of_a_worktree_asks_for_its_removal() {
+        let folder = PathBuf::from("/wt/cart");
+        assert_eq!(
+            drops(&DragKind::Worktree(folder.clone())),
+            [opens(Topic::RemoveWorktree(folder))]
+        );
+    }
+
+    #[test]
+    fn button_of_origin_opens_its_url() {
+        assert_eq!(
+            drops(&DragKind::Origin),
+            [opens(Topic::Setting(Field::Origin))]
+        );
+    }
+
+    #[test]
+    fn buttons_accept_what_git_can_do_with_the_branch() {
+        let free = "refs/heads/fix";
+        assert_eq!(
+            drops(&branch(free)),
+            [
+                Some(new_branch("fix")),
+                opens(Topic::NewWorktree(Place::Branch(ref_name(free)))),
+                opens(Topic::Setting(Field::Rename(branch_name("fix")))),
+                opens(Topic::Setting(Field::Upstream(branch_name("fix")))),
+                opens(Topic::DeleteBranch(branch_name("fix"))),
+            ]
+        );
+        assert_eq!(
+            drops(&branch("refs/heads/feat/cart")),
+            [
+                Some(new_branch("feat/cart")),
+                None,
+                opens(Topic::Setting(Field::Rename(branch_name("feat/cart")))),
+                opens(Topic::Setting(Field::Upstream(branch_name("feat/cart")))),
+                None,
+            ],
+            "a worktree has it"
+        );
+        let remote = "refs/remotes/origin/new";
+        assert_eq!(
+            drops(&branch(remote)),
+            [
+                Some(new_branch("origin/new")),
+                opens(Topic::NewWorktree(Place::Branch(ref_name(remote)))),
+                Some(on_remote("origin", "new")),
+            ]
+        );
+        let on_fork = drops(&branch("refs/remotes/fork/new")).pop();
+        assert_eq!(on_fork, Some(Some(on_remote("fork", "new"))));
+        assert_eq!(
+            drops(&branch("refs/remotes/origin/feat/cart")),
+            [
+                Some(new_branch("origin/feat/cart")),
+                None,
+                Some(on_remote("origin", "feat/cart")),
+            ],
+            "a worktree has its local branch, which stays"
+        );
+    }
+
+    #[test]
+    fn buttons_of_a_commit_create_and_the_ones_of_a_selection_are_missing() {
+        let at = Oid::from_bytes(&[2; 20]).unwrap();
+        assert_eq!(
+            drops(&DragKind::Commits(vec![at])),
+            [
+                opens(Topic::Setting(Field::Create(at, None))),
+                opens(Topic::NewWorktree(Place::Commit(at))),
+                opens(Topic::Tag(at)),
+            ]
+        );
+        assert!(offers(&snapshot(), &DragKind::Commits(vec![at])).is_none());
+        let ctx = theme::tests::context();
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Commits(vec![at, at]),
+                project: snapshot().path,
+            },
+        );
+        assert!(commit_offers(&ctx, &snapshot()).is_none());
+    }
+
+    #[test]
+    fn buttons_tell_why_they_are_off() {
+        let reasons = |full: &str| {
+            let found = offers(&snapshot(), &branch(full)).unwrap().into_iter();
+            return found
+                .flatten()
+                .map(|offer| return offer.action.err())
+                .collect::<Vec<Option<String>>>();
+        };
+        let taken = Some("feat/cart is in cart".to_owned());
+        assert_eq!(
+            reasons("refs/heads/feat/cart"),
+            [None, taken.clone(), None, None, taken]
+        );
+        assert_eq!(
+            reasons("refs/remotes/deleted/new"),
+            [
+                None,
+                None,
+                Some("The project has no remote deleted".to_owned())
+            ]
+        );
+        assert!(offers(&snapshot(), &branch("refs/heads/gone")).is_none());
+    }
+
     /// A window with the buttons at `place`, during the drag of a thing from its top left corner.
-    fn dragged(kind: DragKind, place: egui::Rect) -> Harness<'static, Tested<(), Topic>> {
+    fn dragged(kind: DragKind, place: egui::Rect) -> Harness<'static, Tested<(), ProjectAction>> {
         let snap = snapshot();
         let payload = Dragged {
             holders: Vec::new(),
@@ -328,12 +418,12 @@ mod tests {
             project: snap.path.clone(),
         };
         let mut window = show_window(egui::vec2(1000.0, 600.0), (), move |ui, ()| {
-            let topic = match commit_zones(ui.ctx(), &snap) {
+            let action = match commit_offers(ui.ctx(), &snap) {
                 None => show(ui.ctx(), place, &snap),
-                Some(zones) => show_line(ui, place, zones),
+                Some(offers) => show_line(ui, place, offers),
             };
             drag::ghost(ui.ctx());
-            return topic;
+            return action;
         });
         let start = egui::pos2(10.0, 10.0);
         window.hover_at(start);
@@ -344,13 +434,13 @@ mod tests {
         return window;
     }
 
-    /// Drags a thing, drops it on each zone in turn, and gives what each drop opens.
-    fn drops(kind: &DragKind) -> Vec<Option<Topic>> {
+    /// Drags a thing, drops it on each button in turn, and gives what each drop asks for.
+    fn drops(kind: &DragKind) -> Vec<Option<ProjectAction>> {
         let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(700.0, 600.0));
         let labels: Vec<&str> = match kind {
             DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => {
-                let shown = zones(&snapshot(), kind).unwrap().into_iter().flatten();
-                shown.map(|zone| return zone.label).collect()
+                let shown = offers(&snapshot(), kind).unwrap().into_iter().flatten();
+                shown.map(|offer| return offer.label).collect()
             }
             DragKind::Commits(_) => vec!["new branch", "new worktree", "new tag"],
         };
@@ -362,24 +452,30 @@ mod tests {
                 window.move_to(end);
                 assert_eq!(window.state_mut().answers(), []);
                 window.release(end);
-                assert!(!window.has_text(label), "no zone after the drop");
+                assert!(!window.has_text(label), "no button after the drop");
                 return window.state_mut().answers().pop();
             })
             .collect();
     }
 
-    fn new_branch(from: &str) -> Topic {
-        return Topic::Setting(Field::Create(
-            Oid::from_bytes(&[1; 20]).unwrap(),
-            Some(from.to_owned()),
-        ));
+    fn new_branch(from: &str) -> ProjectAction {
+        let at = Oid::from_bytes(&[1; 20]).unwrap();
+        return ProjectAction::Open(Topic::Setting(Field::Create(at, Some(from.to_owned()))));
     }
 
-    fn on_remote(remote: &str, branch: &str) -> Topic {
-        return Topic::DeleteOnRemote(Target {
+    fn on_remote(remote: &str, branch: &str) -> ProjectAction {
+        return ProjectAction::Open(Topic::DeleteOnRemote(Target {
             branch: branch_name(branch),
             remote: remote_name(remote),
-        });
+        }));
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "compared with the action of a drop"
+    )]
+    const fn opens(topic: Topic) -> Option<ProjectAction> {
+        return Some(ProjectAction::Open(topic));
     }
 
     #[test]
@@ -452,117 +548,5 @@ mod tests {
             window.move_to(window.center(label));
             assert!(window.has_text(expected), "{label}");
         }
-    }
-
-    #[test]
-    fn zone_of_a_worktree_asks_for_its_removal() {
-        let folder = PathBuf::from("/wt/cart");
-        assert_eq!(
-            drops(&DragKind::Worktree(folder.clone())),
-            [Some(Topic::RemoveWorktree(folder))]
-        );
-    }
-
-    #[test]
-    fn zone_of_origin_opens_its_url() {
-        assert_eq!(
-            drops(&DragKind::Origin),
-            [Some(Topic::Setting(Field::Origin))]
-        );
-    }
-
-    #[test]
-    fn zones_accept_what_git_can_do_with_the_branch() {
-        let free = "refs/heads/fix";
-        assert_eq!(
-            drops(&branch(free)),
-            [
-                Some(new_branch("fix")),
-                Some(Topic::NewWorktree(Place::Branch(ref_name(free)))),
-                Some(Topic::Setting(Field::Rename(branch_name("fix")))),
-                Some(Topic::Setting(Field::Upstream(branch_name("fix")))),
-                Some(Topic::DeleteBranch(branch_name("fix"))),
-            ]
-        );
-        assert_eq!(
-            drops(&branch("refs/heads/feat/cart")),
-            [
-                Some(new_branch("feat/cart")),
-                None,
-                Some(Topic::Setting(Field::Rename(branch_name("feat/cart")))),
-                Some(Topic::Setting(Field::Upstream(branch_name("feat/cart")))),
-                None,
-            ],
-            "a worktree has it"
-        );
-        let remote = "refs/remotes/origin/new";
-        assert_eq!(
-            drops(&branch(remote)),
-            [
-                Some(new_branch("origin/new")),
-                Some(Topic::NewWorktree(Place::Branch(ref_name(remote)))),
-                Some(on_remote("origin", "new")),
-            ]
-        );
-        let on_fork = drops(&branch("refs/remotes/fork/new")).pop();
-        assert_eq!(on_fork, Some(Some(on_remote("fork", "new"))));
-        assert_eq!(
-            drops(&branch("refs/remotes/origin/feat/cart")),
-            [
-                Some(new_branch("origin/feat/cart")),
-                None,
-                Some(on_remote("origin", "feat/cart")),
-            ],
-            "a worktree has its local branch, which stays"
-        );
-    }
-
-    #[test]
-    fn zones_of_a_commit_create_and_the_ones_of_a_selection_are_missing() {
-        let at = Oid::from_bytes(&[2; 20]).unwrap();
-        assert_eq!(
-            drops(&DragKind::Commits(vec![at])),
-            [
-                Some(Topic::Setting(Field::Create(at, None))),
-                Some(Topic::NewWorktree(Place::Commit(at))),
-                Some(Topic::Tag(at)),
-            ]
-        );
-        assert!(zones(&snapshot(), &DragKind::Commits(vec![at])).is_none());
-        let ctx = theme::tests::context();
-        egui::DragAndDrop::set_payload(
-            &ctx,
-            Dragged {
-                holders: Vec::new(),
-                kind: DragKind::Commits(vec![at, at]),
-                project: snapshot().path,
-            },
-        );
-        assert!(commit_zones(&ctx, &snapshot()).is_none());
-    }
-
-    #[test]
-    fn zones_tell_why_they_are_off() {
-        let reasons = |full: &str| {
-            let found = zones(&snapshot(), &branch(full)).unwrap().into_iter();
-            return found
-                .flatten()
-                .map(|zone| return zone.state.err())
-                .collect::<Vec<Option<String>>>();
-        };
-        let taken = Some("feat/cart is in cart".to_owned());
-        assert_eq!(
-            reasons("refs/heads/feat/cart"),
-            [None, taken.clone(), None, None, taken]
-        );
-        assert_eq!(
-            reasons("refs/remotes/deleted/new"),
-            [
-                None,
-                None,
-                Some("The project has no remote deleted".to_owned())
-            ]
-        );
-        assert!(zones(&snapshot(), &branch("refs/heads/gone")).is_none());
     }
 }
