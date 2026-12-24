@@ -13,13 +13,9 @@ data **and** a behaviour. One pull request for each item, and no change of the b
    written. The tests of the next items do not depend on the structure of the code.
 3. **Report of an action**: success or error, the text and the undo. `report.rs` has the type and one function for each
    action, which reads the result one time. The code is written.
-4. **Dialog**: the window, Esc, and the rule for Enter. The line of its buttons is done
-   ([0042](decision/0042-one-line-of-buttons-to-confirm.md)). Now 11 files have the same
-   `show`, and `dialog.rs` has one more function for each of them. Two parts have their own type:
-   - **Plan to confirm**: it waits, it is refused, or it is ready. Four dialogs have it: delete a branch, delete it
-     on a remote, force push, rebase.
-   - **Name to write**: the field, its focus, and Enter with a name that is not valid. Three dialogs have it:
-     settings, tag, worktree.
+4. **Dialog** ([0045](decision/0045-one-window-for-the-dialogs.md)): `Window` has the title, the buttons, Esc and the
+   rule for Enter, and `Answer` is what the app does. `Planned` is a plan to confirm, and `NameField` a name to write.
+   The code is written.
 5. **Data that loads**: it loads, it has an error, or it is ready. Now there are three enums (`RepoState`,
    `FilesState`, `DiffState`), and `app.rs` has the same `match` 12 times to get the snapshot of a project.
 6. **Action on a project**: `ProjectAction` copies the 8 cases of `ItemAction` only to add the project. A drop has

@@ -22,25 +22,21 @@ use gitkree_core::rewrite::{
 };
 use gitkree_exit::OrNone as _;
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
 use crate::rebase_dialog::pushed_warning;
-use crate::theme;
+use crate::window::{
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 
 const MESSAGE_MIN_H: f32 = 60.0;
 const MESSAGE_ROWS: usize = 8;
 /// The height of the window that the message leaves to the rest of the dialog.
 const REST_H: f32 = 260.0;
 const WIDTH: f32 = 520.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    Run(Order),
-}
 
 pub(crate) struct RewriteDialog {
     /// The text field takes the focus on the first frame.
@@ -60,24 +56,20 @@ impl RewriteDialog {
             project: project.to_path_buf(),
         };
     }
+}
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
-    }
-
-    /// Shows the dialog over the window. Esc closes it.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "rewrite").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
+impl Content for RewriteDialog {
+    fn layout(&self) -> Layout {
         let Texts { button, title } = texts(&self.order.edit);
-        theme::title(ui, title);
+        return Layout {
+            id: "rewrite",
+            main: button.to_owned(),
+            title,
+            width: WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
         ui.label(RichText::new(format!("On the branch {}", self.order.branch)).weak());
         let is_ready = match text_mut(&mut self.order.edit) {
             None => true,
@@ -105,12 +97,11 @@ impl RewriteDialog {
         if self.pushed > 0 {
             ui.label(pushed_warning(self.pushed));
         }
-        let choice = EndButtons::new(button, is_ready).show(ui);
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return Some(Answer::Run(self.order.clone())),
-        }
+        let request = Request::Rewrite(self.project.clone(), self.order.clone());
+        return Body {
+            answer: is_ready.then_some(Answer::Run(request)),
+            enter: Enter::Click,
+        };
     }
 }
 
@@ -178,6 +169,7 @@ mod tests {
         Screen as _,
         show,
     };
+    use crate::window::Window;
 
     fn order(edit: Edit) -> Order {
         return Order {
@@ -222,12 +214,15 @@ mod tests {
                 commit: oid(3),
                 text: text.to_owned(),
             };
-            let opened = RewriteDialog::new(Path::new("/wt/shop"), &snap, order(edit.clone()));
-            let mut window = show(size, opened, |ui, shown| return shown.show(ui.ctx()));
+            let project = PathBuf::from("/wt/shop");
+            let dialog = RewriteDialog::new(&project, &snap, order(edit.clone()));
+            let mut window = show(size, Window::new(dialog), |ui, shown| {
+                return shown.show(ui.ctx());
+            });
             let save = window.center("Save");
             assert!(save.x < size.x && save.y < size.y, "{save}");
             window.click_at(save);
-            let run = expected.then(|| return Answer::Run(order(edit)));
+            let run = expected.then(|| return Answer::Run(Request::Rewrite(project, order(edit))));
             assert_eq!(window.state_mut().answers(), Vec::from_iter(run), "{text}");
         }
     }

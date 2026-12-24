@@ -6,6 +6,16 @@ use std::path::{
     PathBuf,
 };
 
+use crate::planned::Planned;
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 use eframe::egui::{
     self,
     RichText,
@@ -19,54 +29,28 @@ use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 use gitkree_core::squash::Skipped;
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
-use crate::theme;
-
 /// The most height of the list of the commits: a longer one scrolls.
 const LIST_H: f32 = 160.0;
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// Calculate the plan for the other branch.
-    Plan(RefName),
-    /// Fetch, then calculate the plan for the upstream.
-    PlanPull(RefName),
-    /// Do the rebase of the plan.
-    Run(Plan),
-}
 
 pub(crate) struct RebaseDialog {
     branch: BranchName,
-    /// The first frame asks for the plan.
-    is_new: bool,
     /// The dialog is for a pull: the plan comes after a fetch.
     is_pull: bool,
     /// The full name of the other branch.
     onto: RefName,
     /// The plan, or why the rebase is refused.
-    plan: Option<Result<Plan, Refusal>>,
+    plan: Planned<Plan, Refusal>,
     /// The project, as the app knows it.
     project: PathBuf,
 }
 
 impl RebaseDialog {
-    pub(crate) const fn branch(&self) -> &BranchName {
-        return &self.branch;
-    }
-
     pub(crate) fn new(project: &Path, branch: BranchName, onto: RefName) -> Self {
         return Self {
             branch,
-            is_new: true,
             is_pull: false,
             onto,
-            plan: None,
+            plan: Planned::new(),
             project: project.to_path_buf(),
         };
     }
@@ -78,10 +62,6 @@ impl RebaseDialog {
         return dialog;
     }
 
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
-    }
-
     /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(
         &mut self,
@@ -91,66 +71,46 @@ impl RebaseDialog {
         plan: Result<Plan, Refusal>,
     ) {
         if self.project == project && self.branch == *branch && self.onto == *onto {
-            self.plan = Some(plan);
+            self.plan.receive(plan);
         }
     }
+}
 
-    /// Shows the dialog over the window. Esc closes it.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal = theme::modal(ctx, "rebase").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    /// The buttons. The rebase needs a click: Enter does not start it.
-    fn buttons(&self, ui: &mut egui::Ui) -> Option<Answer> {
-        let plan = self
-            .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok());
-        let choice = EndButtons::new("Rebase", plan.is_some()).show(ui);
-        match choice {
-            None => return None,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return plan.cloned().map(Answer::Run),
+impl Content for RebaseDialog {
+    fn ask(&mut self) -> Option<Request> {
+        if !self.plan.starts() {
+            return None;
         }
-    }
-
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(
-            ui,
-            format!("Rebase {} onto {}", self.branch, self.onto.short()),
-        );
-        self.summary(ui);
-        let asked = self.is_new.then(|| return self.question());
-        self.is_new = false;
-        return self.buttons(ui).or(asked);
-    }
-
-    /// The request for the plan.
-    fn question(&self) -> Answer {
+        let (project, branch, onto) =
+            (self.project.clone(), self.branch.clone(), self.onto.clone());
         if self.is_pull {
-            return Answer::PlanPull(self.onto.clone());
+            return Some(Request::PlanPull(project, branch, onto));
         }
-        return Answer::Plan(self.onto.clone());
+        return Some(Request::PlanRebase(project, branch, onto));
     }
 
-    /// Tells what the rebase does, or why it is refused.
-    fn summary(&self, ui: &mut egui::Ui) {
-        match &self.plan {
-            None => ui.label(RichText::new(waiting_text(self.is_pull)).weak()),
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color))
-            }
-            Some(Ok(plan)) => {
-                let text = ui.label(plan_text(plan));
-                commit_list(ui, plan);
-                text
-            }
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "rebase",
+            main: "Rebase".to_owned(),
+            title: format!("Rebase {} onto {}", self.branch, self.onto.short()),
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        self.plan
+            .show(ui, waiting_text(self.is_pull), |inside, plan| {
+                inside.label(plan_text(plan));
+                commit_list(inside, plan);
+            });
+        let answer = self
+            .plan
+            .ready()
+            .map(|plan| return Answer::Run(Request::Rebase(self.project.clone(), plan.clone())));
+        return Body {
+            answer,
+            enter: Enter::Click,
         };
     }
 }
@@ -242,10 +202,6 @@ mod tests {
         branch_name,
         ref_name,
     };
-    use crate::screen::{
-        WINDOW,
-        show,
-    };
 
     const MAIN: &str = "refs/heads/main";
 
@@ -271,14 +227,14 @@ mod tests {
             &ref_name(MAIN),
             Ok(plan(1, 0)),
         );
-        assert!(shown.plan.is_none());
+        assert_eq!(shown.plan.ready(), None);
         shown.receive(
             project,
             &branch_name("feature"),
             &ref_name(MAIN),
             Ok(plan(1, 0)),
         );
-        assert!(matches!(shown.plan, Some(Ok(_))));
+        assert!(shown.plan.ready().is_some());
     }
 
     fn dialog() -> RebaseDialog {
@@ -342,23 +298,5 @@ mod tests {
             pushed.contains("Warning: 2 commits already pushed"),
             "{pushed}"
         );
-    }
-
-    #[test]
-    fn the_first_frame_asks_for_the_plan() {
-        let pull = RebaseDialog::of_pull(
-            Path::new("/project"),
-            branch_name("feature"),
-            ref_name(MAIN),
-        );
-        let cases = [
-            (dialog(), Answer::Plan(ref_name(MAIN))),
-            (pull, Answer::PlanPull(ref_name(MAIN))),
-        ];
-        for (opened, expected) in cases {
-            let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
-            window.run_steps(2);
-            assert_eq!(window.state_mut().answers(), [expected], "one request only");
-        }
     }
 }

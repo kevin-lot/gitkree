@@ -110,6 +110,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Time to group file events (one `git commit` makes tens of them).
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
+#[derive(Debug, PartialEq)]
 pub(crate) enum Request {
     /// Create a worktree of this repository: where it starts, and the folder.
     AddWorktree(PathBuf, Start, PathBuf),

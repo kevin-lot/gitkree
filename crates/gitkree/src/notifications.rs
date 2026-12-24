@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(notifications.texts(), ["moved"], "more time for the button");
         let mut window = window(notifications);
         window.move_to(window.center("undo"));
-        assert!(window.state_mut().answers().is_empty());
+        assert_eq!(window.state_mut().answers(), []);
         window.click_text("undo");
         let requests = window.state_mut().answers();
         assert!(
@@ -308,7 +308,7 @@ mod tests {
         notifications.push(notification(Report::done("info".to_owned())));
         notifications.tick(0.0, false);
         let mut window = window(notifications);
-        assert!(window.state_mut().answers().is_empty());
+        assert_eq!(window.state_mut().answers(), []);
         let shown = window.state().data.shown.as_ref();
         let id = shown.map(|card| return card.id).unwrap();
         let rect = window

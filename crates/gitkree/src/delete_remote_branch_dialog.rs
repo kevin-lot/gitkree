@@ -6,139 +6,95 @@ use std::path::{
     PathBuf,
 };
 
-use eframe::egui::{
-    self,
-    RichText,
-    TextEdit,
-};
+use eframe::egui;
 use gitkree_core::delete_remote_branch::{
     Plan,
     Refusal,
     Target,
 };
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-};
+use crate::name_field::NameField;
+use crate::planned::Planned;
 use crate::rebase_dialog::commits_text;
-use crate::theme;
-
-const WIDTH: f32 = 420.0;
-
-/// What the user does with the dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    Close,
-    /// Fetch, then read what the deletion loses.
-    Plan,
-    /// Do the deletion of the plan.
-    Run(Plan),
-}
+use crate::window::{
+    self,
+    Answer,
+    Body,
+    Content,
+    Enter,
+    Layout,
+};
+use crate::worker::Request;
 
 pub(crate) struct DeleteRemoteBranchDialog {
-    /// The first frame asks for the plan, and gives the focus to the text field.
-    is_new: bool,
     /// What the deletion loses, or why it is refused.
-    plan: Option<Result<Plan, Refusal>>,
+    plan: Planned<Plan, Refusal>,
     project: PathBuf,
     target: Target,
     /// The name that the user types to confirm.
-    typed: String,
+    typed: NameField,
 }
 
 impl DeleteRemoteBranchDialog {
     pub(crate) fn new(project: &Path, target: Target) -> Self {
         return Self {
-            is_new: true,
-            plan: None,
+            plan: Planned::new(),
             project: project.to_path_buf(),
             target,
-            typed: String::new(),
+            typed: NameField::new(String::new()),
         };
-    }
-
-    pub(crate) fn project(&self) -> &Path {
-        return &self.project;
     }
 
     /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(&mut self, project: &Path, target: &Target, plan: Result<Plan, Refusal>) {
         if self.project == project && self.target == *target {
-            self.plan = Some(plan);
+            self.plan.receive(plan);
         }
-    }
-
-    /// Shows the dialog over the window. Esc closes it.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let modal =
-            theme::modal(ctx, "delete_remote_branch").show(ctx, |ui| return self.content(ui));
-        let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
-    }
-
-    pub(crate) const fn target(&self) -> &Target {
-        return &self.target;
     }
 
     /// The plan, when the user typed the name of the branch.
     fn confirmed(&self) -> Option<&Plan> {
         return self
             .plan
-            .as_ref()
-            .and_then(|plan| return plan.as_ref().ok())
-            .filter(|_| return self.typed.trim() == self.target.branch.as_str());
+            .ready()
+            .filter(|_| return self.typed.written() == self.target.branch.as_str());
+    }
+}
+
+impl Content for DeleteRemoteBranchDialog {
+    fn ask(&mut self) -> Option<Request> {
+        return self.plan.starts().then(|| {
+            return Request::PlanDeleteOnRemote(self.project.clone(), self.target.clone());
+        });
     }
 
-    /// The deletion needs a click: Enter does not start it.
-    fn content(&mut self, ui: &mut egui::Ui) -> Option<Answer> {
-        ui.set_width(WIDTH);
-        theme::title(
-            ui,
-            format!("Delete {} on {}", self.target.branch, self.target.remote),
-        );
-        self.summary(ui);
+    fn layout(&self) -> Layout {
+        return Layout {
+            id: "delete_remote_branch",
+            main: format!("Delete on {}", self.target.remote),
+            title: format!("Delete {} on {}", self.target.branch, self.target.remote),
+            width: window::WIDTH,
+        };
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+        let waiting = format!("Fetching {}…", self.target.remote);
+        self.plan.show(ui, &waiting, |inside, plan| {
+            inside.label("The branch goes away for the whole team. Its open pull request closes.");
+            inside.label(loss_text(plan));
+        });
         let label = ui.label(format!("Type {} to confirm", self.target.branch));
         // Its own id: the lines above change with the plan, and the field must keep the focus
-        let field = ui
-            .add(
-                TextEdit::singleline(&mut self.typed)
-                    .id_salt("typed")
-                    .desired_width(f32::INFINITY),
-            )
+        self.typed
+            .show_with(ui, |edit| return edit.id_salt("typed"))
             .labelled_by(label.id);
-        let asked = self.is_new.then_some(Answer::Plan);
-        if self.is_new {
-            field.request_focus();
-            self.is_new = false;
-        }
-        let confirmed = self.confirmed();
-        let main = format!("Delete on {}", self.target.remote);
-        let choice = EndButtons::new(&main, confirmed.is_some()).show(ui);
-        match choice {
-            None => return asked,
-            Some(EndChoice::Cancel) => return Some(Answer::Close),
-            Some(EndChoice::Main) => return confirmed.cloned().map(Answer::Run),
-        }
-    }
-
-    /// Tells what the deletion loses, or why it is refused.
-    fn summary(&self, ui: &mut egui::Ui) {
-        match &self.plan {
-            None => {
-                ui.label(RichText::new(format!("Fetching {}…", self.target.remote)).weak());
-            }
-            Some(Err(refusal)) => {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(refusal.to_string()).color(color));
-            }
-            Some(Ok(plan)) => {
-                ui.label("The branch goes away for the whole team. Its open pull request closes.");
-                ui.label(loss_text(plan));
-            }
-        }
+        let answer = self.confirmed().map(|plan| {
+            return Answer::Run(Request::DeleteOnRemote(self.project.clone(), plan.clone()));
+        });
+        return Body {
+            answer,
+            enter: Enter::Click,
+        };
     }
 }
 
@@ -172,6 +128,7 @@ mod tests {
         WINDOW,
         show,
     };
+    use crate::window::Window;
 
     #[test]
     fn loss_text_tells_who_keeps_the_commits() {
@@ -213,7 +170,7 @@ mod tests {
     fn the_name_and_the_plan_are_necessary_to_confirm() {
         let project = Path::new("/project");
         let mut shown = DeleteRemoteBranchDialog::new(project, target("feature"));
-        "feature".clone_into(&mut shown.typed);
+        "feature".clone_into(shown.typed.text_mut());
         assert_eq!(shown.confirmed(), None, "no plan");
         shown.receive(project, &target("other"), Ok(plan()));
         assert_eq!(shown.confirmed(), None, "the plan of an other branch");
@@ -222,7 +179,7 @@ mod tests {
         shown.receive(project, &target("feature"), Ok(plan()));
         assert_eq!(shown.confirmed(), Some(&plan()));
         for typed in ["", "feat", "Feature", "origin/feature"] {
-            typed.clone_into(&mut shown.typed);
+            typed.clone_into(shown.typed.text_mut());
             assert_eq!(shown.confirmed(), None, "{typed}");
         }
     }
@@ -230,14 +187,18 @@ mod tests {
     #[test]
     fn typing_goes_to_the_field_and_enter_does_not_delete() {
         let project = Path::new("/project");
-        let opened = DeleteRemoteBranchDialog::new(project, target("feature"));
+        let opened = Window::new(DeleteRemoteBranchDialog::new(project, target("feature")));
         let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
+        let asked = Request::PlanDeleteOnRemote(project.to_path_buf(), target("feature"));
         let shown = window.state_mut();
-        assert_eq!(shown.answers(), [Answer::Plan]);
-        shown.data.receive(project, &target("feature"), Ok(plan()));
+        assert_eq!(shown.answers(), [Answer::Ask(asked)]);
+        shown
+            .data
+            .content_mut()
+            .receive(project, &target("feature"), Ok(plan()));
         window.event(egui::Event::Text("feature".to_owned()));
         window.run();
-        let typed = &window.state().data.typed;
+        let typed = window.state().data.content().typed.written();
         assert_eq!(typed, "feature", "the field has the focus");
         window.press(egui::Key::Enter);
         assert_eq!(window.state_mut().answers(), []);
