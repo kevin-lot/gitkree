@@ -2,7 +2,10 @@
 
 What the app does not do, and why.
 
-- The app loads 20 000 commits at most (`MAX_COMMITS` in `crates/gitkree/src/app.rs`).
+- The app loads 100 000 commits of a project at most, or the [number in the options](feature/window.md#commits): 20 000
+  or 1 000 000 (`HistoryLimit`). libgit2 reads all the history to sort it, so a lower number is only a little faster.
+- A load of 1 000 000 commits takes about 10 seconds, after each change of the project. The worker does nothing else in
+  this time. In the graph, the rows after 280 000 can be 1 or 2 pixels out of place: egui has positions of 32 bits.
 - The branches have 12 colors: with more branches, two of them can have the same color.
 - The app does not find a file that a commit renames and changes when the added files × the deleted
   files of the commit are more than 1 000 000 (`MAX_COMPARED_PAIRS` in

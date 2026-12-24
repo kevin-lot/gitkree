@@ -23,11 +23,13 @@ use eframe::egui::{
 };
 use gitkree_core::positions::{
     ColorIndex,
+    CommitIndex,
     LaneIndex,
     RowIndex,
 };
 use std::collections::{
     BTreeMap,
+    HashMap,
     HashSet,
 };
 use std::f32::consts::TAU;
@@ -40,11 +42,13 @@ use gitkree_core::changes::ChangeSet;
 use gitkree_core::colors::COLOR_COUNT;
 use gitkree_core::git::{
     CommitRow,
+    ItemKind,
     RefKind,
     RefLabel,
     RepoSnapshot,
 };
 use gitkree_core::graph::{
+    self,
     Row,
     edge_mask,
 };
@@ -56,6 +60,7 @@ use gitkree_core::names::{
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
+use crate::commit_menu::MenuBlocks;
 use crate::drag::{
     self,
     DragKind,
@@ -145,6 +150,53 @@ const TITLE_H: f32 = theme::HEADER_H;
 const TITLE_MESSAGE: &str = "message";
 const TITLE_TAG: &str = "tag";
 
+/// What the graph calculates one time for each load: a frame does not read all the commits.
+pub(crate) struct Calculated {
+    /// The commits that have a branch or a tag.
+    labelled: Vec<CommitIndex>,
+    /// For each row, the masks of the lanes at its top.
+    lane_masks: Vec<Vec<u64>>,
+    /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
+    /// main branch have none: they are gray. The bit [`ACTIVE`] is apart.
+    masks: Vec<u64>,
+    menu: MenuBlocks,
+    /// See [`time_marks::oldest_times`].
+    oldest_times: Vec<i64>,
+    /// Whether a remote has these commits.
+    pushed: HashMap<Oid, bool>,
+}
+
+impl Calculated {
+    /// Whether a remote has the commit.
+    pub(crate) fn is_pushed(&mut self, snap: &RepoSnapshot, oid: Oid) -> bool {
+        return *self.pushed.entry(oid).or_insert_with(|| {
+            return snap
+                .items_with(oid)
+                .iter()
+                .any(|item| return item.kind == ItemKind::RemoteBranch);
+        });
+    }
+
+    pub(crate) fn new(snap: &RepoSnapshot, masks: Vec<u64>) -> Self {
+        return Self {
+            labelled: snap
+                .commits
+                .iter()
+                .enumerate()
+                .filter(|(_, commit)| return !commit.refs.is_empty())
+                .map(|(position, _)| return CommitIndex::new(position))
+                .collect(),
+            lane_masks: graph::lane_masks(&snap.graph.rows, &masks, ACTIVE),
+            masks,
+            menu: MenuBlocks::default(),
+            oldest_times: time_marks::oldest_times(
+                snap.commits.iter().map(|commit| return commit.time),
+            ),
+            pushed: HashMap::new(),
+        };
+    }
+}
+
 /// The row of a worktree with changes that are not committed.
 pub(crate) struct UncommittedRow<'view> {
     pub color: Color32,
@@ -160,13 +212,9 @@ pub(crate) struct UncommittedRow<'view> {
 pub(crate) struct ViewState<'view> {
     /// What the user asks for: the menu of the commits, a double-click on a branch, or the drop of a commit on a button.
     pub action: &'view mut Option<ProjectAction>,
-    /// For each row, the masks of the lanes at its top.
-    pub lane_masks: &'view [Vec<u64>],
+    pub calculated: &'view mut Calculated,
     /// The commits that the user selected together, the last one first. Empty for one commit.
     pub marked: &'view mut Vec<Oid>,
-    /// For each row, bit k is set when the commit has the color k of the branches. The commits of the
-    /// main branch have none: they are gray. The bit [`ACTIVE`] is apart.
-    pub masks: &'view [u64],
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
     pub reveal: &'view mut Option<RowIndex>,
     pub scroll_to: &'view mut Option<RowIndex>,
@@ -631,6 +679,7 @@ impl<'view> Scene<'view> {
     fn new(
         ui: &egui::Ui,
         snap: &'view RepoSnapshot,
+        calculated: &Calculated,
         uncommitted: &'view [UncommittedRow<'view>],
     ) -> Self {
         let visuals = ui.visuals();
@@ -642,9 +691,10 @@ impl<'view> Scene<'view> {
             .map(BranchName::as_str)
             .collect();
         // As wide as the widest group: the graph does not move when the user scrolls
-        let (widest, tags_w) = snap
-            .commits
+        let (widest, tags_w) = calculated
+            .labelled
             .iter()
+            .filter_map(|commit| return snap.commits.get(commit.get()))
             .map(|commit| {
                 let SplitRefs { branches, tags } = split_refs(&commit.refs, &active_branches);
                 return (
@@ -665,16 +715,13 @@ impl<'view> Scene<'view> {
             graph_w: graph_w + COL_GAP,
             hover_fill: visuals.widgets.hovered.weak_bg_fill,
             mark_stroke: visuals.widgets.noninteractive.bg_stroke,
-            marks: time_marks::marks(
-                snap.commits.iter().map(|commit| return commit.time),
-                Timestamp::now().as_second(),
-            )
-            .into_iter()
-            .map(|(commit, text)| {
-                let row = commit.get().saturating_add(uncommitted.len());
-                return (RowIndex::new(row), text);
-            })
-            .collect(),
+            marks: time_marks::marks(&calculated.oldest_times, Timestamp::now().as_second())
+                .into_iter()
+                .map(|(commit, text)| {
+                    let row = commit.get().saturating_add(uncommitted.len());
+                    return (RowIndex::new(row), text);
+                })
+                .collect(),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
@@ -797,15 +844,14 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     }
     let ViewState {
         action,
-        lane_masks,
+        calculated,
         marked,
-        masks,
         reveal,
         scroll_to,
         selected,
         uncommitted,
     } = state;
-    let scene = Scene::new(ui, snap, uncommitted);
+    let scene = Scene::new(ui, snap, calculated, uncommitted);
     // The marks move when no event comes
     ui.ctx().request_repaint_after(MARK_UPDATE);
 
@@ -845,15 +891,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             let id = list.scope_id().with(("row", kind.key()));
             let area_response = list.interact(rect, id, Sense::click_and_drag());
             let response = area_response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            // A commit dropped on a branch goes on it
-            match &kind {
-                RowKind::Commit(commit) => {
-                    let mut commits = acted_on(commit.oid, marked);
-                    commits.reverse();
-                    drag::start(&response, snap, DragKind::Commits(commits));
-                }
-                RowKind::Uncommitted(_) => {}
-            }
+            drag_commits(&response, snap, kind, marked);
             if !list.is_rect_visible(rect) {
                 continue;
             }
@@ -877,12 +915,22 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
             }
 
-            *action =
-                row_menu(&response, snap, kind, selected, marked).or_else(|| return action.take());
-            let mask = masks.get(row.get()).copied().unwrap_or(0);
+            *action = row_menu(
+                &response,
+                snap,
+                &mut calculated.menu,
+                kind,
+                selected,
+                marked,
+            )
+            .or_else(|| return action.take());
+            let mask = calculated.masks.get(row.get()).copied().unwrap_or(0);
             let view = RowView {
                 is_hovered: response.hovered(),
-                lanes: lane_masks.get(row.get()).map_or_default(Vec::as_slice),
+                lanes: calculated
+                    .lane_masks
+                    .get(row.get())
+                    .map_or_default(Vec::as_slice),
                 mask,
                 painter,
                 rect,
@@ -971,6 +1019,18 @@ fn dashes(path: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
     return egui::Shape::dashed_line(path, stroke, DASH, DASH_GAP);
 }
 
+/// Drags the commit of a row, or the marked commits with it: a commit dropped on a branch goes on it.
+fn drag_commits(response: &egui::Response, snap: &RepoSnapshot, kind: RowKind<'_>, marked: &[Oid]) {
+    match kind {
+        RowKind::Commit(commit) => {
+            let mut commits = acted_on(commit.oid, marked);
+            commits.reverse();
+            drag::start(response, snap, DragKind::Commits(commits));
+        }
+        RowKind::Uncommitted(_) => {}
+    }
+}
+
 /// The start of a text, on one line.
 fn first_words(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().take(DESCRIPTION_WORDS).collect();
@@ -1020,10 +1080,11 @@ fn palette(colors: &[Color32], position: ColorIndex) -> Color32 {
         .unwrap_or(Color32::GRAY);
 }
 
-/// A number of rows or of columns, for a calculation in pixels. The maximum is 65 535: a history
-/// has 20 000 rows at most.
+/// A number of rows or of columns, for a calculation in pixels. An `f32` has no conversion from a `u32`: the two
+/// halves go one after the other.
 fn px(count: usize) -> f32 {
-    return f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+    let half = |part: usize| return f32::from(u16::try_from(part).unwrap_or(u16::MAX));
+    return half(count >> 16).mul_add(65_536.0, half(count & 0xFFFF));
 }
 
 /// The color of a label. `color` is the one of its commit. The tags have the color of the messages.
@@ -1055,6 +1116,7 @@ fn row_kind<'view>(
 fn row_menu(
     response: &egui::Response,
     snap: &RepoSnapshot,
+    menu: &mut MenuBlocks,
     kind: RowKind<'_>,
     selected: &mut Option<ChangeSet>,
     marked: &mut Vec<Oid>,
@@ -1068,12 +1130,12 @@ fn row_menu(
         marked.clear();
     }
     let commits = acted_on(commit.oid, marked);
-    if response.secondary_clicked() && !commit_menu::has_menu(snap, &commits) {
+    if response.secondary_clicked() && !menu.has_menu(snap, &commits) {
         return None;
     }
     let mut action = None;
-    response.context_menu(|menu| {
-        action = commit_menu::show(menu, snap, &commits);
+    response.context_menu(|ui| {
+        action = commit_menu::show(ui, snap, menu, &commits);
     });
     return action;
 }
@@ -1341,6 +1403,14 @@ mod tests {
         assert_eq!(first_words(&"a ".repeat(100)).len(), 79);
     }
 
+    #[test]
+    fn is_pushed_tells_if_a_remote_branch_has_the_commit() {
+        let snap = commit_menu::tests::snapshot();
+        let mut calculated = Calculated::new(&snap, Vec::new());
+        let of = |id: u8| return calculated.is_pushed(&snap, commit_menu::tests::oid(id));
+        assert_eq!([2, 4, 2].map(of), [true, false, true]);
+    }
+
     fn label(full: &str, kind: RefKind) -> RefLabel {
         return RefLabel {
             name: ref_name(full),
@@ -1424,6 +1494,18 @@ mod tests {
     }
 
     #[test]
+    fn px_gives_the_position_of_a_row_in_a_long_history() {
+        for (count, expected) in [
+            (0, 0.0),
+            (0xFFFF, 65_535.0),
+            (0x0001_0000, 65_536.0),
+            (1_000_000, 1_000_000.0_f32),
+        ] {
+            assert!((px(count) - expected).abs() < 0.5, "{count}");
+        }
+    }
+
+    #[test]
     fn split_refs_puts_active_then_local_branches_first_and_tags_apart() {
         let refs = vec![
             label("refs/remotes/origin/main", RefKind::RemoteBranch),
@@ -1494,9 +1576,8 @@ mod tests {
                 &shown.snap,
                 ViewState {
                     action: &mut action,
-                    lane_masks: &[],
+                    calculated: &mut Calculated::new(&shown.snap, Vec::new()),
                     marked: &mut Vec::new(),
-                    masks: &[],
                     reveal: &mut None,
                     scroll_to: &mut None,
                     selected: &mut shown.selected,

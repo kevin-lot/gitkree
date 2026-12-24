@@ -70,6 +70,7 @@ use crate::folder_picker::FolderPicker;
 use crate::graph_view::{
     self,
     ACTIVE,
+    Calculated,
 };
 use crate::icons;
 use crate::loaded::Loaded;
@@ -135,12 +136,10 @@ use gitkree_core::git::{
     self,
     CommitRow,
     Item,
-    ItemKind,
     LoadError,
     RepoSnapshot,
 };
 use gitkree_core::git_command::GitCommand;
-use gitkree_core::graph;
 use gitkree_core::names::{
     BranchName,
     RefName,
@@ -199,7 +198,6 @@ const FETCH_W: f32 = 80.0;
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
 const MARKED_ROWS: f32 = 8.0;
-const MAX_COMMITS: usize = 20_000;
 /// The space after the scroll bar of the sidebar: the border that changes the width would cover the bar.
 const SCROLL_GAP: f32 = theme::TINY;
 /// The name of the panel of the projects.
@@ -212,8 +210,8 @@ const SIDEBAR_MIN_W: f32 = 288.0;
 const SIDEBAR_W: f32 = 348.0;
 
 pub(crate) struct GitkreeApp {
-    /// project -> the colors of the rows, calculated one time for each load.
-    colors: HashMap<ProjectPath, Colors>,
+    /// project -> what its graph calculated for the last load.
+    calculated: HashMap<ProjectPath, Calculated>,
     /// project -> its last `git` commands, or the equivalent of what libgit2 did.
     commands: HashMap<ProjectPath, Vec<GitCommand>>,
     /// The dialog that is open.
@@ -273,9 +271,10 @@ impl GitkreeApp {
             system_theme.wait();
         }
         theme::choose(&cc.egui_ctx, saved.options.theme);
-        let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
+        let worker =
+            Worker::spawn(cc.egui_ctx.clone(), saved.options.history.commits()).or_error()?;
         let mut app = Self {
-            colors: HashMap::new(),
+            calculated: HashMap::new(),
             commands: HashMap::new(),
             saved,
             projects: Projects::default(),
@@ -640,13 +639,7 @@ impl GitkreeApp {
     /// Shows the graph, with the colors of the branches.
     fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
         self.check_marks(snap);
-        let colors = self.colors.entry(snap.path.clone()).or_insert_with(|| {
-            let masks = row_masks(snap);
-            return Colors {
-                lane_masks: graph::lane_masks(&snap.graph.rows, &masks, ACTIVE),
-                masks,
-            };
-        });
+        let calculated = calculated(&mut self.calculated, snap);
         let uncommitted = uncommitted_rows(snap, ui.visuals());
         let mut action = None;
         graph_view::show(
@@ -654,9 +647,8 @@ impl GitkreeApp {
             snap,
             graph_view::ViewState {
                 action: &mut action,
-                lane_masks: &colors.lane_masks,
+                calculated,
                 marked: &mut self.marked,
-                masks: &colors.masks,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 selected: &mut self.selected,
@@ -1126,7 +1118,7 @@ impl GitkreeApp {
             }
             self.worker.send(Request::Load(root.clone()));
         }
-        self.colors.remove(&root);
+        self.calculated.remove(&root);
         self.targets = None;
         // The change can correct an error: the details then ask for the files again
         self.files = self.files.take().filter(|files| {
@@ -1215,7 +1207,7 @@ impl GitkreeApp {
 
     fn remove_project(&mut self, path: &ProjectPath) {
         self.saved.projects.retain(|project| return project != path);
-        self.colors.remove(path);
+        self.calculated.remove(path);
         self.commands.remove(path);
         self.projects.remove(path);
         self.worker.send(Request::Forget(path.clone()));
@@ -1307,6 +1299,20 @@ impl GitkreeApp {
             ProjectAction::SwitchIn(worktree, full) => {
                 self.worker.send(Request::Switch(path, worktree, full));
             }
+        }
+    }
+
+    /// Keeps the options. A new limit of the history loads the projects again.
+    fn save_options(&mut self, options: Options) {
+        let is_same_history = options.history == self.saved.options.history;
+        self.saved.options = options;
+        if is_same_history {
+            return;
+        }
+        let limit = self.saved.options.history.commits();
+        self.worker.send(Request::LimitHistory(limit));
+        for project in self.saved.projects.clone() {
+            self.request_load(project);
         }
     }
 
@@ -1416,7 +1422,7 @@ impl GitkreeApp {
                     return;
                 }
             }
-            Some(window::Answer::Save(options)) => self.saved.options = options,
+            Some(window::Answer::Save(options)) => self.save_options(options),
         }
         self.dialog = None;
     }
@@ -1645,7 +1651,12 @@ impl GitkreeApp {
         theme::separator(ui);
         let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
         let draft = self.drafts.entry(folder.clone()).or_default();
-        let place = commit_place(snap, folder, draft.is_amend());
+        let known = calculated(&mut self.calculated, snap);
+        // Only an amend needs to know it
+        let is_amend = draft.is_amend();
+        let place = commit_place(snap, folder, |oid| {
+            return is_amend && known.is_pushed(snap, oid);
+        });
         // A change of the index during the hooks would go in the commit
         let can_stage = !draft.is_running();
         let lists = [
@@ -1851,13 +1862,6 @@ struct ChangeLabel {
     name: &'static str,
 }
 
-/// The colors of the rows of a project: bit k of a mask is the color k of the branches.
-struct Colors {
-    /// For each row, the masks of the lanes at its top.
-    lane_masks: Vec<Vec<u64>>,
-    masks: Vec<u64>,
-}
-
 /// The files that commits change together.
 struct CommitFiles {
     project: ProjectPath,
@@ -2004,6 +2008,16 @@ fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
     return found;
 }
 
+/// What the graph of a project calculated for the last load.
+fn calculated<'app>(
+    known: &'app mut HashMap<ProjectPath, Calculated>,
+    snap: &RepoSnapshot,
+) -> &'app mut Calculated {
+    return known
+        .entry(snap.path.clone())
+        .or_insert_with(|| return Calculated::new(snap, row_masks(snap)));
+}
+
 fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
     let (name, color) = match kind {
         ChangeKind::Added => ("Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
@@ -2096,19 +2110,11 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
     return button::copy(ui, &text, || return full);
 }
 
-/// The text after a number of commits that is cut.
-fn commit_limit(is_truncated: bool) -> String {
-    if is_truncated {
-        return format!(" (limited to {MAX_COMMITS})");
-    }
-    return String::new();
-}
-
-/// Where the commit of a worktree goes. Only an amend needs to know if a remote has the last commit.
+/// Where the commit of a worktree goes. `is_pushed` tells if a remote has the last commit.
 fn commit_place<'snap>(
     snap: &'snap RepoSnapshot,
     folder: &WorktreePath,
-    is_amend: bool,
+    is_pushed: impl FnOnce(Oid) -> bool,
 ) -> Place<'snap> {
     let worktree = match snap
         .worktrees
@@ -2123,11 +2129,7 @@ fn commit_place<'snap>(
         .and_then(|oid| return snap.commit(oid))
         .map(|commit| {
             return Last {
-                is_pushed: is_amend
-                    && snap
-                        .items_with(commit.oid)
-                        .iter()
-                        .any(|item| return item.kind == ItemKind::RemoteBranch),
+                is_pushed: is_pushed(commit.oid),
                 message: &commit.message,
                 oid: commit.oid,
             };
@@ -2525,8 +2527,11 @@ fn footer_text(snap: &RepoSnapshot) -> String {
         .and_then(git::WorktreeInfo::head_text)
         .unwrap_or("no commit");
     let count = snap.commits.len();
-    let limit = commit_limit(snap.truncated);
-    return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
+    let text = format!("{}   ·   {branch}   ·   {count} commits", snap.name);
+    if snap.truncated {
+        return format!("{text} (limited)");
+    }
+    return text;
 }
 
 /// Tells if the snapshot still has these changes.
@@ -3115,6 +3120,7 @@ mod tests {
         WorktreeInfo,
     };
     use gitkree_core::git_command;
+    use gitkree_core::graph;
     use gitkree_core::people::Person;
     use gitkree_core::reset::Order;
     use gitkree_core::settings::Settings;
@@ -3130,6 +3136,7 @@ mod tests {
         remote_name,
         tag_name,
     };
+    use crate::history_limit::HistoryLimit;
     use crate::screen::{
         Screen as _,
         Tested,
@@ -3469,6 +3476,22 @@ mod tests {
     }
 
     #[test]
+    fn a_new_limit_of_the_history_loads_the_projects_again() {
+        let folder = ProjectPath::new("/project");
+        let mut app = empty_app();
+        app.saved.projects.push(folder.clone());
+        let options = Options {
+            history: HistoryLimit::Commits20000,
+            ..Options::default()
+        };
+        app.save_options(options.clone());
+        assert_eq!(app.saved.options, options);
+        assert!(is_answered(&app, |response| {
+            return matches!(response, Response::Failed(path, _) if *path == folder);
+        }));
+    }
+
+    #[test]
     fn a_project_is_loading_after_a_retry() {
         let project = ProjectPath::new("/project");
         let mut app = empty_app();
@@ -3771,7 +3794,7 @@ mod tests {
 
     fn empty_app() -> GitkreeApp {
         return GitkreeApp {
-            colors: HashMap::new(),
+            calculated: HashMap::new(),
             commands: HashMap::new(),
             diff: None,
             dialog: None,
@@ -4025,7 +4048,7 @@ mod tests {
         snap.worktrees[0].head = Some(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(footer_text(&snap).contains("detached HEAD"));
         snap.truncated = true;
-        assert!(footer_text(&snap).ends_with(&format!("(limited to {MAX_COMMITS})")));
+        assert!(footer_text(&snap).ends_with("0 commits (limited)"));
         snap.worktrees.clear();
         assert!(footer_text(&snap).contains("no commit"));
     }

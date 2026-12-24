@@ -40,6 +40,18 @@ The gear opens the options.
 - Auto follows a change of the system at once. When the system gives no theme, Auto is dark.
 - A click on a choice shows the theme at once. "Save" keeps it. "Cancel" and Esc bring the old theme back.
 
+### Commits
+The options have the largest number of commits that each project loads. Each choice shows the memory and the time of a
+project of this size. The values are not exact, and a smaller project takes less.
+
+| Commits | Memory | Time |
+|---|---|---|
+| 20 000 | 50 MB | 0.5 s |
+| 100 000 (the default) | 200 MB | 1 s |
+| 1 000 000 | 1.5 GB | 10 s |
+
+"Save" loads the projects again when the number changes. The footer shows "(limited)" when a project has more commits.
+
 ## Examples
 Good: two switches are refused one after the other. The first refusal shows for 10 s, then the second one takes its
 place for 10 s.

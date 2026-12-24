@@ -20,6 +20,7 @@ use serde::{
     Serialize,
 };
 
+use crate::history_limit::HistoryLimit;
 use crate::name_field::NameField;
 use crate::theme::{
     self,
@@ -55,8 +56,23 @@ const CONTRASTS: [ListChoice<bool>; 2] = [
         value: true,
     },
 ];
-/// The width of the two lists.
-const LIST_W: f32 = 160.0;
+/// The numbers of commits that a project can load, the smallest first.
+const HISTORY_LIMITS: [ListChoice<HistoryLimit>; 3] = [
+    ListChoice {
+        text: HistoryLimit::Commits20000.text(),
+        value: HistoryLimit::Commits20000,
+    },
+    ListChoice {
+        text: HistoryLimit::Commits100000.text(),
+        value: HistoryLimit::Commits100000,
+    },
+    ListChoice {
+        text: HistoryLimit::Commits1000000.text(),
+        value: HistoryLimit::Commits1000000,
+    },
+];
+/// The width of the lists.
+const LIST_W: f32 = 240.0;
 /// The themes that the user can choose. The user set this order.
 const MODES: [ListChoice<ThemePreference>; 3] = [
     ListChoice {
@@ -116,6 +132,7 @@ impl Default for Example {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Options {
+    pub history: HistoryLimit,
     pub theme: Choice,
     /// The pattern of the folder of the new worktrees. None gives the pattern by default.
     pub worktrees: Option<String>,
@@ -141,6 +158,7 @@ impl Options {
 
 pub(crate) struct OptionsDialog {
     example: Example,
+    history: HistoryLimit,
     theme: Choice,
     /// The pattern of the folder of the new worktrees. Empty: the one by default.
     worktrees: NameField,
@@ -150,6 +168,7 @@ impl OptionsDialog {
     pub(crate) fn new(options: &Options, example: Example) -> Self {
         return Self {
             example,
+            history: options.history,
             theme: options.theme,
             worktrees: NameField::new(options.worktrees.clone().unwrap_or_else(|| {
                 return worktree_pattern::DEFAULT.to_owned();
@@ -173,6 +192,7 @@ impl OptionsDialog {
     fn options(&self) -> Options {
         let pattern = self.pattern();
         return Options {
+            history: self.history,
             theme: self.theme,
             worktrees: (pattern != worktree_pattern::DEFAULT).then(|| return pattern.to_owned()),
         };
@@ -204,9 +224,12 @@ impl Content for OptionsDialog {
         let is_contrast_clicked = choice_line(ui, "Contrast", &CONTRASTS, &mut has_contrast);
         self.theme = Choice::new(mode, has_contrast);
         theme::separator(ui);
+        let is_limit_clicked = choice_line(ui, "Commits", &HISTORY_LIMITS, &mut self.history);
+        ui.label(RichText::new("The most commits that each project loads.").weak());
+        theme::separator(ui);
         let id = egui::Id::unique("worktrees pattern");
         let is_inserted = pattern_line(ui, id, self.worktrees.text_mut());
-        if is_mode_clicked || is_contrast_clicked || is_inserted {
+        if is_mode_clicked || is_contrast_clicked || is_limit_clicked || is_inserted {
             self.worktrees.focus();
         }
         let field = self.worktrees.show_with(ui, |edit| {
@@ -356,8 +379,23 @@ mod tests {
         window.click_text("High");
         window.press(Key::Enter);
         let saved = Options {
+            history: HistoryLimit::default(),
             theme: Choice::LightContrast,
             worktrees: None,
+        };
+        assert_eq!(window.state_mut().answers(), [Answer::Save(saved)]);
+    }
+
+    #[test]
+    fn enter_saves_the_number_of_commits_that_the_user_chose() {
+        let opened = Window::new(OptionsDialog::new(&Options::default(), Example::default()));
+        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        window.click_text(HistoryLimit::Commits100000.text());
+        window.click_text(HistoryLimit::Commits1000000.text());
+        window.press(Key::Enter);
+        let saved = Options {
+            history: HistoryLimit::Commits1000000,
+            ..Options::default()
         };
         assert_eq!(window.state_mut().answers(), [Answer::Save(saved)]);
     }
@@ -383,6 +421,7 @@ mod tests {
     fn options_have_the_theme_that_the_dialog_shows() {
         let mut shown = OptionsDialog::new(
             &Options {
+                history: HistoryLimit::default(),
                 theme: Choice::Dark,
                 worktrees: None,
             },
@@ -420,6 +459,7 @@ mod tests {
     #[test]
     fn worktrees_pattern_ignores_a_folder_without_a_branch() {
         let options = Options {
+            history: HistoryLimit::default(),
             theme: Choice::default(),
             worktrees: Some("/trees".to_owned()),
         };
