@@ -1459,8 +1459,8 @@ mod tests {
     fn px_gives_the_position_of_a_row_in_a_long_history() {
         for (count, expected) in [
             (0, 0.0),
-            (65_535, 65_535.0),
-            (65_536, 65_536.0),
+            (0xFFFF, 65_535.0),
+            (0x0001_0000, 65_536.0),
             (1_000_000, 1_000_000.0_f32),
         ] {
             assert!((px(count) - expected).abs() < 0.5, "{count}");
