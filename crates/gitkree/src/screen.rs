@@ -44,6 +44,8 @@ pub(crate) trait Screen {
         self.click_at(self.center(wanted));
     }
 
+    fn double_click_at(&mut self, pos: Pos2);
+
     /// Moves the pointer with the button down, from a place to a different one, and keeps the button down.
     fn drag(&mut self, from: Pos2, to: Pos2);
 
@@ -96,6 +98,14 @@ impl<T, A> Tested<T, A> {
 }
 
 impl<State> Screen for Harness<'_, State> {
+    fn double_click_at(&mut self, pos: Pos2) {
+        // A frame of the harness takes a quarter of a second
+        self.ctx
+            .options_mut(|options| return options.input_options.max_double_click_delay = 5.0);
+        self.click_at(pos);
+        self.click_at(pos);
+    }
+
     fn drag(&mut self, from: Pos2, to: Pos2) {
         self.hover_at(from);
         self.drag_at(from);

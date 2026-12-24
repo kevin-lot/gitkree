@@ -3136,8 +3136,11 @@ mod tests {
 
     use crate::graph_view::branch_color;
     use gitkree_core::git::{
+        Divergence,
         ItemKind,
         LoadError,
+        RefKind,
+        RefLabel,
         Uncommitted,
         WorktreeInfo,
     };
@@ -3164,6 +3167,9 @@ mod tests {
         paint,
         show,
     };
+
+    /// The project of [`shop_app`].
+    const SHOP: &str = "/wt/shop";
 
     type Title<'path> = Harness<'path, Tested<Project, ProjectAction>>;
 
@@ -3319,6 +3325,47 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_on_a_branch_switches_to_it() {
+        for place in ["the sidebar", "the graph"] {
+            // A new window: more clicks in the same one are a triple click
+            let mut window = window(shop_app(|_| {}));
+            // The sidebar is painted first, and the graph last: the details also show the branch
+            let shown = window.rects("fix/typo");
+            let name = match place {
+                "the graph" => shown.last(),
+                _ => shown.first(),
+            };
+            window.double_click_at(name.unwrap().center());
+            let is_asked = is_answered(&window.state().data, |response| {
+                return matches!(response, Response::Switched(project, Err(_)) if project == Path::new(SHOP));
+            });
+            assert!(is_asked, "{place}");
+        }
+    }
+
+    #[test]
+    fn a_drop_on_delete_branch_waits_for_the_end_of_the_fetch() {
+        let mut window = window(shop_app(|_| {}));
+        let project = PathBuf::from(SHOP);
+        let mut drop_it = |is_fetching: bool| {
+            let fetching = is_fetching.then(|| return project.clone());
+            window.state_mut().data.fetching = fetching.into_iter().collect();
+            window.drag(window.center("new"), egui::pos2(600.0, 300.0));
+            let target = window.center("delete branch");
+            window.move_to(target);
+            window.release(target);
+            let app = &window.state().data;
+            return (
+                matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))),
+                app.notifications.texts().len(),
+                app.fetching.contains(&project),
+            );
+        };
+        assert_eq!(drop_it(true), (false, 1, true), "a text tells why");
+        assert_eq!(drop_it(false), (true, 1, true), "the plan does a fetch");
+    }
+
+    #[test]
     fn a_file_in_the_two_lists_opens_the_diff_of_its_list() {
         let folder = PathBuf::from("/repo");
         let mut snap = changed_snapshot(&folder, vec![changed_file("cart")]);
@@ -3357,6 +3404,27 @@ mod tests {
         );
         app.receive_snapshot(&project, empty_snapshot(&project));
         assert!(app.files.is_none(), "the error is cleared");
+    }
+
+    #[test]
+    fn a_force_push_waits_for_the_end_of_the_fetch() {
+        let mut window = window(shop_app(|snap| {
+            snap.items[0].divergence = Some(Divergence {
+                ahead: 2,
+                behind: 5,
+            });
+            snap.items[0].is_rewritten = true;
+        }));
+        let ahead = format!("{} 2", icons::AHEAD);
+        let arrow = window.center(&ahead);
+        window.state_mut().data.fetching.insert(PathBuf::from(SHOP));
+        window.move_to(arrow);
+        assert!(window.has_text(&format!("force push… {ahead}")));
+        window.click_at(arrow);
+        assert!(window.state().data.dialog.is_none());
+        window.state_mut().data.fetching.clear();
+        window.click_at(arrow);
+        assert!(matches!(window.state().data.dialog, Some(Dialog::Push(_))));
     }
 
     #[test]
@@ -3410,13 +3478,9 @@ mod tests {
             .receive(folder.clone(), Err(LoadError::NoMainWorktree));
         app.retry(folder.clone());
         assert!(matches!(app.projects.get(&folder), Some(Loaded::Loading)));
-        let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
-        let mut response = None;
-        while response.is_none() && Instant::now() < end {
-            thread::sleep(Duration::from_millis(10));
-            response = app.worker.next_response();
-        }
-        assert!(matches!(response, Some(Response::Failed(path, _)) if path == folder));
+        assert!(is_answered(&app, |response| {
+            return matches!(response, Response::Failed(path, _) if *path == folder);
+        }));
     }
 
     #[test]
@@ -3695,13 +3759,8 @@ mod tests {
 
     #[test]
     fn drop_of_a_commit_on_a_button_of_the_graph_opens_its_dialog() {
-        let mut snap = commit_menu::tests::snapshot();
-        snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
-        // As in the window: `repos` does not have the snapshot
-        let mut window = paint(egui::vec2(700.0, 500.0), empty_app(), |ui, app| {
-            app.graph(ui, &snap);
-        });
-        let row = window.center("message") + egui::vec2(0.0, theme::TITLE_H + theme::MEDIUM);
+        let mut window = window(shop_app(|_| {}));
+        let row = window.center("message 3");
         window.drag(row, row + egui::vec2(20.0, 20.0));
         let target = window.center("new branch");
         window.move_to(target);
@@ -3985,6 +4044,22 @@ mod tests {
             time: 0,
             wt_mask: 0,
         };
+    }
+
+    /// Waits for an answer of the worker: it proves what the app asked.
+    fn is_answered(app: &GitkreeApp, is_wanted: impl Fn(&Response) -> bool) -> bool {
+        let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
+        while Instant::now() < end {
+            if app
+                .worker
+                .next_response()
+                .is_some_and(|response| return is_wanted(&response))
+            {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        return false;
     }
 
     fn item(name: &str, worktree: Option<usize>) -> Item {
@@ -4402,6 +4477,30 @@ mod tests {
         assert_eq!(saved.active, None, "a drag is not a click");
     }
 
+    /// The app with one project that has commits, and with what `change` puts in it.
+    fn shop_app(change: impl FnOnce(&mut RepoSnapshot)) -> GitkreeApp {
+        let project = PathBuf::from(SHOP);
+        let mut snap = named_snapshot(&project);
+        snap.commits[1].refs = vec![RefLabel {
+            kind: RefKind::LocalBranch,
+            name: ref_name("refs/heads/fix/typo"),
+        }];
+        let mut remote = snap.items[0].clone();
+        remote.key = item_key("refs/remotes/origin/new");
+        remote.kind = ItemKind::RemoteBranch;
+        snap.items.push(remote);
+        for item in &mut snap.items {
+            item.name = item.full_name().unwrap().short().to_owned();
+        }
+        snap.settings.remotes = vec![remote_name("origin")];
+        change(&mut snap);
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        app.saved.active = Some(project.clone());
+        app.receive(Response::Loaded(project, Box::new(snap)));
+        return app;
+    }
+
     #[test]
     fn sidebar_opens_only_the_active_project() {
         let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
@@ -4721,6 +4820,26 @@ mod tests {
         // The last commit of the worktree is not in a branch: gray
         let gray = visuals.weak_text_color();
         assert_eq!(rows, [("main".to_owned(), gray, 1)]);
+    }
+
+    #[test]
+    fn the_menu_of_a_commit_changes_the_history_or_opens_a_dialog() {
+        let mut window = window(shop_app(|_| {}));
+        let mut choose = |action: &str| {
+            // The title of the details is painted before the graph
+            let row = window.rects("message 3").last().unwrap().center();
+            window.press_button(row, egui::PointerButton::Secondary);
+            window.click_text(action);
+        };
+        choose("Move up");
+        choose("Revert…");
+        let app = &window.state().data;
+        assert!(matches!(app.dialog, Some(Dialog::Rewrite(_))));
+        let is_asked = is_answered(app, |response| {
+            return matches!(response, Response::Rewritten(project, order, Err(_))
+                if project == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
+        });
+        assert!(is_asked);
     }
 
     /// The full window of the app.
