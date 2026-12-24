@@ -371,6 +371,8 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::branch_move;
+
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
@@ -573,7 +575,7 @@ mod tests {
             to: order.tip,
         };
         assert_eq!(moved.undo, Some(soft));
-        let refused = reset(&order, &Err(reset::Refusal::Moved)).text;
+        let refused = reset(&order, &Err(branch_move::Refusal::Moved.into())).text;
         assert!(refused.starts_with("No reset of feature: "), "{refused}");
     }
 

@@ -1,6 +1,7 @@
 //! The model of gitkree: it reads the repositories, calculates the graph, switches the branch of the
 //! main worktree, and writes the settings of the branches and of `origin`. It has no UI.
 
+pub mod branch_move;
 pub mod changes;
 pub mod checkout;
 pub mod colors;

@@ -24,9 +24,9 @@ data **and** a behaviour. One pull request for each item, and no change of the b
 7. **Message of a commit** ([0050](decision/0050-one-field-for-the-message-of-a-commit.md)): the text
    field of several lines, its height, its focus and Ctrl+Enter. `MessageField` is in the commit form, in the edit of a
    message, and in the dialog of a squash or of a revert. The code is written.
-8. **Move of a branch** (core): the branch, its old commit, its new commit and the text of the reflog.
-   `rebase::finish` already does it for 5 actions, but it is in `rebase.rs`, and `reset.rs` has its own copy of the
-   lock and of the check.
+8. **Move of a branch** (core, [0051](decision/0051-one-type-for-the-move-of-a-branch.md)): the branch, its old commit,
+   its new commit and the text of the reflog. `BranchMove` does it for the 6 actions that move a branch, with the files
+   of the worktree or without them. The code is written.
 
 Do not group these. They look the same, but they have no common behaviour:
 - the `Refusal` enums of the core: each one lists the errors of its own function;

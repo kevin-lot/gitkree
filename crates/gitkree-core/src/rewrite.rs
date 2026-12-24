@@ -12,6 +12,10 @@ use git2::{
 };
 use gitkree_exit::OrError as _;
 
+use crate::branch_move::{
+    self,
+    BranchMove,
+};
 use crate::checkout;
 use crate::git::{
     self,
@@ -49,6 +53,8 @@ pub enum Refusal {
     Git(#[source] git2::Error),
     #[error("it is the last commit of the branch")]
     Last,
+    #[error(transparent)]
+    Move(#[from] branch_move::Refusal),
     #[error("the message is empty")]
     NoMessage,
     #[error("the branch does not have this commit")]
@@ -102,7 +108,7 @@ pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
         .map_err(Refusal::Git)
         .or_error()?;
     if tip != order.tip {
-        return Err(Refusal::Rebase(RebaseRefusal::Moved));
+        return Err(Refusal::Move(branch_move::Refusal::Moved));
     }
     rebase::check_branch(&repo, &order.branch, tip).or_error()?;
     let Written { message, new_tip } = write(&repo, order).or_error()?;
@@ -111,7 +117,13 @@ pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
         None => {}
         Some(folder) => rebase::check_state(&folder, new_tip).or_error()?,
     }
-    rebase::finish(&repo, &order.branch, [tip, new_tip], &message).or_error()?;
+    let branch_move = BranchMove {
+        branch: &order.branch,
+        message: &message,
+        new: new_tip,
+        old: tip,
+    };
+    branch_move.with_files(&repo).or_error()?;
     return Ok(new_tip);
 }
 
@@ -478,7 +490,7 @@ mod tests {
         ));
         assert!(matches!(
             refused(two, Edit::MoveUp(one)),
-            Refusal::Rebase(RebaseRefusal::Moved)
+            Refusal::Move(branch_move::Refusal::Moved)
         ));
         let empty = Edit::Message {
             commit: two,

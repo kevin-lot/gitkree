@@ -15,18 +15,18 @@ use git2::{
     Repository,
     Signature,
     Sort,
-    Transaction,
 };
 use gitkree_exit::OrError as _;
 
+use crate::branch_move::{
+    self,
+    BranchMove,
+};
 use crate::changes::{
     self,
     FilesError,
 };
-use crate::checkout::{
-    self,
-    SwitchError,
-};
+use crate::checkout;
 use crate::git::{
     self,
     OpenError,
@@ -44,8 +44,6 @@ use crate::squash::{
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
-    #[error("cannot write the files: {0}")]
-    Checkout(#[source] SwitchError),
     #[error("{commit} has a conflict in: {}", .files.join(", "))]
     Conflict { commit: String, files: Vec<String> },
     #[error(transparent)]
@@ -57,6 +55,8 @@ pub enum Refusal {
     InProgress(&'static str),
     #[error("the branch has merge commits: rebase it with git")]
     Merges,
+    #[error(transparent)]
+    Move(#[from] branch_move::Refusal),
     #[error("a branch moved after the confirmation: start again")]
     Moved,
     #[error(transparent)]
@@ -114,8 +114,13 @@ pub fn apply(project: &Path, confirmed: &Plan) -> Result<Rebased, Refusal> {
     }
     let rebased = replay(&repo, confirmed).or_error()?;
     let message = format!("rebase: onto {} ({})", confirmed.onto, confirmed.onto_tip);
-    let tips = [confirmed.tip, rebased.new_tip];
-    finish(&repo, &confirmed.branch, tips, &message).or_error()?;
+    let branch_move = BranchMove {
+        branch: &confirmed.branch,
+        message: &message,
+        new: rebased.new_tip,
+        old: confirmed.tip,
+    };
+    branch_move.with_files(&repo).or_error()?;
     return Ok(rebased);
 }
 
@@ -173,44 +178,6 @@ pub(crate) fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
         return Err(Refusal::Uncommitted(folder.to_path_buf()));
     }
     return Ok(());
-}
-
-/// Puts the new files in the worktree of the branch, when it has one, then moves the branch from
-/// `old_tip` to `new_tip`. `message` goes in the reflog.
-pub(crate) fn finish(
-    repo: &Repository,
-    branch: &BranchName,
-    [old_tip, new_tip]: [Oid; 2],
-    message: &str,
-) -> Result<(), Refusal> {
-    let folder = match checkout::worktree_of(repo, branch) {
-        None => {
-            let lock = lock_branch(repo, branch, old_tip).or_error()?;
-            return move_branch(lock, branch, new_tip, message).map_err(Refusal::Git);
-        }
-        Some(folder) => folder,
-    };
-    let linked = git::open(&folder).or_error()?;
-    let commit = linked
-        .find_commit(new_tip)
-        .map_err(Refusal::Git)
-        .or_error()?;
-    // Before the files: a branch that cannot move must not leave the new files behind
-    let lock = lock_branch(&linked, branch, old_tip).or_error()?;
-    checkout::checkout(&linked, &commit)
-        .map_err(Refusal::Checkout)
-        .or_error()?;
-    return move_branch(lock, branch, new_tip, message).map_err(Refusal::Git);
-}
-
-/// Locks a ref: git cannot move it until the transaction ends.
-pub(crate) fn lock_ref<'repo>(
-    repo: &'repo Repository,
-    full: &RefName,
-) -> Result<Transaction<'repo>, git2::Error> {
-    let mut lock = repo.transaction().or_error()?;
-    lock.lock_ref(full.as_str()).or_error()?;
-    return Ok(lock);
 }
 
 /// The commits that the branch has and that `onto` does not have, the oldest first. `is_local` leaves
@@ -298,24 +265,6 @@ fn has_merge(repo: &Repository, commits: &[Oid]) -> Result<bool, git2::Error> {
     return Ok(false);
 }
 
-/// Locks the branch: git cannot move it until the end. It must still have the commit `tip`.
-fn lock_branch<'repo>(
-    repo: &'repo Repository,
-    branch: &BranchName,
-    tip: Oid,
-) -> Result<Transaction<'repo>, Refusal> {
-    let full = branch.full();
-    let lock = lock_ref(repo, &full).map_err(Refusal::Git).or_error()?;
-    let current = repo
-        .refname_to_id(full.as_str())
-        .map_err(Refusal::Git)
-        .or_error()?;
-    if current != tip {
-        return Err(Refusal::Moved);
-    }
-    return Ok(lock);
-}
-
 fn make_plan(repo: &Repository, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     if settings::is_in_progress(repo, branch) {
         return Err(Refusal::InProgress("rebase or a bisect"));
@@ -356,18 +305,6 @@ fn make_plan(repo: &Repository, branch: &BranchName, onto: &RefName) -> Result<P
         tip,
         written,
     });
-}
-
-/// Moves the branch that `lock` holds, and writes the reflog.
-fn move_branch(
-    mut lock: Transaction<'_>,
-    branch: &BranchName,
-    new_tip: Oid,
-    message: &str,
-) -> Result<(), git2::Error> {
-    lock.set_target(branch.full().as_str(), new_tip, None, message)
-        .or_error()?;
-    return lock.commit();
 }
 
 /// Writes the commits of the plan again, without the skipped ones.
@@ -558,7 +495,10 @@ mod tests {
         let old = tip(&repo, FEATURE);
         fs::write(repo.path().join("refs/heads/feature.lock"), "").unwrap();
         let error = rebase(&dir, "feature", MAIN).unwrap_err();
-        assert!(matches!(error, Refusal::Git(_)), "{error}");
+        assert!(
+            matches!(error, Refusal::Move(branch_move::Refusal::Git(_))),
+            "{error}"
+        );
         assert_eq!(tip(&repo, FEATURE), old);
         assert!(!dir.path().join("m").exists(), "a file of main");
         assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());

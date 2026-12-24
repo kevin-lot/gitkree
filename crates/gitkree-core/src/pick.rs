@@ -10,6 +10,10 @@ use git2::{
 };
 use gitkree_exit::OrError as _;
 
+use crate::branch_move::{
+    self,
+    BranchMove,
+};
 use crate::git::{
     self,
     OpenError,
@@ -30,6 +34,8 @@ pub enum Refusal {
     /// The parent to compare to is a choice of the user.
     #[error("the commit is a merge: cherry-pick it with git")]
     Merge,
+    #[error(transparent)]
+    Move(#[from] branch_move::Refusal),
     #[error(transparent)]
     Open(#[from] OpenError),
     #[error(transparent)]
@@ -78,7 +84,13 @@ pub fn apply(project: &Path, commits: &[Oid], branch: &BranchName) -> Result<Pic
         .map(|oid| return git::short_id(*oid))
         .collect();
     let message = format!("cherry-pick: {}", names.join(" "));
-    rebase::finish(&repo, branch, [old_tip, new_tip], &message).or_error()?;
+    let branch_move = BranchMove {
+        branch,
+        message: &message,
+        new: new_tip,
+        old: old_tip,
+    };
+    branch_move.with_files(&repo).or_error()?;
     return Ok(Picked { new_tip, old_tip });
 }
 

@@ -21,7 +21,8 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/delete_remote_branch.rs` | Deletes a branch of a remote: the plan, then the push. |
 | `gitkree-core/src/pull.rs` | Fetches, then moves a branch forward to its upstream, or gives the plan of its rebase. |
 | `gitkree-core/src/push.rs` | Pushes a branch to its upstream: the normal push, and the force push with its plan. |
-| `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, the new commits in memory, then the move of the branch. |
+| `gitkree-core/src/branch_move.rs` | Moves a branch to a commit, with the files of its worktree or without them: the lock, the check, the reflog. |
+| `gitkree-core/src/rebase.rs` | Rebases a branch: the plan, then the new commits in memory. |
 | `gitkree/src/message_edit.rs` | Changes the message of a commit in the details. |
 | `gitkree/src/message_field.rs` | The text field of a message: in the commit form, in the details, and in the dialog of a squash or of a revert. |
 | `gitkree-core/src/rewrite.rs` | Changes the commits of a branch: move, squash, message, revert. |
