@@ -282,8 +282,6 @@ mod tests {
         show,
     };
 
-    type Window = Harness<'static, Tested<MessageEdit, Answer>>;
-
     #[test]
     fn a_long_name_keeps_the_arrow_and_shows_in_a_tooltip() {
         let long = "feat/a-very-long-name-of-a-branch-for-the-cart-of-the-shop";
@@ -306,7 +304,7 @@ mod tests {
         });
         let (arrow, cancel) = (window.rect(icons::CHOICES), window.rect("Cancel"));
         assert!(arrow.right() < cancel.left(), "{arrow} {cancel}");
-        let is_whole = |shown: &Window| {
+        let is_whole = |shown: &Harness<'_, Tested<MessageEdit, Answer>>| {
             let texts = shown.painted();
             return texts
                 .iter()
@@ -353,7 +351,7 @@ mod tests {
     }
 
     /// Presses Ctrl+Enter, and gives the answers. A save has a spinner: its frames never stop.
-    fn enter(window: &mut Window) -> Vec<Answer> {
+    fn enter(window: &mut Harness<'_, Tested<MessageEdit, Answer>>) -> Vec<Answer> {
         window.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
         window.run_ok();
         return window.state_mut().answers();
@@ -415,7 +413,11 @@ mod tests {
         assert_eq!(enter(&mut window), [Answer::Save(order)]);
     }
 
-    fn window(edit: MessageEdit, targets: Vec<Target>, old: &'static str) -> Window {
+    fn window(
+        edit: MessageEdit,
+        targets: Vec<Target>,
+        old: &'static str,
+    ) -> Harness<'static, Tested<MessageEdit, Answer>> {
         return show(egui::vec2(360.0, 600.0), edit, move |ui, shown| {
             return shown.show(ui, &snapshot(), &targets, old);
         });

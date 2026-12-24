@@ -13,6 +13,10 @@ use crate::git::{
     ItemKey,
 };
 use crate::names::RemoteName;
+use crate::positions::{
+    ColorIndex,
+    ItemIndex,
+};
 use crate::settings::Settings;
 
 /// The number of the colors of the branches.
@@ -22,15 +26,15 @@ pub const COLOR_COUNT: usize = 12;
 /// others. `owners` has the positions of the items that own a commit.
 pub(crate) fn assign(
     items: &[Item],
-    owners: &HashSet<usize>,
+    owners: &HashSet<ItemIndex>,
     settings: &Settings,
-) -> Vec<Option<usize>> {
+) -> Vec<Option<ColorIndex>> {
     let names: Vec<Option<String>> = items
         .iter()
         .enumerate()
         .map(|(position, item)| {
             return owners
-                .contains(&position)
+                .contains(&ItemIndex::new(position))
                 .then(|| return shared_name(item, &settings.remotes));
         })
         .collect();
@@ -42,17 +46,17 @@ pub(crate) fn assign(
 }
 
 /// The number of a color, from the name of the branch: it is the same after each load.
-fn hashed(name: &str) -> usize {
+fn hashed(name: &str) -> ColorIndex {
     // FNV-1a: the same name gives the same number on each computer
     let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         return (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
     });
     let count = u64::try_from(COLOR_COUNT).unwrap_or(1);
-    return usize::try_from(hash.checked_rem(count).unwrap_or(0)).unwrap_or(0);
+    return ColorIndex::new(usize::try_from(hash.checked_rem(count).unwrap_or(0)).unwrap_or(0));
 }
 
 /// The numbers of the names. The first name with a number keeps it, and the others take the next free one.
-fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str, usize> {
+fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str, ColorIndex> {
     let mut found = HashMap::new();
     let mut taken = HashSet::new();
     let mut late = Vec::new();
@@ -69,8 +73,9 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
     }
     for name in late {
         let first = hashed(name);
-        let number = (first..COLOR_COUNT)
-            .chain(0..first)
+        let number = (first.get()..COLOR_COUNT)
+            .chain(0..first.get())
+            .map(ColorIndex::new)
             .find(|number| return !taken.contains(number))
             .unwrap_or(first);
         taken.insert(number);
@@ -84,7 +89,7 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
 fn shared_name(item: &Item, remotes: &[RemoteName]) -> String {
     let full = match &item.key {
         ItemKey::Ref(full) => full,
-        ItemKey::Worktree(folder) => return format!("worktree:{}", folder.display()),
+        ItemKey::Worktree(folder) => return format!("worktree:{folder}"),
     };
     // The name of a remote can have a `/`: the longest one wins
     return full
@@ -102,6 +107,7 @@ fn shared_name(item: &Item, remotes: &[RemoteName]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::names::Upstream;
     use git2::Oid;
 
     use super::*;
@@ -124,10 +130,10 @@ mod tests {
         .map(item);
         let settings = Settings {
             remotes: vec![remote_name("my/fork"), remote_name("origin")],
-            upstreams: HashMap::from([(branch_name("mine"), "origin/theirs".to_owned())]),
+            upstreams: HashMap::from([(branch_name("mine"), Upstream::new("origin/theirs"))]),
             ..Settings::default()
         };
-        let found = assign(&items, &HashSet::from([0, 1, 2, 3, 4]), &settings);
+        let found = assign(&items, &(0..5).map(ItemIndex::new).collect(), &settings);
         assert!(found.iter().all(Option::is_some), "{found:?}");
         assert_eq!([found[2], found[3]], [found[0]; 2], "the same name");
         assert_ne!(
@@ -140,7 +146,11 @@ mod tests {
     #[test]
     fn an_item_without_a_commit_takes_no_color() {
         let items = ["refs/heads/fix", "refs/heads/merged"].map(item);
-        let found = assign(&items, &HashSet::from([0]), &Settings::default());
+        let found = assign(
+            &items,
+            &HashSet::from([ItemIndex::new(0)]),
+            &Settings::default(),
+        );
         assert_eq!(found, [Some(hashed("fix")), None]);
     }
 
@@ -152,7 +162,8 @@ mod tests {
                 .collect();
         };
         let different = |count: usize| {
-            let found = assign(&named(count), &(0..count).collect(), &Settings::default());
+            let owners = (0..count).map(ItemIndex::new).collect();
+            let found = assign(&named(count), &owners, &Settings::default());
             assert_eq!(found.iter().flatten().count(), count);
             return found.into_iter().collect::<HashSet<_>>().len();
         };

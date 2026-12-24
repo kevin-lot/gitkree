@@ -48,10 +48,6 @@ mod worktree_dialog;
 mod worktree_pattern;
 
 use std::env;
-use std::path::{
-    Path,
-    PathBuf,
-};
 use std::process::ExitCode;
 use std::{
     fmt,
@@ -66,6 +62,7 @@ use gitkree_core::git::{
     self,
     LoadError,
 };
+use gitkree_core::paths::ProjectPath;
 use gitkree_exit::OrError as _;
 
 use crate::app::GitkreeApp;
@@ -99,8 +96,8 @@ enum CommandError {
     Window(#[source] eframe::Error),
 }
 
-fn dump(path: &Path) -> Result<(), CommandError> {
-    let snap = git::load(path, DUMP_COMMITS).or_error()?;
+fn dump(project: &ProjectPath) -> Result<(), CommandError> {
+    let snap = git::load(project, DUMP_COMMITS).or_error()?;
     let text = dump::text(&snap).map_err(CommandError::Dump).or_error()?;
     return console::print(&text).map_err(CommandError::Print);
 }
@@ -109,7 +106,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         // `gitkree --dump <path>`: prints the loaded model, with no GUI
-        Some("--dump") => dump(Path::new(args.get(1).map_or(".", String::as_str))),
+        Some("--dump") => dump(&ProjectPath::new(args.get(1).map_or(".", String::as_str))),
         Some("--version") => {
             console::print(&format!("gitkree {VERSION}\n")).map_err(CommandError::Print)
         }
@@ -144,7 +141,7 @@ fn show_window(args: Vec<String>) -> eframe::Result {
         options,
         // `gitkree path1 path2…` adds these repositories at startup
         Box::new(move |cc| {
-            let app = GitkreeApp::new(cc, args.iter().map(PathBuf::from)).or_error()?;
+            let app = GitkreeApp::new(cc, args.iter().map(ProjectPath::new)).or_error()?;
             return Ok(Box::new(app));
         }),
     );
@@ -157,7 +154,7 @@ mod tests {
     #[test]
     fn a_dump_of_a_folder_without_repository_is_a_load_error() {
         let dir = tempfile::TempDir::new().unwrap();
-        let error = dump(dir.path()).unwrap_err();
+        let error = dump(&ProjectPath::new(dir.path())).unwrap_err();
         assert!(
             matches!(error, CommandError::Load(LoadError::Open(_))),
             "{error}"

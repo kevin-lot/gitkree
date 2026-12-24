@@ -2,10 +2,6 @@
 //! changes nothing.
 
 use std::collections::BTreeSet;
-use std::path::{
-    Path,
-    PathBuf,
-};
 
 use git2::{
     Commit,
@@ -35,6 +31,12 @@ use crate::names::{
     BranchName,
     RefName,
 };
+use crate::paths::{
+    self,
+    ProjectPath,
+    RepoFilePath,
+    WorktreePath,
+};
 use crate::settings;
 use crate::squash::{
     self,
@@ -44,8 +46,11 @@ use crate::squash::{
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
-    #[error("{commit} has a conflict in: {}", .files.join(", "))]
-    Conflict { commit: String, files: Vec<String> },
+    #[error("{commit} has a conflict in: {}", paths::list(.files))]
+    Conflict {
+        commit: String,
+        files: Vec<RepoFilePath>,
+    },
     #[error(transparent)]
     Files(#[from] FilesError),
     #[error("git refuses: {}", .0.message())]
@@ -64,8 +69,8 @@ pub enum Refusal {
     /// libgit2 does not sign: the new commits would lose their signature.
     #[error("commit.gpgsign is on, and gitkree does not sign: rebase the branch with git")]
     Signed,
-    #[error("the worktree {} has changes that are not committed", .0.display())]
-    Uncommitted(PathBuf),
+    #[error("the worktree {0} has changes that are not committed")]
+    Uncommitted(WorktreePath),
     #[error("the two branches have no common commit")]
     Unrelated,
     /// libgit2 does not know this: the rebase would write wrong files.
@@ -106,7 +111,7 @@ pub struct Rebased {
 /// # Errors
 /// When a commit has a conflict, or when a branch moved after the plan. Nothing changes then.
 /// An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &Path, confirmed: &Plan) -> Result<Rebased, Refusal> {
+pub fn apply(project: &ProjectPath, confirmed: &Plan) -> Result<Rebased, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let current = make_plan(&repo, &confirmed.branch, &confirmed.onto).or_error()?;
     if current != *confirmed {
@@ -155,7 +160,7 @@ pub(crate) fn check_index(index: &Index, commit: &Commit<'_>) -> Result<(), Refu
 }
 
 /// Refuses a worktree whose state does not permit a write of its files.
-pub(crate) fn check_state(folder: &Path, onto: Oid) -> Result<(), Refusal> {
+pub(crate) fn check_state(folder: &WorktreePath, onto: Oid) -> Result<(), Refusal> {
     let repo = git::open(folder).or_error()?;
     match checkout::operation(repo.state()) {
         None => {}
@@ -172,10 +177,10 @@ pub(crate) fn check_state(folder: &Path, onto: Oid) -> Result<(), Refusal> {
 }
 
 /// Refuses a worktree that the rebase cannot write without a loss.
-pub(crate) fn check_worktree(folder: &Path, onto: Oid) -> Result<(), Refusal> {
+pub(crate) fn check_worktree(folder: &WorktreePath, onto: Oid) -> Result<(), Refusal> {
     check_state(folder, onto).or_error()?;
     if !changes::uncommitted_files(folder).or_error()?.is_empty() {
-        return Err(Refusal::Uncommitted(folder.to_path_buf()));
+        return Err(Refusal::Uncommitted(folder.clone()));
     }
     return Ok(());
 }
@@ -218,7 +223,7 @@ pub(crate) fn pick<'repo>(
 ///
 /// # Errors
 /// When the rebase is not possible, or not safe: see [`Refusal`].
-pub fn plan(project: &Path, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
+pub fn plan(project: &ProjectPath, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch, onto);
 }
@@ -246,12 +251,14 @@ pub(crate) fn tips(
 }
 
 /// The files in conflict of an index.
-fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
+fn conflicts(index: &Index) -> Result<Vec<RepoFilePath>, git2::Error> {
     let mut files = BTreeSet::new();
     for conflict in index.conflicts().or_error()? {
         let sides = conflict.or_error()?;
         let entry = sides.our.or(sides.their).or(sides.ancestor);
-        files.extend(entry.map(|side| return String::from_utf8_lossy(&side.path).into_owned()));
+        files.extend(entry.map(|side| {
+            return RepoFilePath::new(String::from_utf8_lossy(&side.path).into_owned());
+        }));
     }
     return Ok(files.into_iter().collect());
 }
@@ -478,12 +485,16 @@ mod tests {
             .unwrap();
         let error = rebase(&dir, "other", "refs/heads/rival").unwrap_err();
         assert!(
-            matches!(&error, Refusal::Conflict { commit: title, files } if title.ends_with("\"other\"") && files == &["a"]),
+            matches!(&error, Refusal::Conflict { commit: title, files } if title.ends_with("\"other\"") && files == &[RepoFilePath::new("a")]),
             "{error}"
         );
         assert_eq!(tip(&repo, "refs/heads/other"), next);
         assert_eq!(fs::read_to_string(dir.path().join("a")).unwrap(), "other");
-        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+        assert!(
+            changes::uncommitted_files(&WorktreePath::new(dir.path()))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -501,7 +512,11 @@ mod tests {
         );
         assert_eq!(tip(&repo, FEATURE), old);
         assert!(!dir.path().join("m").exists(), "a file of main");
-        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+        assert!(
+            changes::uncommitted_files(&WorktreePath::new(dir.path()))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -528,29 +543,49 @@ mod tests {
         let (folder, file) = tree.split_at(2);
         fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
         drop(repo);
-        let found = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
+        let found = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
         assert_eq!((found.skipped.len(), found.written.len()), (0, 1));
     }
 
     #[test]
     fn a_plan_counts_the_commits_that_a_remote_branch_has() {
         let TestRepository { dir, repo } = diverged();
-        let found = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
+        let found = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
         assert_eq!((found.written.len(), found.pushed), (2, 0));
         let first = repo.find_commit(found.tip).unwrap().parent_id(0).unwrap();
         repo.reference("refs/remotes/origin/feat/x", first, false, "test")
             .unwrap();
-        let pushed = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
+        let pushed = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
         assert_eq!((pushed.written.len(), pushed.pushed), (2, 1));
     }
 
     #[test]
     fn a_plan_that_is_old_is_refused() {
         let TestRepository { dir, repo } = diverged();
-        let old = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
+        let old = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
         let files = [text_file("a", "1"), text_file("f", "3")];
         let next = commit(&repo, FEATURE, "next", &files, &[old.tip]);
-        let error = apply(dir.path(), &old).unwrap_err();
+        let error = apply(&ProjectPath::new(dir.path()), &old).unwrap_err();
         assert!(matches!(error, Refusal::Moved), "{error}");
         assert_eq!(tip(&repo, FEATURE), next);
     }
@@ -570,7 +605,11 @@ mod tests {
         assert_eq!(after.committer().name().unwrap(), "Test");
         let text = |name: &str| return fs::read_to_string(dir.path().join(name)).unwrap();
         assert_eq!([text("f"), text("m")], ["2", "main"]);
-        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+        assert!(
+            changes::uncommitted_files(&WorktreePath::new(dir.path()))
+                .unwrap()
+                .is_empty()
+        );
         let log = repo.reflog(FEATURE).unwrap();
         assert_eq!(log.get(0).unwrap().id_old(), before.id(), "to undo it");
     }
@@ -591,7 +630,11 @@ mod tests {
             .unwrap();
         assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 2);
         assert_eq!(fs::read_to_string(folder.join("m")).unwrap(), "main");
-        assert!(changes::uncommitted_files(&folder).unwrap().is_empty());
+        assert!(
+            changes::uncommitted_files(&WorktreePath::new(&folder))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -608,9 +651,17 @@ mod tests {
         fs::remove_file(folder.join("new")).unwrap();
         assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 2);
         assert_eq!(fs::read_to_string(folder.join("m")).unwrap(), "main");
-        assert!(changes::uncommitted_files(&folder).unwrap().is_empty());
+        assert!(
+            changes::uncommitted_files(&WorktreePath::new(&folder))
+                .unwrap()
+                .is_empty()
+        );
         assert!(!dir.path().join("f").exists(), "the main worktree stays");
-        assert!(changes::uncommitted_files(dir.path()).unwrap().is_empty());
+        assert!(
+            changes::uncommitted_files(&WorktreePath::new(dir.path()))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -624,7 +675,12 @@ mod tests {
             text_file("m", "main"),
         ];
         commit(&repo, cart, "cart", &files, &[login]);
-        let found = plan(dir.path(), &branch_name("cart"), &ref_name(MAIN)).unwrap();
+        let found = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("cart"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
         let skipped: Vec<&str> = found
             .skipped
             .iter()
@@ -632,7 +688,12 @@ mod tests {
             .collect();
         assert_eq!(skipped, ["login", "fix"]);
         assert_eq!(found.written, ["cart"]);
-        assert_eq!(apply(dir.path(), &found).unwrap().commits, 1);
+        assert_eq!(
+            apply(&ProjectPath::new(dir.path()), &found)
+                .unwrap()
+                .commits,
+            1
+        );
         assert_eq!(messages(&repo, cart), ["cart", "after", "squash", "root"]);
     }
 
@@ -642,7 +703,12 @@ mod tests {
         // No signature: there is no new commit
         let mut config = repo.config().unwrap();
         config.set_bool("commit.gpgsign", true).unwrap();
-        let found = plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
+        let found = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
         assert_eq!((found.skipped.len(), found.written.len()), (2, 0));
         let squash = repo.find_commit(tip(&repo, MAIN)).unwrap().parent_id(0);
         assert_eq!(found.skipped[0].into, squash.unwrap());
@@ -654,7 +720,12 @@ mod tests {
     fn an_impossible_rebase_is_refused() {
         let TestRepository { dir, repo } = diverged();
         let refused = |branch: &str, onto: &str| {
-            return plan(dir.path(), &branch_name(branch), &ref_name(onto)).unwrap_err();
+            return plan(
+                &ProjectPath::new(dir.path()),
+                &branch_name(branch),
+                &ref_name(onto),
+            )
+            .unwrap_err();
         };
         let [main, feature] = [MAIN, FEATURE].map(|name| return tip(&repo, name));
         let root = repo.find_commit(main).unwrap().parent_id(0).unwrap();
@@ -696,9 +767,19 @@ mod tests {
             format!("{}\n", tip(&repo, FEATURE)),
         )
         .unwrap();
-        let error = plan(dir.path(), &branch_name("main"), &ref_name(FEATURE)).unwrap_err();
+        let error = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("main"),
+            &ref_name(FEATURE),
+        )
+        .unwrap_err();
         assert!(matches!(error, Refusal::InProgress("merge")), "{error}");
-        plan(dir.path(), &branch_name("feature"), &ref_name(MAIN)).unwrap();
+        plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            &ref_name(MAIN),
+        )
+        .unwrap();
     }
 
     fn commit(
@@ -770,8 +851,13 @@ mod tests {
     }
 
     fn rebase(dir: &TempDir, branch: &str, onto: &str) -> Result<usize, Refusal> {
-        let confirmed = plan(dir.path(), &branch_name(branch), &ref_name(onto)).or_error()?;
-        return apply(dir.path(), &confirmed).map(|done| return done.commits);
+        let confirmed = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name(branch),
+            &ref_name(onto),
+        )
+        .or_error()?;
+        return apply(&ProjectPath::new(dir.path()), &confirmed).map(|done| return done.commits);
     }
 
     /// A repository with a commit, on `main`.

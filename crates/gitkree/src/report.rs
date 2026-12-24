@@ -1,7 +1,5 @@
 //! The report of an action: its text, if it is an error, and what puts things back.
 
-use std::path::Path;
-
 use git2::Oid;
 
 use crate::drag::commits_name;
@@ -14,6 +12,7 @@ use gitkree_core::delete_remote_branch;
 use gitkree_core::fetch;
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
+use gitkree_core::paths::WorktreePath;
 use gitkree_core::pick::{
     self,
     Picked,
@@ -85,7 +84,7 @@ pub(crate) fn added(result: &Result<AddedWorktree, SwitchError>) -> Report {
     match result {
         Err(error) => return Report::failed(format!("No worktree: {error}")),
         Ok(added) => {
-            let folder = added.folder.display();
+            let folder = &added.folder;
             return Report::done(format!(
                 "Created the worktree {folder} for {}",
                 added.branch
@@ -247,8 +246,8 @@ pub(crate) fn rebased(plan: &Plan, result: &Result<Rebased, Refusal>) -> Report 
     }
 }
 
-pub(crate) fn removed(folder: &Path, result: &Result<(), worktree::Refusal>) -> Report {
-    let path = folder.display();
+pub(crate) fn removed(folder: &WorktreePath, result: &Result<(), worktree::Refusal>) -> Report {
+    let path = folder;
     match result {
         Err(refusal) => return Report::failed(format!("No removal of {path}: {refusal}")),
         Ok(()) => return Report::done(format!("Removed the worktree {path}")),
@@ -372,6 +371,7 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
 #[cfg(test)]
 mod tests {
     use gitkree_core::branch_move;
+    use gitkree_core::names::RemoteUrl;
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn removed_and_pruned_give_the_folder_and_the_count() {
-        let folder = Path::new("/dev/.worktrees/project-feature");
+        let folder = &WorktreePath::new("/dev/.worktrees/project-feature");
         assert_eq!(
             removed(folder, &Ok(())).text,
             "Removed the worktree /dev/.worktrees/project-feature"
@@ -598,10 +598,9 @@ mod tests {
 
     #[test]
     fn set_does_not_show_the_url() {
-        let change = Change::Origin("https://me:secret@example.invalid/a.git".to_owned());
+        let change =
+            Change::Origin(RemoteUrl::new("https://me:secret@example.invalid/a.git").unwrap());
         assert_eq!(set(&change, &Ok(())).text, "Changed the URL of origin");
-        let refused = set(&change, &Err(WriteError::InvalidUrl)).text;
-        assert!(!refused.contains("secret"), "{refused}");
     }
 
     #[test]

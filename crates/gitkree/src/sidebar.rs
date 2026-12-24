@@ -1,8 +1,8 @@
 //! The items of the open project in the sidebar: a section for each worktree with its branch, then one for the
 //! local branches that no worktree has, then one for each remote. The background of its title divides it from the one before.
 
+use gitkree_core::positions::WorktreeIndex;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
@@ -36,6 +36,10 @@ use crate::graph_view::branch_color;
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
+use gitkree_core::paths::{
+    RepoFilePath,
+    WorktreePath,
+};
 
 /// The size of the dot of a branch.
 pub(crate) const DOT_R: f32 = 4.0;
@@ -190,8 +194,7 @@ struct RowResponse {
 struct Slot<'snap> {
     /// None when the HEAD has no commit.
     item: Option<&'snap Item>,
-    /// The position of the worktree in the snapshot: 0 is the main worktree.
-    position: usize,
+    position: WorktreeIndex,
     worktree: &'snap WorktreeInfo,
 }
 
@@ -238,9 +241,9 @@ pub(crate) fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) 
 }
 
 /// The name of the folder of a path, or the full path when it has none.
-pub(crate) fn folder_name(path: &Path) -> String {
-    return path.file_name().map_or_else(
-        || return path.display().to_string(),
+pub(crate) fn folder_name(folder: &WorktreePath) -> String {
+    return folder.as_path().file_name().map_or_else(
+        || return folder.to_string(),
         |name| return name.to_string_lossy().into_owned(),
     );
 }
@@ -382,11 +385,11 @@ fn changes_badge(worktree: &WorktreeInfo) -> Option<Badge> {
 /// counts one time.
 fn changes_count(worktree: &WorktreeInfo) -> usize {
     let changes = &worktree.changes;
-    let mut paths: Vec<&Path> = changes
+    let mut paths: Vec<&RepoFilePath> = changes
         .staged
         .iter()
         .chain(&changes.unstaged)
-        .map(|file| return file.path.as_path())
+        .map(|file| return &file.path)
         .collect();
     paths.sort_unstable();
     paths.dedup();
@@ -448,7 +451,7 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
 
 /// What a click or a double-click on a row asks for. The double-click wins.
 fn item_action(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
-    let is_switch = response.double_clicked() && item.worktree != Some(0);
+    let is_switch = response.double_clicked() && item.worktree != Some(WorktreeIndex::MAIN);
     let switch = item
         .full_name()
         .filter(|_| return is_switch)
@@ -558,7 +561,8 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
         .iter()
         .enumerate()
         .filter(|(_, worktree)| return !worktree.prunable)
-        .map(|(position, worktree)| {
+        .map(|(place, worktree)| {
+            let position = WorktreeIndex::new(place);
             return Slot {
                 item: snap
                     .items
@@ -622,7 +626,11 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
     let onto = snap
         .items
         .iter()
-        .find_map(|other| return other.full_name().filter(|_| return other.name == *upstream))
+        .find_map(|other| {
+            return other
+                .full_name()
+                .filter(|_| return other.name == upstream.as_str());
+        })
         .or_none()?;
     return Some(PullOrder {
         branch,
@@ -865,7 +873,7 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Proj
 
 /// The badge at the end of the title of a slot: the main worktree tells that worktrees are missing.
 fn slot_badge(snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<Badge> {
-    return (slot.position == 0)
+    return (slot.position == WorktreeIndex::MAIN)
         .then(|| return prune_badge(missing_count(snap)))
         .flatten();
 }
@@ -877,9 +885,10 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let offer = drag::current(ui.ctx(), snap).and_then(|dragged| {
         return drag::worktree_offer(snap, &worktree.path, &dragged.kind);
     });
-    let folder = worktree.path.display().to_string();
+    let folder = worktree.path.to_string();
     // Only the main worktree has no drag: nothing removes it
-    let kind = (slot.position != 0).then(|| return DragKind::Worktree(worktree.path.clone()));
+    let kind = (slot.position != WorktreeIndex::MAIN)
+        .then(|| return DragKind::Worktree(worktree.path.clone()));
     let is_moved = kind
         .as_ref()
         .is_some_and(|kind| return is_dragged(ui, snap, kind));
@@ -914,7 +923,7 @@ fn slot_hint(slot: &Slot<'_>) -> String {
         .and_then(|item| return item.divergence)
         .map(divergence_hint);
     let lines: Vec<String> = [
-        Some(format!("Worktree: {}", slot.worktree.path.display())),
+        Some(format!("Worktree: {}", slot.worktree.path)),
         changes_hint(slot.worktree),
         upstream,
         slot.worktree.versus_main.map(versus_main_hint),
@@ -974,7 +983,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
 
 /// The title of a slot: a linked worktree has the name of its folder.
 fn slot_title(slot: &Slot<'_>) -> String {
-    if slot.position == 0 {
+    if slot.position == WorktreeIndex::MAIN {
         return MAIN_TITLE.to_owned();
     }
     return folder_name(&slot.worktree.path);
@@ -1071,7 +1080,7 @@ fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, 
 /// Shows what a drop on the title of a slot does, and gives its action after the drop.
 fn title_drop(
     ui: &egui::Ui,
-    folder: &Path,
+    folder: &WorktreePath,
     offer: Option<Offer>,
     title: &Title,
 ) -> Option<ProjectAction> {
@@ -1136,8 +1145,17 @@ fn versus_main_hint(divergence: Divergence) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::{
+        Upstream,
+        WorktreeName,
+    };
+    use gitkree_core::paths::{
+        GitFolder,
+        ProjectPath,
+    };
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
-    use std::path::PathBuf;
+
     use std::slice::from_ref;
 
     use egui_kittest::Harness;
@@ -1164,8 +1182,6 @@ mod tests {
         show,
     };
 
-    type Window = Harness<'static, Tested<RepoSnapshot, ProjectAction>>;
-
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
         let mut window = window(snapshot());
@@ -1190,7 +1206,10 @@ mod tests {
         };
         let switch = |to: &str| {
             let full = "refs/heads/fix".to_owned();
-            return Some(ProjectAction::SwitchIn(PathBuf::from(to), ref_name(&full)));
+            return Some(ProjectAction::SwitchIn(
+                WorktreePath::new(to),
+                ref_name(&full),
+            ));
         };
         let of_fix = [2, 2, 1];
         assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
@@ -1219,7 +1238,7 @@ mod tests {
             return ChangedFile {
                 kind: ChangeKind::Modified,
                 old_path: None,
-                path: PathBuf::from(path),
+                path: RepoFilePath::new(path),
             };
         };
         let mut found = worktree("main", false);
@@ -1296,7 +1315,7 @@ mod tests {
         let mut snap = snapshot();
         snap.settings
             .upstreams
-            .insert(branch_name("fix"), "origin/main".to_owned());
+            .insert(branch_name("fix"), Upstream::new("origin/main"));
         let mut badges = |ahead: usize, behind: usize, is_rewritten: bool| {
             snap.items[0].divergence = Some(Divergence { ahead, behind });
             snap.items[0].is_rewritten = is_rewritten;
@@ -1348,7 +1367,7 @@ mod tests {
             kind,
             name: item_name(key).to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
-            worktree,
+            worktree: worktree.map(WorktreeIndex::new),
         };
     }
 
@@ -1387,8 +1406,8 @@ mod tests {
         assert_eq!(
             slots,
             [
-                (0, Some(item_key("refs/heads/main"))),
-                (1, Some(item_key("/wt/spike"))),
+                (WorktreeIndex::MAIN, Some(item_key("refs/heads/main"))),
+                (WorktreeIndex::new(1), Some(item_key("/wt/spike"))),
             ],
             "a missing worktree has no slot"
         );
@@ -1420,7 +1439,7 @@ mod tests {
         snap.worktrees[1].changes.unstaged = vec![ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
-            path: PathBuf::from("a"),
+            path: RepoFilePath::new("a"),
         }];
         snap.worktrees.push(worktree("empty", false));
         let window = window(snap);
@@ -1445,7 +1464,7 @@ mod tests {
     #[test]
     fn pull_order_asks_for_a_rebase_only_with_commits_of_its_own() {
         let mut snap = snapshot();
-        let main = Some("origin/main".to_owned());
+        let main = Some(Upstream::new("origin/main"));
         snap.settings.upstreams = main
             .map(|upstream| return (branch_name("fix"), upstream))
             .into_iter()
@@ -1557,14 +1576,14 @@ mod tests {
         spike.changes.staged = vec![ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
-            path: PathBuf::from("a"),
+            path: RepoFilePath::new("a"),
         }];
         spike.versus_main = Some(Divergence::default());
         let mut branch = item("refs/heads/spike", ItemKind::Worktree, Some(1));
         branch.divergence = Some(Divergence::default());
         let slot = Slot {
             item: Some(&branch),
-            position: 1,
+            position: WorktreeIndex::new(1),
             worktree: &spike,
         };
         assert_eq!(
@@ -1587,7 +1606,7 @@ mod tests {
             window.release(end);
             return (kind, is_marked);
         };
-        let spike = DragKind::Worktree(PathBuf::from("/wt/spike"));
+        let spike = DragKind::Worktree(WorktreePath::new("/wt/spike"));
         assert_eq!(drag_from("spike"), (Some(spike), true));
         assert_eq!(drag_from(MAIN_TITLE), (None, false));
     }
@@ -1596,7 +1615,7 @@ mod tests {
         return RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::from("/wt/main/.git"),
+            git_dir: GitFolder::new("/wt/main/.git"),
             graph: graph::Layout::default(),
             index: HashMap::new(),
             items: vec![
@@ -1606,7 +1625,7 @@ mod tests {
                 item("/wt/spike", ItemKind::Worktree, Some(1)),
             ],
             name: "main".to_owned(),
-            path: PathBuf::from("/wt/main"),
+            path: ProjectPath::new("/wt/main"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -1659,7 +1678,7 @@ mod tests {
     fn title_name_stops_before_the_name_of_the_drop() {
         let long = "a-worktree-with-a-name-that-is-very-long-for-a-sidebar";
         let mut snap = snapshot();
-        snap.worktrees[1].path = PathBuf::from(format!("/wt/{long}"));
+        snap.worktrees[1].path = WorktreePath::new(format!("/wt/{long}"));
         let payload = drag::Dragged {
             holders: Vec::new(),
             kind: DragKind::Branch(ref_name("refs/heads/fix")),
@@ -1694,7 +1713,7 @@ mod tests {
         let origin = window.center("origin branches");
         window.move_to(origin);
         assert!(!window.has_text("edit url"), "no word");
-        let fills = |shown: &Window| {
+        let fills = |shown: &Harness<'_, Tested<RepoSnapshot, ProjectAction>>| {
             return shown
                 .output()
                 .shapes
@@ -1717,7 +1736,7 @@ mod tests {
         assert_eq!(fills(&window), 1, "only the background of the title");
     }
 
-    fn window(snap: RepoSnapshot) -> Window {
+    fn window(snap: RepoSnapshot) -> Harness<'static, Tested<RepoSnapshot, ProjectAction>> {
         return show(WINDOW, snap, |ui, shown| return project_items(ui, shown));
     }
 
@@ -1727,8 +1746,8 @@ mod tests {
             changes: WorktreeStatus::default(),
             head: None,
             locked: false,
-            name: name.to_owned(),
-            path: PathBuf::from(format!("/wt/{name}")),
+            name: WorktreeName::new(name.to_owned()),
+            path: WorktreePath::new(format!("/wt/{name}")),
             prunable,
             versus_main: None,
         };

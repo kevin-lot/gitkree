@@ -1,8 +1,6 @@
 //! Moves a local branch from one commit to another one, with a line in its reflog. A branch that is not at its old
 //! commit any more, or that a different process locks, stays where it is.
 
-use std::path::Path;
-
 use git2::{
     Oid,
     Repository,
@@ -19,6 +17,20 @@ use crate::git::{
     OpenError,
 };
 use crate::names::BranchName;
+use crate::paths::WorktreePath;
+
+/// Why a branch does not move.
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("cannot write the files: {0}")]
+    Checkout(#[source] SwitchError),
+    #[error("git refuses: {}", .0.message())]
+    Git(#[source] git2::Error),
+    #[error("the branch moved after the confirmation: start again")]
+    Moved,
+    #[error(transparent)]
+    Open(#[from] OpenError),
+}
 
 /// The move of a branch. The caller checks before that its worktree permits it.
 pub(crate) struct BranchMove<'order> {
@@ -48,7 +60,7 @@ impl BranchMove<'_> {
         }
     }
 
-    fn in_worktree(&self, folder: &Path) -> Result<(), Refusal> {
+    fn in_worktree(&self, folder: &WorktreePath) -> Result<(), Refusal> {
         let linked = git::open(folder).or_error()?;
         let commit = linked
             .find_commit(self.new)
@@ -87,19 +99,6 @@ impl BranchMove<'_> {
     }
 }
 
-/// Why a branch does not move.
-#[derive(Debug, thiserror::Error)]
-pub enum Refusal {
-    #[error("cannot write the files: {0}")]
-    Checkout(#[source] SwitchError),
-    #[error("git refuses: {}", .0.message())]
-    Git(#[source] git2::Error),
-    #[error("the branch moved after the confirmation: start again")]
-    Moved,
-    #[error(transparent)]
-    Open(#[from] OpenError),
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -111,12 +110,12 @@ mod tests {
         history,
     };
 
+    type Run = fn(&BranchMove<'_>, &Repository) -> Result<(), Refusal>;
+
     const RUNS: [Run; 2] = [
         |order, repo| return order.branch_only(repo),
         |order, repo| return order.with_files(repo),
     ];
-
-    type Run = fn(&BranchMove<'_>, &Repository) -> Result<(), Refusal>;
 
     #[test]
     fn a_branch_moves_with_its_files_or_without_them() {

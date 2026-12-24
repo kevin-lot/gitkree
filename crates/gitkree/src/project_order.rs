@@ -1,10 +1,5 @@
 //! The order of the projects in the sidebar: the user drags the title of a project between two others.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui::{
     self,
     CursorIcon,
@@ -13,6 +8,7 @@ use eframe::egui::{
 };
 
 use crate::theme;
+use gitkree_core::paths::ProjectPath;
 
 /// The width of the line that shows the new place.
 const LINE_W: f32 = 2.0;
@@ -24,17 +20,17 @@ const SCROLL_STEP: f32 = 8.0;
 pub(crate) struct Dragged {
     /// The name next to the pointer.
     pub name: String,
-    pub project: PathBuf,
+    pub project: ProjectPath,
 }
 
 /// The new place of a project in the list.
 pub(crate) struct Move {
     pub place: usize,
-    pub project: PathBuf,
+    pub project: ProjectPath,
 }
 
 /// Puts a project at a place of the list: the place 0 is before the first project.
-pub(crate) fn move_to(projects: &mut Vec<PathBuf>, project: &Path, place: usize) {
+pub(crate) fn move_to(projects: &mut Vec<ProjectPath>, project: &ProjectPath, place: usize) {
     let from = match projects.iter().position(|path| return path == project) {
         None => return,
         Some(from) => from,
@@ -49,7 +45,7 @@ pub(crate) fn move_to(projects: &mut Vec<PathBuf>, project: &Path, place: usize)
 /// the projects on the screen, and `side` is the place where a drop counts.
 pub(crate) fn show(
     ui: &egui::Ui,
-    projects: &[PathBuf],
+    projects: &[ProjectPath],
     rows: &[Rangef],
     side: egui::Rect,
 ) -> Option<Move> {
@@ -77,11 +73,11 @@ pub(crate) fn show(
 }
 
 /// Starts the drag of a project from its title.
-pub(crate) fn start(title: &egui::Response, name: &str, project: &Path) {
+pub(crate) fn start(title: &egui::Response, name: &str, project: &ProjectPath) {
     if title.drag_started() {
         title.dnd_set_drag_payload(Dragged {
             name: name.to_owned(),
-            project: project.to_path_buf(),
+            project: project.clone(),
         });
     }
     if title.dragged() {
@@ -128,15 +124,15 @@ mod tests {
 
     #[test]
     fn a_drag_near_the_bottom_scrolls_a_long_list() {
-        let projects: Vec<PathBuf> = (0..40_u8)
-            .map(|name| return PathBuf::from(name.to_string()))
+        let projects: Vec<ProjectPath> = (0..40_u8)
+            .map(|name| return ProjectPath::new(name.to_string()))
             .collect();
         let mut window = paint(egui::vec2(200.0, 300.0), 0.0, |ui, offset| {
             egui::DragAndDrop::set_payload(
                 ui.ctx(),
                 Dragged {
                     name: "0".to_owned(),
-                    project: PathBuf::from("0"),
+                    project: ProjectPath::new("0"),
                 },
             );
             let side = ui.max_rect();
@@ -162,11 +158,11 @@ mod tests {
     #[test]
     fn move_to_puts_the_project_at_the_line() {
         let moved = |name: &str, place| {
-            let mut projects = ["a", "b", "c"].map(PathBuf::from).to_vec();
-            move_to(&mut projects, Path::new(name), place);
+            let mut projects = ["a", "b", "c"].map(ProjectPath::new).to_vec();
+            move_to(&mut projects, &ProjectPath::new(name), place);
             return projects
                 .iter()
-                .map(|path| return path.display().to_string())
+                .map(|path| return path.to_string())
                 .collect::<String>();
         };
         assert_eq!(moved("a", 3), "bca", "last");

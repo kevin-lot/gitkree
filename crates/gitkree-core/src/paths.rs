@@ -1,0 +1,124 @@
+//! The folders and the files that identify something, each kind with its type: the compiler refuses one in the
+//! place of another. A path of git or of the user can be anything: the types check nothing.
+
+use std::fmt::{
+    self,
+    Display,
+    Formatter,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+/// A folder where git keeps its data: the common `.git` folder of a project, or the one of a linked
+/// worktree.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GitFolder(PathBuf);
+
+impl GitFolder {
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        return &self.0;
+    }
+
+    pub fn new<P>(path: P) -> Self
+    where
+        P: Into<PathBuf>,
+    {
+        return Self(path.into());
+    }
+}
+
+impl Display for GitFolder {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return self.0.display().fmt(f);
+    }
+}
+
+/// The folder of a project: the root of its main worktree, or the folder that the user chose.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, serde::Serialize,
+)]
+#[serde(transparent)]
+pub struct ProjectPath(PathBuf);
+
+impl ProjectPath {
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        return &self.0;
+    }
+
+    /// The main worktree of the project.
+    #[must_use]
+    pub fn main_worktree(&self) -> WorktreePath {
+        return WorktreePath(self.0.clone());
+    }
+
+    pub fn new<P>(path: P) -> Self
+    where
+        P: Into<PathBuf>,
+    {
+        return Self(path.into());
+    }
+}
+
+impl Display for ProjectPath {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return self.0.display().fmt(f);
+    }
+}
+
+/// The path of a file in its repository, such as `src/main.rs`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RepoFilePath(PathBuf);
+
+impl RepoFilePath {
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        return &self.0;
+    }
+
+    pub fn new<P>(path: P) -> Self
+    where
+        P: Into<PathBuf>,
+    {
+        return Self(path.into());
+    }
+}
+
+impl Display for RepoFilePath {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return self.0.display().fmt(f);
+    }
+}
+
+/// The root folder of a worktree, the main one or a linked one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WorktreePath(PathBuf);
+
+impl WorktreePath {
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        return &self.0;
+    }
+
+    pub fn new<P>(path: P) -> Self
+    where
+        P: Into<PathBuf>,
+    {
+        return Self(path.into());
+    }
+}
+
+impl Display for WorktreePath {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return self.0.display().fmt(f);
+    }
+}
+
+/// The files in one text, for the message of a refusal.
+pub(crate) fn list(files: &[RepoFilePath]) -> String {
+    let texts: Vec<String> = files.iter().map(ToString::to_string).collect();
+    return texts.join(", ");
+}

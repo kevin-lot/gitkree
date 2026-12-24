@@ -1313,6 +1313,7 @@ version = "0.0.0"
 dependencies = [
  "git2",
  "gitkree-exit",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
 ]

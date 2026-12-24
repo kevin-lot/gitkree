@@ -1,6 +1,7 @@
 //! Finds the commits of a branch whose changes are already in a different branch.
 //! A squash merge writes other ids: the same squash, in memory, must give the same files.
 
+use crate::paths::RepoFilePath;
 use std::collections::BTreeSet;
 use std::slice;
 
@@ -29,7 +30,7 @@ pub struct Skipped {
 /// The first commits of a branch, as one change.
 struct Prefix<'repo> {
     /// The files that they change.
-    paths: BTreeSet<Vec<u8>>,
+    paths: BTreeSet<RepoFilePath>,
     tree: Tree<'repo>,
 }
 
@@ -69,14 +70,14 @@ fn changed_paths(
     repo: &Repository,
     old: &Tree<'_>,
     new: &Tree<'_>,
-) -> Result<BTreeSet<Vec<u8>>, git2::Error> {
+) -> Result<BTreeSet<RepoFilePath>, git2::Error> {
     let diff = repo
         .diff_tree_to_tree(Some(old), Some(new), None)
         .or_error()?;
     return Ok(diff
         .deltas()
         .flat_map(|delta| return [delta.old_file(), delta.new_file()])
-        .filter_map(|file| return file.path_bytes().map(<[u8]>::to_vec))
+        .filter_map(|file| return file.path().map(RepoFilePath::new))
         .collect());
 }
 

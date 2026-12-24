@@ -21,12 +21,16 @@ use eframe::egui::{
         TextWrapping,
     },
 };
+use gitkree_core::positions::{
+    ColorIndex,
+    LaneIndex,
+    RowIndex,
+};
 use std::collections::{
     BTreeMap,
     HashSet,
 };
 use std::f32::consts::TAU;
-use std::path::Path;
 use std::time::Duration;
 
 use git2::Oid;
@@ -62,6 +66,7 @@ use crate::{
     theme,
     time_marks,
 };
+use gitkree_core::paths::WorktreePath;
 
 /// The bit of a mask for the commits of a branch that a worktree has. The bits of the colors are before it.
 pub(crate) const ACTIVE: u64 = 1 << 63;
@@ -145,9 +150,9 @@ pub(crate) struct UncommittedRow<'view> {
     pub color: Color32,
     /// The number of the files.
     pub count: usize,
-    pub folder: &'view Path,
+    pub folder: &'view WorktreePath,
     /// The row where the line to the last commit ends.
-    pub line_end: usize,
+    pub line_end: RowIndex,
     /// The name of the worktree, as in the sidebar.
     pub name: &'view str,
 }
@@ -163,8 +168,8 @@ pub(crate) struct ViewState<'view> {
     /// main branch have none: they are gray. The bit [`ACTIVE`] is apart.
     pub masks: &'view [u64],
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
-    pub reveal: &'view mut Option<usize>,
-    pub scroll_to: &'view mut Option<usize>,
+    pub reveal: &'view mut Option<RowIndex>,
+    pub scroll_to: &'view mut Option<RowIndex>,
     pub selected: &'view mut Option<ChangeSet>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
@@ -181,7 +186,7 @@ impl RowKind<'_> {
     fn change_set(self) -> ChangeSet {
         match self {
             Self::Commit(commit) => return ChangeSet::Commit(commit.oid),
-            Self::Uncommitted(changes) => return ChangeSet::Worktree(changes.folder.to_path_buf()),
+            Self::Uncommitted(changes) => return ChangeSet::Worktree(changes.folder.clone()),
         }
     }
 
@@ -225,7 +230,7 @@ impl RowKind<'_> {
     fn key(self) -> String {
         match self {
             Self::Commit(commit) => return commit.oid.to_string(),
-            Self::Uncommitted(changes) => return changes.folder.display().to_string(),
+            Self::Uncommitted(changes) => return changes.folder.to_string(),
         }
     }
 }
@@ -281,13 +286,13 @@ struct RowView<'view> {
     mask: u64,
     painter: egui::Painter,
     rect: Rect,
-    row: usize,
+    row: RowIndex,
 }
 
 impl RowView<'_> {
     /// The mask of a lane at the top of the row.
-    fn lane_mask(&self, lane: usize) -> u64 {
-        return self.lanes.get(lane).copied().unwrap_or(0);
+    fn lane_mask(&self, lane: LaneIndex) -> u64 {
+        return self.lanes.get(lane.get()).copied().unwrap_or(0);
     }
 
     /// Writes a text in a column of the row.
@@ -315,7 +320,7 @@ struct Scene<'view> {
     /// The line of a time mark.
     mark_stroke: Stroke,
     /// For each row below a time mark, the text of the mark.
-    marks: BTreeMap<usize, String>,
+    marks: BTreeMap<RowIndex, String>,
     panel_fill: Color32,
     /// The columns of labels go on a layer over the rows.
     popup: egui::Painter,
@@ -327,7 +332,7 @@ struct Scene<'view> {
     text_color: Color32,
     uncommitted: &'view [UncommittedRow<'view>],
     /// The lane of the line that starts at each uncommitted row.
-    uncommitted_lanes: Vec<Option<usize>>,
+    uncommitted_lanes: Vec<Option<LaneIndex>>,
     visuals: egui::Visuals,
     weak_color: Color32,
 }
@@ -401,8 +406,9 @@ impl<'view> Scene<'view> {
     /// Draws the lanes of a row. The lanes after [`MAX_LANES`] are cut: they must not cover the texts.
     fn draw_lanes(&self, view: &RowView<'_>, graph: &Row) {
         let painter = self.graph_painter(view);
-        let top = |lane: usize| return Pos2::new(self.lane_x(view, lane), view.rect.top());
-        let bottom = |lane: usize| return Pos2::new(self.lane_x(view, lane), view.rect.bottom());
+        let top = |lane: LaneIndex| return Pos2::new(self.lane_x(view, lane), view.rect.top());
+        let bottom =
+            |lane: LaneIndex| return Pos2::new(self.lane_x(view, lane), view.rect.bottom());
         let node = self.node(view, graph);
 
         let passing = graph
@@ -580,7 +586,7 @@ impl<'view> Scene<'view> {
     }
 
     /// A line that comes from the top of the row in a lane.
-    fn lane_segment(&self, view: &RowView<'_>, lane: usize, start: Pos2, end: Pos2) -> Segment {
+    fn lane_segment(&self, view: &RowView<'_>, lane: LaneIndex, start: Pos2, end: Pos2) -> Segment {
         match self.uncommitted_color(view.row, lane) {
             None => return self.mask_segment(view.lane_mask(lane), start, end),
             Some(color) => {
@@ -597,8 +603,8 @@ impl<'view> Scene<'view> {
     }
 
     /// The middle of a lane.
-    fn lane_x(&self, view: &RowView<'_>, lane: usize) -> f32 {
-        return view.rect.left() + self.branches_w + px(lane) * LANE_W + LANE_W / 2.0;
+    fn lane_x(&self, view: &RowView<'_>, lane: LaneIndex) -> f32 {
+        return view.rect.left() + self.branches_w + px(lane.get()) * LANE_W + LANE_W / 2.0;
     }
 
     /// The first color of a mask, or gray when the mask is empty: the main branch.
@@ -608,7 +614,7 @@ impl<'view> Scene<'view> {
             return self.weak_color;
         }
         let slot = usize::try_from(color.trailing_zeros()).unwrap_or(0);
-        return branch_color(&self.visuals, slot);
+        return branch_color(&self.visuals, ColorIndex::new(slot));
     }
 
     fn mask_segment(&self, mask: u64, start: Pos2, end: Pos2) -> Segment {
@@ -664,7 +670,10 @@ impl<'view> Scene<'view> {
                 Timestamp::now().as_second(),
             )
             .into_iter()
-            .map(|(row, text)| return (row.saturating_add(uncommitted.len()), text))
+            .map(|(commit, text)| {
+                let row = commit.get().saturating_add(uncommitted.len());
+                return (RowIndex::new(row), text);
+            })
             .collect(),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
@@ -696,7 +705,7 @@ impl<'view> Scene<'view> {
 
     /// A line that goes from the node of the row to a parent.
     fn node_segment(&self, view: &RowView<'_>, mask: u64, start: Pos2, end: Pos2) -> Segment {
-        match self.uncommitted.get(view.row) {
+        match self.uncommitted.get(view.row.get()) {
             None => return self.mask_segment(mask, start, end),
             Some(uncommitted) => {
                 return Segment {
@@ -711,15 +720,26 @@ impl<'view> Scene<'view> {
         }
     }
 
+    /// The background of a row. The selection comes before the pointer.
+    const fn row_fill(&self, is_marked: bool, is_hovered: bool) -> Color32 {
+        match (is_marked, is_hovered) {
+            (true, _) => return self.selected_fill,
+            (false, true) => return self.hover_fill,
+            (false, false) => return Color32::TRANSPARENT,
+        }
+    }
+
     /// The color of the uncommitted changes whose line is in this lane at the top of the row.
-    fn uncommitted_color(&self, row: usize, lane: usize) -> Option<Color32> {
+    fn uncommitted_color(&self, row: RowIndex, lane: LaneIndex) -> Option<Color32> {
         return self
             .uncommitted
             .iter()
             .zip(&self.uncommitted_lanes)
             .enumerate()
             .find(|(start, (uncommitted, line_lane))| {
-                return **line_lane == Some(lane) && *start < row && row <= uncommitted.line_end;
+                return **line_lane == Some(lane)
+                    && *start < row.get()
+                    && row <= uncommitted.line_end;
             })
             .map(|(_, (uncommitted, _))| return uncommitted.color);
     }
@@ -743,11 +763,11 @@ struct SplitRefs<'refs> {
 }
 
 /// The color k of the branches.
-pub(crate) fn branch_color(visuals: &egui::Visuals, slot: usize) -> Color32 {
+pub(crate) fn branch_color(visuals: &egui::Visuals, color: ColorIndex) -> Color32 {
     if visuals.dark_mode {
-        return theme::contrasted(visuals, palette(&BRANCH_COLORS_DARK, slot));
+        return theme::contrasted(visuals, palette(&BRANCH_COLORS_DARK, color));
     }
-    return theme::contrasted(visuals, palette(&BRANCH_COLORS_LIGHT, slot));
+    return theme::contrasted(visuals, palette(&BRANCH_COLORS_LIGHT, color));
 }
 
 /// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
@@ -799,7 +819,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     match scroll_to.take() {
         None => {}
         Some(row) => {
-            let target = (px(row) * ROW_H - ui.available_height() / 3.0).max(0.0);
+            let target = (px(row.get()) * ROW_H - ui.available_height() / 3.0).max(0.0);
             area = area.vertical_scroll_offset(target);
         }
     }
@@ -807,13 +827,16 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     let shown = area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
         match reveal.take() {
             None => {}
-            Some(row) => reveal_row(list, range.start, row, ROW_H),
+            Some(row) => reveal_row(list, range.start, row.get(), ROW_H),
         }
         // As wide as the view: the ages are at its right end
         let least = scene.branches_w + scene.graph_w + MESSAGE_MIN_W + scene.tags_w + MARK_W;
         let width = list.available_width().max(least);
-        for row in range {
-            let (kind, graph) = match (row_kind(snap, uncommitted, row), snap.graph.rows.get(row)) {
+        for row in range.map(RowIndex::new) {
+            let (kind, graph) = match (
+                row_kind(snap, uncommitted, row),
+                snap.graph.rows.get(row.get()),
+            ) {
                 (Some(kind), Some(graph)) => (kind, graph),
                 (None, _) | (_, None) => continue,
             };
@@ -836,11 +859,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
             }
             let painter = list.painter_at(rect);
             let is_marked = kind.is_selected(selected.as_ref()) || kind.is_marked(marked);
-            let fill = match (is_marked, response.hovered()) {
-                (true, _) => scene.selected_fill,
-                (false, true) => scene.hover_fill,
-                (false, false) => Color32::TRANSPARENT,
-            };
+            let fill = scene.row_fill(is_marked, response.hovered());
             painter.rect_filled(rect, CornerRadius::ZERO, fill);
             if response.clicked() {
                 let modifiers = list.input(|input| return input.modifiers);
@@ -860,10 +879,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
 
             *action =
                 row_menu(&response, snap, kind, selected, marked).or_else(|| return action.take());
-            let mask = masks.get(row).copied().unwrap_or(0);
+            let mask = masks.get(row.get()).copied().unwrap_or(0);
             let view = RowView {
                 is_hovered: response.hovered(),
-                lanes: lane_masks.get(row).map_or_default(Vec::as_slice),
+                lanes: lane_masks.get(row.get()).map_or_default(Vec::as_slice),
                 mask,
                 painter,
                 rect,
@@ -992,8 +1011,9 @@ const fn node_r(mask: u64) -> f32 {
 }
 
 /// The color at a position: the palette starts again after its last color.
-fn palette(colors: &[Color32], position: usize) -> Color32 {
+fn palette(colors: &[Color32], position: ColorIndex) -> Color32 {
     return position
+        .get()
         .checked_rem(colors.len())
         .and_then(|index| return colors.get(index))
         .copied()
@@ -1023,10 +1043,10 @@ fn ref_w(painter: &egui::Painter, label: &RefLabel) -> f32 {
 fn row_kind<'view>(
     snap: &'view RepoSnapshot,
     uncommitted: &'view [UncommittedRow<'view>],
-    row: usize,
+    row: RowIndex,
 ) -> Option<RowKind<'view>> {
-    match row.checked_sub(uncommitted.len()) {
-        None => return uncommitted.get(row).map(RowKind::Uncommitted),
+    match row.get().checked_sub(uncommitted.len()) {
+        None => return uncommitted.get(row.get()).map(RowKind::Uncommitted),
         Some(position) => return snap.commits.get(position).map(RowKind::Commit),
     }
 }
@@ -1132,6 +1152,7 @@ fn widest_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
+    use gitkree_core::positions::CommitIndex;
     use gitkree_core::rewrite::{
         self,
         Edit,
@@ -1158,8 +1179,6 @@ mod tests {
 
     /// The height of the window.
     const HEIGHT: f32 = 400.0;
-
-    type Window = Harness<'static, Tested<View, ProjectAction>>;
 
     struct View {
         selected: Option<ChangeSet>,
@@ -1263,8 +1282,8 @@ mod tests {
         } in theme::tests::each_theme()
         {
             for slot in 0..COLOR_COUNT {
-                let found =
-                    theme::tests::contrast(branch_color(&visuals, slot), visuals.panel_fill);
+                let color = branch_color(&visuals, ColorIndex::new(slot));
+                let found = theme::tests::contrast(color, visuals.panel_fill);
                 assert!(found >= least, "{choice:?} {slot} {found}");
             }
         }
@@ -1285,7 +1304,7 @@ mod tests {
         let mut window = window(laid_out(snapshot()), 600.0);
         let still = window.rect("message 6");
         let title = window.rect(TITLE_BRANCH);
-        let drag = |shown: &mut Window, commits: Vec<Oid>| {
+        let drag = |shown: &mut Harness<'_, Tested<View, ProjectAction>>, commits: Vec<Oid>| {
             let payload = drag::Dragged {
                 holders: Vec::new(),
                 kind: DragKind::Commits(commits),
@@ -1356,7 +1375,7 @@ mod tests {
             .commits
             .iter()
             .enumerate()
-            .map(|(row, found)| return (found.oid, row))
+            .map(|(row, found)| return (found.oid, CommitIndex::new(row)))
             .collect();
         return snap;
     }
@@ -1399,9 +1418,9 @@ mod tests {
     #[test]
     fn palette_starts_again_after_its_last_color() {
         let colors = [Color32::RED, Color32::BLUE];
-        assert_eq!(palette(&colors, 1), Color32::BLUE);
-        assert_eq!(palette(&colors, 2), Color32::RED);
-        assert_eq!(palette(&[], 0), Color32::GRAY);
+        assert_eq!(palette(&colors, ColorIndex::new(1)), Color32::BLUE);
+        assert_eq!(palette(&colors, ColorIndex::new(2)), Color32::RED);
+        assert_eq!(palette(&[], ColorIndex::new(0)), Color32::GRAY);
     }
 
     #[test]
@@ -1463,7 +1482,7 @@ mod tests {
     }
 
     /// The graph in a view of this width.
-    fn window(snap: RepoSnapshot, width: f32) -> Window {
+    fn window(snap: RepoSnapshot, width: f32) -> Harness<'static, Tested<View, ProjectAction>> {
         let view = View {
             selected: None,
             snap,

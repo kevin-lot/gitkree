@@ -1,10 +1,6 @@
 //! The projects that the app shows: each one loads, has an error, or has a snapshot of its repository.
 
 use std::collections::BTreeMap;
-use std::path::{
-    Path,
-    PathBuf,
-};
 use std::rc::Rc;
 
 use gitkree_core::git::{
@@ -13,36 +9,39 @@ use gitkree_core::git::{
 };
 
 use crate::loaded::Loaded;
-
-/// The snapshot does not change: a new one takes its place. A panel shares it with the list during its frame.
-pub(crate) type Project = Loaded<Rc<RepoSnapshot>, LoadError>;
+use gitkree_core::paths::ProjectPath;
 
 #[derive(Default)]
 pub(crate) struct Projects {
-    loaded: BTreeMap<PathBuf, Project>,
+    /// A snapshot does not change: a new one takes its place. A panel shares it with the list during its frame.
+    loaded: BTreeMap<ProjectPath, Loaded<Rc<RepoSnapshot>, LoadError>>,
 }
 
 impl Projects {
-    pub(crate) fn get(&self, path: &Path) -> Option<&Project> {
+    pub(crate) fn get(&self, path: &ProjectPath) -> Option<&Loaded<Rc<RepoSnapshot>, LoadError>> {
         return self.loaded.get(path);
     }
 
     /// Keeps the snapshot or the error of a load.
-    pub(crate) fn receive(&mut self, path: PathBuf, result: Result<Box<RepoSnapshot>, LoadError>) {
+    pub(crate) fn receive(
+        &mut self,
+        path: ProjectPath,
+        result: Result<Box<RepoSnapshot>, LoadError>,
+    ) {
         self.loaded.insert(path, Loaded::of(result.map(Rc::from)));
     }
 
-    pub(crate) fn remove(&mut self, path: &Path) {
+    pub(crate) fn remove(&mut self, path: &ProjectPath) {
         self.loaded.remove(path);
     }
 
     /// The snapshot of a project, when the worker read it.
-    pub(crate) fn snapshot(&self, path: &Path) -> Option<&Rc<RepoSnapshot>> {
+    pub(crate) fn snapshot(&self, path: &ProjectPath) -> Option<&Rc<RepoSnapshot>> {
         return self.get(path).and_then(Loaded::ready);
     }
 
     /// A project that the worker reads again keeps its snapshot until the new one.
-    pub(crate) fn start(&mut self, path: PathBuf) {
+    pub(crate) fn start(&mut self, path: ProjectPath) {
         self.loaded.entry(path).or_insert(Loaded::Loading);
     }
 }
@@ -54,17 +53,17 @@ mod tests {
 
     #[test]
     fn a_project_keeps_its_snapshot_during_the_next_load() {
-        let path = Path::new("/wt/shop");
+        let path = &ProjectPath::new("/wt/shop");
         let mut projects = Projects::default();
         assert!(projects.get(path).is_none());
-        projects.start(path.to_path_buf());
+        projects.start(path.clone());
         assert!(matches!(projects.get(path), Some(Loaded::Loading)));
         assert!(projects.snapshot(path).is_none());
         let snap = Box::new(commit_menu::tests::snapshot());
-        projects.receive(path.to_path_buf(), Ok(snap));
-        projects.start(path.to_path_buf());
+        projects.receive(path.clone(), Ok(snap));
+        projects.start(path.clone());
         assert!(projects.snapshot(path).is_some());
-        projects.receive(path.to_path_buf(), Err(LoadError::NoMainWorktree));
+        projects.receive(path.clone(), Err(LoadError::NoMainWorktree));
         assert!(projects.snapshot(path).is_none());
         assert!(projects.get(path).is_some_and(Loaded::is_error));
         projects.remove(path);

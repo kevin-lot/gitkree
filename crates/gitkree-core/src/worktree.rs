@@ -1,11 +1,6 @@
 //! Removes a linked worktree, as `git worktree remove`, and forgets the worktrees whose folder is
 //! missing, as `git worktree prune`. The branches stay.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use git2::{
     Repository,
     Worktree,
@@ -23,6 +18,12 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::paths::{
+    self,
+    ProjectPath,
+    RepoFilePath,
+    WorktreePath,
+};
 
 /// Why a worktree stays.
 #[derive(Debug, thiserror::Error)]
@@ -33,15 +34,15 @@ pub enum Refusal {
     Git(#[source] git2::Error),
     #[error("the worktree is locked: unlock it with git worktree unlock")]
     Locked,
-    #[error("{} is not a linked worktree of the project", .0.display())]
-    NotLinked(PathBuf),
+    #[error("{0} is not a linked worktree of the project")]
+    NotLinked(WorktreePath),
     #[error(transparent)]
     Open(#[from] OpenError),
     /// gitkree does not see the changes in a submodule.
-    #[error("the worktree has submodules: {}: use git", .0.join(", "))]
-    Submodules(Vec<String>),
-    #[error("the worktree has changes that are not committed: {}", .0.join(", "))]
-    Uncommitted(Vec<String>),
+    #[error("the worktree has submodules: {}: use git", paths::list(.0))]
+    Submodules(Vec<RepoFilePath>),
+    #[error("the worktree has changes that are not committed: {}", paths::list(.0))]
+    Uncommitted(Vec<RepoFilePath>),
 }
 
 /// Forgets the linked worktrees whose folder is missing, and gives their number.
@@ -49,7 +50,7 @@ pub enum Refusal {
 ///
 /// # Errors
 /// When the repository cannot be read, or when git refuses.
-pub fn prune(project: &Path) -> Result<usize, Refusal> {
+pub fn prune(project: &ProjectPath) -> Result<usize, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let names = repo.worktrees().map_err(Refusal::Git).or_error()?;
     let mut count: usize = 0;
@@ -72,12 +73,12 @@ pub fn prune(project: &Path) -> Result<usize, Refusal> {
 ///
 /// # Errors
 /// When it is locked, or when it has changes that are not committed. Nothing changes then.
-pub fn remove(project: &Path, folder: &Path) -> Result<(), Refusal> {
+pub fn remove(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let worktree = linked(&repo, folder)
         .map_err(Refusal::Git)
         .or_error()?
-        .ok_or_else(|| return Refusal::NotLinked(folder.to_path_buf()))
+        .ok_or_else(|| return Refusal::NotLinked(folder.clone()))
         .or_error()?;
     match worktree.is_locked().map_err(Refusal::Git).or_error()? {
         WorktreeLockStatus::Locked(_) => return Err(Refusal::Locked),
@@ -89,15 +90,15 @@ pub fn remove(project: &Path, folder: &Path) -> Result<(), Refusal> {
     }
     let status = changes::uncommitted_files(folder).or_error()?;
     if !status.is_empty() {
-        let mut paths: Vec<String> = status
+        let mut files: Vec<RepoFilePath> = status
             .staged
             .iter()
             .chain(&status.unstaged)
-            .map(|file| return file.path.display().to_string())
+            .map(|file| return file.path.clone())
             .collect();
-        paths.sort_unstable();
-        paths.dedup();
-        return Err(Refusal::Uncommitted(paths));
+        files.sort_unstable();
+        files.dedup();
+        return Err(Refusal::Uncommitted(files));
     }
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true);
@@ -106,22 +107,22 @@ pub fn remove(project: &Path, folder: &Path) -> Result<(), Refusal> {
 
 /// The paths of the submodules of the worktree in `folder` that have their own repository. As for
 /// `git worktree remove`: the removal would delete their changes and their commits.
-fn initialized_submodules(folder: &Path) -> Result<Vec<String>, Refusal> {
+fn initialized_submodules(folder: &WorktreePath) -> Result<Vec<RepoFilePath>, Refusal> {
     let repo = git::open(folder).or_error()?;
     let submodules = repo.submodules().map_err(Refusal::Git).or_error()?;
     return Ok(submodules
         .iter()
         .filter(|submodule| return submodule.open().is_ok())
-        .map(|submodule| return submodule.path().display().to_string())
+        .map(|submodule| return RepoFilePath::new(submodule.path()))
         .collect());
 }
 
 /// The linked worktree whose folder is `folder`.
-fn linked(repo: &Repository, folder: &Path) -> Result<Option<Worktree>, git2::Error> {
+fn linked(repo: &Repository, folder: &WorktreePath) -> Result<Option<Worktree>, git2::Error> {
     let names = repo.worktrees().or_error()?;
     for name in names.iter().flatten() {
         let worktree = repo.find_worktree(name).or_error()?;
-        if checkout::same_folder(worktree.path(), folder) {
+        if checkout::same_folder(&WorktreePath::new(worktree.path()), folder) {
             return Ok(Some(worktree));
         }
     }
@@ -131,6 +132,8 @@ fn linked(repo: &Repository, folder: &Path) -> Result<Option<Worktree>, git2::Er
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
+    use std::path::PathBuf;
 
     use git2::{
         Signature,
@@ -150,7 +153,7 @@ mod tests {
     #[test]
     fn a_clean_worktree_is_removed_and_its_branch_stays() {
         let Linked { dir, folder, repo } = with_linked();
-        remove(dir.path(), &folder).unwrap();
+        remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap();
         assert!(!folder.exists(), "the folder is deleted");
         assert!(repo.find_worktree("linked").is_err(), "git forgets it");
         repo.find_reference("refs/heads/feature").unwrap();
@@ -159,9 +162,13 @@ mod tests {
     #[test]
     fn a_missing_folder_is_pruned() {
         let Linked { dir, folder, repo } = with_linked();
-        assert_eq!(prune(dir.path()).unwrap(), 0, "a valid worktree stays");
+        assert_eq!(
+            prune(&ProjectPath::new(dir.path())).unwrap(),
+            0,
+            "a valid worktree stays"
+        );
         fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(prune(dir.path()).unwrap(), 1);
+        assert_eq!(prune(&ProjectPath::new(dir.path())).unwrap(), 1);
         assert!(repo.find_worktree("linked").is_err());
     }
 
@@ -173,9 +180,10 @@ mod tests {
         let linked = Repository::open(&folder).unwrap();
         let url = other.path().to_str().unwrap();
         linked.submodule(url, Path::new("sub"), true).unwrap();
-        let refused = remove(dir.path(), &folder).unwrap_err();
+        let refused =
+            remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
         assert!(
-            matches!(&refused, Refusal::Submodules(paths) if paths == &["sub"]),
+            matches!(&refused, Refusal::Submodules(paths) if paths == &[RepoFilePath::new("sub")]),
             "{refused}"
         );
         assert!(folder.join("sub").exists(), "nothing changes");
@@ -184,12 +192,17 @@ mod tests {
     #[test]
     fn an_unsafe_remove_is_refused() {
         let Linked { dir, folder, repo } = with_linked();
-        let main = remove(dir.path(), dir.path()).unwrap_err();
+        let main = remove(
+            &ProjectPath::new(dir.path()),
+            &WorktreePath::new(dir.path()),
+        )
+        .unwrap_err();
         assert!(matches!(main, Refusal::NotLinked(_)), "{main}");
         fs::write(folder.join("new"), "mine").unwrap();
-        let changed = remove(dir.path(), &folder).unwrap_err();
+        let changed =
+            remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
         assert!(
-            matches!(&changed, Refusal::Uncommitted(paths) if paths == &["new"]),
+            matches!(&changed, Refusal::Uncommitted(paths) if paths == &[RepoFilePath::new("new")]),
             "{changed}"
         );
         fs::remove_file(folder.join("new")).unwrap();
@@ -197,7 +210,8 @@ mod tests {
             .unwrap()
             .lock(Some("on a USB disk"))
             .unwrap();
-        let locked = remove(dir.path(), &folder).unwrap_err();
+        let locked =
+            remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
         assert!(matches!(locked, Refusal::Locked), "{locked}");
         assert!(folder.join("f").exists(), "nothing changes");
     }

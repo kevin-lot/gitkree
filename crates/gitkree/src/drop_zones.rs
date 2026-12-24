@@ -257,8 +257,14 @@ fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
+    use gitkree_core::paths::{
+        GitFolder,
+        ProjectPath,
+        WorktreePath,
+    };
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
-    use std::path::PathBuf;
 
     use egui_kittest::Harness;
     use git2::Oid;
@@ -299,7 +305,7 @@ mod tests {
 
     #[test]
     fn button_of_a_worktree_asks_for_its_removal() {
-        let folder = PathBuf::from("/wt/cart");
+        let folder = WorktreePath::new("/wt/cart");
         assert_eq!(
             drops(&DragKind::Worktree(folder.clone())),
             [opens(Topic::RemoveWorktree(folder))]
@@ -501,13 +507,13 @@ mod tests {
                 kind: ItemKind::LocalBranch,
                 name: ref_name(key).short().to_owned(),
                 tip: Oid::from_bytes(&[1; 20]).unwrap(),
-                worktree,
+                worktree: worktree.map(WorktreeIndex::new),
             };
         };
         return RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::new(),
+            git_dir: GitFolder::new(""),
             graph: Layout::default(),
             index: HashMap::new(),
             items: vec![
@@ -519,7 +525,7 @@ mod tests {
                 item("refs/remotes/origin/new", None),
             ],
             name: String::new(),
-            path: PathBuf::from("/wt/shop"),
+            path: ProjectPath::new("/wt/shop"),
             settings: Settings {
                 remotes: vec![remote_name("fork"), remote_name("origin")],
                 ..Settings::default()
@@ -531,8 +537,8 @@ mod tests {
                 changes: WorktreeStatus::default(),
                 head: None,
                 locked: false,
-                name: "cart".to_owned(),
-                path: PathBuf::from("/wt/cart"),
+                name: WorktreeName::new("cart".to_owned()),
+                path: WorktreePath::new("/wt/cart"),
                 prunable: false,
                 versus_main: None,
             }],

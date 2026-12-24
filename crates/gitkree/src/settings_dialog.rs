@@ -1,11 +1,6 @@
 //! The dialog that changes a setting of a project: the name of a branch, its upstream, or the URL of
 //! `origin`. It writes nothing: the worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use crate::name_field::NameField;
 use crate::window::{
     self,
@@ -26,7 +21,12 @@ use gitkree_core::git::{
     ItemKind,
     RepoSnapshot,
 };
-use gitkree_core::names::BranchName;
+use gitkree_core::names::{
+    BranchName,
+    RemoteUrl,
+    Upstream,
+};
+use gitkree_core::paths::ProjectPath;
 use gitkree_core::settings::{
     Change,
     WriteError,
@@ -55,12 +55,12 @@ pub(crate) struct SettingsDialog {
     /// The value that the repository has.
     initial: String,
     /// The project, as the app knows it.
-    project: PathBuf,
+    project: ProjectPath,
     text: NameField,
 }
 
 impl SettingsDialog {
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, field: Field) -> Self {
+    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, field: Field) -> Self {
         let initial = match &field {
             Field::Create(..) => String::new(),
             Field::Origin => snap.settings.origin.clone().unwrap_or_default(),
@@ -69,8 +69,7 @@ impl SettingsDialog {
                 .settings
                 .upstreams
                 .get(branch)
-                .cloned()
-                .unwrap_or_default(),
+                .map_or_default(Upstream::to_string),
         };
         let (choices, text) = match &field {
             Field::Create(..) | Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
@@ -87,7 +86,7 @@ impl SettingsDialog {
             choices,
             field,
             initial,
-            project: project.to_path_buf(),
+            project: project.clone(),
             text: NameField::new(text),
         };
     }
@@ -106,7 +105,13 @@ impl SettingsDialog {
                     return with_name(written, |name| return Change::Create { at: *at, name });
                 });
             }
-            Field::Origin => return filled.map(|url| return Ok(Change::Origin(url))),
+            Field::Origin => {
+                return filled.map(|url| {
+                    return RemoteUrl::new(&url)
+                        .map(Change::Origin)
+                        .map_err(|error| return error.to_string());
+                });
+            }
             Field::Rename(from) => {
                 return filled.map(|written| {
                     return with_name(written, |to| {
@@ -120,7 +125,7 @@ impl SettingsDialog {
             Field::Upstream(branch) => {
                 return Some(Ok(Change::Upstream {
                     branch: branch.clone(),
-                    upstream: filled,
+                    upstream: filled.map(Upstream::new),
                 }));
             }
         }
@@ -239,7 +244,11 @@ fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::Upstream;
+    use gitkree_core::paths::GitFolder;
     use std::collections::HashMap;
+
+    use std::path::PathBuf;
 
     use eframe::egui::Key;
 
@@ -272,7 +281,7 @@ mod tests {
         window.press(Key::Enter);
         let expected = Change::Upstream {
             branch: branch_name("feature"),
-            upstream: Some("origin/main".to_owned()),
+            upstream: Some(Upstream::new("origin/main")),
         };
         assert_eq!(window.state_mut().answers(), [set(expected)]);
     }
@@ -317,6 +326,8 @@ mod tests {
         let refused = Err("\"a b\" is not a valid branch name".to_owned());
         assert_eq!(written(Field::Create(at, None), "a b"), Some(refused));
         assert_eq!(written(Field::Origin, ""), None);
+        let wrong_url = "the URL is empty, or has a character that is not valid".to_owned();
+        assert_eq!(written(Field::Origin, "-x"), Some(Err(wrong_url)));
         assert_eq!(written(upstream.clone(), "origin/main"), None);
         let removed = Change::Upstream {
             branch: branch_name("main"),
@@ -340,22 +351,22 @@ mod tests {
         let snap = RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::new(),
+            git_dir: GitFolder::new(""),
             graph: Layout::default(),
             index: HashMap::new(),
             items: vec![item("origin/main"), item("origin/feature")],
             name: String::new(),
-            path: PathBuf::new(),
+            path: ProjectPath::new(PathBuf::new()),
             settings: Settings {
                 origin: Some(URL.to_owned()),
                 remotes: vec![remote_name("origin")],
-                upstreams: HashMap::from([(branch_name("main"), "origin/main".to_owned())]),
+                upstreams: HashMap::from([(branch_name("main"), Upstream::new("origin/main"))]),
             },
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: Vec::new(),
         };
-        return SettingsDialog::new(Path::new("/project"), &snap, field);
+        return SettingsDialog::new(&ProjectPath::new("/project"), &snap, field);
     }
 
     #[test]
@@ -375,7 +386,7 @@ mod tests {
     }
 
     fn set(change: Change) -> Answer {
-        return Answer::Run(Request::Set(PathBuf::from("/project"), change));
+        return Answer::Run(Request::Set(ProjectPath::new("/project"), change));
     }
 
     fn window(field: Field) -> Harness<'static, Tested<Window<SettingsDialog>, Answer>> {

@@ -66,7 +66,7 @@ struct MenuParts {
 pub(crate) fn checked_out(snap: &RepoSnapshot, item: &Item) -> Option<BranchName> {
     let worktree = item
         .worktree
-        .and_then(|position| return snap.worktrees.get(position))
+        .and_then(|position| return snap.worktrees.get(position.get()))
         .or_none()?;
     if worktree.prunable {
         return None;
@@ -360,8 +360,16 @@ fn squash_action(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use gitkree_core::paths::{
+        GitFolder,
+        ProjectPath,
+        WorktreePath,
+    };
+    use gitkree_core::positions::{
+        CommitIndex,
+        WorktreeIndex,
+    };
     use std::collections::HashMap;
-    use std::path::PathBuf;
 
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::{
@@ -374,6 +382,7 @@ pub(crate) mod tests {
         RefName,
         RemoteName,
         TagName,
+        WorktreeName,
     };
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
@@ -407,7 +416,7 @@ pub(crate) mod tests {
     /// The key of a branch, or of a worktree without a branch for a text that is not a full name.
     pub(crate) fn item_key(text: &str) -> ItemKey {
         return RefName::new(text).map_or_else(
-            |_| return ItemKey::Worktree(PathBuf::from(text)),
+            |_| return ItemKey::Worktree(WorktreePath::new(text)),
             ItemKey::Ref,
         );
     }
@@ -443,7 +452,7 @@ pub(crate) mod tests {
                 kind,
                 name: key.to_owned(),
                 tip: oid(tip),
-                worktree,
+                worktree: worktree.map(WorktreeIndex::new),
             };
         };
         let worktree = |name: &str, head: u8| {
@@ -452,8 +461,8 @@ pub(crate) mod tests {
                 changes: WorktreeStatus::default(),
                 head: Some(oid(head)),
                 locked: false,
-                name: name.to_owned(),
-                path: PathBuf::from(format!("/wt/{name}")),
+                name: WorktreeName::new(name.to_owned()),
+                path: WorktreePath::new(format!("/wt/{name}")),
                 prunable: false,
                 versus_main: None,
             };
@@ -463,10 +472,10 @@ pub(crate) mod tests {
             index: commits
                 .iter()
                 .enumerate()
-                .map(|(row, found)| return (found.oid, row))
-                .collect::<HashMap<Oid, usize>>(),
+                .map(|(row, found)| return (found.oid, CommitIndex::new(row)))
+                .collect::<HashMap<Oid, CommitIndex>>(),
             commits,
-            git_dir: PathBuf::new(),
+            git_dir: GitFolder::new(""),
             graph: Layout::default(),
             items: vec![
                 item("refs/heads/fix/typo", ItemKind::LocalBranch, 5, None),
@@ -475,7 +484,7 @@ pub(crate) mod tests {
                 item("refs/remotes/origin/shop", ItemKind::RemoteBranch, 2, None),
             ],
             name: String::new(),
-            path: PathBuf::from("/wt/shop"),
+            path: ProjectPath::new("/wt/shop"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),

@@ -6,7 +6,6 @@ use std::fmt::{
     Display,
     Formatter,
 };
-use std::path::Path;
 
 use git2::{
     BranchType,
@@ -30,6 +29,7 @@ use crate::names::{
     RefName,
     RemoteName,
 };
+use crate::paths::ProjectPath;
 use crate::push;
 use crate::settings;
 
@@ -91,7 +91,7 @@ impl Display for Target {
 ///
 /// # Errors
 /// When the branch moved after the plan, or for a reason of [`plan`]. The branch stays then.
-pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
+pub fn branch(project: &ProjectPath, confirmed: &Plan) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = &confirmed.target;
     if deletable(&repo, target).or_error()? != confirmed.tip {
@@ -110,7 +110,7 @@ pub fn branch(project: &Path, confirmed: &Plan) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When it is the main branch, when the remote does not have it, or when the fetch fails.
-pub fn plan(project: &Path, target: &Target) -> Result<Plan, Refusal> {
+pub fn plan(project: &ProjectPath, target: &Target) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     if push::is_main(&repo, &target.branch) {
         return Err(Refusal::MainBranch);
@@ -196,7 +196,6 @@ fn lost(repo: &Repository, target: &Target, tip: Oid) -> Result<usize, git2::Err
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use git2::{
         Commit,
@@ -317,8 +316,8 @@ mod tests {
         assert_eq!(places().0, 2, "the server lost the other branch");
     }
 
-    fn project(dir: &TempDir) -> PathBuf {
-        return dir.path().join("clone");
+    fn project(dir: &TempDir) -> ProjectPath {
+        return ProjectPath::new(dir.path().join("clone"));
     }
 
     /// A bare server with `shop`, and `feature` that has one more commit, and a clone that fetched them.
@@ -328,7 +327,7 @@ mod tests {
         let server = Repository::init_bare(&folder).unwrap();
         let root = commit(&server, SHOP, "root", &[]);
         commit(&server, FEATURE, "feature", &[root]);
-        let clone = Repository::init(project(&dir)).unwrap();
+        let clone = Repository::init(project(&dir).as_path()).unwrap();
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         return TestRemote { clone, dir, server };

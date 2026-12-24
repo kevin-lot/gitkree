@@ -1,5 +1,6 @@
 //! The model of a repository as a text, for `gitkree --dump`.
 
+use gitkree_core::positions::LaneIndex;
 use std::fmt::{
     self,
     Write as _,
@@ -16,12 +17,7 @@ use crate::icons;
 
 /// Gives the worktrees, the items and the graph of a repository.
 pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
-    let mut out = format!(
-        "{} ({}) — git dir {}\n",
-        snap.name,
-        snap.path.display(),
-        snap.git_dir.display()
-    );
+    let mut out = format!("{} ({}) — git dir {}\n", snap.name, snap.path, snap.git_dir);
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         writeln!(
             out,
@@ -29,14 +25,14 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             worktree.name,
             worktree.head_text().unwrap_or("-"),
             worktree.changes.count(),
-            worktree.path.display()
+            worktree.path
         )
         .or_error()?;
     }
     for item in &snap.items {
         let worktree = item
             .worktree
-            .map_or_default(|position| format!(" wt{position}"));
+            .map_or_default(|position| format!(" wt{}", position.get()));
         let kind = icons::item_hint(item.kind);
         writeln!(out, "  {kind}: {}{worktree}", item.name).or_error()?;
     }
@@ -45,7 +41,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
         writeln!(
             out,
             "  {lanes}  uncommitted changes of wt{}",
-            uncommitted.worktree
+            uncommitted.worktree.get()
         )
         .or_error()?;
     }
@@ -73,6 +69,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
 /// One character for each lane: `node` is at the lane of the row.
 fn lanes_text(node: char, row: &Row, max_lanes: usize) -> String {
     return (0..max_lanes)
+        .map(LaneIndex::new)
         .map(|lane| {
             if lane == row.lane {
                 return node;
@@ -97,6 +94,7 @@ const fn node_symbol(commit: &CommitRow) -> char {
 mod tests {
     use git2::Oid;
     use gitkree_core::people::Person;
+    use gitkree_core::positions::LaneIndex;
 
     use super::*;
 
@@ -124,8 +122,8 @@ mod tests {
     #[test]
     fn lanes_text_marks_the_commit_the_merge_and_the_passing_lanes() {
         let row = Row {
-            lane: 1,
-            passing: vec![0, 3],
+            lane: LaneIndex::new(1),
+            passing: vec![LaneIndex::new(0), LaneIndex::new(3)],
             ..Row::default()
         };
         assert_eq!(lanes_text(node_symbol(&commit(1)), &row, 4), "|* |");

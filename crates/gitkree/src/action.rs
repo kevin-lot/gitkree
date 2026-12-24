@@ -1,8 +1,6 @@
 //! What the user asks for with a project. The panels give these actions, and `GitkreeApp::run` does them: the caller
 //! knows the project.
 
-use std::path::PathBuf;
-
 use git2::Oid;
 use gitkree_core::names::{
     BranchName,
@@ -11,6 +9,7 @@ use gitkree_core::names::{
 use gitkree_core::rewrite;
 
 use crate::dialog::Topic;
+use gitkree_core::paths::WorktreePath;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProjectAction {
@@ -39,7 +38,7 @@ pub(crate) enum ProjectAction {
     /// Switch the main worktree to the branch.
     Switch(RefName),
     /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
-    SwitchIn(PathBuf, RefName),
+    SwitchIn(WorktreePath, RefName),
 }
 
 /// The pull of a local branch.

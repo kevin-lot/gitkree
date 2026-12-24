@@ -1,7 +1,5 @@
 //! The diff of one file, committed or not. It reads the repository: it runs in the worker thread.
 
-use std::path::Path;
-
 use git2::{
     Delta,
     Diff,
@@ -20,6 +18,10 @@ use crate::changes::{
     ChangedFile,
     CommitRange,
     FilesError,
+};
+use crate::paths::{
+    ProjectPath,
+    WorktreePath,
 };
 use crate::{
     git,
@@ -131,16 +133,16 @@ pub struct View {
 /// # Errors
 /// When the repository cannot be read, or when the file has no change.
 pub fn read(
-    path: &Path,
+    project: &ProjectPath,
     change_set: &ChangeSet,
     file: &ChangedFile,
     view: View,
 ) -> Result<FileDiff, DiffError> {
     let found = match change_set {
         ChangeSet::Commit(oid) => {
-            read_commits(path, CommitRange::one(*oid), file, view).or_error()?
+            read_commits(project, CommitRange::one(*oid), file, view).or_error()?
         }
-        ChangeSet::Commits(range) => read_commits(path, *range, file, view).or_error()?,
+        ChangeSet::Commits(range) => read_commits(project, *range, file, view).or_error()?,
         ChangeSet::Staged(folder) => {
             read_worktree(folder, file, view, changes::staged_diff).or_error()?
         }
@@ -181,7 +183,13 @@ fn diff_of_file(
         return Ok(FileDiff::NewType);
     }
     // git gives the folder of a different repository as one file, with a `/` at its end
-    if file.path.as_os_str().as_encoded_bytes().ends_with(b"/") {
+    if file
+        .path
+        .as_path()
+        .as_os_str()
+        .as_encoded_bytes()
+        .ends_with(b"/")
+    {
         return Ok(FileDiff::Repository);
     }
     if is_too_large(repo, &delta) {
@@ -293,12 +301,14 @@ fn line_text(content: &[u8]) -> String {
 }
 
 fn read_commits(
-    path: &Path,
+    project: &ProjectPath,
     range: CommitRange,
     file: &ChangedFile,
     view: View,
 ) -> Result<FileDiff, DiffError> {
-    let repo = git::open_main(path).map_err(FilesError::from).or_error()?;
+    let repo = git::open_main(project)
+        .map_err(FilesError::from)
+        .or_error()?;
     let mut options = file_options(file, view).or_error()?;
     let mut diff = changes::range_diff(&repo, range, &mut options).or_error()?;
     return diff_of_file(&repo, &mut diff, file, view.whitespace);
@@ -306,7 +316,7 @@ fn read_commits(
 
 /// Reads the diff of a file of a worktree, from the comparison that `compare` makes.
 fn read_worktree(
-    folder: &Path,
+    folder: &WorktreePath,
     file: &ChangedFile,
     view: View,
     compare: WorktreeCompare,
@@ -423,8 +433,9 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
 
 #[cfg(test)]
 mod tests {
+    use crate::paths::RepoFilePath;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::Path;
 
     use git2::{
         Oid,
@@ -486,7 +497,7 @@ mod tests {
         let TestRepository { dir, repo } = repository();
         let root = commit(&repo, &[entry("a", b"1")], None);
         let error = read(
-            dir.path(),
+            &ProjectPath::new(dir.path()),
             &ChangeSet::Commit(root),
             &file(None, "b"),
             View::default(),
@@ -547,14 +558,20 @@ mod tests {
         assert!(index.has_conflicts());
         index.write().unwrap();
         fs::write(dir.path().join("a"), "2\nboth\n").unwrap();
-        let found = changes::uncommitted_files(dir.path()).unwrap();
+        let found = changes::uncommitted_files(&WorktreePath::new(dir.path())).unwrap();
         assert_eq!(
             (found.staged.len(), found.unstaged.len()),
             (0, 1),
             "{found:?}"
         );
-        let change_set = ChangeSet::Unstaged(dir.path().to_path_buf());
-        let diff = read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap();
+        let change_set = ChangeSet::Unstaged(WorktreePath::new(dir.path()));
+        let diff = read(
+            &ProjectPath::new(dir.path()),
+            &change_set,
+            &file(None, "a"),
+            View::default(),
+        )
+        .unwrap();
         assert_eq!(texts(&diff), ["@@ -1 +1,2 @@", " 2", "+both"]);
     }
 
@@ -576,19 +593,25 @@ mod tests {
         let folder = dir.path().to_path_buf();
         let read_in = |change_set: ChangeSet| {
             return texts(
-                &read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap(),
+                &read(
+                    &ProjectPath::new(dir.path()),
+                    &change_set,
+                    &file(None, "a"),
+                    View::default(),
+                )
+                .unwrap(),
             );
         };
         assert_eq!(
-            read_in(ChangeSet::Staged(folder.clone())),
+            read_in(ChangeSet::Staged(WorktreePath::new(folder.clone()))),
             ["@@ -1 +1 @@", "-1", "+2"]
         );
         assert_eq!(
-            read_in(ChangeSet::Unstaged(folder.clone())),
+            read_in(ChangeSet::Unstaged(WorktreePath::new(folder.clone()))),
             ["@@ -1 +1 @@", "-2", "+3"]
         );
         assert_eq!(
-            read_in(ChangeSet::Worktree(folder)),
+            read_in(ChangeSet::Worktree(WorktreePath::new(folder))),
             ["@@ -1 +1 @@", "-1", "+3"]
         );
     }
@@ -640,7 +663,7 @@ mod tests {
         let files = [entry("*", b"star\n"), entry("a", b"letter\n")];
         let root = commit(&repo, &files, None);
         let diff = read(
-            dir.path(),
+            &ProjectPath::new(dir.path()),
             &ChangeSet::Commit(root),
             &file(None, "*"),
             View::default(),
@@ -796,12 +819,20 @@ mod tests {
         let TestRepository { dir, .. } = repository();
         Repository::init(dir.path().join("nested")).unwrap();
         fs::write(dir.path().join("nested/a"), "a").unwrap();
-        let files = changes::uncommitted_files(dir.path()).unwrap();
-        let change_set = ChangeSet::Unstaged(dir.path().to_path_buf());
+        let files = changes::uncommitted_files(&WorktreePath::new(dir.path())).unwrap();
+        let change_set = ChangeSet::Unstaged(WorktreePath::new(dir.path()));
         let diffs: Vec<FileDiff> = files
             .unstaged
             .iter()
-            .map(|nested| return read(dir.path(), &change_set, nested, View::default()).unwrap())
+            .map(|nested| {
+                return read(
+                    &ProjectPath::new(dir.path()),
+                    &change_set,
+                    nested,
+                    View::default(),
+                )
+                .unwrap();
+            })
             .collect();
         assert_eq!(diffs, [FileDiff::Repository]);
     }
@@ -826,7 +857,13 @@ mod tests {
         let oldest = commit(&repo, &[entry("a", b"2\n")], Some(root));
         let newest = commit(&repo, &[entry("a", b"3\n")], Some(oldest));
         let change_set = ChangeSet::Commits(CommitRange { newest, oldest });
-        let diff = read(dir.path(), &change_set, &file(None, "a"), View::default()).unwrap();
+        let diff = read(
+            &ProjectPath::new(dir.path()),
+            &change_set,
+            &file(None, "a"),
+            View::default(),
+        )
+        .unwrap();
         let changed: Vec<&str> = lines(&diff)
             .iter()
             .filter(|line| return line.kind != LineKind::Hunk)
@@ -843,7 +880,7 @@ mod tests {
         let root = commit(&repo, &[entry("old", before)], None);
         let next = commit(&repo, &[entry("new", after)], Some(root));
         let diff = read(
-            dir.path(),
+            &ProjectPath::new(dir.path()),
             &ChangeSet::Commit(next),
             &file(Some("old"), "new"),
             View::default(),
@@ -864,9 +901,14 @@ mod tests {
         fs::write(dir.path().join("large"), vec![b'x'; MAX_BYTES + 1]).unwrap();
         fs::write(dir.path().join("new"), "new\n").unwrap();
         fs::remove_file(dir.path().join("gone")).unwrap();
-        let change_set = ChangeSet::Worktree(dir.path().to_path_buf());
+        let change_set = ChangeSet::Worktree(WorktreePath::new(dir.path()));
         let read_file = |path| {
-            return read(dir.path(), &change_set, &file(None, path), View::default());
+            return read(
+                &ProjectPath::new(dir.path()),
+                &change_set,
+                &file(None, path),
+                View::default(),
+            );
         };
         assert_eq!(texts(&read_file("a").unwrap()), ["@@ -1 +1 @@", "-1", "+2"]);
         assert_eq!(read_file("empty").unwrap(), FileDiff::SameText);
@@ -917,7 +959,13 @@ mod tests {
         });
         let root = commit(&repo, &old, None);
         let next = commit(&repo, &new, Some(root));
-        return read(dir.path(), &ChangeSet::Commit(next), &file(None, "a"), view).unwrap();
+        return read(
+            &ProjectPath::new(dir.path()),
+            &ChangeSet::Commit(next),
+            &file(None, "a"),
+            view,
+        )
+        .unwrap();
     }
 
     const fn entry<'file>(name: &'file str, content: &'file [u8]) -> Entry<'file> {
@@ -930,8 +978,8 @@ mod tests {
     fn file(old_path: Option<&str>, path: &str) -> ChangedFile {
         return ChangedFile {
             kind: ChangeKind::Modified,
-            old_path: old_path.map(PathBuf::from),
-            path: PathBuf::from(path),
+            old_path: old_path.map(RepoFilePath::new),
+            path: RepoFilePath::new(path),
         };
     }
 

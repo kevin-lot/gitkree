@@ -1,5 +1,9 @@
 //! Application state and panels: projects/worktrees, graph, commit details.
 
+use gitkree_core::positions::{
+    RowIndex,
+    WorktreeIndex,
+};
 use std::collections::{
     BTreeMap,
     BTreeSet,
@@ -9,10 +13,6 @@ use std::collections::{
 use std::fs;
 use std::iter;
 use std::mem;
-use std::path::{
-    Path,
-    PathBuf,
-};
 use std::rc::Rc;
 
 use eframe::egui::text::{
@@ -90,10 +90,7 @@ use crate::options_dialog::{
     OptionsDialog,
 };
 use crate::project_order;
-use crate::projects::{
-    Project,
-    Projects,
-};
+use crate::projects::Projects;
 use crate::rebase_dialog::commits_text;
 use crate::report::{
     self,
@@ -139,6 +136,7 @@ use gitkree_core::git::{
     CommitRow,
     Item,
     ItemKind,
+    LoadError,
     RepoSnapshot,
 };
 use gitkree_core::git_command::GitCommand;
@@ -146,6 +144,10 @@ use gitkree_core::graph;
 use gitkree_core::names::{
     BranchName,
     RefName,
+};
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
 };
 use gitkree_core::people::Person;
 use gitkree_core::pull;
@@ -210,25 +212,25 @@ const SIDEBAR_W: f32 = 348.0;
 
 pub(crate) struct GitkreeApp {
     /// project -> the colors of the rows, calculated one time for each load.
-    colors: HashMap<PathBuf, Colors>,
+    colors: HashMap<ProjectPath, Colors>,
     /// project -> its last `git` commands, or the equivalent of what libgit2 did.
-    commands: HashMap<PathBuf, Vec<GitCommand>>,
+    commands: HashMap<ProjectPath, Vec<GitCommand>>,
     /// The dialog that is open.
     dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
     diff: Option<OpenDiff>,
     /// worktree -> the commit that the user writes. It does not stay after a restart.
-    drafts: BTreeMap<PathBuf, Draft>,
+    drafts: BTreeMap<WorktreePath, Draft>,
     /// The message that the user changes in the details.
     edit: Option<MessageEdit>,
     /// The projects whose fetch is in progress.
-    fetching: BTreeSet<PathBuf>,
+    fetching: BTreeSet<ProjectPath>,
     /// The files of the last commits that the details showed.
     files: Option<CommitFiles>,
     /// The selected commit after a change of its message, until the graph has its new id.
     follow: Option<Follow>,
     /// The project whose worktrees the worker reads at a regular interval.
-    followed: Option<PathBuf>,
+    followed: Option<ProjectPath>,
     /// A text field had the focus at the end of the last frame.
     is_typing: bool,
     /// The commits that the user selected together, the last one first. Empty for one commit.
@@ -240,13 +242,13 @@ pub(crate) struct GitkreeApp {
     picker: FolderPicker,
     projects: Projects,
     /// The row of the graph to bring into the view with the least scroll.
-    reveal_row: Option<usize>,
+    reveal_row: Option<RowIndex>,
     /// The file list brings the selected file into the view: the keyboard selected it.
     reveals_file: bool,
     /// The data that stays after a restart.
     saved: Persisted,
     /// The row of the graph to show.
-    scroll_to: Option<usize>,
+    scroll_to: Option<RowIndex>,
     selected: Option<ChangeSet>,
     system_theme: SystemTheme,
     /// The branches that can get a new message for the last commit that the details showed.
@@ -258,7 +260,7 @@ pub(crate) struct GitkreeApp {
 impl GitkreeApp {
     pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> Result<Self, SpawnError>
     where
-        I: Iterator<Item = PathBuf>,
+        I: Iterator<Item = ProjectPath>,
     {
         let saved: Persisted = match cc.storage {
             None => Persisted::default(),
@@ -314,8 +316,8 @@ impl GitkreeApp {
         return self.projects.snapshot(project).cloned();
     }
 
-    fn add_project(&mut self, path: PathBuf) {
-        let path = fs::canonicalize(&path).unwrap_or(path);
+    fn add_project(&mut self, path: ProjectPath) {
+        let path = fs::canonicalize(path.as_path()).map_or(path, ProjectPath::new);
         if !self.saved.projects.contains(&path) {
             self.saved.projects.push(path.clone());
         }
@@ -353,7 +355,7 @@ impl GitkreeApp {
         let commit = match snap
             .index
             .get(&oid)
-            .and_then(|&row| return snap.commits.get(row))
+            .and_then(|&row| return snap.commits.get(row.get()))
         {
             None => return,
             Some(commit) => commit,
@@ -395,7 +397,7 @@ impl GitkreeApp {
     }
 
     /// Shows the files that commits change together. A click on a file shows its diff.
-    fn commit_files(&mut self, ui: &mut egui::Ui, project: &Path, range: CommitRange) {
+    fn commit_files(&mut self, ui: &mut egui::Ui, project: &ProjectPath, range: CommitRange) {
         self.request_files(project, range);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
         let reveal = self.reveals_file;
@@ -621,7 +623,7 @@ impl GitkreeApp {
         let result = match action {
             None => return,
             Some(FolderAction::Copy) => {
-                ui.ctx().copy_text(snap.path.display().to_string());
+                ui.ctx().copy_text(snap.path.to_string());
                 Some(Report::done("Copied the path of the folder".to_owned()))
             }
             Some(FolderAction::Open) => open_folder(&snap.path),
@@ -669,13 +671,13 @@ impl GitkreeApp {
     }
 
     fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx.input(|input| {
+        let dropped: Vec<ProjectPath> = ctx.input(|input| {
             return input
                 .raw
                 .dropped_files
                 .iter()
-                .map(|file| return file.path().to_path_buf())
-                .filter(|path| return path.is_dir())
+                .map(|file| return ProjectPath::new(file.path()))
+                .filter(|path| return path.as_path().is_dir())
                 .collect();
         });
         for path in dropped {
@@ -783,7 +785,7 @@ impl GitkreeApp {
     }
 
     /// Opens a dialog for a loaded project.
-    fn open_dialog(&mut self, project: &Path, topic: Topic) {
+    fn open_dialog(&mut self, project: &ProjectPath, topic: Topic) {
         match self.projects.snapshot(project) {
             None => {}
             Some(snap) => {
@@ -827,7 +829,7 @@ impl GitkreeApp {
 
     /// Pulls a branch: the worker moves it forward, or a dialog asks to confirm the rebase. One fetch of a
     /// project at a time.
-    fn pull(&mut self, project: PathBuf, order: PullOrder) {
+    fn pull(&mut self, project: ProjectPath, order: PullOrder) {
         if !self.fetching.insert(project.clone()) {
             return;
         }
@@ -839,7 +841,7 @@ impl GitkreeApp {
     }
 
     /// Pushes a branch, when no fetch and no push of the project is in progress.
-    fn push(&mut self, project: PathBuf, branch: BranchName) {
+    fn push(&mut self, project: ProjectPath, branch: BranchName) {
         if self.fetching.insert(project.clone()) {
             self.worker.send(Request::Push(project, branch));
         }
@@ -947,8 +949,8 @@ impl GitkreeApp {
 
     fn receive_committed(
         &mut self,
-        project: &Path,
-        worktree: PathBuf,
+        project: &ProjectPath,
+        worktree: WorktreePath,
         result: &Result<commit::Created, commit::Refusal>,
     ) {
         let error = result.as_ref().err().map(ToString::to_string);
@@ -959,7 +961,7 @@ impl GitkreeApp {
     /// Gives the plan of a deletion to the dialog that asked for it.
     fn receive_delete_plan(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         branch: &BranchName,
         plan: Result<delete::Unmerged, delete::Refusal>,
     ) {
@@ -984,7 +986,7 @@ impl GitkreeApp {
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
     fn receive_diff(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         change_set: &ChangeSet,
         file: &ChangedFile,
         shown_view: View,
@@ -993,7 +995,7 @@ impl GitkreeApp {
         match &mut self.diff {
             Some(diff)
                 if diff.change_set == *change_set
-                    && diff.project == project
+                    && diff.project == *project
                     && diff.file == *file
                     && diff.view == shown_view =>
             {
@@ -1006,12 +1008,12 @@ impl GitkreeApp {
     /// Keeps the files of the commits, if the details still show them.
     fn receive_files(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         range: CommitRange,
         result: Result<Vec<ChangedFile>, FilesError>,
     ) {
         match &mut self.files {
-            Some(files) if files.range == range && files.project == project => {
+            Some(files) if files.range == range && files.project == *project => {
                 files.state = Loaded::of(result);
             }
             None | Some(_) => {}
@@ -1021,7 +1023,7 @@ impl GitkreeApp {
     /// Gives the plan of a force push to its dialog, if the user did not close it.
     fn receive_force_plan(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         branch: &BranchName,
         plan: Result<ForcePlan, push::Refusal>,
     ) {
@@ -1046,7 +1048,7 @@ impl GitkreeApp {
     /// Gives the plan to the dialog that asked for it.
     fn receive_plan(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         branch: &BranchName,
         onto: &RefName,
         plan: Result<Plan, pull::Refusal>,
@@ -1072,7 +1074,7 @@ impl GitkreeApp {
     /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
     fn receive_remote_plan(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         target: &delete_remote_branch::Target,
         plan: Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ) {
@@ -1098,7 +1100,7 @@ impl GitkreeApp {
 
     fn receive_rewritten(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         order: &rewrite::Order,
         result: &Result<Oid, rewrite::Refusal>,
     ) {
@@ -1106,20 +1108,20 @@ impl GitkreeApp {
         self.report(project, report::rewritten(order, result));
     }
 
-    fn receive_snapshot(&mut self, requested: &Path, snap: Box<RepoSnapshot>) {
+    fn receive_snapshot(&mut self, requested: &ProjectPath, snap: Box<RepoSnapshot>) {
         // If the user added a linked worktree, replace it
         // with the root of the main repository.
         let root = snap.path.clone();
-        if root != requested {
+        if root != *requested {
             self.projects.remove(requested);
-            self.worker.send(Request::Forget(requested.to_path_buf()));
+            self.worker.send(Request::Forget(requested.clone()));
             self.saved
                 .projects
                 .retain(|project| return project != requested);
             if !self.saved.projects.contains(&root) {
                 self.saved.projects.push(root.clone());
             }
-            if self.saved.active.as_deref() == Some(requested) {
+            if self.saved.active.as_ref() == Some(requested) {
                 self.saved.active = Some(root.clone());
             }
             self.worker.send(Request::Load(root.clone()));
@@ -1134,7 +1136,7 @@ impl GitkreeApp {
         self.projects.receive(root, Ok(snap));
     }
 
-    fn receive_stage(&mut self, project: &Path, result: &Result<usize, stage::Refusal>) {
+    fn receive_stage(&mut self, project: &ProjectPath, result: &Result<usize, stage::Refusal>) {
         match result {
             Err(refusal) => {
                 let text = format!("No change of the index: {refusal}");
@@ -1144,7 +1146,7 @@ impl GitkreeApp {
         }
     }
 
-    fn receive_switch(&mut self, project: &Path, result: &Result<BranchName, SwitchError>) {
+    fn receive_switch(&mut self, project: &ProjectPath, result: &Result<BranchName, SwitchError>) {
         match result {
             Err(SwitchError::CheckedOut(_, worktree)) => self.show_worktree(project, worktree),
             Err(_) | Ok(_) => {}
@@ -1154,7 +1156,7 @@ impl GitkreeApp {
 
     fn receive_tagged(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         order: &tag::Order,
         result: &Result<(), tag::Refusal>,
     ) {
@@ -1165,9 +1167,9 @@ impl GitkreeApp {
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
-    fn refresh_diff(&self, project: &Path) {
+    fn refresh_diff(&self, project: &ProjectPath) {
         match &self.diff {
-            Some(diff) if diff.project == project && diff.change_set.worktree().is_some() => {
+            Some(diff) if diff.project == *project && diff.change_set.worktree().is_some() => {
                 diff.load(&self.worker);
             }
             None | Some(_) => {}
@@ -1211,21 +1213,21 @@ impl GitkreeApp {
         }
     }
 
-    fn remove_project(&mut self, path: &Path) {
+    fn remove_project(&mut self, path: &ProjectPath) {
         self.saved.projects.retain(|project| return project != path);
         self.colors.remove(path);
         self.commands.remove(path);
         self.projects.remove(path);
-        self.worker.send(Request::Forget(path.to_path_buf()));
-        if self.saved.active.as_deref() == Some(path) {
+        self.worker.send(Request::Forget(path.clone()));
+        if self.saved.active.as_ref() == Some(path) {
             self.saved.active = self.saved.projects.first().cloned();
         }
     }
 
     /// Shows what an action did.
-    fn report(&mut self, project: &Path, report: Report) {
+    fn report(&mut self, project: &ProjectPath, report: Report) {
         let name = self.projects.snapshot(project).map_or_else(
-            || return project.display().to_string(),
+            || return project.to_string(),
             |snap| return snap.name.clone(),
         );
         self.notifications
@@ -1233,46 +1235,45 @@ impl GitkreeApp {
     }
 
     /// Shows what a fetch or a push did: the project can start the next one.
-    fn report_remote(&mut self, project: &Path, report: Report) {
+    fn report_remote(&mut self, project: &ProjectPath, report: Report) {
         self.fetching.remove(project);
         self.report(project, report);
     }
 
     /// Asks the worker for the files of the commits, one time.
-    fn request_files(&mut self, project: &Path, range: CommitRange) {
+    fn request_files(&mut self, project: &ProjectPath, range: CommitRange) {
         if self
             .files
             .as_ref()
-            .is_some_and(|files| return files.range == range && files.project == project)
+            .is_some_and(|files| return files.range == range && files.project == *project)
         {
             return;
         }
         self.files = Some(CommitFiles {
-            project: project.to_path_buf(),
+            project: project.clone(),
             range,
             state: Loaded::Loading,
         });
-        self.worker
-            .send(Request::Files(project.to_path_buf(), range));
+        self.worker.send(Request::Files(project.clone(), range));
     }
 
-    fn request_load(&mut self, path: PathBuf) {
+    fn request_load(&mut self, path: ProjectPath) {
         self.projects.start(path.clone());
         self.worker.send(Request::Load(path));
     }
 
     /// Nothing watches a folder that is not a repository: only the user can load it again.
-    fn retry(&mut self, path: PathBuf) {
+    fn retry(&mut self, path: ProjectPath) {
         self.projects.remove(&path);
         self.request_load(path);
     }
 
     /// Does what the user asks for with a project.
-    fn run(&mut self, project: &Path, action: ProjectAction) {
-        let path = project.to_path_buf();
+    fn run(&mut self, project: &ProjectPath, action: ProjectAction) {
+        let path = project.clone();
         match action {
             ProjectAction::Activate => {
-                if self.saved.active.as_deref() != Some(project) {
+                if self.saved.active.as_ref() != Some(project) {
                     self.selected = None;
                 }
                 self.saved.active = Some(path);
@@ -1285,7 +1286,7 @@ impl GitkreeApp {
             ProjectAction::Open(Topic::ForcePush(_)) if self.fetching.contains(project) => {}
             // This dialog starts with a fetch
             ProjectAction::Open(Topic::DeleteOnRemote(target))
-                if !self.fetching.insert(project.to_path_buf()) =>
+                if !self.fetching.insert(project.clone()) =>
             {
                 let text =
                     format!("No deletion of {target}: wait for the end of the fetch or push");
@@ -1326,14 +1327,14 @@ impl GitkreeApp {
     /// Selects a file of a change set. Its diff takes the place of the graph when it is `shown`.
     fn select_file(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         ListedFile { change_set, file }: ListedFile,
         shown: bool,
     ) {
         let diff = OpenDiff {
             change_set,
             file,
-            project: project.to_path_buf(),
+            project: project.clone(),
             shown,
             state: Loaded::Loading,
             view: view(&self.saved),
@@ -1436,7 +1437,7 @@ impl GitkreeApp {
 
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
     /// it.
-    fn show_tip(&mut self, project: PathBuf, tip: Oid) {
+    fn show_tip(&mut self, project: ProjectPath, tip: Oid) {
         let row = self
             .projects
             .snapshot(&project)
@@ -1448,7 +1449,7 @@ impl GitkreeApp {
     }
 
     /// Selects the last commit of a worktree, and shows its row.
-    fn show_worktree(&mut self, project: &Path, worktree: &Path) {
+    fn show_worktree(&mut self, project: &ProjectPath, worktree: &WorktreePath) {
         let found = self
             .projects
             .snapshot(project)
@@ -1588,7 +1589,7 @@ impl GitkreeApp {
 
     /// Asks the worker to switch the main worktree of a loaded project to a branch. The branch of the main worktree
     /// needs no switch.
-    fn switch_main(&self, project: &Path, full: RefName) {
+    fn switch_main(&self, project: &ProjectPath, full: RefName) {
         let main = match self.projects.snapshot(project) {
             None => return,
             Some(snap) => snap.worktrees.first(),
@@ -1597,16 +1598,16 @@ impl GitkreeApp {
         if branch.is_some_and(|current| return full == current.full()) {
             return;
         }
-        let folder = main.map_or(project, |worktree| return &worktree.path);
-        self.worker.send(Request::Switch(
-            project.to_path_buf(),
-            folder.to_path_buf(),
-            full,
-        ));
+        let folder = main.map_or_else(
+            || return project.main_worktree(),
+            |worktree| return worktree.path.clone(),
+        );
+        self.worker
+            .send(Request::Switch(project.clone(), folder, full));
     }
 
     /// Selects a file and shows its diff. A click on the selected file shows its diff or hides it.
-    fn toggle_diff(&mut self, project: &Path, change_set: ChangeSet, file: ChangedFile) {
+    fn toggle_diff(&mut self, project: &ProjectPath, change_set: ChangeSet, file: ChangedFile) {
         let is_selected = self
             .diff
             .as_ref()
@@ -1640,7 +1641,7 @@ impl GitkreeApp {
     }
 
     /// The details of the changes of a worktree that are not committed.
-    fn worktree_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &Path) {
+    fn worktree_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
         theme::title(ui, "Uncommitted changes");
         ui.horizontal_wrapped(|line| {
             line.label(RichText::new("Worktree").weak());
@@ -1651,27 +1652,23 @@ impl GitkreeApp {
                 None => {}
                 Some(row) => {
                     line.label(RichText::new(row.name).color(row.color))
-                        .on_hover_text(folder.display().to_string());
+                        .on_hover_text(folder.to_string());
                 }
             }
         });
         theme::separator(ui);
         let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
-        let draft = self.drafts.entry(folder.to_path_buf()).or_default();
+        let draft = self.drafts.entry(folder.clone()).or_default();
         let place = commit_place(snap, folder, draft.is_amend());
         // A change of the index during the hooks would go in the commit
         let can_stage = !draft.is_running();
         let lists = [
             (
-                ChangeSet::Unstaged(folder.to_path_buf()),
+                ChangeSet::Unstaged(folder.clone()),
                 "Not staged",
                 Action::Stage,
             ),
-            (
-                ChangeSet::Staged(folder.to_path_buf()),
-                "Staged",
-                Action::Unstage,
-            ),
+            (ChangeSet::Staged(folder.clone()), "Staged", Action::Unstage),
         ];
         // Before the lists: their length does not move it
         let committed = draft.show(ui, folder, &place);
@@ -1703,7 +1700,7 @@ impl GitkreeApp {
         match committed {
             None => {}
             Some(wanted) => {
-                let worktree = folder.to_path_buf();
+                let worktree = folder.clone();
                 self.worker
                     .send(Request::Commit(snap.path.clone(), worktree, wanted));
             }
@@ -1717,7 +1714,7 @@ impl GitkreeApp {
                 let order = stage::Order {
                     action,
                     files,
-                    worktree: folder.to_path_buf(),
+                    worktree: folder.clone(),
                 };
                 self.worker.send(Request::Stage(snap.path.clone(), order));
             }
@@ -1877,7 +1874,7 @@ struct Colors {
 
 /// The files that commits change together.
 struct CommitFiles {
-    project: PathBuf,
+    project: ProjectPath,
     range: CommitRange,
     state: Loaded<Vec<ChangedFile>, FilesError>,
 }
@@ -1904,14 +1901,14 @@ struct ListedFile {
 /// A row of the graph, and what it selects: the uncommitted changes of a worktree, or a commit.
 struct NextRow {
     change_set: ChangeSet,
-    row: usize,
+    row: RowIndex,
 }
 
 /// The selected file, and its diff.
 struct OpenDiff {
     change_set: ChangeSet,
     file: ChangedFile,
-    project: PathBuf,
+    project: ProjectPath,
     /// The diff takes the place of the graph. A hidden diff keeps the file selected.
     shown: bool,
     state: Loaded<DiffText, DiffError>,
@@ -1949,7 +1946,7 @@ impl OpenDiff {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Persisted {
-    active: Option<PathBuf>,
+    active: Option<ProjectPath>,
     /// The height of the description of a commit that the user chose.
     description_h: Option<f32>,
     /// The width of the details that the user chose.
@@ -1963,7 +1960,7 @@ struct Persisted {
     /// The diffs show all the lines of the file.
     shows_file: bool,
     /// In the order of the sidebar.
-    projects: Vec<PathBuf>,
+    projects: Vec<ProjectPath>,
     /// The width of the sidebar that the user chose.
     sidebar_w: Option<f32>,
 }
@@ -1985,13 +1982,13 @@ struct RowResponse {
 struct Targets {
     commit: Oid,
     list: Vec<Target>,
-    project: PathBuf,
+    project: ProjectPath,
 }
 
 /// The item of a worktree, and the row of its last commit.
 struct WorktreeItem<'snap> {
     item: &'snap Item,
-    row: Option<usize>,
+    row: Option<RowIndex>,
 }
 
 /// The small button that stages or unstages the file of a row.
@@ -2114,11 +2111,15 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
 }
 
 /// Where the commit of a worktree goes. Only an amend needs to know if a remote has the last commit.
-fn commit_place<'snap>(snap: &'snap RepoSnapshot, folder: &Path, is_amend: bool) -> Place<'snap> {
+fn commit_place<'snap>(
+    snap: &'snap RepoSnapshot,
+    folder: &WorktreePath,
+    is_amend: bool,
+) -> Place<'snap> {
     let worktree = match snap
         .worktrees
         .iter()
-        .find(|worktree| return worktree.path == folder)
+        .find(|worktree| return worktree.path == *folder)
     {
         None => return Place::default(),
         Some(worktree) => worktree,
@@ -2327,7 +2328,10 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
 }
 
 /// Keeps the place of the drop buttons under the items of the project, during a drag that has some.
-fn drop_place(ui: &mut egui::Ui, state: Option<&Project>) -> Option<egui::Rect> {
+fn drop_place(
+    ui: &mut egui::Ui,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) -> Option<egui::Rect> {
     let snap = state.and_then(Loaded::ready).or_none()?;
     let height = drop_zones::height(ui.ctx(), snap).or_none()?;
     return Some(sidebar::section(ui, |part| {
@@ -2337,7 +2341,7 @@ fn drop_place(ui: &mut egui::Ui, state: Option<&Project>) -> Option<egui::Rect> 
 }
 
 /// What the center shows when no repository is ready.
-fn empty_view(ui: &mut egui::Ui, state: Option<&Project>) {
+fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>) {
     ui.centered_and_justified(|center| match state {
         None | Some(Loaded::Ready(_)) => {
             return center.label(
@@ -2485,17 +2489,17 @@ fn file_row(
 
 /// The path of a file, with the old one before it when the file has a new name.
 fn file_text(file: &ChangedFile) -> String {
-    let path = file.path.display();
+    let path = &file.path;
     return file.old_path.as_ref().map_or_else(
         || return path.to_string(),
-        |old_path| return format!("{} → {path}", old_path.display()),
+        |old_path| return format!("{old_path} → {path}"),
     );
 }
 
 /// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
 /// in the file manager, and the menu of a right-click copies its path.
-fn folder_link(ui: &mut egui::Ui, path: &Path) -> Option<FolderAction> {
-    let folder = path.display().to_string();
+fn folder_link(ui: &mut egui::Ui, project: &ProjectPath) -> Option<FolderAction> {
+    let folder = project.to_string();
     let link = Link {
         color: ui.visuals().weak_text_color(),
         font: egui::TextStyle::Body.resolve(ui.style()),
@@ -2678,14 +2682,14 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
     let current = selected.and_then(|change_set| return row_of(snap, change_set));
     let row = match (current, step) {
         (None, _) => 0,
-        (Some(at), Step::Back) => at.checked_sub(1).or_none()?,
-        (Some(at), Step::Forward) => at.saturating_add(1),
+        (Some(at), Step::Back) => at.get().checked_sub(1).or_none()?,
+        (Some(at), Step::Forward) => at.get().saturating_add(1),
     };
     let change_set = match row.checked_sub(snap.uncommitted.len()) {
         None => snap
             .uncommitted
             .get(row)
-            .and_then(|uncommitted| return snap.worktrees.get(uncommitted.worktree))
+            .and_then(|uncommitted| return snap.worktrees.get(uncommitted.worktree.get()))
             .map(|worktree| return ChangeSet::Worktree(worktree.path.clone())),
         Some(position) => snap
             .commits
@@ -2695,18 +2699,18 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
     return change_set.map(|found| {
         return NextRow {
             change_set: found,
-            row,
+            row: RowIndex::new(row),
         };
     });
 }
 
 /// Opens the folder in the file manager of the system, without waiting for it. Gives the
 /// report of an error.
-fn open_folder(path: &Path) -> Option<Report> {
-    match open::that_detached(path) {
+fn open_folder(project: &ProjectPath) -> Option<Report> {
+    match open::that_detached(project.as_path()) {
         Err(error) => {
             let text = format!("Cannot open the folder: {error}");
-            console::error(&format!("{text} ({})", path.display()));
+            console::error(&format!("{text} ({project})"));
             return Some(Report::failed(text));
         }
         Ok(()) => return None,
@@ -2775,7 +2779,10 @@ fn person_text(person: &Person) -> String {
 }
 
 /// Shows the items of a project, its error or its load, and gives what the user asks for.
-fn project_body(ui: &mut egui::Ui, state: Option<&Project>) -> Option<ProjectAction> {
+fn project_body(
+    ui: &mut egui::Ui,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) -> Option<ProjectAction> {
     match state {
         None | Some(Loaded::Loading) => {
             sidebar::section(ui, |part| {
@@ -2804,8 +2811,8 @@ fn project_body(ui: &mut egui::Ui, state: Option<&Project>) -> Option<ProjectAct
 /// Shows the open project on one background: its title, then its items.
 fn project_card(
     ui: &mut egui::Ui,
-    project: &Path,
-    state: Option<&Project>,
+    project: &ProjectPath,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_fetching: bool,
 ) -> ProjectCard {
     let band = Frame::new().fill(ui.visuals().selection.bg_fill);
@@ -2833,13 +2840,14 @@ fn project_card(
 /// the project, and closes the others.
 fn project_header(
     ui: &mut egui::Ui,
-    project: &Path,
-    state: Option<&Project>,
+    project: &ProjectPath,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
 ) -> Option<ProjectAction> {
     let title = state.and_then(Loaded::ready).map_or_else(
         || {
             return project
+                .as_path()
                 .file_name()
                 .map_or_default(|folder| return folder.to_string_lossy().into_owned());
         },
@@ -2867,7 +2875,7 @@ fn project_header(
         .inner;
     project_order::start(&response, &title, project);
     return response
-        .on_hover_text(project.display().to_string())
+        .on_hover_text(project.to_string())
         .clicked()
         .then(|| return ProjectAction::Activate);
 }
@@ -2876,8 +2884,8 @@ fn project_header(
 /// shows when there is no `origin`, and "remove" shows under the pointer.
 fn project_title(
     ui: &mut egui::Ui,
-    project: &Path,
-    state: Option<&Project>,
+    project: &ProjectPath,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
@@ -2918,7 +2926,9 @@ fn project_title(
 fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
     let active = active_commits(snap);
     let commits = snap.commits.iter().map(|commit| {
-        let color = snap.color(commit).map_or(0, git::mask_bit);
+        let color = snap
+            .color(commit)
+            .map_or(0, |found| return git::mask_bit(found.get()));
         if active.contains(&commit.oid) {
             return color | ACTIVE;
         }
@@ -2930,17 +2940,21 @@ fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
 }
 
 /// The row of the graph of a selection.
-fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
+fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<RowIndex> {
     match change_set {
         ChangeSet::Commit(oid) => return snap.graph_row(*oid),
         ChangeSet::Commits(range) => return snap.graph_row(range.newest),
         ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
-            return snap.uncommitted.iter().position(|uncommitted| {
-                return snap
-                    .worktrees
-                    .get(uncommitted.worktree)
-                    .is_some_and(|worktree| return worktree.path == *folder);
-            });
+            return snap
+                .uncommitted
+                .iter()
+                .position(|uncommitted| {
+                    return snap
+                        .worktrees
+                        .get(uncommitted.worktree.get())
+                        .is_some_and(|worktree| return worktree.path == *folder);
+                })
+                .map(RowIndex::new);
         }
     }
 }
@@ -2950,7 +2964,7 @@ fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<usize> {
 fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
     match (selected, change_set) {
         (Some(ChangeSet::Worktree(folder)), ChangeSet::Staged(_) | ChangeSet::Unstaged(_)) => {
-            return change_set.worktree() == Some(folder.as_path());
+            return change_set.worktree() == Some(folder);
         }
         (None, _) => return false,
         (Some(shown), _) => return shown == change_set,
@@ -2981,7 +2995,7 @@ fn uncommitted_rows<'snap>(
         .uncommitted
         .iter()
         .filter_map(|uncommitted| {
-            let worktree = snap.worktrees.get(uncommitted.worktree).or_none()?;
+            let worktree = snap.worktrees.get(uncommitted.worktree.get()).or_none()?;
             let item = snap
                 .items
                 .iter()
@@ -3026,20 +3040,24 @@ const fn whitespace_hint(hides: bool) -> &'static str {
 /// The files of a worktree that are not committed.
 fn worktree_changes<'snap>(
     snap: &'snap RepoSnapshot,
-    folder: &Path,
+    folder: &WorktreePath,
 ) -> Option<&'snap WorktreeStatus> {
     return snap
         .worktrees
         .iter()
-        .find(|worktree| return worktree.path == folder)
+        .find(|worktree| return worktree.path == *folder)
         .map(|worktree| return &worktree.changes);
 }
 
-fn worktree_item<'snap>(snap: &'snap RepoSnapshot, folder: &Path) -> Option<WorktreeItem<'snap>> {
+fn worktree_item<'snap>(
+    snap: &'snap RepoSnapshot,
+    folder: &WorktreePath,
+) -> Option<WorktreeItem<'snap>> {
     let position = snap
         .worktrees
         .iter()
-        .position(|worktree| return worktree.path == folder)
+        .position(|worktree| return worktree.path == *folder)
+        .map(WorktreeIndex::new)
         .or_none()?;
     let item = snap
         .items
@@ -3059,17 +3077,31 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
             let color = snap
                 .items
                 .iter()
-                .find(|item| return item.worktree == Some(position))
+                .find(|item| return item.worktree == Some(WorktreeIndex::new(position)))
                 .and_then(|item| return sidebar::tip_color(ui.visuals(), snap, item.tip))
                 .unwrap_or_else(|| return ui.visuals().text_color());
-            ui.label(RichText::new(&worktree.name).color(color))
-                .on_hover_text(worktree.path.display().to_string());
+            ui.label(RichText::new(worktree.name.as_str()).color(color))
+                .on_hover_text(worktree.path.to_string());
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::WorktreeName;
+    use gitkree_core::paths::{
+        GitFolder,
+        RepoFilePath,
+    };
+    use gitkree_core::positions::{
+        ColorIndex,
+        CommitIndex,
+        ItemIndex,
+        RowIndex,
+        WorktreeIndex,
+    };
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::thread;
     use std::time::{
         Duration,
@@ -3119,7 +3151,25 @@ mod tests {
     /// The project of [`shop_app`].
     const SHOP: &str = "/wt/shop";
 
-    type Title<'path> = Harness<'path, Tested<Project, ProjectAction>>;
+    /// The value of one key, as the file of eframe has it.
+    #[derive(Default)]
+    struct SavedText(Option<String>);
+
+    impl eframe::Storage for SavedText {
+        fn flush(&mut self) {}
+
+        fn get_string(&self, _: &str) -> Option<String> {
+            return self.0.clone();
+        }
+
+        fn remove_string(&mut self, _: &str) {
+            self.0 = None;
+        }
+
+        fn set_string(&mut self, _: &str, value: String) {
+            self.0 = Some(value);
+        }
+    }
 
     #[test]
     fn a_changed_message_selects_the_new_commit_after_the_load() {
@@ -3146,7 +3196,7 @@ mod tests {
             old,
         };
         app.follow = Some(follow);
-        app.follow_rewritten(&empty_snapshot(Path::new("/project")));
+        app.follow_rewritten(&empty_snapshot(&ProjectPath::new("/project")));
         assert_eq!(app.follow, Some(follow), "not loaded yet");
         app.follow_rewritten(&snap);
         assert_eq!(app.selected, Some(ChangeSet::Commit(new_tip)));
@@ -3157,7 +3207,7 @@ mod tests {
 
     #[test]
     fn a_diff_error_is_asked_again_after_a_load() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
@@ -3190,10 +3240,10 @@ mod tests {
 
     #[test]
     fn a_diff_hides_with_a_second_click_and_closes_with_another_commit() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let mut snap = empty_snapshot(&project);
-        snap.index = HashMap::from([(shown, 0), (other, 1)]);
+        snap.index = HashMap::from([(shown, CommitIndex::new(0)), (other, CommitIndex::new(1))]);
         let mut app = empty_app();
         let open_path = |shown_app: &GitkreeApp| {
             return shown_app
@@ -3207,13 +3257,13 @@ mod tests {
         app.close_old_diff(Some(&snap));
         assert_eq!(
             open_path(&app),
-            Some((PathBuf::from("b"), true)),
+            Some((RepoFilePath::new("b"), true)),
             "another file"
         );
         app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
         assert_eq!(
             open_path(&app),
-            Some((PathBuf::from("b"), false)),
+            Some((RepoFilePath::new("b"), false)),
             "a second click hides the diff, the file stays selected"
         );
         app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
@@ -3228,7 +3278,7 @@ mod tests {
             context: Context::File,
             whitespace: Whitespace::Hidden,
         };
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
@@ -3285,7 +3335,7 @@ mod tests {
             };
             window.double_click_at(name.unwrap().center());
             let is_asked = is_answered(&window.state().data, |response| {
-                return matches!(response, Response::Switched(project, Err(_)) if project == Path::new(SHOP));
+                return matches!(response, Response::Switched(project, Err(_)) if project.as_path() == Path::new(SHOP));
             });
             assert!(is_asked, "{place}");
         }
@@ -3294,7 +3344,7 @@ mod tests {
     #[test]
     fn a_drop_on_delete_branch_waits_for_the_end_of_the_fetch() {
         let mut window = window(shop_app(|_| {}));
-        let project = PathBuf::from(SHOP);
+        let project = ProjectPath::new(SHOP);
         let mut drop_it = |is_fetching: bool| {
             let fetching = is_fetching.then(|| return project.clone());
             window.state_mut().data.fetching = fetching.into_iter().collect();
@@ -3315,16 +3365,16 @@ mod tests {
 
     #[test]
     fn a_file_in_the_two_lists_opens_the_diff_of_its_list() {
-        let folder = PathBuf::from("/repo");
-        let mut snap = changed_snapshot(&folder, vec![changed_file("cart")]);
+        let project = ProjectPath::new("/repo");
+        let mut snap = changed_snapshot(&project, vec![changed_file("cart")]);
         snap.worktrees[0].changes.staged = vec![changed_file("cart")];
         let expected = [
-            ChangeSet::Unstaged(folder.clone()),
-            ChangeSet::Staged(folder.clone()),
+            ChangeSet::Unstaged(project.main_worktree()),
+            ChangeSet::Staged(project.main_worktree()),
         ];
         for (row, change_set) in expected.into_iter().enumerate() {
             let mut window = paint(egui::vec2(380.0, 700.0), empty_app(), |ui, app| {
-                app.worktree_details(ui, &snap, &folder);
+                app.worktree_details(ui, &snap, &project.main_worktree());
             });
             window.click_at(window.rects("cart")[row].center());
             let diff = window.state().data.diff.as_ref();
@@ -3339,18 +3389,24 @@ mod tests {
             CommitRange::one(Oid::from_bytes(&[1; 20]).unwrap()),
         );
         let mut app = empty_app();
-        app.request_files(&project, range);
-        app.receive_files(&project, range, Ok(Vec::new()));
-        app.receive_snapshot(&project, empty_snapshot(&project));
+        app.request_files(&ProjectPath::new(&project), range);
+        app.receive_files(&ProjectPath::new(&project), range, Ok(Vec::new()));
+        app.receive_snapshot(
+            &ProjectPath::new(&project),
+            empty_snapshot(&ProjectPath::new(&project)),
+        );
         assert!(app.files.is_some(), "the files of a commit do not change");
         app.files = None;
-        app.request_files(&project, range);
+        app.request_files(&ProjectPath::new(&project), range);
         app.receive_files(
-            &project,
+            &ProjectPath::new(&project),
             range,
             Err(FilesError::ReadParent(git2::Error::from_str("no parent"))),
         );
-        app.receive_snapshot(&project, empty_snapshot(&project));
+        app.receive_snapshot(
+            &ProjectPath::new(&project),
+            empty_snapshot(&ProjectPath::new(&project)),
+        );
         assert!(app.files.is_none(), "the error is cleared");
     }
 
@@ -3365,7 +3421,11 @@ mod tests {
         }));
         let ahead = format!("{} 2", icons::AHEAD);
         let arrow = window.center(&ahead);
-        window.state_mut().data.fetching.insert(PathBuf::from(SHOP));
+        window
+            .state_mut()
+            .data
+            .fetching
+            .insert(ProjectPath::new(SHOP));
         window.move_to(arrow);
         assert!(window.has_text(&format!("force push… {ahead}")));
         window.click_at(arrow);
@@ -3377,7 +3437,7 @@ mod tests {
 
     #[test]
     fn a_hidden_diff_stays_hidden_after_a_load() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
@@ -3397,8 +3457,8 @@ mod tests {
 
     #[test]
     fn a_hidden_worktree_diff_is_read_again_when_it_is_shown() {
-        let project = PathBuf::from("/project");
-        let change_set = ChangeSet::Unstaged(project.clone());
+        let project = ProjectPath::new("/project");
+        let change_set = ChangeSet::Unstaged(project.main_worktree());
         let mut app = empty_app();
         let file = changed_file("a");
         app.toggle_diff(&project, change_set.clone(), file.clone());
@@ -3420,7 +3480,7 @@ mod tests {
 
     #[test]
     fn a_new_limit_of_the_history_loads_the_projects_again() {
-        let folder = PathBuf::from("/project");
+        let folder = ProjectPath::new("/project");
         let mut app = empty_app();
         app.saved.projects.push(folder.clone());
         let options = Options {
@@ -3436,32 +3496,32 @@ mod tests {
 
     #[test]
     fn a_project_is_loading_after_a_retry() {
-        let folder = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut app = empty_app();
         app.projects
-            .receive(folder.clone(), Err(LoadError::NoMainWorktree));
-        app.retry(folder.clone());
-        assert!(matches!(app.projects.get(&folder), Some(Loaded::Loading)));
+            .receive(project.clone(), Err(LoadError::NoMainWorktree));
+        app.retry(project.clone());
+        assert!(matches!(app.projects.get(&project), Some(Loaded::Loading)));
         assert!(is_answered(&app, |response| {
-            return matches!(response, Response::Failed(path, _) if *path == folder);
+            return matches!(response, Response::Failed(path, _) if *path == project);
         }));
     }
 
     #[test]
     fn a_project_removed_during_its_load_does_not_come_back() {
-        let folder = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut app = empty_app();
-        let failed = || return Response::Failed(folder.clone(), LoadError::NoMainWorktree);
+        let failed = || return Response::Failed(project.clone(), LoadError::NoMainWorktree);
         app.receive(failed());
-        assert!(app.projects.get(&folder).is_none(), "not in the list");
-        app.saved.projects.push(folder.clone());
+        assert!(app.projects.get(&project).is_none(), "not in the list");
+        app.saved.projects.push(project.clone());
         app.receive(failed());
-        assert!(matches!(app.projects.get(&folder), Some(Loaded::Error(_))));
+        assert!(matches!(app.projects.get(&project), Some(Loaded::Error(_))));
     }
 
     #[test]
     fn a_project_shows_its_load_then_its_error_then_its_graph() {
-        let project = PathBuf::from("/wt/shop");
+        let project = ProjectPath::new("/wt/shop");
         let snap = named_snapshot(&project);
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
@@ -3492,7 +3552,7 @@ mod tests {
 
     #[test]
     fn a_selected_commit_shows_the_load_the_error_and_the_text_of_its_files() {
-        let project = PathBuf::from("/wt/shop");
+        let project = ProjectPath::new("/wt/shop");
         let snap = named_snapshot(&project);
         let oid = snap.commits.first().unwrap().oid;
         let mut app = empty_app();
@@ -3541,7 +3601,7 @@ mod tests {
     #[test]
     fn a_tag_push_waits_for_the_end_of_the_fetch() {
         let mut app = empty_app();
-        let project = PathBuf::from("/repo");
+        let project = ProjectPath::new("/repo");
         let order = |remote: Option<&str>| {
             let tag = tag::Order {
                 at: Oid::from_bytes(&[1; 20]).unwrap(),
@@ -3561,21 +3621,21 @@ mod tests {
     #[test]
     fn an_undo_has_no_undo() {
         let mut app = empty_app();
-        let project = Path::new("/repo");
+        let project = &ProjectPath::new("/repo");
         let [target, tip] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let order = Order {
             branch: branch_name("shop"),
             target,
             tip,
         };
-        app.receive(Response::Reset(project.to_path_buf(), order, Ok(())));
+        app.receive(Response::Reset(project.clone(), order, Ok(())));
         let back = undo::Order {
             branch: branch_name("shop"),
             from: target,
             is_soft: true,
             to: tip,
         };
-        app.receive(Response::Undone(project.to_path_buf(), back, Ok(())));
+        app.receive(Response::Undone(project.clone(), back, Ok(())));
         assert_eq!(app.notifications.undos(), 1, "only the reset has one");
     }
 
@@ -3583,17 +3643,17 @@ mod tests {
         return ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
-            path: PathBuf::from(path),
+            path: RepoFilePath::new(path),
         };
     }
 
     /// A snapshot whose main worktree has one commit and these changes.
-    fn changed_snapshot(path: &Path, unstaged: Vec<ChangedFile>) -> Box<RepoSnapshot> {
+    fn changed_snapshot(path: &ProjectPath, unstaged: Vec<ChangedFile>) -> Box<RepoSnapshot> {
         let mut snap = empty_snapshot(path);
         snap.items = vec![item("main", Some(0))];
         snap.uncommitted = vec![Uncommitted {
-            line_end: 1,
-            worktree: 0,
+            line_end: RowIndex::new(1),
+            worktree: WorktreeIndex::MAIN,
         }];
         snap.worktrees = vec![WorktreeInfo {
             branch: None,
@@ -3603,8 +3663,8 @@ mod tests {
             },
             head: None,
             locked: false,
-            name: "main".to_owned(),
-            path: path.to_path_buf(),
+            name: WorktreeName::new("main".to_owned()),
+            path: path.main_worktree(),
             prunable: false,
             versus_main: None,
         }];
@@ -3765,16 +3825,16 @@ mod tests {
         };
     }
 
-    fn empty_snapshot(path: &Path) -> Box<RepoSnapshot> {
+    fn empty_snapshot(path: &ProjectPath) -> Box<RepoSnapshot> {
         return Box::new(RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: path.join(".git"),
+            git_dir: GitFolder::new(path.as_path().join(".git")),
             graph: graph::Layout::default(),
             index: HashMap::new(),
             items: Vec::new(),
             name: String::new(),
-            path: path.to_path_buf(),
+            path: path.clone(),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -3837,11 +3897,11 @@ mod tests {
         let mut file = ChangedFile {
             kind: ChangeKind::Added,
             old_path: None,
-            path: PathBuf::from("doc/new.md"),
+            path: RepoFilePath::new("doc/new.md"),
         };
         assert_eq!(file_text(&file), "doc/new.md");
         file.kind = ChangeKind::Renamed;
-        file.old_path = Some(PathBuf::from("doc/old.md"));
+        file.old_path = Some(RepoFilePath::new("doc/old.md"));
         assert_eq!(file_text(&file), "doc/old.md → doc/new.md");
     }
 
@@ -3849,10 +3909,14 @@ mod tests {
     fn files_of_another_commit_or_project_are_ignored() {
         let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let mut app = empty_app();
-        let project = Path::new("/project");
+        let project = &ProjectPath::new("/project");
         app.request_files(project, CommitRange::one(shown));
         app.receive_files(project, CommitRange::one(other), Ok(Vec::new()));
-        app.receive_files(Path::new("/other"), CommitRange::one(shown), Ok(Vec::new()));
+        app.receive_files(
+            &ProjectPath::new("/other"),
+            CommitRange::one(shown),
+            Ok(Vec::new()),
+        );
         let is_ready = |shown_app: &GitkreeApp| {
             return shown_app
                 .files
@@ -3865,7 +3929,9 @@ mod tests {
     }
 
     /// The place of the button "fetch".
-    fn find_fetch(window: &Title<'_>) -> Option<egui::Pos2> {
+    fn find_fetch(
+        window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>,
+    ) -> Option<egui::Pos2> {
         return window
             .painted()
             .iter()
@@ -3877,7 +3943,7 @@ mod tests {
     fn folder_link_opens_with_a_click() {
         let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
             let top = ui.cursor().min;
-            let action = folder_link(ui, Path::new("/project"));
+            let action = folder_link(ui, &ProjectPath::new("/project"));
             *rect = egui::Rect::from_min_max(top, ui.min_rect().max);
             return action;
         });
@@ -3889,7 +3955,7 @@ mod tests {
     #[test]
     fn follow_active_stops_without_the_focus() {
         let mut app = empty_app();
-        app.saved.active = Some(PathBuf::from("/project"));
+        app.saved.active = Some(ProjectPath::new("/project"));
         app.follow_active(true);
         assert_eq!(app.followed, app.saved.active);
         app.follow_active(false);
@@ -3898,7 +3964,7 @@ mod tests {
 
     #[test]
     fn footer_cuts_a_long_folder_before_the_last_command() {
-        let project = PathBuf::from(format!("/{}", "folder/".repeat(60)));
+        let project = ProjectPath::new(format!("/{}", "folder/".repeat(60)));
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
@@ -3933,7 +3999,7 @@ mod tests {
 
     #[test]
     fn footer_shows_the_last_command_and_copies_all_of_them() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
@@ -3964,7 +4030,7 @@ mod tests {
 
     #[test]
     fn footer_text_has_the_name_the_branch_and_the_count() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut snap = empty_snapshot(&project);
         snap.name = "gitkree".to_owned();
         let main = WorktreeInfo {
@@ -3972,8 +4038,8 @@ mod tests {
             changes: WorktreeStatus::default(),
             head: None,
             locked: false,
-            name: "main".to_owned(),
-            path: project,
+            name: WorktreeName::new("main".to_owned()),
+            path: project.main_worktree(),
             prunable: false,
             versus_main: None,
         };
@@ -4034,24 +4100,24 @@ mod tests {
             kind: ItemKind::Worktree,
             name: name.to_owned(),
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
-            worktree,
+            worktree: worktree.map(WorktreeIndex::new),
         };
     }
 
     #[test]
     fn item_color_is_the_color_of_the_branch_of_its_last_commit() {
-        let mut snap = empty_snapshot(Path::new("/project"));
+        let mut snap = empty_snapshot(&ProjectPath::new("/project"));
         let (feature, main) = (
             Oid::from_bytes(&[1; 20]).unwrap(),
             Oid::from_bytes(&[2; 20]).unwrap(),
         );
         let row = |oid: Oid, owner: Option<usize>| {
             let mut found = git_commit(oid);
-            found.owner = owner;
+            found.owner = owner.map(ItemIndex::new);
             return found;
         };
         snap.commits = vec![row(feature, Some(0)), row(main, None)];
-        snap.index = HashMap::from([(feature, 0), (main, 1)]);
+        snap.index = HashMap::from([(feature, CommitIndex::new(0)), (main, CommitIndex::new(1))]);
         let tip = |name: &str, oid: Oid| {
             let mut found = item(name, None);
             found.tip = oid;
@@ -4062,9 +4128,9 @@ mod tests {
             tip("main", main),
             tip("origin/feature", feature),
         ];
-        snap.colors = vec![Some(3), None, None];
+        snap.colors = vec![Some(ColorIndex::new(3)), None, None];
         let visuals = egui::Visuals::dark();
-        let color = Some(branch_color(&visuals, 3));
+        let color = Some(branch_color(&visuals, ColorIndex::new(3)));
         let colors: Vec<_> = snap
             .items
             .iter()
@@ -4103,10 +4169,10 @@ mod tests {
     }
 
     /// A snapshot with commits, for the full window.
-    fn named_snapshot(path: &Path) -> RepoSnapshot {
+    fn named_snapshot(path: &ProjectPath) -> RepoSnapshot {
         let mut snap = commit_menu::tests::snapshot();
         "shop".clone_into(&mut snap.name);
-        snap.path = path.to_path_buf();
+        snap.path = path.clone();
         snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
         return snap;
     }
@@ -4125,7 +4191,7 @@ mod tests {
 
     #[test]
     fn neighbor_file_goes_from_the_unstaged_files_to_the_staged_ones() {
-        let folder = PathBuf::from("/project");
+        let folder = WorktreePath::new("/project");
         let files = [
             (ChangeSet::Unstaged(folder.clone()), "a"),
             (ChangeSet::Staged(folder.clone()), "a"),
@@ -4184,7 +4250,7 @@ mod tests {
 
     #[test]
     fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let local = title(&project, None, true, false);
         assert!(find_fetch(&local).is_none(), "no remote");
         let fetching = title(&project, Some("fork"), true, true);
@@ -4200,10 +4266,11 @@ mod tests {
 
     #[test]
     fn project_title_shows_its_words_when_they_are_useful() {
-        let project = PathBuf::from("/project");
-        let words = |window: &Title<'_>| {
-            return ["add origin", "remove"].map(|word| return window.has_text(word));
-        };
+        let project = ProjectPath::new("/project");
+        let words =
+            |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
+                return ["add origin", "remove"].map(|word| return window.has_text(word));
+            };
         assert_eq!(words(&title(&project, None, true, false)), [true, false]);
         assert_eq!(words(&title(&project, None, false, false)), [false; 2]);
         let origin = Some("origin");
@@ -4223,7 +4290,7 @@ mod tests {
     #[test]
     fn pull_asks_the_worker_or_opens_the_dialog_and_waits_for_the_fetch() {
         let mut app = empty_app();
-        let project = PathBuf::from("/repo");
+        let project = ProjectPath::new("/repo");
         let ready = Ok(empty_snapshot(&project));
         app.projects.receive(project.clone(), ready);
         let order = |rebase_onto: Option<&str>| {
@@ -4259,7 +4326,7 @@ mod tests {
     #[test]
     fn push_waits_for_the_end_of_the_fetch() {
         let mut app = empty_app();
-        let project = PathBuf::from("/repo");
+        let project = ProjectPath::new("/repo");
         app.push(project.clone(), branch_name("feature"));
         assert!(app.fetching.contains(&project));
         app.receive(Response::Pushed(
@@ -4285,9 +4352,9 @@ mod tests {
     #[test]
     fn receive_delete_plan_opens_no_dialog() {
         let mut app = empty_app();
-        let project = Path::new("/repo");
+        let project = &ProjectPath::new("/repo");
         let ready = Ok(empty_snapshot(project));
-        app.projects.receive(project.to_path_buf(), ready);
+        app.projects.receive(project.clone(), ready);
         app.receive_delete_plan(project, &branch_name("fix"), Err(delete::Refusal::Head));
         assert!(app.dialog.is_none(), "the user closed it");
         app.open_dialog(project, Topic::DeleteBranch(branch_name("fix")));
@@ -4296,7 +4363,7 @@ mod tests {
 
     #[test]
     fn receive_switch_shows_the_worktree_that_has_the_branch() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut snap = empty_snapshot(&project);
         snap.worktrees = ["/project", "/linked"]
             .map(|folder| {
@@ -4305,8 +4372,8 @@ mod tests {
                     changes: WorktreeStatus::default(),
                     head: None,
                     locked: false,
-                    name: folder.to_owned(),
-                    path: PathBuf::from(folder),
+                    name: WorktreeName::new(folder.to_owned()),
+                    path: WorktreePath::new(folder),
                     prunable: false,
                     versus_main: None,
                 };
@@ -4319,7 +4386,7 @@ mod tests {
         app.projects.receive(project.clone(), Ok(snap));
         app.receive_switch(&project, &Ok(branch_name("feature")));
         assert_eq!(app.notifications.texts(), ["Switched to feature"]);
-        let refused = SwitchError::CheckedOut(branch_name("feat-w"), PathBuf::from("/linked"));
+        let refused = SwitchError::CheckedOut(branch_name("feat-w"), WorktreePath::new("/linked"));
         app.receive_switch(&project, &Err(refused));
         assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
         assert_eq!(
@@ -4354,13 +4421,11 @@ mod tests {
     #[test]
     fn run_deletes_on_remote_only_after_the_fetch() {
         let mut app = empty_app();
-        let project = Path::new("/project");
-        app.projects.receive(
-            project.to_path_buf(),
-            Ok(changed_snapshot(project, Vec::new())),
-        );
+        let project = &ProjectPath::new("/project");
+        app.projects
+            .receive(project.clone(), Ok(changed_snapshot(project, Vec::new())));
         let action = || return ProjectAction::Open(Topic::DeleteOnRemote(remote_branch("fix")));
-        app.fetching.insert(project.to_path_buf());
+        app.fetching.insert(project.clone());
         app.run(project, action());
         assert!(app.dialog.is_none());
         app.fetching.clear();
@@ -4368,7 +4433,7 @@ mod tests {
         assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
         assert!(app.fetching.contains(project), "the plan does a fetch");
         app.receive(Response::DeletePlannedOnRemote(
-            project.to_path_buf(),
+            project.clone(),
             remote_branch("fix"),
             Err(delete_remote_branch::Refusal::Gone),
         ));
@@ -4377,7 +4442,7 @@ mod tests {
 
     /// The app with one project that has commits, and with what `change` puts in it.
     fn shop_app(change: impl FnOnce(&mut RepoSnapshot)) -> GitkreeApp {
-        let project = PathBuf::from(SHOP);
+        let project = ProjectPath::new(SHOP);
         let mut snap = named_snapshot(&project);
         snap.commits[1].refs = vec![RefLabel {
             kind: RefKind::LocalBranch,
@@ -4401,20 +4466,23 @@ mod tests {
 
     #[test]
     fn shows_diff_ties_the_diff_of_a_file_to_its_worktree() {
-        let (here, other) = (PathBuf::from("/here"), PathBuf::from("/other"));
-        let worktree = Some(ChangeSet::Worktree(here.clone()));
+        let (here, other) = (ProjectPath::new("/here"), ProjectPath::new("/other"));
+        let worktree = Some(ChangeSet::Worktree(here.main_worktree()));
         assert!(shows_diff(
             worktree.as_ref(),
-            &ChangeSet::Staged(here.clone())
+            &ChangeSet::Staged(here.main_worktree())
         ));
         assert!(shows_diff(
             worktree.as_ref(),
-            &ChangeSet::Unstaged(here.clone())
+            &ChangeSet::Unstaged(here.main_worktree())
         ));
-        assert!(!shows_diff(worktree.as_ref(), &ChangeSet::Unstaged(other)));
+        assert!(!shows_diff(
+            worktree.as_ref(),
+            &ChangeSet::Unstaged(other.main_worktree())
+        ));
         let commit = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(shows_diff(Some(&commit), &commit));
-        assert!(!shows_diff(None, &ChangeSet::Staged(here)));
+        assert!(!shows_diff(None, &ChangeSet::Staged(here.main_worktree())));
     }
 
     #[test]
@@ -4452,7 +4520,7 @@ mod tests {
 
     #[test]
     fn sidebar_moves_a_project_with_a_drag_of_its_title() {
-        let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
+        let [first, second, third] = ["/first", "/second", "/third"].map(ProjectPath::new);
         let mut app = empty_app();
         app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
         let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
@@ -4467,13 +4535,13 @@ mod tests {
 
     #[test]
     fn sidebar_opens_only_the_active_project() {
-        let [first, second, third] = ["/first", "/second", "/third"].map(PathBuf::from);
+        let [first, second, third] = ["/first", "/second", "/third"].map(ProjectPath::new);
         let mut app = empty_app();
         app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
         app.saved.active = Some(first.clone());
         for project in [&first, &second, &third] {
             let mut snap = empty_snapshot(project);
-            let name = project.file_name().unwrap().to_string_lossy();
+            let name = project.as_path().file_name().unwrap().to_string_lossy();
             snap.name = format!("title-{name}");
             snap.items = vec![Item {
                 divergence: None,
@@ -4524,7 +4592,7 @@ mod tests {
     fn sidebar_panel_keeps_its_width_when_the_user_drags_the_scroll_bar() {
         let mut app = empty_app();
         app.saved.projects = (0..40_u8)
-            .map(|name| return PathBuf::from(format!("/project-{name}")))
+            .map(|name| return ProjectPath::new(format!("/project-{name}")))
             .collect();
         let mut window = paint(egui::vec2(1000.0, 500.0), app, |ui, shown| {
             shown.sidebar_panel(ui, Frame::new());
@@ -4548,10 +4616,10 @@ mod tests {
 
     #[test]
     fn the_arrows_select_the_files_and_enter_shows_the_diff() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let snap = changed_snapshot(&project, vec![changed_file("a"), changed_file("b")]);
         let mut app = empty_app();
-        app.selected = Some(ChangeSet::Worktree(project.clone()));
+        app.selected = Some(ChangeSet::Worktree(project.main_worktree()));
         let state = |shown_app: &GitkreeApp| {
             return shown_app.diff.as_ref().map(|diff| {
                 return (diff.file.path.clone(), diff.shown);
@@ -4560,49 +4628,49 @@ mod tests {
         app.navigate(&snap, Navigation::File(Step::Forward));
         assert_eq!(
             state(&app),
-            Some((PathBuf::from("a"), false)),
+            Some((RepoFilePath::new("a"), false)),
             "selected, not shown"
         );
         assert!(app.reveals_file);
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::Toggle);
-        assert_eq!(state(&app), Some((PathBuf::from("b"), true)), "shown");
+        assert_eq!(state(&app), Some((RepoFilePath::new("b"), true)), "shown");
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::File(Step::Back));
         assert_eq!(
             state(&app),
-            Some((PathBuf::from("a"), true)),
+            Some((RepoFilePath::new("a"), true)),
             "the diff follows"
         );
         app.hide_diff();
         assert_eq!(
             state(&app),
-            Some((PathBuf::from("a"), false)),
+            Some((RepoFilePath::new("a"), false)),
             "Esc keeps the file"
         );
         app.toggle_diff(
             &project,
-            ChangeSet::Unstaged(project.clone()),
+            ChangeSet::Unstaged(project.main_worktree()),
             changed_file("a"),
         );
         assert_eq!(
             state(&app),
-            Some((PathBuf::from("a"), true)),
+            Some((RepoFilePath::new("a"), true)),
             "a click shows it again"
         );
     }
 
     #[test]
     fn the_arrows_up_and_down_select_the_rows_of_the_graph() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut snap = changed_snapshot(&project, vec![changed_file("a")]);
         let (first, second) = (
             Oid::from_bytes(&[1; 20]).unwrap(),
             Oid::from_bytes(&[2; 20]).unwrap(),
         );
         snap.commits = vec![git_commit(first), git_commit(second)];
-        snap.index = HashMap::from([(first, 0), (second, 1)]);
-        let worktree = ChangeSet::Worktree(project.clone());
+        snap.index = HashMap::from([(first, CommitIndex::new(0)), (second, CommitIndex::new(1))]);
+        let worktree = ChangeSet::Worktree(project.main_worktree());
         let mut app = empty_app();
         app.navigate(&snap, Navigation::Row(Step::Forward));
         assert_eq!(app.selected, Some(worktree.clone()), "the first row");
@@ -4611,7 +4679,7 @@ mod tests {
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::Row(Step::Forward));
         assert_eq!(app.selected, Some(ChangeSet::Commit(first)));
-        assert_eq!(app.reveal_row, Some(1));
+        assert_eq!(app.reveal_row, Some(RowIndex::new(1)));
         app.close_old_diff(Some(&snap));
         assert!(app.diff.is_none(), "a new row has no selected file");
         app.navigate(&snap, Navigation::Row(Step::Forward));
@@ -4621,16 +4689,16 @@ mod tests {
             Some(ChangeSet::Commit(second)),
             "no row after the last one"
         );
-        let staged = ChangeSet::Staged(project);
+        let staged = ChangeSet::Staged(project.main_worktree());
         assert_eq!(
             next_row(&snap, Some(&staged), Step::Forward).map(|next| return next.row),
-            Some(1)
+            Some(RowIndex::new(1))
         );
     }
 
     #[test]
     fn the_commit_form_is_above_the_files_and_stays_at_its_place() {
-        let folder = PathBuf::from("/repo");
+        let project = ProjectPath::new("/repo");
         let many = numbered_files("file");
         let (stage_all, unstage_all) = (
             icons::stage_all(Action::Stage),
@@ -4638,9 +4706,9 @@ mod tests {
         );
         for unstaged in [Vec::new(), many.clone()] {
             let is_alone = unstaged.is_empty();
-            let shown = (empty_app(), changed_snapshot(&folder, unstaged));
+            let shown = (empty_app(), changed_snapshot(&project, unstaged));
             let mut window = paint(egui::vec2(380.0, 700.0), shown, |ui, (app, snap)| {
-                app.worktree_details(ui, snap, &folder);
+                app.worktree_details(ui, snap, &project.main_worktree());
             });
             let before = window.center("Commit");
             window.state_mut().data.1.worktrees[0].changes.staged = many.clone();
@@ -4661,7 +4729,7 @@ mod tests {
                 }
             }
             let drafts = &mut window.state_mut().data.0.drafts;
-            drafts.insert(folder.clone(), Draft::running());
+            drafts.insert(project.main_worktree(), Draft::running());
             // A commit in progress has a spinner: its frames never stop
             window.run_ok();
             assert!(!window.has_text(unstage_all), "in progress");
@@ -4670,10 +4738,10 @@ mod tests {
 
     #[test]
     fn the_diff_of_an_uncommitted_file_follows_the_worktree() {
-        let project = PathBuf::from("/project");
+        let project = ProjectPath::new("/project");
         let mut app = empty_app();
-        app.selected = Some(ChangeSet::Worktree(project.clone()));
-        let change_set = ChangeSet::Unstaged(project.clone());
+        app.selected = Some(ChangeSet::Worktree(project.main_worktree()));
+        let change_set = ChangeSet::Unstaged(project.main_worktree());
         app.toggle_diff(&project, change_set, changed_file("a"));
         let mut deleted = changed_file("a");
         deleted.kind = ChangeKind::Deleted;
@@ -4702,7 +4770,7 @@ mod tests {
         assert!(matches!(app.dialog, Some(Dialog::Rewrite(_))));
         let is_asked = is_answered(app, |response| {
             return matches!(response, Response::Rewritten(project, order, Err(_))
-                if project == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
+                if project.as_path() == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
         });
         assert!(is_asked);
     }
@@ -4719,6 +4787,21 @@ mod tests {
             window.click_text(icons::MOVED_LINES);
             assert_eq!(window.state().data.dims_moved, is_on);
         }
+    }
+
+    #[test]
+    fn the_saved_projects_are_plain_texts() {
+        let saved = SavedText(Some(
+            "(active:Some(\"/b\"),projects:[\"/a\",\"/b\"])".to_owned(),
+        ));
+        let read: Persisted = eframe::get_value(&saved, eframe::APP_KEY).unwrap();
+        let [first, second] = ["/a", "/b"].map(ProjectPath::new);
+        assert_eq!(read.active.as_ref(), Some(&second));
+        assert_eq!(read.projects, [first, second]);
+        let mut written = SavedText::default();
+        eframe::set_value(&mut written, eframe::APP_KEY, &read);
+        let text = written.0.unwrap();
+        assert!(text.contains("projects:[\"/a\",\"/b\"]"), "{text}");
     }
 
     #[test]
@@ -4755,13 +4838,15 @@ mod tests {
             "{details:?}"
         );
 
-        let folder = PathBuf::from("/repo");
-        let mut changed = changed_snapshot(&folder, numbered_files("a"));
+        let project = ProjectPath::new("/repo");
+        let mut changed = changed_snapshot(&project, numbered_files("a"));
         changed.worktrees[0].changes.staged = numbered_files("b");
         let mut drafted = empty_app();
-        drafted.drafts.insert(folder.clone(), Draft::long());
+        drafted
+            .drafts
+            .insert(project.main_worktree(), Draft::long());
         let lists = visible(&paint(size, drafted, |ui, shown| {
-            shown.worktree_details(ui, &changed, &folder);
+            shown.worktree_details(ui, &changed, &project.main_worktree());
         }));
         for wanted in ["a0", "b0", "Commit"] {
             assert!(
@@ -4793,11 +4878,11 @@ mod tests {
     }
 
     fn title<'path>(
-        project: &'path Path,
+        project: &'path ProjectPath,
         remote: Option<&str>,
         is_active: bool,
         is_fetching: bool,
-    ) -> Title<'path> {
+    ) -> Harness<'path, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>> {
         let mut snap = empty_snapshot(project);
         "shop".clone_into(&mut snap.name);
         snap.settings.remotes = remote.map(remote_name).into_iter().collect();
@@ -4808,7 +4893,7 @@ mod tests {
 
     #[test]
     fn uncommitted_rows_have_the_name_of_the_item_and_the_color_of_its_branch() {
-        let mut snap = changed_snapshot(Path::new("/project"), vec![changed_file("a")]);
+        let mut snap = changed_snapshot(&ProjectPath::new("/project"), vec![changed_file("a")]);
         snap.items.insert(0, item("dev", None));
         let visuals = egui::Visuals::dark();
         let rows: Vec<_> = uncommitted_rows(&snap, &visuals)
