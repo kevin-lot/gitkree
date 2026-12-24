@@ -134,6 +134,8 @@ pub(crate) enum Request {
     ForcePush(PathBuf, ForcePlan),
     /// Stop watching this repository.
     Forget(PathBuf),
+    /// Load this number of commits at most, from the next load of each repository.
+    LimitHistory(usize),
     /// Load (or load again) the repository at this path.
     Load(PathBuf),
     /// Apply commits of this repository on a local branch, the oldest first.
@@ -414,6 +416,9 @@ impl State {
             }
             Request::ForcePush(project, plan) => self.force_push(project, plan),
             Request::Forget(project) => self.forget(&project),
+            Request::LimitHistory(max_commits) => {
+                self.max_commits = max_commits;
+            }
             Request::Load(project) => self.request_load(project),
             Request::Pick(project, commits, branch) => {
                 let result = pick::apply(&project, &commits, &branch);
@@ -884,6 +889,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::Follow(_)
         | Request::ForcePush(..)
         | Request::Forget(_)
+        | Request::LimitHistory(_)
         | Request::Load(_)
         | Request::PlanDelete(..)
         | Request::PlanDeleteOnRemote(..)
@@ -1366,6 +1372,14 @@ mod tests {
     fn a_load_does_not_cause_a_new_load() {
         let project = Project::loaded();
         assert!(project.worker.rx.recv_timeout(QUIET).is_err());
+    }
+
+    #[test]
+    fn a_new_limit_of_the_history_is_for_the_next_load() {
+        let project = Project::loaded();
+        project.worker.send(Request::LimitHistory(0));
+        project.worker.send(Request::Load(project.path()));
+        project.wait_for(|snap| return snap.commits.is_empty() && snap.truncated);
     }
 
     #[test]

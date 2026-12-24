@@ -197,7 +197,6 @@ const FETCH_W: f32 = 80.0;
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
 const MARKED_ROWS: f32 = 8.0;
-const MAX_COMMITS: usize = 20_000;
 /// The space after the scroll bar of the sidebar: the border that changes the width would cover the bar.
 const SCROLL_GAP: f32 = theme::TINY;
 /// The name of the panel of the projects.
@@ -271,7 +270,8 @@ impl GitkreeApp {
             system_theme.wait();
         }
         theme::choose(&cc.egui_ctx, saved.options.theme);
-        let worker = Worker::spawn(cc.egui_ctx.clone(), MAX_COMMITS).or_error()?;
+        let worker =
+            Worker::spawn(cc.egui_ctx.clone(), saved.options.history.commits()).or_error()?;
         let mut app = Self {
             colors: HashMap::new(),
             commands: HashMap::new(),
@@ -1309,6 +1309,20 @@ impl GitkreeApp {
         }
     }
 
+    /// Keeps the options. A new limit of the history loads the projects again.
+    fn save_options(&mut self, options: Options) {
+        let is_same_history = options.history == self.saved.options.history;
+        self.saved.options = options;
+        if is_same_history {
+            return;
+        }
+        let limit = self.saved.options.history.commits();
+        self.worker.send(Request::LimitHistory(limit));
+        for project in self.saved.projects.clone() {
+            self.request_load(project);
+        }
+    }
+
     /// Selects a file of a change set. Its diff takes the place of the graph when it is `shown`.
     fn select_file(
         &mut self,
@@ -1415,7 +1429,7 @@ impl GitkreeApp {
                     return;
                 }
             }
-            Some(window::Answer::Save(options)) => self.saved.options = options,
+            Some(window::Answer::Save(options)) => self.save_options(options),
         }
         self.dialog = None;
     }
@@ -2099,14 +2113,6 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
     return button::copy(ui, &text, || return full);
 }
 
-/// The text after a number of commits that is cut.
-fn commit_limit(is_truncated: bool) -> String {
-    if is_truncated {
-        return format!(" (limited to {MAX_COMMITS})");
-    }
-    return String::new();
-}
-
 /// Where the commit of a worktree goes. Only an amend needs to know if a remote has the last commit.
 fn commit_place<'snap>(snap: &'snap RepoSnapshot, folder: &Path, is_amend: bool) -> Place<'snap> {
     let worktree = match snap
@@ -2521,8 +2527,11 @@ fn footer_text(snap: &RepoSnapshot) -> String {
         .and_then(git::WorktreeInfo::head_text)
         .unwrap_or("no commit");
     let count = snap.commits.len();
-    let limit = commit_limit(snap.truncated);
-    return format!("{}   ·   {branch}   ·   {count} commits{limit}", snap.name);
+    let text = format!("{}   ·   {branch}   ·   {count} commits", snap.name);
+    if snap.truncated {
+        return format!("{text} (limited)");
+    }
+    return text;
 }
 
 /// Tells if the snapshot still has these changes.
@@ -3098,6 +3107,7 @@ mod tests {
         remote_name,
         tag_name,
     };
+    use crate::history_limit::HistoryLimit;
     use crate::screen::{
         Screen as _,
         Tested,
@@ -3406,6 +3416,22 @@ mod tests {
             .as_ref()
             .map(|diff| return (diff.shown, matches!(diff.state, Loaded::Loading)));
         assert_eq!(state, Some((true, true)), "the file can change on the disk");
+    }
+
+    #[test]
+    fn a_new_limit_of_the_history_loads_the_projects_again() {
+        let folder = PathBuf::from("/project");
+        let mut app = empty_app();
+        app.saved.projects.push(folder.clone());
+        let options = Options {
+            history: HistoryLimit::Commits20000,
+            ..Options::default()
+        };
+        app.save_options(options.clone());
+        assert_eq!(app.saved.options, options);
+        assert!(is_answered(&app, |response| {
+            return matches!(response, Response::Failed(path, _) if *path == folder);
+        }));
     }
 
     #[test]
@@ -3959,7 +3985,7 @@ mod tests {
         snap.worktrees[0].head = Some(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(footer_text(&snap).contains("detached HEAD"));
         snap.truncated = true;
-        assert!(footer_text(&snap).ends_with(&format!("(limited to {MAX_COMMITS})")));
+        assert!(footer_text(&snap).ends_with("0 commits (limited)"));
         snap.worktrees.clear();
         assert!(footer_text(&snap).contains("no commit"));
     }

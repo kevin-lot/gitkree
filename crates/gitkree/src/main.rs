@@ -15,6 +15,7 @@ mod drop_zones;
 mod dump;
 mod folder_picker;
 mod graph_view;
+mod history_limit;
 mod icons;
 mod loaded;
 mod message_edit;

@@ -9,8 +9,8 @@ gitkree --dump ~/dev/my-repo # no UI: writes the worktrees, the branches and 50 
 gitkree --version            # no UI: writes the version
 ```
 
-You can also click "Add repository…", or drag a folder into the window. The gear opens the options: the theme, and the
-folder of the new worktrees.
+You can also click "Add repository…", or drag a folder into the window. The gear opens the options: the theme, the
+number of commits to load, and the folder of the new worktrees.
 
 ## Read the window
 
