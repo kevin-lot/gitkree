@@ -1948,6 +1948,8 @@ struct Persisted {
     /// The width of the details that the user chose.
     details_w: Option<f32>,
     diff_mode: DiffMode,
+    /// The diffs show in gray the lines that only change their place.
+    dims_moved: bool,
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
     options: Options,
@@ -2278,7 +2280,7 @@ fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Pe
     // Each file has its own scroll position
     diff.state.show(ui, |center, text| {
         center.push_id((&diff.change_set, &diff.file.path), |body| {
-            text.show(body, diff.file.kind, saved.diff_mode);
+            text.show(body, diff.file.kind, saved.diff_mode, saved.dims_moved);
         });
     });
     return is_closed;
@@ -2295,6 +2297,10 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
     let file = button::icon(ui, icons::FULL_FILE, saved.shows_file);
     if file.on_hover_text(context_hint(saved.shows_file)).clicked() {
         saved.shows_file = !saved.shows_file;
+    }
+    let moved = button::icon(ui, icons::MOVED_LINES, saved.dims_moved);
+    if moved.on_hover_text(moved_hint(saved.dims_moved)).clicked() {
+        saved.dims_moved = !saved.dims_moved;
     }
     let toggle = button::icon(ui, icons::WHITESPACE, saved.hides_whitespace);
     if toggle
@@ -2622,6 +2628,14 @@ fn marked_titles(ui: &mut egui::Ui, snap: &RepoSnapshot, marked: &[Oid]) {
                 }
             });
     });
+}
+
+/// The tooltip of the button of the moved lines.
+const fn moved_hint(dims: bool) -> &'static str {
+    if dims {
+        return "Show the moved lines in green and red";
+    }
+    return "Show the moved lines in gray";
 }
 
 /// Gives the move that a key asks, and takes the key. A text field or an open menu keeps the keys.
@@ -4675,6 +4689,20 @@ mod tests {
                 if project == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
         });
         assert!(is_asked);
+    }
+
+    #[test]
+    fn the_moved_lines_have_a_toggle_in_the_bar_of_a_diff() {
+        let mut window = paint(WINDOW, Persisted::default(), |ui, saved| {
+            // As in the bar: from the right
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |bar| {
+                diff_tools(bar, saved);
+            });
+        });
+        for is_on in [true, false] {
+            window.click_text(icons::MOVED_LINES);
+            assert_eq!(window.state().data.dims_moved, is_on);
+        }
     }
 
     #[test]
