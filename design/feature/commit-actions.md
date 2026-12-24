@@ -50,7 +50,7 @@ each other in a checked out branch. If not, the menu tells it. The branches have
 as in the menu of one commit.
 
 ### Dialog
-- A message has a text field. The button is off when the text is empty.
+- A message has a text field. Ctrl+Enter confirms, and Enter adds a line. The button is off when the text is empty.
 - A move has no dialog. When a remote has the commits, its text ends with "…" and a dialog gives the warning.
 - The warning: "Warning: 2 commits already pushed. The next push needs git push --force-with-lease."
 

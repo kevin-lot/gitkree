@@ -78,6 +78,8 @@ pub(crate) enum Enter {
     Click,
     /// Confirms in this text field. The field keeps the focus when there is no answer.
     Field(egui::Response),
+    /// Adds a line in the message: Ctrl+Enter confirms. True when the user pressed it in this frame.
+    Message(bool),
     /// Confirms what a frame before showed: not the Enter that opened the dialog.
     Read,
 }
@@ -155,6 +157,7 @@ impl<C: Content> Window<C> {
                 }
                 return is_entered;
             }
+            Enter::Message(is_entered) => return *is_entered,
             Enter::Read => return is_pressed && was_read,
         }
     }

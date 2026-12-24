@@ -1,4 +1,5 @@
-//! The text field of the message of a commit: the form of a new commit and the change of a message have the same one.
+//! The text field of the message of a commit: the form of a new commit, the change of a message, and the dialog of a
+//! squash or of a revert have the same one.
 
 use eframe::egui::{
     self,
@@ -22,23 +23,27 @@ pub(crate) struct MessageField<'text> {
     pub hint: &'text str,
     pub id: egui::Id,
     pub is_enabled: bool,
-    /// The height that a long message leaves below the field.
-    pub rest_h: f32,
+    /// The field takes the focus in this frame.
+    pub is_new: bool,
+    /// The height that a long message can take.
+    pub space_h: f32,
 }
 
 impl MessageField<'_> {
-    pub(crate) fn show(self, ui: &mut egui::Ui, text: &mut String) -> Shown {
+    /// Draws the field. True when the user pressed Ctrl+Enter in it.
+    pub(crate) fn show(self, ui: &mut egui::Ui, text: &mut String) -> bool {
         let Self {
             hint,
             id,
             is_enabled,
-            rest_h,
+            is_new,
+            space_h,
         } = self;
         // Before the field: it would add a line
         let is_entered = ui.memory(|memory| return memory.has_focus(id))
             && ui.input_mut(|input| return input.consume_key(Modifiers::COMMAND, Key::Enter));
         let margin_h = theme::FIELD_MARGIN.sum().y;
-        let max_height = (ui.available_height() - margin_h - rest_h).clamp(MIN_H, MAX_H);
+        let max_height = (space_h - margin_h).clamp(MIN_H, MAX_H);
         let visuals = ui.visuals();
         // The frame is around the scroll area: a long message does not move it
         let response = Frame::new()
@@ -63,16 +68,9 @@ impl MessageField<'_> {
             .inner
             // The hint does not always have a text
             .accessible_name("Commit message");
-        return Shown {
-            is_entered,
-            response,
-        };
+        if is_new {
+            response.request_focus();
+        }
+        return is_entered;
     }
-}
-
-/// The field on the screen.
-pub(crate) struct Shown {
-    /// The user pressed Ctrl+Enter in the field.
-    pub is_entered: bool,
-    pub response: egui::Response,
 }

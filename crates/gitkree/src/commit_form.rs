@@ -91,11 +91,12 @@ impl Draft {
         let ButtonTexts { hint, text } = button_texts(self.is_amend());
         let missing = self.missing(place);
         let can_commit = missing.is_none() && !self.is_running;
-        let field = MessageField {
+        let is_entered = MessageField {
             hint: "Commit message",
             id,
             is_enabled: !self.is_running,
-            rest_h: REST_H,
+            is_new: false,
+            space_h: ui.available_height() - REST_H,
         }
         .show(ui, &mut self.message);
         match self.warning(place) {
@@ -134,7 +135,7 @@ impl Draft {
                     });
             }
         }
-        if !can_commit || !(choice.is_some() || field.is_entered) {
+        if !can_commit || !(choice.is_some() || is_entered) {
             return None;
         }
         self.error = None;
