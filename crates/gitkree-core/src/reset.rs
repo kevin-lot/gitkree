@@ -1,8 +1,6 @@
 //! Moves a local branch to a commit, as `git reset --soft`: the index and the files stay.
 //! So no file is lost, and the reflog of the branch keeps the old commit.
 
-use std::path::Path;
-
 use git2::{
     Oid,
     Repository,
@@ -19,6 +17,10 @@ use crate::git::{
     OpenError,
 };
 use crate::names::BranchName;
+use crate::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 
 /// Why a reset is refused.
 #[derive(Debug, thiserror::Error)]
@@ -50,7 +52,7 @@ pub struct Order {
 ///
 /// # Errors
 /// When the branch moved, or when an operation of git is in progress. Nothing changes then.
-pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
+pub fn soft(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
     let Order {
         branch,
         target,
@@ -75,7 +77,7 @@ pub fn soft(project: &Path, order: &Order) -> Result<(), Refusal> {
 }
 
 /// Refuses a worktree with an operation of git in progress: git refuses `reset --soft` in a merge.
-fn check_worktree(folder: &Path) -> Result<(), Refusal> {
+fn check_worktree(folder: &WorktreePath) -> Result<(), Refusal> {
     let repo: Repository = git::open(folder).or_error()?;
     match checkout::operation(repo.state()) {
         None => return Ok(()),
@@ -109,7 +111,7 @@ mod tests {
         } = history();
         repo.branch("free", &repo.find_commit(second).unwrap(), false)
             .unwrap();
-        soft(dir.path(), &order("free", second, first)).unwrap();
+        soft(&ProjectPath::new(dir.path()), &order("free", second, first)).unwrap();
         assert_eq!(repo.refname_to_id("refs/heads/free").unwrap(), first);
         assert_eq!(
             repo.refname_to_id("refs/heads/main").unwrap(),
@@ -132,12 +134,20 @@ mod tests {
         let mut options = WorktreeAddOptions::new();
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
-        soft(dir.path(), &order("feature", second, first)).unwrap();
+        soft(
+            &ProjectPath::new(dir.path()),
+            &order("feature", second, first),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(folder.join("f")).unwrap(), "second");
-        let staged = changes::uncommitted_files(&folder).unwrap().staged;
+        let staged = changes::uncommitted_files(&WorktreePath::new(&folder))
+            .unwrap()
+            .staged;
         assert_eq!(staged.len(), 1, "the change of second is staged");
         assert_eq!(
-            changes::uncommitted_files(dir.path()).unwrap().staged,
+            changes::uncommitted_files(&WorktreePath::new(dir.path()))
+                .unwrap()
+                .staged,
             Vec::<ChangedFile>::new()
         );
     }
@@ -149,19 +159,21 @@ mod tests {
             dir,
             repo,
         } = history();
-        let moved = soft(dir.path(), &order("main", first, first)).unwrap_err();
+        let moved = soft(&ProjectPath::new(dir.path()), &order("main", first, first)).unwrap_err();
         assert!(matches!(moved, Refusal::UpToDate), "{moved}");
-        let stale = soft(dir.path(), &order("main", first, second)).unwrap_err();
+        let stale = soft(&ProjectPath::new(dir.path()), &order("main", first, second)).unwrap_err();
         assert!(
             matches!(stale, Refusal::Move(branch_move::Refusal::Moved)),
             "{stale}"
         );
         fs::write(dir.path().join(".git/MERGE_HEAD"), format!("{first}\n")).unwrap();
-        let merging = soft(dir.path(), &order("main", second, first)).unwrap_err();
+        let merging =
+            soft(&ProjectPath::new(dir.path()), &order("main", second, first)).unwrap_err();
         assert!(matches!(merging, Refusal::InProgress("merge")), "{merging}");
         fs::remove_file(dir.path().join(".git/MERGE_HEAD")).unwrap();
         let lost = Oid::from_bytes(&[7; 20]).unwrap();
-        let missing = soft(dir.path(), &order("main", second, lost)).unwrap_err();
+        let missing =
+            soft(&ProjectPath::new(dir.path()), &order("main", second, lost)).unwrap_err();
         assert!(
             matches!(missing, Refusal::Move(branch_move::Refusal::Git(_))),
             "{missing}"
@@ -180,10 +192,10 @@ mod tests {
             dir,
             repo,
         } = history();
-        soft(dir.path(), &order("main", second, first)).unwrap();
+        soft(&ProjectPath::new(dir.path()), &order("main", second, first)).unwrap();
         assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), first);
         assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "second");
-        let changes = changes::uncommitted_files(dir.path()).unwrap();
+        let changes = changes::uncommitted_files(&WorktreePath::new(dir.path())).unwrap();
         assert_eq!(changes.staged.len(), 1, "the change of second is staged");
         assert_eq!(changes.unstaged, Vec::<ChangedFile>::new());
         let reflog = repo.reflog("refs/heads/main").unwrap();

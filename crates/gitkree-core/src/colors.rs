@@ -84,7 +84,7 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
 fn shared_name(item: &Item, remotes: &[RemoteName]) -> String {
     let full = match &item.key {
         ItemKey::Ref(full) => full,
-        ItemKey::Worktree(folder) => return format!("worktree:{}", folder.display()),
+        ItemKey::Worktree(folder) => return format!("worktree:{folder}"),
     };
     // The name of a remote can have a `/`: the longest one wins
     return full

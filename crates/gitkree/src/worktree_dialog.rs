@@ -1,11 +1,6 @@
 //! The dialog of a new worktree. A branch asks for the name of the folder, and a commit for the name of the new
 //! branch. It writes nothing: the worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui::{
     self,
     RichText,
@@ -35,6 +30,10 @@ use crate::window::{
 };
 use crate::worker::Request;
 use crate::worktree_pattern;
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 
 /// What the new worktree has.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,11 +50,11 @@ pub(crate) struct WorktreeDialog {
     /// The pattern of the folder of the new worktrees.
     pattern: String,
     place: Place,
-    project: PathBuf,
+    project: ProjectPath,
 }
 
 impl WorktreeDialog {
-    pub(crate) fn new(project: &Path, place: Place, pattern: &str) -> Self {
+    pub(crate) fn new(project: &ProjectPath, place: Place, pattern: &str) -> Self {
         let name = match &place {
             Place::Branch(full) => worktree_pattern::directory(local_name(full)),
             Place::Commit(_) => String::new(),
@@ -64,12 +63,12 @@ impl WorktreeDialog {
             name: NameField::new(name),
             pattern: pattern.to_owned(),
             place,
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 
     /// The folder of the worktree. A name that is empty, or that is a path, gives none.
-    fn folder(&self) -> Option<PathBuf> {
+    fn folder(&self) -> Option<WorktreePath> {
         let written = self.name.written();
         let name = match &self.place {
             Place::Branch(_) => written.to_owned(),
@@ -121,10 +120,9 @@ impl Content for WorktreeDialog {
         let name = ui.label(label);
         let field = self.name.show(ui).labelled_by(name.id);
         let folder = self.folder();
-        let hint = folder.as_ref().map_or_else(
-            || return rule.to_owned(),
-            |path| return path.display().to_string(),
-        );
+        let hint = folder
+            .as_ref()
+            .map_or_else(|| return rule.to_owned(), |path| return path.to_string());
         ui.label(RichText::new(hint).weak());
         let answer = folder.map(|path| {
             let request = self
@@ -143,6 +141,8 @@ impl Content for WorktreeDialog {
 mod tests {
     use git2::Oid;
 
+    use std::path::PathBuf;
+
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
@@ -154,11 +154,15 @@ mod tests {
     fn a_commit_asks_for_the_branch_and_gives_the_folder() {
         let at = Oid::from_bytes(&[1; 20]).unwrap();
         let parent = PathBuf::from("/dev/.worktrees/shop");
-        let mut shown = WorktreeDialog::new(Path::new("/dev/shop"), Place::Commit(at), DEFAULT);
+        let mut shown =
+            WorktreeDialog::new(&ProjectPath::new("/dev/shop"), Place::Commit(at), DEFAULT);
         assert_eq!(shown.name.written(), "", "the app does not guess a name");
         assert_eq!(shown.folder(), None);
         " fix/typo ".clone_into(shown.name.text_mut());
-        assert_eq!(shown.folder(), Some(parent.join("fix-typo")));
+        assert_eq!(
+            shown.folder(),
+            Some(WorktreePath::new(parent.join("fix-typo")))
+        );
         let start = Start::Commit {
             at,
             name: branch_name("fix/typo"),
@@ -173,17 +177,23 @@ mod tests {
     fn folder_is_in_the_parent_and_refuses_a_path() {
         let parent = PathBuf::from("/dev/.worktrees/shop");
         let mut shown = WorktreeDialog::new(
-            Path::new("/dev/shop"),
+            &ProjectPath::new("/dev/shop"),
             Place::Branch(ref_name("refs/heads/feat/cart")),
             DEFAULT,
         );
-        assert_eq!(shown.folder(), Some(parent.join("feat-cart")));
+        assert_eq!(
+            shown.folder(),
+            Some(WorktreePath::new(parent.join("feat-cart")))
+        );
         for name in ["", " ", ".", "..", "a/b", "../a", "/a"] {
             name.clone_into(shown.name.text_mut());
             assert_eq!(shown.folder(), None, "{name}");
         }
         let remote = Place::Branch(ref_name("refs/remotes/origin/feat/cart"));
-        let from_remote = WorktreeDialog::new(Path::new("/dev/shop"), remote, DEFAULT);
-        assert_eq!(from_remote.folder(), Some(parent.join("feat-cart")));
+        let from_remote = WorktreeDialog::new(&ProjectPath::new("/dev/shop"), remote, DEFAULT);
+        assert_eq!(
+            from_remote.folder(),
+            Some(WorktreePath::new(parent.join("feat-cart")))
+        );
     }
 }

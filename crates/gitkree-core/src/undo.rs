@@ -1,7 +1,5 @@
 //! Puts a branch and its files back where they were before a cherry-pick, a rebase, a reset or a rewrite.
 
-use std::path::Path;
-
 use git2::Oid;
 use gitkree_exit::OrError as _;
 
@@ -13,6 +11,7 @@ use crate::checkout;
 use crate::git;
 use crate::git::OpenError;
 use crate::names::BranchName;
+use crate::paths::ProjectPath;
 use crate::rebase;
 use crate::reset;
 use crate::settings;
@@ -47,7 +46,7 @@ pub struct Order {
 /// # Errors
 /// When the branch moved after the action, or when git refuses. Nothing changes then.
 /// An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &Path, order: &Order) -> Result<(), Refusal> {
+pub fn apply(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
     if order.is_soft {
         let back = reset::Order {
             branch: order.branch.clone(),
@@ -99,7 +98,7 @@ mod tests {
             target: first,
             tip: second,
         };
-        reset::soft(dir.path(), &reset).unwrap();
+        reset::soft(&ProjectPath::new(dir.path()), &reset).unwrap();
         fs::write(dir.path().join("f"), "mine").unwrap();
         let order = Order {
             branch: branch_name("main"),
@@ -107,7 +106,7 @@ mod tests {
             is_soft: true,
             to: second,
         };
-        apply(dir.path(), &order).unwrap();
+        apply(&ProjectPath::new(dir.path()), &order).unwrap();
         assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), second);
         assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "mine");
     }
@@ -145,16 +144,16 @@ mod tests {
             to: first,
         };
         fs::write(dir.path().join("f"), "mine").unwrap();
-        let changed = apply(dir.path(), &order).unwrap_err();
+        let changed = apply(&ProjectPath::new(dir.path()), &order).unwrap_err();
         assert!(
             matches!(changed, Refusal::Rebase(rebase::Refusal::Uncommitted(_))),
             "{changed}"
         );
         fs::write(dir.path().join("f"), "second").unwrap();
-        apply(dir.path(), &order).unwrap();
+        apply(&ProjectPath::new(dir.path()), &order).unwrap();
         assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), first);
         assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "first");
-        let again = apply(dir.path(), &order).unwrap_err();
+        let again = apply(&ProjectPath::new(dir.path()), &order).unwrap_err();
         assert!(
             matches!(again, Refusal::Move(branch_move::Refusal::Moved)),
             "{again}"

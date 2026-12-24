@@ -1,11 +1,6 @@
 //! The confirmation of a force push: it tells the commits that the remote loses. It writes nothing: the worker
 //! does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui::{
     self,
     RichText,
@@ -28,31 +23,32 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 pub(crate) struct PushDialog {
     branch: BranchName,
     /// What the push replaces, or why it is refused.
     plan: Planned<ForcePlan, Refusal>,
-    project: PathBuf,
+    project: ProjectPath,
 }
 
 impl PushDialog {
-    pub(crate) fn new(project: &Path, branch: BranchName) -> Self {
+    pub(crate) fn new(project: &ProjectPath, branch: BranchName) -> Self {
         return Self {
             branch,
             plan: Planned::new(),
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 
     /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         branch: &BranchName,
         plan: Result<ForcePlan, Refusal>,
     ) {
-        if self.project == project && self.branch == *branch {
+        if self.project == *project && self.branch == *branch {
             self.plan.receive(plan);
         }
     }
@@ -141,7 +137,7 @@ mod tests {
 
     #[test]
     fn receive_ignores_the_plan_of_an_other_branch() {
-        let project = Path::new("/project");
+        let project = &ProjectPath::new("/project");
         let mut shown = PushDialog::new(project, branch_name("feature"));
         shown.receive(project, &branch_name("other"), Ok(plan()));
         assert_eq!(shown.plan.ready(), None);

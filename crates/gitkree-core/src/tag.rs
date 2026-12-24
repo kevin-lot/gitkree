@@ -1,7 +1,5 @@
 //! Creates a tag on a commit, and pushes it to a remote with the `git` program.
 
-use std::path::Path;
-
 use git2::{
     ObjectType,
     Oid,
@@ -15,6 +13,7 @@ use crate::git::{
 };
 use crate::names::RemoteName;
 use crate::names::TagName;
+use crate::paths::ProjectPath;
 use crate::push;
 
 /// Why a tag is refused.
@@ -48,7 +47,7 @@ pub struct Order {
 ///
 /// # Errors
 /// When the name is not valid, when the tag exists, or when the commit does not exist.
-pub fn create(project: &Path, order: &Order) -> Result<(), Refusal> {
+pub fn create(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     if !Tag::is_valid_name(order.name.as_str()) {
         return Err(Refusal::InvalidName(order.name.to_string()));
@@ -67,7 +66,7 @@ pub fn create(project: &Path, order: &Order) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When `git`, a hook or the server refuses.
-pub fn push(project: &Path, name: &TagName, remote: &RemoteName) -> Result<(), Refusal> {
+pub fn push(project: &ProjectPath, name: &TagName, remote: &RemoteName) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let full = name.full();
     match push::send(&repo, remote, &[], &format!("{full}:{full}")) {
@@ -114,20 +113,35 @@ mod tests {
                 remote: None,
             };
         };
-        create(&project, &order("v1")).unwrap();
+        create(&ProjectPath::new(&project), &order("v1")).unwrap();
         assert_eq!(repo.refname_to_id("refs/tags/v1").unwrap(), at);
-        let again = create(&project, &order("v1")).unwrap_err();
+        let again = create(&ProjectPath::new(&project), &order("v1")).unwrap_err();
         assert!(matches!(again, Refusal::Git(_)), "{again}");
-        let invalid = create(&project, &order("-d")).unwrap_err();
+        let invalid = create(&ProjectPath::new(&project), &order("-d")).unwrap_err();
         assert!(matches!(invalid, Refusal::InvalidName(_)), "{invalid}");
-        push(&project, &tag_name("v1"), &remote_name("origin")).unwrap();
+        push(
+            &ProjectPath::new(&project),
+            &tag_name("v1"),
+            &remote_name("origin"),
+        )
+        .unwrap();
         assert_eq!(server.refname_to_id("refs/tags/v1").unwrap(), at);
-        let refused = push(&project, &tag_name("v2"), &remote_name("origin")).unwrap_err();
+        let refused = push(
+            &ProjectPath::new(&project),
+            &tag_name("v2"),
+            &remote_name("origin"),
+        )
+        .unwrap_err();
         assert!(matches!(refused, Refusal::Push(_)), "{refused}");
         let next = repo.commit(None, &ann, &ann, "two", &tree, &[]).unwrap();
         let other = repo.find_object(next, None).unwrap();
         repo.tag_lightweight("v1", &other, true).unwrap();
-        let taken = push(&project, &tag_name("v1"), &remote_name("origin")).unwrap_err();
+        let taken = push(
+            &ProjectPath::new(&project),
+            &tag_name("v1"),
+            &remote_name("origin"),
+        )
+        .unwrap_err();
         assert!(matches!(taken, Refusal::Taken(_)), "{taken}");
         assert_eq!(server.refname_to_id("refs/tags/v1").unwrap(), at);
     }

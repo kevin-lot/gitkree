@@ -1,11 +1,6 @@
 //! The confirmation of the removal of a linked worktree: its folder, and its branch that stays. It
 //! writes nothing: the worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use crate::window::{
     self,
     Answer,
@@ -20,20 +15,24 @@ use eframe::egui::{
     RichText,
 };
 use gitkree_core::git::RepoSnapshot;
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 
 pub(crate) struct RemoveDialog {
     /// The text on the branch and on the files of the worktree.
     content_text: String,
-    folder: PathBuf,
-    project: PathBuf,
+    folder: WorktreePath,
+    project: ProjectPath,
 }
 
 impl RemoveDialog {
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, folder: PathBuf) -> Self {
+    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, folder: WorktreePath) -> Self {
         return Self {
             content_text: content_text(snap, &folder),
             folder,
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 }
@@ -49,10 +48,7 @@ impl Content for RemoveDialog {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        ui.label(format!(
-            "gitkree deletes the folder {}.",
-            self.folder.display()
-        ));
+        ui.label(format!("gitkree deletes the folder {}.", self.folder));
         ui.label(&self.content_text);
         ui.label(
             RichText::new("A worktree with changes that are not committed, or locked, stays.")
@@ -67,11 +63,11 @@ impl Content for RemoveDialog {
 }
 
 /// What stays: the branch of the worktree, and its changes that stop the removal.
-fn content_text(snap: &RepoSnapshot, folder: &Path) -> String {
+fn content_text(snap: &RepoSnapshot, folder: &WorktreePath) -> String {
     let worktree = snap
         .worktrees
         .iter()
-        .find(|worktree| return worktree.path == folder);
+        .find(|worktree| return worktree.path == *folder);
     let branch = worktree
         .and_then(|worktree| return worktree.branch.as_ref())
         .map_or_else(
@@ -87,6 +83,8 @@ fn content_text(snap: &RepoSnapshot, folder: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::RepoFilePath;
     use std::collections::HashMap;
 
     use gitkree_core::changes::{
@@ -104,12 +102,12 @@ mod tests {
     #[test]
     fn content_text_gives_the_branch_and_the_changes() {
         let mut snap = snapshot();
-        let folder = Path::new("/linked");
+        let folder = &WorktreePath::new("/linked");
         assert_eq!(content_text(&snap, folder), "The branch feature stays.");
         snap.worktrees[0].changes.unstaged.push(ChangedFile {
             kind: ChangeKind::Added,
             old_path: None,
-            path: PathBuf::from("new"),
+            path: RepoFilePath::new("new"),
         });
         assert_eq!(
             content_text(&snap, folder),
@@ -124,12 +122,12 @@ mod tests {
         return RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::from("/project/.git"),
+            git_dir: GitFolder::new("/project/.git"),
             graph: graph::Layout::default(),
             index: HashMap::new(),
             items: Vec::new(),
             name: "project".to_owned(),
-            path: PathBuf::from("/project"),
+            path: ProjectPath::new("/project"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -139,7 +137,7 @@ mod tests {
                 head: None,
                 locked: false,
                 name: "linked".to_owned(),
-                path: PathBuf::from("/linked"),
+                path: WorktreePath::new("/linked"),
                 prunable: false,
                 versus_main: None,
             }],

@@ -1,8 +1,6 @@
 //! Moves a local branch from one commit to another one, with a line in its reflog. A branch that is not at its old
 //! commit any more, or that a different process locks, stays where it is.
 
-use std::path::Path;
-
 use git2::{
     Oid,
     Repository,
@@ -19,6 +17,7 @@ use crate::git::{
     OpenError,
 };
 use crate::names::BranchName;
+use crate::paths::WorktreePath;
 
 /// The move of a branch. The caller checks before that its worktree permits it.
 pub(crate) struct BranchMove<'order> {
@@ -48,7 +47,7 @@ impl BranchMove<'_> {
         }
     }
 
-    fn in_worktree(&self, folder: &Path) -> Result<(), Refusal> {
+    fn in_worktree(&self, folder: &WorktreePath) -> Result<(), Refusal> {
         let linked = git::open(folder).or_error()?;
         let commit = linked
             .find_commit(self.new)

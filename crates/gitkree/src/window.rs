@@ -1,10 +1,6 @@
 //! The window of a dialog: its title, its buttons, and the rules for Enter and for Esc.
 
 use std::mem;
-use std::path::{
-    Path,
-    PathBuf,
-};
 
 use eframe::egui::{
     self,
@@ -18,6 +14,7 @@ use crate::button::{
 use crate::options_dialog::Options;
 use crate::theme;
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 /// The width of most of the dialogs.
 pub(crate) const WIDTH: f32 = 420.0;
@@ -30,7 +27,7 @@ pub(crate) enum Answer {
     Close,
     /// Tell why the app refuses the text of the user.
     Refuse {
-        project: PathBuf,
+        project: ProjectPath,
         text: String,
     },
     Run(Request),
@@ -39,11 +36,11 @@ pub(crate) enum Answer {
 
 impl Answer {
     /// The answer of a text of the user: its request, or why the app refuses it.
-    pub(crate) fn of(project: &Path, written: Result<Request, String>) -> Self {
+    pub(crate) fn of(project: &ProjectPath, written: Result<Request, String>) -> Self {
         return written.map_or_else(
             |text| {
                 return Self::Refuse {
-                    project: project.to_path_buf(),
+                    project: project.clone(),
                     text,
                 };
             },

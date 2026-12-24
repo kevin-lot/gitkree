@@ -2,7 +2,6 @@
 //! local branches that no worktree has, then one for each remote. The background of its title divides it from the one before.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
@@ -36,6 +35,10 @@ use crate::graph_view::branch_color;
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
+use gitkree_core::paths::{
+    RepoFilePath,
+    WorktreePath,
+};
 
 /// The size of the dot of a branch.
 pub(crate) const DOT_R: f32 = 4.0;
@@ -238,9 +241,9 @@ pub(crate) fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) 
 }
 
 /// The name of the folder of a path, or the full path when it has none.
-pub(crate) fn folder_name(path: &Path) -> String {
-    return path.file_name().map_or_else(
-        || return path.display().to_string(),
+pub(crate) fn folder_name(folder: &WorktreePath) -> String {
+    return folder.as_path().file_name().map_or_else(
+        || return folder.to_string(),
         |name| return name.to_string_lossy().into_owned(),
     );
 }
@@ -382,11 +385,11 @@ fn changes_badge(worktree: &WorktreeInfo) -> Option<Badge> {
 /// counts one time.
 fn changes_count(worktree: &WorktreeInfo) -> usize {
     let changes = &worktree.changes;
-    let mut paths: Vec<&Path> = changes
+    let mut paths: Vec<&RepoFilePath> = changes
         .staged
         .iter()
         .chain(&changes.unstaged)
-        .map(|file| return file.path.as_path())
+        .map(|file| return &file.path)
         .collect();
     paths.sort_unstable();
     paths.dedup();
@@ -877,7 +880,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let offer = drag::current(ui.ctx(), snap).and_then(|dragged| {
         return drag::worktree_offer(snap, &worktree.path, &dragged.kind);
     });
-    let folder = worktree.path.display().to_string();
+    let folder = worktree.path.to_string();
     // Only the main worktree has no drag: nothing removes it
     let kind = (slot.position != 0).then(|| return DragKind::Worktree(worktree.path.clone()));
     let is_moved = kind
@@ -914,7 +917,7 @@ fn slot_hint(slot: &Slot<'_>) -> String {
         .and_then(|item| return item.divergence)
         .map(divergence_hint);
     let lines: Vec<String> = [
-        Some(format!("Worktree: {}", slot.worktree.path.display())),
+        Some(format!("Worktree: {}", slot.worktree.path)),
         changes_hint(slot.worktree),
         upstream,
         slot.worktree.versus_main.map(versus_main_hint),
@@ -1071,7 +1074,7 @@ fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, 
 /// Shows what a drop on the title of a slot does, and gives its action after the drop.
 fn title_drop(
     ui: &egui::Ui,
-    folder: &Path,
+    folder: &WorktreePath,
     offer: Option<Offer>,
     title: &Title,
 ) -> Option<ProjectAction> {
@@ -1136,8 +1139,10 @@ fn versus_main_hint(divergence: Divergence) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::ProjectPath;
     use std::collections::HashMap;
-    use std::path::PathBuf;
+
     use std::slice::from_ref;
 
     use egui_kittest::Harness;
@@ -1190,7 +1195,10 @@ mod tests {
         };
         let switch = |to: &str| {
             let full = "refs/heads/fix".to_owned();
-            return Some(ProjectAction::SwitchIn(PathBuf::from(to), ref_name(&full)));
+            return Some(ProjectAction::SwitchIn(
+                WorktreePath::new(to),
+                ref_name(&full),
+            ));
         };
         let of_fix = [2, 2, 1];
         assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
@@ -1219,7 +1227,7 @@ mod tests {
             return ChangedFile {
                 kind: ChangeKind::Modified,
                 old_path: None,
-                path: PathBuf::from(path),
+                path: RepoFilePath::new(path),
             };
         };
         let mut found = worktree("main", false);
@@ -1420,7 +1428,7 @@ mod tests {
         snap.worktrees[1].changes.unstaged = vec![ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
-            path: PathBuf::from("a"),
+            path: RepoFilePath::new("a"),
         }];
         snap.worktrees.push(worktree("empty", false));
         let window = window(snap);
@@ -1557,7 +1565,7 @@ mod tests {
         spike.changes.staged = vec![ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
-            path: PathBuf::from("a"),
+            path: RepoFilePath::new("a"),
         }];
         spike.versus_main = Some(Divergence::default());
         let mut branch = item("refs/heads/spike", ItemKind::Worktree, Some(1));
@@ -1587,7 +1595,7 @@ mod tests {
             window.release(end);
             return (kind, is_marked);
         };
-        let spike = DragKind::Worktree(PathBuf::from("/wt/spike"));
+        let spike = DragKind::Worktree(WorktreePath::new("/wt/spike"));
         assert_eq!(drag_from("spike"), (Some(spike), true));
         assert_eq!(drag_from(MAIN_TITLE), (None, false));
     }
@@ -1596,7 +1604,7 @@ mod tests {
         return RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::from("/wt/main/.git"),
+            git_dir: GitFolder::new("/wt/main/.git"),
             graph: graph::Layout::default(),
             index: HashMap::new(),
             items: vec![
@@ -1606,7 +1614,7 @@ mod tests {
                 item("/wt/spike", ItemKind::Worktree, Some(1)),
             ],
             name: "main".to_owned(),
-            path: PathBuf::from("/wt/main"),
+            path: ProjectPath::new("/wt/main"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -1659,7 +1667,7 @@ mod tests {
     fn title_name_stops_before_the_name_of_the_drop() {
         let long = "a-worktree-with-a-name-that-is-very-long-for-a-sidebar";
         let mut snap = snapshot();
-        snap.worktrees[1].path = PathBuf::from(format!("/wt/{long}"));
+        snap.worktrees[1].path = WorktreePath::new(format!("/wt/{long}"));
         let payload = drag::Dragged {
             holders: Vec::new(),
             kind: DragKind::Branch(ref_name("refs/heads/fix")),
@@ -1728,7 +1736,7 @@ mod tests {
             head: None,
             locked: false,
             name: name.to_owned(),
-            path: PathBuf::from(format!("/wt/{name}")),
+            path: WorktreePath::new(format!("/wt/{name}")),
             prunable,
             versus_main: None,
         };

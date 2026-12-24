@@ -2,10 +2,6 @@
 //! commits. It writes nothing: the worker does it.
 
 use std::mem;
-use std::path::{
-    Path,
-    PathBuf,
-};
 
 use eframe::egui::{
     self,
@@ -32,6 +28,7 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 /// The height of the window that the message leaves to the rest of the dialog.
 const REST_H: f32 = 260.0;
@@ -41,18 +38,18 @@ pub(crate) struct RewriteDialog {
     /// The text field takes the focus on the first frame.
     is_new: bool,
     order: Order,
-    project: PathBuf,
+    project: ProjectPath,
     /// The number of the commits to write again that a remote has.
     pushed: usize,
 }
 
 impl RewriteDialog {
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, order: Order) -> Self {
+    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, order: Order) -> Self {
         return Self {
             is_new: true,
             pushed: pushed(snap, &order),
             order,
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 }
@@ -176,7 +173,7 @@ mod tests {
                 text: text.to_owned(),
             });
         };
-        let project = PathBuf::from("/wt/shop");
+        let project = ProjectPath::new("/wt/shop");
         let dialog = RewriteDialog::new(&project, &snap, revert(""));
         let size = egui::vec2(800.0, 500.0);
         let mut window = show(size, Window::new(dialog), |ui, shown| {
@@ -239,7 +236,7 @@ mod tests {
                 commit: oid(3),
                 text: text.to_owned(),
             };
-            let project = PathBuf::from("/wt/shop");
+            let project = ProjectPath::new("/wt/shop");
             let dialog = RewriteDialog::new(&project, &snap, order(edit.clone()));
             let mut window = show(size, Window::new(dialog), |ui, shown| {
                 return shown.show(ui.ctx());

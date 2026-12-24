@@ -1,5 +1,9 @@
 //! The pattern of the folder of a new worktree: a path with the names `{branch}` and `{project}`.
 
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 use std::env;
 use std::path::{
     Component,
@@ -31,13 +35,17 @@ pub(crate) fn directory(branch: &str) -> String {
 
 /// The folder of a new worktree of the project. `name` takes the place of `{branch}`. A path that is not full
 /// starts in the folder of the project.
-pub(crate) fn folder(pattern: &str, project: &Path, name: &str) -> Result<PathBuf, PatternError> {
+pub(crate) fn folder(
+    pattern: &str,
+    project: &ProjectPath,
+    name: &str,
+) -> Result<WorktreePath, PatternError> {
     return resolve(pattern, project, name, env::home_dir());
 }
 
 /// The path with `~` in place of the home folder.
-pub(crate) fn short_path(path: &Path) -> String {
-    return shorten(path, env::home_dir().as_deref());
+pub(crate) fn short_path(folder: &WorktreePath) -> String {
+    return shorten(folder.as_path(), env::home_dir().as_deref());
 }
 
 /// Puts the names in the pattern. One pass: a name that contains `{branch}` stays as it is.
@@ -87,21 +95,25 @@ fn normal(path: &Path) -> PathBuf {
 
 fn resolve(
     pattern: &str,
-    project: &Path,
+    project: &ProjectPath,
     name: &str,
     home: Option<PathBuf>,
-) -> Result<PathBuf, PatternError> {
+) -> Result<WorktreePath, PatternError> {
     let (base, rest) = match pattern.strip_prefix("~/") {
         None if pattern.starts_with('~') => return Err(PatternError::Home),
-        None => (project.to_path_buf(), pattern),
+        None => (project.as_path().to_path_buf(), pattern),
         Some(rest) => (
             home.ok_or(PatternError::Home).or_error()?,
             rest.trim_start_matches('/'),
         ),
     };
-    let project_name = project.file_name().unwrap_or_default().to_string_lossy();
+    let project_name = project
+        .as_path()
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     let path = expand(rest, &project_name, name).or_error()?;
-    return Ok(normal(&base.join(path)));
+    return Ok(WorktreePath::new(normal(&base.join(path))));
 }
 
 fn shorten(path: &Path, home: Option<&Path>) -> String {
@@ -119,8 +131,13 @@ mod tests {
 
     #[test]
     fn a_name_with_a_pattern_stays_as_it_is() {
-        let found = resolve("/t/{project}/{branch}", Path::new("/{branch}"), "a", None);
-        assert_eq!(found, Ok(PathBuf::from("/t/{branch}/a")));
+        let found = resolve(
+            "/t/{project}/{branch}",
+            &ProjectPath::new("/{branch}"),
+            "a",
+            None,
+        );
+        assert_eq!(found, Ok(WorktreePath::new("/t/{branch}/a")));
     }
 
     #[test]
@@ -139,7 +156,7 @@ mod tests {
             ("/trees/./{branch}/", "/trees/feat-cart"),
             ("trees/{branch}", "/dev/shop/trees/feat-cart"),
         ] {
-            assert_eq!(at(pattern), Ok(PathBuf::from(expected)), "{pattern}");
+            assert_eq!(at(pattern), Ok(WorktreePath::new(expected)), "{pattern}");
         }
     }
 
@@ -156,13 +173,13 @@ mod tests {
         ] {
             assert_eq!(at(pattern), Err(expected), "{pattern}");
         }
-        let no_home = resolve("~/{branch}", Path::new("/dev/shop"), "a", None);
+        let no_home = resolve("~/{branch}", &ProjectPath::new("/dev/shop"), "a", None);
         assert_eq!(no_home, Err(PatternError::Home));
     }
 
-    fn at(pattern: &str) -> Result<PathBuf, PatternError> {
+    fn at(pattern: &str) -> Result<WorktreePath, PatternError> {
         let home = Some(PathBuf::from("/home/ann"));
-        return resolve(pattern, Path::new("/dev/shop"), "feat-cart", home);
+        return resolve(pattern, &ProjectPath::new("/dev/shop"), "feat-cart", home);
     }
 
     #[test]

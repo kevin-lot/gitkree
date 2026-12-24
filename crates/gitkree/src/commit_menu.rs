@@ -360,8 +360,10 @@ fn squash_action(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::ProjectPath;
+    use gitkree_core::paths::WorktreePath;
     use std::collections::HashMap;
-    use std::path::PathBuf;
 
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::{
@@ -407,7 +409,7 @@ pub(crate) mod tests {
     /// The key of a branch, or of a worktree without a branch for a text that is not a full name.
     pub(crate) fn item_key(text: &str) -> ItemKey {
         return RefName::new(text).map_or_else(
-            |_| return ItemKey::Worktree(PathBuf::from(text)),
+            |_| return ItemKey::Worktree(WorktreePath::new(text)),
             ItemKey::Ref,
         );
     }
@@ -453,7 +455,7 @@ pub(crate) mod tests {
                 head: Some(oid(head)),
                 locked: false,
                 name: name.to_owned(),
-                path: PathBuf::from(format!("/wt/{name}")),
+                path: WorktreePath::new(format!("/wt/{name}")),
                 prunable: false,
                 versus_main: None,
             };
@@ -466,7 +468,7 @@ pub(crate) mod tests {
                 .map(|(row, found)| return (found.oid, row))
                 .collect::<HashMap<Oid, usize>>(),
             commits,
-            git_dir: PathBuf::new(),
+            git_dir: GitFolder::new(""),
             graph: Layout::default(),
             items: vec![
                 item("refs/heads/fix/typo", ItemKind::LocalBranch, 5, None),
@@ -475,7 +477,7 @@ pub(crate) mod tests {
                 item("refs/remotes/origin/shop", ItemKind::RemoteBranch, 2, None),
             ],
             name: String::new(),
-            path: PathBuf::from("/wt/shop"),
+            path: ProjectPath::new("/wt/shop"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),

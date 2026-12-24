@@ -1,11 +1,6 @@
 //! The dialog that rebases a branch onto the one of a drop: the user reads what the rebase does, then
 //! confirms it. The worker calculates the plan and does the rebase.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use crate::planned::Planned;
 use crate::window::{
     self,
@@ -25,6 +20,7 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
+use gitkree_core::paths::ProjectPath;
 use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 use gitkree_core::squash::Skipped;
@@ -41,22 +37,22 @@ pub(crate) struct RebaseDialog {
     /// The plan, or why the rebase is refused.
     plan: Planned<Plan, Refusal>,
     /// The project, as the app knows it.
-    project: PathBuf,
+    project: ProjectPath,
 }
 
 impl RebaseDialog {
-    pub(crate) fn new(project: &Path, branch: BranchName, onto: RefName) -> Self {
+    pub(crate) fn new(project: &ProjectPath, branch: BranchName, onto: RefName) -> Self {
         return Self {
             branch,
             is_pull: false,
             onto,
             plan: Planned::new(),
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 
     /// The dialog of the pull of a branch that has commits of its own: `onto` is its upstream.
-    pub(crate) fn of_pull(project: &Path, branch: BranchName, onto: RefName) -> Self {
+    pub(crate) fn of_pull(project: &ProjectPath, branch: BranchName, onto: RefName) -> Self {
         let mut dialog = Self::new(project, branch, onto);
         dialog.is_pull = true;
         return dialog;
@@ -65,12 +61,12 @@ impl RebaseDialog {
     /// Keeps the plan, when it is the one of this dialog.
     pub(crate) fn receive(
         &mut self,
-        project: &Path,
+        project: &ProjectPath,
         branch: &BranchName,
         onto: &RefName,
         plan: Result<Plan, Refusal>,
     ) {
-        if self.project == project && self.branch == *branch && self.onto == *onto {
+        if self.project == *project && self.branch == *branch && self.onto == *onto {
             self.plan.receive(plan);
         }
     }
@@ -208,7 +204,7 @@ mod tests {
     #[test]
     fn a_plan_of_a_different_branch_is_ignored() {
         let mut shown = dialog();
-        let project = Path::new("/project");
+        let project = &ProjectPath::new("/project");
         shown.receive(
             project,
             &branch_name("feature"),
@@ -216,7 +212,7 @@ mod tests {
             Ok(plan(1, 0)),
         );
         shown.receive(
-            Path::new("/other"),
+            &ProjectPath::new("/other"),
             &branch_name("feature"),
             &ref_name(MAIN),
             Ok(plan(1, 0)),
@@ -239,7 +235,7 @@ mod tests {
 
     fn dialog() -> RebaseDialog {
         return RebaseDialog::new(
-            Path::new("/project"),
+            &ProjectPath::new("/project"),
             branch_name("feature"),
             ref_name(MAIN),
         );

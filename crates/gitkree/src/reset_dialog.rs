@@ -1,11 +1,6 @@
 //! The confirmation of a soft reset: the branch, the commit, and what happens to the files. It
 //! writes nothing: the worker does it.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui::{
     self,
     RichText,
@@ -27,23 +22,24 @@ use crate::window::{
     Layout,
 };
 use crate::worker::Request;
+use gitkree_core::paths::ProjectPath;
 
 pub(crate) struct ResetDialog {
     /// The text on the files: the folder of the worktree that has the branch, or none.
     files_text: String,
     order: Order,
-    project: PathBuf,
+    project: ProjectPath,
     /// The number of the commits that the branch loses and that a remote has.
     pushed: usize,
 }
 
 impl ResetDialog {
-    pub(crate) fn new(project: &Path, snap: &RepoSnapshot, order: Order) -> Self {
+    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, order: Order) -> Self {
         return Self {
             files_text: files_text(snap, &order.branch),
             pushed: snap.pushed_count(order.tip, order.target),
             order,
-            project: project.to_path_buf(),
+            project: project.clone(),
         };
     }
 }
@@ -90,7 +86,7 @@ fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
                 return format!(
                     "The files of {} stay. Their difference with the new commit shows as staged \
                      changes.",
-                    worktree.path.display()
+                    worktree.path
                 );
             },
         );
@@ -98,6 +94,8 @@ fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::WorktreePath;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
@@ -125,12 +123,12 @@ mod tests {
         return RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::from("/project/.git"),
+            git_dir: GitFolder::new("/project/.git"),
             graph: graph::Layout::default(),
             index: HashMap::new(),
             items: Vec::new(),
             name: "project".to_owned(),
-            path: PathBuf::from("/project"),
+            path: ProjectPath::new("/project"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -140,7 +138,7 @@ mod tests {
                 head: None,
                 locked: false,
                 name: "main".to_owned(),
-                path: PathBuf::from("/project"),
+                path: WorktreePath::new("/project"),
                 prunable: false,
                 versus_main: None,
             }],

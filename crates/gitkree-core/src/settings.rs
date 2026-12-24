@@ -6,10 +6,6 @@ use std::collections::{
     HashMap,
 };
 use std::fs;
-use std::path::{
-    Path,
-    PathBuf,
-};
 
 use git2::{
     Branch,
@@ -34,6 +30,10 @@ use crate::names::{
     InvalidName,
     LOCAL_PREFIX,
     RemoteName,
+};
+use crate::paths::{
+    GitFolder,
+    ProjectPath,
 };
 
 /// The name that git gives to the remote of an upstream that is a local branch.
@@ -120,7 +120,7 @@ struct ConfigEntry<'text> {
 /// # Errors
 /// When the setting is not valid, or when the new name exists. Nothing changes then.
 /// An error of the disk can stop a write halfway.
-pub fn apply(project: &Path, change: &Change) -> Result<(), WriteError> {
+pub fn apply(project: &ProjectPath, change: &Change) -> Result<(), WriteError> {
     let repo = git::open_main(project).or_error()?;
     match change {
         Change::Create { at, name } => return create(&repo, name, *at),
@@ -137,15 +137,15 @@ pub(crate) fn is_in_progress(repo: &Repository, branch: &BranchName) -> bool {
     let full = branch.full();
     let mut folders = linked_folders(repo)
         .into_iter()
-        .chain([repo.commondir().to_path_buf()]);
-    return folders.any(|folder: PathBuf| {
+        .chain([GitFolder::new(repo.commondir())]);
+    return folders.any(|folder: GitFolder| {
         return [
             "rebase-merge/head-name",
             "rebase-apply/head-name",
             "BISECT_START",
         ]
         .iter()
-        .filter_map(|file| return fs::read_to_string(folder.join(file)).ok())
+        .filter_map(|file| return fs::read_to_string(folder.as_path().join(file)).ok())
         .any(|text| return text.trim() == full.as_str() || text.trim() == branch.as_str());
     });
 }
@@ -213,12 +213,12 @@ fn find_local<'repo>(
 }
 
 /// The git folders of the linked worktrees, also of the ones whose own folder is missing.
-fn linked_folders(repo: &Repository) -> Vec<PathBuf> {
+fn linked_folders(repo: &Repository) -> Vec<GitFolder> {
     return fs::read_dir(repo.commondir().join("worktrees"))
         .into_iter()
         .flatten()
         .flatten()
-        .map(|entry| return entry.path())
+        .map(|entry| return GitFolder::new(entry.path()))
         .collect();
 }
 
@@ -237,10 +237,10 @@ fn move_missing_worktrees(
 ) -> Result<(), git2::Error> {
     let old = format!("ref: {}", from.full());
     for folder in linked_folders(repo) {
-        let has_old =
-            fs::read_to_string(folder.join("HEAD")).is_ok_and(|head| return head.trim_end() == old);
+        let has_old = fs::read_to_string(folder.as_path().join("HEAD"))
+            .is_ok_and(|head| return head.trim_end() == old);
         if has_old {
-            let linked = Repository::open(&folder).or_error()?;
+            let linked = Repository::open(folder.as_path()).or_error()?;
             linked
                 .reference_symbolic("HEAD", to.full().as_str(), true, "rename")
                 .or_error()?;
@@ -493,9 +493,9 @@ mod tests {
         let folder = repo.path().join("rebase-merge");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("head-name"), "refs/heads/feature\n").unwrap();
-        let error = apply(dir.path(), &to_name("feature", "new")).unwrap_err();
+        let error = apply(&ProjectPath::new(dir.path()), &to_name("feature", "new")).unwrap_err();
         assert!(matches!(error, WriteError::InProgress(_)), "{error}");
-        apply(dir.path(), &to_name("main", "trunk")).unwrap();
+        apply(&ProjectPath::new(dir.path()), &to_name("main", "trunk")).unwrap();
     }
 
     #[test]
@@ -519,7 +519,7 @@ mod tests {
                 at: root,
                 name: branch_name(name),
             };
-            return apply(dir.path(), &change);
+            return apply(&ProjectPath::new(dir.path()), &change);
         };
         create("fix/old").unwrap();
         assert_eq!(repo.refname_to_id("refs/heads/fix/old").unwrap(), root);
@@ -532,7 +532,7 @@ mod tests {
             at: Oid::from_bytes(&[7; 20]).unwrap(),
             name: branch_name("lost"),
         };
-        let lost = apply(dir.path(), &missing).unwrap_err();
+        let lost = apply(&ProjectPath::new(dir.path()), &missing).unwrap_err();
         assert!(matches!(lost, WriteError::Git(_)), "{lost}");
     }
 
@@ -540,10 +540,11 @@ mod tests {
     fn a_name_that_exists_or_is_not_valid_is_refused() {
         let TestRepository { dir, repo } = repository();
         for name in ["-x", "HEAD"] {
-            let error = apply(dir.path(), &to_name("feature", name)).unwrap_err();
+            let error =
+                apply(&ProjectPath::new(dir.path()), &to_name("feature", name)).unwrap_err();
             assert!(matches!(error, WriteError::InvalidName(_)), "{name}");
         }
-        let error = apply(dir.path(), &to_name("feature", "main")).unwrap_err();
+        let error = apply(&ProjectPath::new(dir.path()), &to_name("feature", "main")).unwrap_err();
         assert!(matches!(error, WriteError::Git(_)), "{error}");
         repo.find_branch("feature", BranchType::Local).unwrap();
     }
@@ -552,7 +553,7 @@ mod tests {
     fn a_rename_goes_to_a_folder_with_the_old_name_and_back() {
         let TestRepository { dir, repo } = repository();
         for (from, to) in [("feature", "feature/x"), ("feature/x", "feature")] {
-            apply(dir.path(), &to_name(from, to)).unwrap();
+            apply(&ProjectPath::new(dir.path()), &to_name(from, to)).unwrap();
             repo.find_branch(to, BranchType::Local).unwrap();
         }
     }
@@ -560,18 +561,26 @@ mod tests {
     #[test]
     fn a_rename_keeps_the_config_of_a_branch_with_the_same_start() {
         let TestRepository { dir, repo } = repository();
-        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &Change::Origin(URL.to_owned()),
+        )
+        .unwrap();
         let tip = repo.head().unwrap().peel_to_commit().unwrap();
         for branch in ["v1", "v1.2"] {
             repo.branch(branch, &tip, false).unwrap();
             let upstream = format!("origin/{branch}");
-            apply(dir.path(), &to_upstream(branch, Some(&upstream))).unwrap();
+            apply(
+                &ProjectPath::new(dir.path()),
+                &to_upstream(branch, Some(&upstream)),
+            )
+            .unwrap();
         }
         let mut config = repo.config().unwrap();
         for value in ["one", "two"] {
             config.set_multivar("branch.v1.note", "^$", value).unwrap();
         }
-        apply(dir.path(), &to_name("v1", "old")).unwrap();
+        apply(&ProjectPath::new(dir.path()), &to_name("v1", "old")).unwrap();
         let expected = [("old", "origin/v1"), ("v1.2", "origin/v1.2")]
             .map(|(branch, upstream)| return (branch_name(branch), upstream.to_owned()));
         assert_eq!(read(&repo).upstreams, HashMap::from(expected));
@@ -587,18 +596,30 @@ mod tests {
     #[test]
     fn a_rename_keeps_the_upstream_and_the_worktrees() {
         let TestRepository { dir, repo } = repository();
-        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &Change::Origin(URL.to_owned()),
+        )
+        .unwrap();
         for branch in ["main", "feature"] {
             let upstream = format!("origin/{branch}");
-            apply(dir.path(), &to_upstream(branch, Some(&upstream))).unwrap();
+            apply(
+                &ProjectPath::new(dir.path()),
+                &to_upstream(branch, Some(&upstream)),
+            )
+            .unwrap();
         }
         let folder = dir.path().join("linked");
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = git2::WorktreeAddOptions::new();
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
-        apply(dir.path(), &to_name("main", "trunk")).unwrap();
-        apply(dir.path(), &to_name("feature", "feat/new")).unwrap();
+        apply(&ProjectPath::new(dir.path()), &to_name("main", "trunk")).unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("feature", "feat/new"),
+        )
+        .unwrap();
         assert_eq!(head(&repo), "refs/heads/trunk");
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/feat/new");
@@ -616,7 +637,7 @@ mod tests {
         repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
             .unwrap();
         fs::rename(&folder, &hidden).unwrap();
-        apply(dir.path(), &to_name("feature", "new")).unwrap();
+        apply(&ProjectPath::new(dir.path()), &to_name("feature", "new")).unwrap();
         fs::rename(&hidden, &folder).unwrap();
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/new");
@@ -631,7 +652,7 @@ mod tests {
         fs::create_dir_all(&logs).unwrap();
         fs::write(logs.join("y"), "a log that is left").unwrap();
         let tip = repo.refname_to_id("refs/heads/feature").unwrap();
-        let error = apply(dir.path(), &to_name("feature", "old")).unwrap_err();
+        let error = apply(&ProjectPath::new(dir.path()), &to_name("feature", "old")).unwrap_err();
         assert!(matches!(error, WriteError::Git(_)), "{error}");
         assert_eq!(repo.refname_to_id("refs/heads/feature").unwrap(), tip);
     }
@@ -640,32 +661,44 @@ mod tests {
     fn an_upstream_can_be_missing_and_can_be_removed() {
         let TestRepository { dir, repo } = repository();
         let missing = to_upstream("feature", Some("origin/feat/x"));
-        let error = apply(dir.path(), &missing).unwrap_err();
+        let error = apply(&ProjectPath::new(dir.path()), &missing).unwrap_err();
         assert!(matches!(error, WriteError::UnknownRemote(_)), "{error}");
-        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
-        apply(dir.path(), &missing).unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &Change::Origin(URL.to_owned()),
+        )
+        .unwrap();
+        apply(&ProjectPath::new(dir.path()), &missing).unwrap();
         let config = repo.config().unwrap();
         let value = |key: &str| return config.get_string(key).unwrap();
         assert_eq!(value("branch.feature.remote"), "origin");
         assert_eq!(value("branch.feature.merge"), "refs/heads/feat/x");
         for _ in 0..2_u8 {
-            apply(dir.path(), &to_upstream("feature", None)).unwrap();
+            apply(&ProjectPath::new(dir.path()), &to_upstream("feature", None)).unwrap();
             assert_eq!(read(&repo).upstreams, HashMap::new());
         }
         let own = to_upstream("feature", Some("feature"));
-        let itself = apply(dir.path(), &own).unwrap_err();
+        let itself = apply(&ProjectPath::new(dir.path()), &own).unwrap_err();
         assert!(matches!(itself, WriteError::UnknownRemote(_)), "{itself}");
     }
 
     #[test]
     fn an_upstream_that_exists_is_read_with_its_name() {
         let TestRepository { dir, repo } = repository();
-        apply(dir.path(), &Change::Origin(URL.to_owned())).unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &Change::Origin(URL.to_owned()),
+        )
+        .unwrap();
         let tip = repo.head().unwrap().target().unwrap();
         repo.reference("refs/remotes/origin/feature", tip, false, "test")
             .unwrap();
         for upstream in ["origin/feature", "main"] {
-            apply(dir.path(), &to_upstream("feature", Some(upstream))).unwrap();
+            apply(
+                &ProjectPath::new(dir.path()),
+                &to_upstream("feature", Some(upstream)),
+            )
+            .unwrap();
             let found = read(&repo).upstreams.remove(&branch_name("feature"));
             assert_eq!(found.as_deref(), Some(upstream));
         }
@@ -683,13 +716,21 @@ mod tests {
             .unwrap();
         assert_eq!(read(&repo).remotes, [remote_name("team/shop")]);
         for url in [URL, "https://example.invalid/new.git"] {
-            apply(dir.path(), &Change::Origin(url.to_owned())).unwrap();
+            apply(
+                &ProjectPath::new(dir.path()),
+                &Change::Origin(url.to_owned()),
+            )
+            .unwrap();
             assert_eq!(read(&repo).origin.as_deref(), Some(url));
         }
         let remote = repo.find_remote(ORIGIN).unwrap();
         assert_eq!(remote.refspecs().count(), 1, "git fetch needs it");
         for url in ["", "-x", "a\nb"] {
-            let error = apply(dir.path(), &Change::Origin(url.to_owned())).unwrap_err();
+            let error = apply(
+                &ProjectPath::new(dir.path()),
+                &Change::Origin(url.to_owned()),
+            )
+            .unwrap_err();
             assert!(matches!(error, WriteError::InvalidUrl), "{error}");
         }
     }

@@ -16,12 +16,7 @@ use crate::icons;
 
 /// Gives the worktrees, the items and the graph of a repository.
 pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
-    let mut out = format!(
-        "{} ({}) — git dir {}\n",
-        snap.name,
-        snap.path.display(),
-        snap.git_dir.display()
-    );
+    let mut out = format!("{} ({}) — git dir {}\n", snap.name, snap.path, snap.git_dir);
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         writeln!(
             out,
@@ -29,7 +24,7 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
             worktree.name,
             worktree.head_text().unwrap_or("-"),
             worktree.changes.count(),
-            worktree.path.display()
+            worktree.path
         )
         .or_error()?;
     }

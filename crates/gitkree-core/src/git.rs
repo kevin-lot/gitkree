@@ -6,10 +6,7 @@ use std::collections::{
     HashSet,
 };
 use std::hash::BuildHasher;
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::PathBuf;
 
 use git2::{
     BranchType,
@@ -39,6 +36,11 @@ use crate::names::{
     BranchName,
     RefName,
 };
+use crate::paths::{
+    GitFolder,
+    ProjectPath,
+    WorktreePath,
+};
 use crate::people::{
     self,
     Person,
@@ -63,7 +65,7 @@ pub enum ItemKey {
     /// A branch, also when a worktree has it.
     Ref(RefName),
     /// A worktree without a branch: its folder.
-    Worktree(PathBuf),
+    Worktree(WorktreePath),
 }
 
 /// What a selectable item of the sidebar is.
@@ -183,7 +185,7 @@ pub struct RepoSnapshot {
     pub colors: Vec<Option<usize>>,
     pub commits: Vec<CommitRow>,
     /// Common .git folder.
-    pub git_dir: PathBuf,
+    pub git_dir: GitFolder,
     /// The rows of `uncommitted`, then the rows of `commits`.
     pub graph: Layout,
     /// The position of each commit in `commits`.
@@ -192,7 +194,7 @@ pub struct RepoSnapshot {
     pub items: Vec<Item>,
     pub name: String,
     /// Root of the main worktree.
-    pub path: PathBuf,
+    pub path: ProjectPath,
     /// The URL of `origin` and the upstreams of the branches.
     pub settings: Settings,
     /// true if the history stops at `max_commits`.
@@ -334,7 +336,7 @@ pub struct WorktreeInfo {
     pub locked: bool,
     /// "main" for the main worktree, or the git name of the worktree.
     pub name: String,
-    pub path: PathBuf,
+    pub path: WorktreePath,
     pub prunable: bool,
     /// The distance of the HEAD of this worktree to the HEAD of the main worktree. None for the main
     /// worktree, and when a HEAD is missing.
@@ -389,30 +391,30 @@ struct Refs {
     labels: HashMap<Oid, Vec<RefLabel>>,
 }
 
-/// The common .git folder of a project (to watch), also if `path` is a linked worktree.
+/// The common .git folder of a project (to watch), also if `project` is a linked worktree.
 ///
 /// # Errors
-/// When `path` is not in a repository.
-pub fn common_folder(path: &Path) -> Result<PathBuf, OpenError> {
-    return open_main(path).map(|repo| return repo.commondir().to_path_buf());
+/// When `project` is not in a repository.
+pub fn common_folder(project: &ProjectPath) -> Result<GitFolder, OpenError> {
+    return open_main(project).map(|repo| return GitFolder::new(repo.commondir()));
 }
 
-/// Reads the repository that contains `path`. The history stops at `max_commits`.
+/// Reads the repository that contains `project`. The history stops at `max_commits`.
 ///
 /// # Errors
-/// When `path` is not in a repository, or when the repository cannot be read.
-pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> {
-    let repo = open_main(path).or_error()?;
+/// When `project` is not in a repository, or when the repository cannot be read.
+pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, LoadError> {
+    let repo = open_main(project).or_error()?;
     let mut worktrees = collect_worktrees(&repo)
         .map_err(LoadError::ReadWorktrees)
         .or_error()?;
     set_versus_main(&repo, &mut worktrees);
     let root = match worktrees.first() {
         None => return Err(LoadError::NoMainWorktree),
-        Some(main) => main.path.clone(),
+        Some(main) => ProjectPath::new(main.path.as_path()),
     };
-    let name = root.file_name().map_or_else(
-        || return root.display().to_string(),
+    let name = root.as_path().file_name().map_or_else(
+        || return root.to_string(),
         |folder| return folder.to_string_lossy().into_owned(),
     );
     let refs = collect_refs(&repo)
@@ -485,7 +487,7 @@ pub fn load(path: &Path, max_commits: usize) -> Result<RepoSnapshot, LoadError> 
     return Ok(RepoSnapshot {
         colors: colors::assign(&items, &with_commits, &settings),
         commits,
-        git_dir: repo.commondir().to_path_buf(),
+        git_dir: GitFolder::new(repo.commondir()),
         graph,
         index,
         items,
@@ -508,13 +510,15 @@ pub fn mask_bit(position: usize) -> u64 {
 }
 
 /// Opens the repository of a worktree: its HEAD and its index are the ones of the worktree.
-pub(crate) fn open(worktree: &Path) -> Result<Repository, OpenError> {
-    return Repository::open(worktree).map_err(OpenError);
+pub(crate) fn open(worktree: &WorktreePath) -> Result<Repository, OpenError> {
+    return Repository::open(worktree.as_path()).map_err(OpenError);
 }
 
-/// Opens the main repository, also if `path` is a linked worktree.
-pub(crate) fn open_main(path: &Path) -> Result<Repository, OpenError> {
-    let repo = Repository::discover(path).map_err(OpenError).or_error()?;
+/// Opens the main repository, also if `project` is a linked worktree.
+pub(crate) fn open_main(project: &ProjectPath) -> Result<Repository, OpenError> {
+    let repo = Repository::discover(project.as_path())
+        .map_err(OpenError)
+        .or_error()?;
     if repo.is_worktree() {
         return Repository::open(repo.commondir()).map_err(OpenError);
     }
@@ -671,11 +675,12 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
 fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error> {
     let names = main.worktrees().or_error()?;
     // The components remove the '/' that libgit2 puts at the end
-    let main_path: PathBuf = main
-        .workdir()
-        .unwrap_or_else(|| return main.path())
-        .components()
-        .collect();
+    let main_path = WorktreePath::new(
+        main.workdir()
+            .unwrap_or_else(|| return main.path())
+            .components()
+            .collect::<PathBuf>(),
+    );
     let main_head = head_info(main);
     let mut out = vec![WorktreeInfo {
         name: "main".into(),
@@ -947,7 +952,7 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
     let prunable = worktree.validate().is_err();
     let mut info = WorktreeInfo {
         name: name.to_owned(),
-        path: worktree.path().to_path_buf(),
+        path: WorktreePath::new(worktree.path()),
         branch: None,
         changes: WorktreeStatus::default(),
         head: None,
@@ -971,6 +976,7 @@ fn worktree_info(name: &str, worktree: &Worktree) -> WorktreeInfo {
 
 #[cfg(test)]
 mod tests {
+    use crate::paths::RepoFilePath;
     use std::fs;
 
     use git2::Signature;
@@ -1000,7 +1006,7 @@ mod tests {
         let change = ChangedFile {
             kind: ChangeKind::Added,
             old_path: None,
-            path: PathBuf::from("new"),
+            path: RepoFilePath::new("new"),
         };
         let mut worktrees = [
             worktree("clean", None, Some(1)),
@@ -1122,11 +1128,11 @@ mod tests {
                 .map(|(row, found)| return (found.oid, row))
                 .collect(),
             commits,
-            git_dir: PathBuf::new(),
+            git_dir: GitFolder::new(PathBuf::new()),
             graph: Layout::default(),
             items: items.to_vec(),
             name: String::new(),
-            path: PathBuf::new(),
+            path: ProjectPath::new(PathBuf::new()),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -1159,7 +1165,10 @@ mod tests {
                 ("spike (detached)", ItemKind::Worktree, Some(1)),
             ]
         );
-        assert_eq!(items[3].key, ItemKey::Worktree(PathBuf::from("/wt/spike")));
+        assert_eq!(
+            items[3].key,
+            ItemKey::Worktree(WorktreePath::new("/wt/spike"))
+        );
     }
 
     #[test]
@@ -1226,7 +1235,7 @@ mod tests {
             .unwrap();
         repo.branch("gone", &repo.find_commit(root).unwrap(), false)
             .unwrap();
-        let snap = load(dir.path(), 10).unwrap();
+        let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
         let of = |name: &str| {
             return snap
                 .items
@@ -1281,7 +1290,7 @@ mod tests {
             Some(options.reference(Some(&reference))),
         )
         .unwrap();
-        let snap = load(dir.path(), 10).unwrap();
+        let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
         let distances: Vec<Option<Divergence>> = snap
             .worktrees
             .iter()
@@ -1326,7 +1335,7 @@ mod tests {
             "test",
         )
         .unwrap();
-        let snap = load(dir.path(), 10).unwrap();
+        let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
         let lane = |oid: Oid| {
             return snap
                 .graph_row(oid)
@@ -1352,14 +1361,14 @@ mod tests {
             .unwrap();
         let linked = dir.path().join(".git/linked");
         repo.worktree("linked", &linked, None).unwrap();
-        let clean = load(dir.path(), 10).unwrap();
+        let clean = load(&ProjectPath::new(dir.path()), 10).unwrap();
         assert_eq!(
             (clean.uncommitted.len(), clean.graph_row(head)),
             (0, Some(0))
         );
         // The files of a linked worktree are not the ones of the main worktree
         fs::write(linked.join("new"), "new").unwrap();
-        let changed = load(dir.path(), 10).unwrap();
+        let changed = load(&ProjectPath::new(dir.path()), 10).unwrap();
         assert_eq!(
             changed.uncommitted,
             [Uncommitted {
@@ -1475,7 +1484,7 @@ mod tests {
     fn worktree(name: &str, branch: Option<&str>, head: Option<u8>) -> WorktreeInfo {
         return WorktreeInfo {
             name: name.to_owned(),
-            path: PathBuf::from(format!("/wt/{name}")),
+            path: WorktreePath::new(format!("/wt/{name}")),
             branch: branch.map(branch_name),
             changes: WorktreeStatus::default(),
             head: head.map(oid),

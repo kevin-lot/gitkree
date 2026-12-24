@@ -1,10 +1,5 @@
 //! The options of the app, and their dialog.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
-
 use eframe::egui::text::{
     CCursor,
     CharIndex,
@@ -42,6 +37,10 @@ use crate::worktree_pattern::{
     self,
     PatternError,
 };
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 
 /// The contrasts of the themes: true for the ones with more contrast.
 const CONTRASTS: [ListChoice<bool>; 2] = [
@@ -77,7 +76,7 @@ const PATTERN_FONT: f32 = 11.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Example {
     pub branch: String,
-    pub project: PathBuf,
+    pub project: ProjectPath,
 }
 
 impl Example {
@@ -106,7 +105,7 @@ impl Default for Example {
     fn default() -> Self {
         return Self {
             branch: "feat/cart".to_owned(),
-            project: PathBuf::from("/dev/shop"),
+            project: ProjectPath::new("/dev/shop"),
         };
     }
 }
@@ -124,7 +123,7 @@ impl Options {
     /// The pattern of the folder of the new worktrees. A saved one that is not correct is not used.
     pub(crate) fn worktrees_pattern(&self) -> &str {
         let is_correct = |text: &&str| {
-            return worktree_pattern::folder(text, Path::new("/project"), "branch").is_ok();
+            return worktree_pattern::folder(text, &ProjectPath::new("/project"), "branch").is_ok();
         };
         return self
             .worktrees
@@ -158,7 +157,7 @@ impl OptionsDialog {
     }
 
     /// The folder of the example, or why the pattern gives none.
-    fn folder(&self) -> Result<PathBuf, PatternError> {
+    fn folder(&self) -> Result<WorktreePath, PatternError> {
         let name = worktree_pattern::directory(&self.example.branch);
         return worktree_pattern::folder(self.pattern(), &self.example.project, &name);
     }
@@ -256,7 +255,11 @@ where
 
 /// Where the worktree of the example goes, or why the pattern is not correct. Always two lines: the dialog keeps
 /// its height.
-fn example_lines(ui: &mut egui::Ui, example: &Example, folder: Result<&PathBuf, &PatternError>) {
+fn example_lines(
+    ui: &mut egui::Ui,
+    example: &Example,
+    folder: Result<&WorktreePath, &PatternError>,
+) {
     let (first, second) = match folder {
         Err(error) => {
             let color = ui.visuals().error_fg_color;
@@ -266,7 +269,7 @@ fn example_lines(ui: &mut egui::Ui, example: &Example, folder: Result<&PathBuf, 
             )
         }
         Ok(path) => {
-            let project = example.project.file_name().unwrap_or_default();
+            let project = example.project.as_path().file_name().unwrap_or_default();
             let text = format!("{} of {} goes in", example.branch, project.display());
             (
                 RichText::new(text).weak(),
@@ -389,7 +392,7 @@ mod tests {
         shown.worktrees.text_mut().clear();
         assert_eq!(shown.options(), Options::default(), "empty");
         " /trees/{branch} ".clone_into(shown.worktrees.text_mut());
-        assert_eq!(shown.folder(), Ok(PathBuf::from("/trees/feat-cart")));
+        assert_eq!(shown.folder(), Ok(WorktreePath::new("/trees/feat-cart")));
         assert_eq!(shown.options().worktrees_pattern(), "/trees/{branch}");
         "/trees".clone_into(shown.worktrees.text_mut());
         assert_eq!(shown.folder(), Err(PatternError::NoBranch));

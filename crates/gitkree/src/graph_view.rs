@@ -26,7 +26,6 @@ use std::collections::{
     HashSet,
 };
 use std::f32::consts::TAU;
-use std::path::Path;
 use std::time::Duration;
 
 use git2::Oid;
@@ -62,6 +61,7 @@ use crate::{
     theme,
     time_marks,
 };
+use gitkree_core::paths::WorktreePath;
 
 /// The bit of a mask for the commits of a branch that a worktree has. The bits of the colors are before it.
 pub(crate) const ACTIVE: u64 = 1 << 63;
@@ -145,7 +145,7 @@ pub(crate) struct UncommittedRow<'view> {
     pub color: Color32,
     /// The number of the files.
     pub count: usize,
-    pub folder: &'view Path,
+    pub folder: &'view WorktreePath,
     /// The row where the line to the last commit ends.
     pub line_end: usize,
     /// The name of the worktree, as in the sidebar.
@@ -181,7 +181,7 @@ impl RowKind<'_> {
     fn change_set(self) -> ChangeSet {
         match self {
             Self::Commit(commit) => return ChangeSet::Commit(commit.oid),
-            Self::Uncommitted(changes) => return ChangeSet::Worktree(changes.folder.to_path_buf()),
+            Self::Uncommitted(changes) => return ChangeSet::Worktree(changes.folder.clone()),
         }
     }
 
@@ -225,7 +225,7 @@ impl RowKind<'_> {
     fn key(self) -> String {
         match self {
             Self::Commit(commit) => return commit.oid.to_string(),
-            Self::Uncommitted(changes) => return changes.folder.display().to_string(),
+            Self::Uncommitted(changes) => return changes.folder.to_string(),
         }
     }
 }

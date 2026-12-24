@@ -7,10 +7,7 @@ use std::collections::{
 };
 use std::io;
 use std::mem;
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::PathBuf;
 use std::sync::mpsc::{
     self,
     Receiver,
@@ -104,6 +101,11 @@ use gitkree_core::{
 use gitkree_exit::OrError as _;
 
 use crate::console;
+use gitkree_core::paths::{
+    GitFolder,
+    ProjectPath,
+    WorktreePath,
+};
 
 /// The time between two reads of the worktrees of the followed project.
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
@@ -113,162 +115,180 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 #[derive(Debug, PartialEq)]
 pub(crate) enum Request {
     /// Create a worktree of this repository: where it starts, and the folder.
-    AddWorktree(PathBuf, Start, PathBuf),
+    AddWorktree(ProjectPath, Start, WorktreePath),
     /// Commit the staged files of a worktree of this repository.
-    Commit(PathBuf, PathBuf, commit::Order),
+    Commit(ProjectPath, WorktreePath, commit::Order),
     /// Delete a local branch of this repository: its short name, and the last commit that the user
     /// confirmed.
-    DeleteBranch(PathBuf, BranchName, Oid),
+    DeleteBranch(ProjectPath, BranchName, Oid),
     /// Do the deletion of a branch of a remote that the user confirmed.
-    DeleteOnRemote(PathBuf, delete_remote_branch::Plan),
+    DeleteOnRemote(ProjectPath, delete_remote_branch::Plan),
     /// Read the diff of a file of a change set of this repository.
-    Diff(PathBuf, ChangeSet, ChangedFile, View),
+    Diff(ProjectPath, ChangeSet, ChangedFile, View),
     /// Fetch the remotes of this repository.
-    Fetch(PathBuf),
+    Fetch(ProjectPath),
     /// Read the files that commits of this repository change together.
-    Files(PathBuf, CommitRange),
+    Files(ProjectPath, CommitRange),
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
     /// before.
-    Follow(Option<PathBuf>),
+    Follow(Option<ProjectPath>),
     /// Do the force push that the user confirmed.
-    ForcePush(PathBuf, ForcePlan),
+    ForcePush(ProjectPath, ForcePlan),
     /// Stop watching this repository.
-    Forget(PathBuf),
+    Forget(ProjectPath),
     /// Load (or load again) the repository at this path.
-    Load(PathBuf),
+    Load(ProjectPath),
     /// Apply commits of this repository on a local branch, the oldest first.
-    Pick(PathBuf, Vec<Oid>, BranchName),
+    Pick(ProjectPath, Vec<Oid>, BranchName),
     /// Tell what the deletion of a local branch of this repository loses.
-    PlanDelete(PathBuf, BranchName),
+    PlanDelete(ProjectPath, BranchName),
     /// Fetch the remote of the branch, then tell what its deletion loses.
-    PlanDeleteOnRemote(PathBuf, delete_remote_branch::Target),
+    PlanDeleteOnRemote(ProjectPath, delete_remote_branch::Target),
     /// Tell what the force push of a local branch of this repository replaces.
-    PlanForce(PathBuf, BranchName),
+    PlanForce(ProjectPath, BranchName),
     /// Fetch the remote of the upstream, then tell what the rebase of a local branch onto its upstream
     /// does: the short name of the branch, and the full name of the upstream.
-    PlanPull(PathBuf, BranchName, RefName),
+    PlanPull(ProjectPath, BranchName, RefName),
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
-    PlanRebase(PathBuf, BranchName, RefName),
+    PlanRebase(ProjectPath, BranchName, RefName),
     /// Forget the linked worktrees of this repository whose folder is missing.
-    Prune(PathBuf),
+    Prune(ProjectPath),
     /// Fetch the remote of the upstream, then move a local branch of this repository forward to it: its short
     /// name.
-    Pull(PathBuf, BranchName),
+    Pull(ProjectPath, BranchName),
     /// Push a local branch of this repository to its upstream.
-    Push(PathBuf, BranchName),
+    Push(ProjectPath, BranchName),
     /// Do the rebase that the user confirmed.
-    Rebase(PathBuf, Plan),
+    Rebase(ProjectPath, Plan),
     /// Remove a linked worktree of this repository: its folder.
-    RemoveWorktree(PathBuf, PathBuf),
+    RemoveWorktree(ProjectPath, WorktreePath),
     /// Do the soft reset that the user confirmed.
-    Reset(PathBuf, Order),
+    Reset(ProjectPath, Order),
     /// Change the history of a local branch.
-    Rewrite(PathBuf, rewrite::Order),
+    Rewrite(ProjectPath, rewrite::Order),
     /// Write a setting of this repository.
-    Set(PathBuf, Change),
+    Set(ProjectPath, Change),
     /// Change the index of a worktree of this repository.
-    Stage(PathBuf, stage::Order),
+    Stage(ProjectPath, stage::Order),
     /// Switch a worktree of this repository to a branch: the folder of the worktree, and the full
     /// name of the branch.
-    Switch(PathBuf, PathBuf, RefName),
+    Switch(ProjectPath, WorktreePath, RefName),
     /// Create a tag, and push it when it has a remote.
-    Tag(PathBuf, tag::Order),
+    Tag(ProjectPath, tag::Order),
     /// Put a local branch back where it was before an action.
-    Undo(PathBuf, undo::Order),
+    Undo(ProjectPath, undo::Order),
 }
 
 pub(crate) enum Response {
     /// The new worktree of this repository, or the error.
-    Added(PathBuf, Result<AddedWorktree, SwitchError>),
+    Added(ProjectPath, Result<AddedWorktree, SwitchError>),
     /// The worktrees of the followed repository are read: the text of their files can be different.
-    Checked(PathBuf),
+    Checked(ProjectPath),
     /// The commit of a worktree of this repository, or the refusal.
-    Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
+    Committed(
+        ProjectPath,
+        WorktreePath,
+        Result<commit::Created, commit::Refusal>,
+    ),
     /// What the deletion of a local branch of this repository loses: its short name, and the commits or
     /// the refusal.
     DeletePlanned(
-        PathBuf,
+        ProjectPath,
         BranchName,
         Result<delete::Unmerged, delete::Refusal>,
     ),
     /// What the deletion of a branch of a remote loses, or why it is refused.
     DeletePlannedOnRemote(
-        PathBuf,
+        ProjectPath,
         delete_remote_branch::Target,
         Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ),
     /// The deletion of a local branch of this repository: its short name, and its last commit or the
     /// refusal.
-    Deleted(PathBuf, BranchName, Result<Oid, delete::Refusal>),
+    Deleted(ProjectPath, BranchName, Result<Oid, delete::Refusal>),
     /// The deletion of a branch of a remote is done, or is refused.
     DeletedOnRemote(
-        PathBuf,
+        ProjectPath,
         delete_remote_branch::Plan,
         Result<(), delete_remote_branch::Refusal>,
     ),
     /// The diff of a file of a change set of this repository, or the error.
     Diff(
-        PathBuf,
+        ProjectPath,
         ChangeSet,
         ChangedFile,
         View,
         Result<FileDiff, DiffError>,
     ),
-    Failed(PathBuf, LoadError),
+    Failed(ProjectPath, LoadError),
     /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
-    Fetched(PathBuf, Result<usize, fetch::Refusal>),
+    Fetched(ProjectPath, Result<usize, fetch::Refusal>),
     /// The files that commits of this repository change together, or the error.
-    Files(PathBuf, CommitRange, Result<Vec<ChangedFile>, FilesError>),
+    Files(
+        ProjectPath,
+        CommitRange,
+        Result<Vec<ChangedFile>, FilesError>,
+    ),
     /// What the force push of a local branch replaces, or why it is refused.
-    ForcePlanned(PathBuf, BranchName, Result<ForcePlan, push::Refusal>),
+    ForcePlanned(ProjectPath, BranchName, Result<ForcePlan, push::Refusal>),
     /// The force push of the plan is done, or is refused.
-    Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
+    Forced(ProjectPath, ForcePlan, Result<(), push::Refusal>),
     /// The requested path, and the result.
-    Loaded(PathBuf, Box<RepoSnapshot>),
+    Loaded(ProjectPath, Box<RepoSnapshot>),
     /// The cherry-pick of commits of this repository on a branch: its short name, and the result.
-    Picked(PathBuf, Vec<Oid>, BranchName, Result<Picked, pick::Refusal>),
+    Picked(
+        ProjectPath,
+        Vec<Oid>,
+        BranchName,
+        Result<Picked, pick::Refusal>,
+    ),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
-    Planned(PathBuf, BranchName, RefName, Result<Plan, Refusal>),
+    Planned(ProjectPath, BranchName, RefName, Result<Plan, Refusal>),
     /// The prune of the worktrees of this repository: their number, or the refusal.
-    Pruned(PathBuf, Result<usize, worktree::Refusal>),
+    Pruned(ProjectPath, Result<usize, worktree::Refusal>),
     /// The plan of a pull with a rebase: the project, the branch, its upstream, and the plan or the
     /// refusal.
-    PullPlanned(PathBuf, BranchName, RefName, Result<Plan, pull::Refusal>),
+    PullPlanned(
+        ProjectPath,
+        BranchName,
+        RefName,
+        Result<Plan, pull::Refusal>,
+    ),
     /// The pull of a local branch of this repository: its short name, and what it did or the refusal.
-    Pulled(PathBuf, BranchName, Result<pull::Pulled, pull::Refusal>),
+    Pulled(ProjectPath, BranchName, Result<pull::Pulled, pull::Refusal>),
     /// The push of a local branch of this repository: its short name, and the number of the pushed commits
     /// or the refusal.
-    Pushed(PathBuf, BranchName, Result<usize, push::Refusal>),
+    Pushed(ProjectPath, BranchName, Result<usize, push::Refusal>),
     /// The last `git` commands of this repository, or the equivalent of what libgit2 did.
-    Ran(PathBuf, Vec<GitCommand>),
+    Ran(ProjectPath, Vec<GitCommand>),
     /// The rebase of a plan, and what it did.
-    Rebased(PathBuf, Plan, Result<Rebased, Refusal>),
+    Rebased(ProjectPath, Plan, Result<Rebased, Refusal>),
     /// The removal of a linked worktree of this repository: its folder, and the result.
-    Removed(PathBuf, PathBuf, Result<(), worktree::Refusal>),
+    Removed(ProjectPath, WorktreePath, Result<(), worktree::Refusal>),
     /// The soft reset of an order, and its result.
-    Reset(PathBuf, Order, Result<(), reset::Refusal>),
+    Reset(ProjectPath, Order, Result<(), reset::Refusal>),
     /// The change in the history of a branch: its new last commit, or the refusal.
-    Rewritten(PathBuf, rewrite::Order, Result<Oid, rewrite::Refusal>),
+    Rewritten(ProjectPath, rewrite::Order, Result<Oid, rewrite::Refusal>),
     /// The change of a setting of this repository, and its result.
-    Set(PathBuf, Change, Result<(), WriteError>),
+    Set(ProjectPath, Change, Result<(), WriteError>),
     /// The change of the index of a worktree of this repository: the number of the paths, or the
     /// refusal.
-    Staged(PathBuf, Result<usize, stage::Refusal>),
+    Staged(ProjectPath, Result<usize, stage::Refusal>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
-    Switched(PathBuf, Result<BranchName, SwitchError>),
+    Switched(ProjectPath, Result<BranchName, SwitchError>),
     /// The creation of a tag, and its push, or the refusal.
-    Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
+    Tagged(ProjectPath, tag::Order, Result<(), tag::Refusal>),
     /// A local branch is back where it was, or the refusal.
-    Undone(PathBuf, undo::Order, Result<(), undo::Refusal>),
+    Undone(ProjectPath, undo::Order, Result<(), undo::Refusal>),
 }
 
 /// The new worktree of a branch.
 pub(crate) struct AddedWorktree {
     pub branch: BranchName,
-    pub folder: PathBuf,
+    pub folder: WorktreePath,
 }
 
 /// The system refuses the thread of the worker.
@@ -321,63 +341,72 @@ impl Worker {
 
 enum Msg {
     /// A commit is at its end: the project, the worktree and the result.
-    Committed(PathBuf, PathBuf, Result<commit::Created, commit::Refusal>),
+    Committed(
+        ProjectPath,
+        WorktreePath,
+        Result<commit::Created, commit::Refusal>,
+    ),
     /// The fetch and the plan of a deletion on a remote are at their end: the project, the branch and the
     /// plan.
     DeletePlannedOnRemote(
-        PathBuf,
+        ProjectPath,
         delete_remote_branch::Target,
         Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ),
     /// A deletion on a remote is at its end: the project, the plan and the result.
     DeletedOnRemote(
-        PathBuf,
+        ProjectPath,
         delete_remote_branch::Plan,
         Result<(), delete_remote_branch::Refusal>,
     ),
     EventsLost,
     /// A fetch is at its end: the project and the result.
-    Fetched(PathBuf, Result<usize, fetch::Refusal>),
+    Fetched(ProjectPath, Result<usize, fetch::Refusal>),
     /// A force push is at its end: the project, the plan and the result.
-    Forced(PathBuf, ForcePlan, Result<(), push::Refusal>),
+    Forced(ProjectPath, ForcePlan, Result<(), push::Refusal>),
     FsChanged(PathBuf),
     /// The fetch of a pull is at its end: the project, the branch, its commands and the result.
     PullFetched(
-        PathBuf,
+        ProjectPath,
         BranchName,
         Vec<GitCommand>,
         Result<(), pull::Refusal>,
     ),
     /// The fetch and the plan of a pull with a rebase are at their end: the project, the branch, its
     /// upstream and the plan.
-    PullPlanned(PathBuf, BranchName, RefName, Result<Plan, pull::Refusal>),
+    PullPlanned(
+        ProjectPath,
+        BranchName,
+        RefName,
+        Result<Plan, pull::Refusal>,
+    ),
     /// A push is at its end: the project, the branch and the result.
-    Pushed(PathBuf, BranchName, Result<usize, push::Refusal>),
+    Pushed(ProjectPath, BranchName, Result<usize, push::Refusal>),
     /// The `git` commands that a thread ran for this project.
-    Ran(PathBuf, Vec<GitCommand>),
+    Ran(ProjectPath, Vec<GitCommand>),
     /// The push of a tag is at its end: the project, the tag and the result.
-    Tagged(PathBuf, tag::Order, Result<(), tag::Refusal>),
+    Tagged(ProjectPath, tag::Order, Result<(), tag::Refusal>),
     Ui(Request),
 }
 
 /// What the worker thread keeps between two messages.
 struct State {
     /// project -> the changes of its worktrees, at the last load.
-    changes: BTreeMap<PathBuf, Vec<WorktreeChanges>>,
+    changes: BTreeMap<ProjectPath, Vec<WorktreeChanges>>,
     /// The time of the next read of the worktrees of the followed project.
     check_at: Option<Instant>,
     ctx: egui::Context,
-    followed: Option<PathBuf>,
+    followed: Option<ProjectPath>,
     /// The end of the wait for a request of the UI: continuous events must not delay it.
     load_by: Option<Instant>,
     max_commits: usize,
     /// The channel of the worker, for the threads that it starts.
     messages: Sender<Msg>,
     /// The projects to load at the end of the debounce window.
-    pending: BTreeSet<PathBuf>,
+    pending: BTreeSet<ProjectPath>,
     tx: Sender<Response>,
     /// The watched .git folder -> the project path as the UI knows it.
-    watched: BTreeMap<PathBuf, PathBuf>,
+    watched: BTreeMap<GitFolder, ProjectPath>,
     watcher: Option<RecommendedWatcher>,
 }
 
@@ -502,7 +531,7 @@ impl State {
     }
 
     /// Commits in a thread of its own: a hook can take minutes, and the worker must not wait.
-    fn commit(&self, project: PathBuf, worktree: PathBuf, order: commit::Order) {
+    fn commit(&self, project: ProjectPath, worktree: WorktreePath, order: commit::Order) {
         let (owner, folder) = (project.clone(), worktree.clone());
         self.start(
             project.clone(),
@@ -525,7 +554,7 @@ impl State {
     }
 
     /// Deletes a branch of a remote in a thread of its own, as [`State::push`].
-    fn delete_on_remote(&self, project: PathBuf, plan: delete_remote_branch::Plan) {
+    fn delete_on_remote(&self, project: ProjectPath, plan: delete_remote_branch::Plan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
         self.start(
             project.clone(),
@@ -542,7 +571,7 @@ impl State {
     }
 
     /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
-    fn fetch(&self, project: PathBuf) {
+    fn fetch(&self, project: ProjectPath) {
         let folder = project.clone();
         self.start(
             project.clone(),
@@ -558,7 +587,7 @@ impl State {
     }
 
     /// Reads the plan of a pull in the thread of its fetch: it writes only the remote branches.
-    fn fetch_and_plan(&self, project: PathBuf, branch: BranchName, onto: RefName) {
+    fn fetch_and_plan(&self, project: ProjectPath, branch: BranchName, onto: RefName) {
         let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
         self.start(
             project.clone(),
@@ -576,7 +605,7 @@ impl State {
 
     /// Does the fetch of a pull in a thread of its own. The worker then moves the branch: it does all the
     /// writes, one after the other.
-    fn fetch_for_pull(&self, project: PathBuf, branch: BranchName) {
+    fn fetch_for_pull(&self, project: ProjectPath, branch: BranchName) {
         let (folder, name) = (project.clone(), branch.clone());
         self.start(
             project.clone(),
@@ -593,16 +622,16 @@ impl State {
     }
 
     /// Ends an action of libgit2, whose equivalent is `commands`.
-    fn finish(&mut self, project: &Path, is_done: bool, commands: Vec<GitCommand>) {
+    fn finish(&mut self, project: &ProjectPath, is_done: bool, commands: Vec<GitCommand>) {
         // Also without a watcher: the UI shows the new state
-        self.request_load(project.to_path_buf());
+        self.request_load(project.clone());
         if is_done {
-            self.show_commands(project.to_path_buf(), commands);
+            self.show_commands(project.clone(), commands);
         }
     }
 
     /// Pushes in a thread of its own, as [`State::push`].
-    fn force_push(&self, project: PathBuf, plan: ForcePlan) {
+    fn force_push(&self, project: ProjectPath, plan: ForcePlan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
         self.start(
             project.clone(),
@@ -617,13 +646,13 @@ impl State {
         );
     }
 
-    fn forget(&mut self, project: &Path) {
+    fn forget(&mut self, project: &ProjectPath) {
         self.changes.remove(project);
         self.pending.remove(project);
-        let folders: Vec<PathBuf> = self
+        let folders: Vec<GitFolder> = self
             .watched
             .iter()
-            .filter(|(_, owner)| return owner.as_path() == project)
+            .filter(|(_, owner)| return *owner == project)
             .map(|(folder, _)| return folder.clone())
             .collect();
         for folder in folders {
@@ -664,7 +693,7 @@ impl State {
                 let changed = self
                     .watched
                     .iter()
-                    .filter(|(folder, _)| return path.starts_with(folder))
+                    .filter(|(folder, _)| return path.starts_with(folder.as_path()))
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
@@ -698,7 +727,7 @@ impl State {
         }
     }
 
-    fn load(&mut self, project: PathBuf) -> Response {
+    fn load(&mut self, project: ProjectPath) -> Response {
         // Before the load, so that no change is lost
         self.watch(&project);
         match git::load(&project, self.max_commits) {
@@ -721,7 +750,7 @@ impl State {
     }
 
     /// Fetches, then makes the plan of a deletion on a remote, in a thread of its own.
-    fn plan_delete_on_remote(&self, project: PathBuf, target: delete_remote_branch::Target) {
+    fn plan_delete_on_remote(&self, project: ProjectPath, target: delete_remote_branch::Target) {
         let (folder, asked) = (project.clone(), target.clone());
         self.start(
             project.clone(),
@@ -738,7 +767,7 @@ impl State {
     }
 
     /// Pushes in a thread of its own: the network and the hooks can take minutes.
-    fn push(&self, project: PathBuf, branch: BranchName) {
+    fn push(&self, project: ProjectPath, branch: BranchName) {
         let (folder, name) = (project.clone(), branch.clone());
         self.start(
             project.clone(),
@@ -762,14 +791,14 @@ impl State {
 
     /// Loads a project after a thread. The user can remove the project during it: a load would watch it
     /// again.
-    fn request_known_load(&mut self, project: &Path) {
+    fn request_known_load(&mut self, project: &ProjectPath) {
         if self.changes.contains_key(project) {
-            self.request_load(project.to_path_buf());
+            self.request_load(project.clone());
         }
     }
 
     /// Loads a project at the end of the debounce window.
-    fn request_load(&mut self, project: PathBuf) {
+    fn request_load(&mut self, project: ProjectPath) {
         self.pending.insert(project);
         if self.load_by.is_none() {
             self.load_by = Instant::now().checked_add(DEBOUNCE);
@@ -777,14 +806,14 @@ impl State {
     }
 
     /// Changes the history of a branch.
-    fn rewrite(&mut self, project: PathBuf, order: rewrite::Order, commands: Vec<GitCommand>) {
+    fn rewrite(&mut self, project: ProjectPath, order: rewrite::Order, commands: Vec<GitCommand>) {
         let result = rewrite::apply(&project, &order);
         self.finish(&project, result.is_ok(), commands);
         self.reply(Response::Rewritten(project, order, result));
     }
 
     /// Tells the UI the last commands of a project.
-    fn show_commands(&self, project: PathBuf, commands: Vec<GitCommand>) {
+    fn show_commands(&self, project: ProjectPath, commands: Vec<GitCommand>) {
         if !commands.is_empty() {
             self.reply(Response::Ran(project, commands));
         }
@@ -792,7 +821,7 @@ impl State {
 
     /// Runs a job in a thread of its own, which sends its end to the worker. When the thread does not start,
     /// the UI gets the response of `refused`.
-    fn start<F, R>(&self, project: PathBuf, name: &str, job: F, refused: R)
+    fn start<F, R>(&self, project: ProjectPath, name: &str, job: F, refused: R)
     where
         F: FnOnce() -> Msg + Send + 'static,
         R: FnOnce(RunError) -> Response,
@@ -811,7 +840,7 @@ impl State {
     }
 
     /// Creates a tag, then pushes it in a thread of its own, as [`State::push`].
-    fn tag(&mut self, project: PathBuf, order: tag::Order, commands: Vec<GitCommand>) {
+    fn tag(&mut self, project: ProjectPath, order: tag::Order, commands: Vec<GitCommand>) {
         let created = tag::create(&project, &order);
         let remote = match (&created, &order.remote) {
             (Err(_), _) | (Ok(()), None) => {
@@ -839,7 +868,7 @@ impl State {
     }
 
     /// Puts a branch back where it was.
-    fn undo(&mut self, project: PathBuf, order: undo::Order, commands: Vec<GitCommand>) {
+    fn undo(&mut self, project: ProjectPath, order: undo::Order, commands: Vec<GitCommand>) {
         let result = undo::apply(&project, &order);
         self.finish(&project, result.is_ok(), commands);
         self.reply(Response::Undone(project, order, result));
@@ -847,26 +876,26 @@ impl State {
 
     /// Watches at each load: notify then repairs the watch of a folder that was deleted and
     /// created again.
-    fn watch(&mut self, project: &Path) {
+    fn watch(&mut self, project: &ProjectPath) {
         match (self.watcher.as_mut(), git::common_folder(project)) {
             (None, _) | (_, Err(_)) => {}
             (Some(watcher), Ok(folder)) => {
-                match watcher.watch(&folder, RecursiveMode::Recursive) {
+                match watcher.watch(folder.as_path(), RecursiveMode::Recursive) {
                     Err(error) => {
-                        console::error(&format!("cannot watch {}: {error}", folder.display()));
+                        console::error(&format!("cannot watch {folder}: {error}"));
                     }
                     Ok(()) => {}
                 }
                 self.watched
                     .entry(folder)
-                    .or_insert_with(|| return project.to_path_buf());
+                    .or_insert_with(|| return project.clone());
             }
         }
     }
 }
 
 struct WorktreeChanges {
-    folder: PathBuf,
+    folder: WorktreePath,
     status: WorktreeStatus,
 }
 
@@ -1003,13 +1032,10 @@ fn start_watcher(tx: Sender<Msg>) -> Option<RecommendedWatcher> {
     }
 }
 
-fn unwatch(watcher: &mut RecommendedWatcher, folder: &Path) {
-    match watcher.unwatch(folder) {
+fn unwatch(watcher: &mut RecommendedWatcher, folder: &GitFolder) {
+    match watcher.unwatch(folder.as_path()) {
         Err(error) => {
-            console::error(&format!(
-                "cannot stop watching {}: {error}",
-                folder.display()
-            ));
+            console::error(&format!("cannot stop watching {folder}: {error}"));
         }
         Ok(()) => {}
     }
@@ -1022,9 +1048,11 @@ mod tests {
         Signature,
     };
     use gitkree_core::changes::ChangeKind;
+    use gitkree_core::paths::RepoFilePath;
     use std::collections::HashSet;
     use std::fs;
     use std::iter;
+    use std::path::Path;
     use tempfile::TempDir;
 
     use super::*;
@@ -1061,14 +1089,14 @@ mod tests {
             }
             commit(&repo, &[]);
             let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
-            worker.send(Request::Load(dir.path().to_path_buf()));
+            worker.send(Request::Load(ProjectPath::new(dir.path())));
             let project = Self { dir, repo, worker };
             project.wait_for(|snap| return snap.commits.len() == 1);
             return project;
         }
 
-        fn path(&self) -> PathBuf {
-            return self.dir.path().to_path_buf();
+        fn path(&self) -> ProjectPath {
+            return ProjectPath::new(self.dir.path());
         }
 
         fn wait_for<F>(&self, shows_change: F)
@@ -1129,7 +1157,9 @@ mod tests {
                 match self.worker.rx.recv_timeout(left) {
                     Err(error) => panic!("no snapshot shows the change: {error}"),
                     Ok(Response::Failed(_, message)) => panic!("the load failed: {message}"),
-                    Ok(Response::Loaded(loaded, snap)) if loaded == path && shows_change(&snap) => {
+                    Ok(Response::Loaded(loaded, snap))
+                        if loaded == ProjectPath::new(path) && shows_change(&snap) =>
+                    {
                         return;
                     }
                     Ok(
@@ -1175,7 +1205,7 @@ mod tests {
     #[test]
     fn a_change_of_a_worktree_loads_again_only_when_the_project_is_followed() {
         let project = Project::loaded();
-        fs::write(project.path().join("new.txt"), "new").unwrap();
+        fs::write(project.path().as_path().join("new.txt"), "new").unwrap();
         assert!(
             project.worker.rx.recv_timeout(QUIET).is_err(),
             "not followed"
@@ -1183,11 +1213,11 @@ mod tests {
         project.worker.send(Request::Follow(Some(project.path())));
         project.wait_for(|snap| return snap.worktrees[0].changes.count() == 1);
         // The next read is at the end of the interval
-        fs::write(project.path().join("next.txt"), "next").unwrap();
+        fs::write(project.path().as_path().join("next.txt"), "next").unwrap();
         project.wait_for(|snap| return snap.worktrees[0].changes.count() == 2);
         project.worker.send(Request::Follow(None));
         project.wait_until_quiet();
-        fs::write(project.path().join("last.txt"), "last").unwrap();
+        fs::write(project.path().as_path().join("last.txt"), "last").unwrap();
         let is_quiet = project.worker.rx.recv_timeout(CHECK_INTERVAL + QUIET);
         assert!(is_quiet.is_err(), "not followed any more");
     }
@@ -1213,7 +1243,7 @@ mod tests {
         project.wait_until_quiet();
         project.worker.send(Request::Commit(
             project.path(),
-            project.path(),
+            project.path().main_worktree(),
             commit::Order {
                 amended: None,
                 message: "feat: new".to_owned(),
@@ -1235,7 +1265,9 @@ mod tests {
         let path = project.repo.path().join("modules/sub");
         let sub = Repository::init(&path).unwrap();
         commit(&sub, &[]);
-        project.worker.send(Request::Load(path.clone()));
+        project
+            .worker
+            .send(Request::Load(ProjectPath::new(path.clone())));
         project.wait_for_path(&path, |snap| return snap.commits.len() == 1);
         project.wait_until_quiet();
 
@@ -1278,7 +1310,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(loaded, HashSet::from([project.path(), path]));
+        assert_eq!(
+            loaded,
+            HashSet::from([project.path(), ProjectPath::new(path)])
+        );
     }
 
     #[test]
@@ -1345,7 +1380,7 @@ mod tests {
         let url = project.path();
         project
             .repo
-            .remote("origin", url.to_str().unwrap())
+            .remote("origin", url.as_path().to_str().unwrap())
             .unwrap();
         project.wait_until_quiet();
         project.worker.send(Request::Fetch(project.path()));
@@ -1378,7 +1413,7 @@ mod tests {
         let root = root.to_string();
         let (folder, file) = root.split_at(2);
         let object = project.repo.path().join("objects").join(folder).join(file);
-        let hidden = project.path().join("hidden");
+        let hidden = project.path().as_path().join("hidden");
         fs::rename(&object, &hidden).unwrap();
 
         // This load fails: only a watch that started before it can see the repair
@@ -1399,7 +1434,7 @@ mod tests {
         let url = project.path();
         project
             .repo
-            .remote("origin", url.to_str().unwrap())
+            .remote("origin", url.as_path().to_str().unwrap())
             .unwrap();
         let root = project.repo.head().unwrap().peel_to_commit().unwrap();
         let main = project.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -1577,7 +1612,7 @@ mod tests {
         let project = Project::loaded();
         fs::remove_dir_all(project.repo.path()).unwrap();
         project.wait_until_quiet();
-        let repo = Repository::init(project.path()).unwrap();
+        let repo = Repository::init(project.path().as_path()).unwrap();
         commit(&repo, &[]);
         project.worker.send(Request::Load(project.path()));
         project.wait_for(|snap| return snap.commits.len() == 1);
@@ -1676,7 +1711,7 @@ mod tests {
         project.wait_until_quiet();
         project.worker.send(Request::Switch(
             project.path(),
-            project.path(),
+            project.path().main_worktree(),
             ref_name("refs/heads/other"),
         ));
         let commands = project.wait_for_commands();
@@ -1743,7 +1778,7 @@ mod tests {
             let file = ChangedFile {
                 kind: ChangeKind::Added,
                 old_path: None,
-                path: PathBuf::from(path),
+                path: RepoFilePath::new(path),
             };
             let change_set = ChangeSet::Commit(added);
             project.worker.send(Request::Diff(

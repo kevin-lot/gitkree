@@ -1,7 +1,6 @@
 //! The form under the staged files: the message of the commit and its button.
 
 use std::mem;
-use std::path::Path;
 
 use eframe::egui::{
     self,
@@ -18,6 +17,7 @@ use crate::button::{
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
 use crate::theme;
+use gitkree_core::paths::WorktreePath;
 
 /// The most height of the messages of a commit that fails.
 const ERROR_H: f32 = 96.0;
@@ -83,7 +83,7 @@ impl Draft {
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        worktree: &Path,
+        worktree: &WorktreePath,
         place: &Place<'_>,
     ) -> Option<Order> {
         let branch = place.branch;
@@ -248,6 +248,7 @@ mod tests {
         Modifiers,
     };
     use egui_kittest::Harness;
+    use std::path::Path;
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
@@ -267,7 +268,7 @@ mod tests {
             let window = paint(WINDOW, 0.0, |ui, width| {
                 ui.set_max_width(300.0);
                 let block = ui.scope(|form| {
-                    return Draft::default().show(form, Path::new("/a"), &on(Some(&name)));
+                    return Draft::default().show(form, &WorktreePath::new("/a"), &on(Some(&name)));
                 });
                 *width = block.response.rect.width();
             });
@@ -361,7 +362,7 @@ mod tests {
 
     fn form(draft: Draft, place: Place<'_>) -> Form<'_> {
         return show(WINDOW, (draft, place), |ui, (shown, at)| {
-            return shown.show(ui, Path::new("/a"), at);
+            return shown.show(ui, &WorktreePath::new("/a"), at);
         });
     }
 

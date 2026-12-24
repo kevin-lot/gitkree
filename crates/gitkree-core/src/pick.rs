@@ -1,8 +1,6 @@
 //! Applies commits on a local branch, as `git cherry-pick`. The new commits are made in memory, as a
 //! rebase: the branch and its files change only when they all apply. A conflict changes nothing.
 
-use std::path::Path;
-
 use git2::{
     Commit,
     Oid,
@@ -19,6 +17,7 @@ use crate::git::{
     OpenError,
 };
 use crate::names::BranchName;
+use crate::paths::ProjectPath;
 use crate::rebase::{
     self,
     Refusal as RebaseRefusal,
@@ -56,7 +55,11 @@ pub struct Picked {
 /// # Errors
 /// When a commit has a conflict or is a merge. Nothing changes then.
 /// An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &Path, commits: &[Oid], branch: &BranchName) -> Result<Picked, Refusal> {
+pub fn apply(
+    project: &ProjectPath,
+    commits: &[Oid],
+    branch: &BranchName,
+) -> Result<Picked, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let old_tip = repo
         .refname_to_id(branch.full().as_str())
@@ -154,7 +157,12 @@ mod tests {
             &[text_file("a", "1"), text_file("c", "3")],
             &[root],
         );
-        let picked = apply(dir.path(), &[fix], &branch_name("feature")).unwrap();
+        let picked = apply(
+            &ProjectPath::new(dir.path()),
+            &[fix],
+            &branch_name("feature"),
+        )
+        .unwrap();
         assert_eq!(picked.old_tip, own);
         assert_eq!(repo.refname_to_id(FEATURE).unwrap(), picked.new_tip);
         let new = repo.find_commit(picked.new_tip).unwrap();
@@ -170,14 +178,21 @@ mod tests {
         let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
         let fix = commit(&repo, MAIN, "fix", &[text_file("a", "fixed")], &[root]);
-        let in_main = apply(dir.path(), &[fix], &branch_name("main")).unwrap_err();
+        let in_main =
+            apply(&ProjectPath::new(dir.path()), &[fix], &branch_name("main")).unwrap_err();
         assert!(matches!(in_main, Refusal::AlreadyThere), "{in_main}");
-        let first = apply(dir.path(), &[root], &branch_name("main")).unwrap_err();
+        let first =
+            apply(&ProjectPath::new(dir.path()), &[root], &branch_name("main")).unwrap_err();
         assert!(matches!(first, Refusal::AlreadyThere), "{first}");
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.set_head(FEATURE).unwrap();
         let other = commit(&repo, FEATURE, "other", &[text_file("a", "other")], &[root]);
-        let conflict = apply(dir.path(), &[fix], &branch_name("feature")).unwrap_err();
+        let conflict = apply(
+            &ProjectPath::new(dir.path()),
+            &[fix],
+            &branch_name("feature"),
+        )
+        .unwrap_err();
         assert!(
             matches!(
                 &conflict,
@@ -187,7 +202,12 @@ mod tests {
             "{conflict}"
         );
         fs::write(dir.path().join("new"), "mine").unwrap();
-        let changed = apply(dir.path(), &[fix], &branch_name("feature")).unwrap_err();
+        let changed = apply(
+            &ProjectPath::new(dir.path()),
+            &[fix],
+            &branch_name("feature"),
+        )
+        .unwrap_err();
         assert!(
             matches!(changed, Refusal::Rebase(RebaseRefusal::Uncommitted(_))),
             "{changed}"
@@ -246,13 +266,23 @@ mod tests {
             &[one],
         );
         // The second one needs the first one
-        let wrong = apply(dir.path(), &[two, one], &branch_name("feature")).unwrap_err();
+        let wrong = apply(
+            &ProjectPath::new(dir.path()),
+            &[two, one],
+            &branch_name("feature"),
+        )
+        .unwrap_err();
         assert!(
             matches!(wrong, Refusal::Rebase(RebaseRefusal::Conflict { .. })),
             "{wrong}"
         );
         assert_eq!(repo.refname_to_id(FEATURE).unwrap(), root);
-        let picked = apply(dir.path(), &[one, two], &branch_name("feature")).unwrap();
+        let picked = apply(
+            &ProjectPath::new(dir.path()),
+            &[one, two],
+            &branch_name("feature"),
+        )
+        .unwrap();
         let last = repo.find_commit(picked.new_tip).unwrap();
         assert_eq!(last.summary().unwrap(), Some("two"));
         assert_eq!(last.parent(0).unwrap().parent_id(0).unwrap(), root);

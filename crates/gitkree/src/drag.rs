@@ -1,10 +1,6 @@
 //! The drag and drop of a branch, of a commit, of `origin` or of a worktree: what moves, what a place of the sidebar does with it, and
 //! the name that follows the pointer.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
 use std::sync::Arc;
 
 use eframe::egui::text::{
@@ -38,6 +34,10 @@ use crate::sidebar::{
     folder_name,
 };
 use crate::theme;
+use gitkree_core::paths::{
+    ProjectPath,
+    WorktreePath,
+};
 
 /// The space between the pointer and the name that follows it.
 const GHOST_OFFSET: egui::Vec2 = egui::vec2(theme::LARGE, theme::MEDIUM);
@@ -57,7 +57,7 @@ pub(crate) enum DragKind {
     /// The title of `origin`.
     Origin,
     /// A linked worktree: its folder.
-    Worktree(PathBuf),
+    Worktree(WorktreePath),
 }
 
 /// A thing that the user drags, and its project: a drop is possible only in its project.
@@ -65,7 +65,7 @@ pub(crate) struct Dragged {
     /// The full names of the branches that have one of the commits: they do not get it again.
     pub holders: Vec<RefName>,
     pub kind: DragKind,
-    pub project: PathBuf,
+    pub project: ProjectPath,
 }
 
 /// What a drop does in a place: a row of the sidebar, or a button of the drag.
@@ -200,12 +200,16 @@ pub(crate) fn start(response: &egui::Response, snap: &RepoSnapshot, kind: DragKi
 }
 
 /// What a drop on the name of a worktree does: it switches to a branch that no worktree has.
-pub(crate) fn worktree_offer(snap: &RepoSnapshot, folder: &Path, kind: &DragKind) -> Option<Offer> {
+pub(crate) fn worktree_offer(
+    snap: &RepoSnapshot,
+    folder: &WorktreePath,
+    kind: &DragKind,
+) -> Option<Offer> {
     match kind {
         DragKind::Branch(full) => {
             return holder(snap, full).is_none().then(|| {
                 return Offer {
-                    action: Ok(ProjectAction::SwitchIn(folder.to_path_buf(), full.clone())),
+                    action: Ok(ProjectAction::SwitchIn(folder.clone(), full.clone())),
                     color: SWITCH_COLOR,
                     label: "switch",
                 };
@@ -282,6 +286,7 @@ fn reason_id() -> egui::Id {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::paths::GitFolder;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
@@ -317,7 +322,7 @@ mod tests {
         assert_eq!(on(&remote, &dragged), None, "a remote branch");
         dragged.holders = vec![ref_name("refs/heads/fix")];
         assert_eq!(on(&snap.items[1], &dragged), None, "it has the commit");
-        let on_title = worktree_offer(&snap, Path::new("/wt/cart"), &dragged.kind);
+        let on_title = worktree_offer(&snap, &WorktreePath::new("/wt/cart"), &dragged.kind);
         assert_eq!(on_title, None, "the name of a worktree");
     }
 
@@ -332,7 +337,7 @@ mod tests {
                 Dragged {
                     holders: Vec::new(),
                     kind: kind.clone(),
-                    project: PathBuf::from(project),
+                    project: ProjectPath::new(project),
                 },
             );
             let found = current(&ctx, &snap).map(|dragged| return dragged.kind.clone());
@@ -346,7 +351,7 @@ mod tests {
         let folder = |full: &str| {
             return holder(&snap, &ref_name(full)).map(|worktree| return worktree.path.clone());
         };
-        let cart = Some(PathBuf::from("/wt/cart"));
+        let cart = Some(WorktreePath::new("/wt/cart"));
         assert_eq!(folder("refs/heads/feat/cart"), cart);
         assert_eq!(folder("refs/remotes/origin/feat/cart"), cart);
         assert_eq!(folder("refs/heads/fix"), None);
@@ -368,7 +373,7 @@ mod tests {
         return RepoSnapshot {
             colors: Vec::new(),
             commits: Vec::new(),
-            git_dir: PathBuf::new(),
+            git_dir: GitFolder::new(""),
             graph: Layout::default(),
             index: HashMap::new(),
             items: vec![
@@ -376,7 +381,7 @@ mod tests {
                 item("refs/heads/fix", None),
             ],
             name: String::new(),
-            path: PathBuf::from("/wt/shop"),
+            path: ProjectPath::new("/wt/shop"),
             settings: Settings::default(),
             truncated: false,
             uncommitted: Vec::new(),
@@ -386,7 +391,7 @@ mod tests {
                 head: None,
                 locked: false,
                 name: "cart".to_owned(),
-                path: PathBuf::from("/wt/cart"),
+                path: WorktreePath::new("/wt/cart"),
                 prunable: false,
                 versus_main: None,
             }],

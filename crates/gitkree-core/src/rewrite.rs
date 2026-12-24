@@ -1,8 +1,6 @@
 //! Writes the commits of a local branch again, or reverts a commit.
 //! The new commits are made in memory: a conflict changes nothing.
 
-use std::path::Path;
-
 use git2::{
     Commit,
     Oid,
@@ -22,6 +20,7 @@ use crate::git::{
     OpenError,
 };
 use crate::names::BranchName;
+use crate::paths::ProjectPath;
 use crate::rebase::{
     self,
     Refusal as RebaseRefusal,
@@ -101,7 +100,7 @@ struct Written {
 /// # Errors
 /// When a commit has a conflict, or when the branch moved after the order. Nothing changes then.
 /// An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &Path, order: &Order) -> Result<Oid, Refusal> {
+pub fn apply(project: &ProjectPath, order: &Order) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = repo
         .refname_to_id(order.branch.full().as_str())
@@ -630,7 +629,7 @@ mod tests {
             is_soft: false,
             to,
         };
-        undo::apply(dir.path(), &order).unwrap();
+        undo::apply(&ProjectPath::new(dir.path()), &order).unwrap();
     }
 
     fn run(dir: &TempDir, tip: Oid, edit: Edit) -> Result<Oid, Refusal> {
@@ -639,6 +638,6 @@ mod tests {
             edit,
             tip,
         };
-        return apply(dir.path(), &order);
+        return apply(&ProjectPath::new(dir.path()), &order);
     }
 }

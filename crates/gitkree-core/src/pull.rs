@@ -1,8 +1,6 @@
 //! Pulls a local branch: a fetch of the remote of its upstream, then the branch moves forward to its upstream. A branch with
 //! commits of its own needs a rebase, which the user confirms: see [`rebase`].
 
-use std::path::Path;
-
 use git2::{
     Oid,
     Repository,
@@ -23,6 +21,7 @@ use crate::names::{
     BranchName,
     RefName,
 };
+use crate::paths::ProjectPath;
 use crate::rebase::{
     self,
     Plan,
@@ -65,7 +64,7 @@ pub struct Pulled {
 ///
 /// # Errors
 /// When the branch has no upstream, or when the fetch fails.
-pub fn fetch(project: &Path, branch: &BranchName) -> Result<(), Refusal> {
+pub fn fetch(project: &ProjectPath, branch: &BranchName) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     match settings::upstream_remote(&repo, branch) {
         None => return Err(Refusal::NoUpstream),
@@ -82,7 +81,7 @@ pub fn fetch(project: &Path, branch: &BranchName) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When the branch has commits of its own, or when a change would be lost. Nothing changes then.
-pub fn forward(project: &Path, branch: &BranchName) -> Result<Pulled, Refusal> {
+pub fn forward(project: &ProjectPath, branch: &BranchName) -> Result<Pulled, Refusal> {
     let repo = git::open_main(project).or_error()?;
     if settings::is_in_progress(&repo, branch) {
         return Err(rebase::Refusal::InProgress("rebase or a bisect").into());
@@ -123,7 +122,7 @@ pub fn forward(project: &Path, branch: &BranchName) -> Result<Pulled, Refusal> {
 ///
 /// # Errors
 /// When the fetch or the rebase is not possible.
-pub fn plan(project: &Path, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
+pub fn plan(project: &ProjectPath, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     fetch(project, branch).or_error()?;
     return rebase::plan(project, branch, onto).map_err(Refusal::Rebase);
 }
@@ -150,6 +149,7 @@ fn upstream(repo: &Repository, branch: &BranchName) -> Result<RefName, Refusal> 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
     use git2::build::CheckoutBuilder;
     use git2::{
@@ -322,7 +322,7 @@ mod tests {
             &[tip(&server, MAIN)],
         );
         let found = plan(
-            &dir.path().join("clone"),
+            &ProjectPath::new(dir.path().join("clone")),
             &branch_name("main"),
             &ref_name(REMOTE),
         )
@@ -389,8 +389,8 @@ mod tests {
     /// The two steps of a pull, as the worker does them.
     fn pull(dir: &TempDir, branch: &str) -> Result<Pulled, Refusal> {
         let project = dir.path().join("clone");
-        fetch(&project, &branch_name(branch)).or_error()?;
-        return forward(&project, &branch_name(branch));
+        fetch(&ProjectPath::new(&project), &branch_name(branch)).or_error()?;
+        return forward(&ProjectPath::new(&project), &branch_name(branch));
     }
 
     /// A bare server with one commit, and a clone whose `main` follows `origin/main`.
@@ -410,7 +410,11 @@ mod tests {
         clone.remote(ORIGIN, folder.to_str().unwrap()).unwrap();
         let mut config = clone.config().unwrap();
         config.set_bool("commit.gpgsign", false).unwrap();
-        fetch::remote(&dir.path().join("clone"), &remote_name(ORIGIN)).unwrap();
+        fetch::remote(
+            &ProjectPath::new(dir.path().join("clone")),
+            &remote_name(ORIGIN),
+        )
+        .unwrap();
         clone.reference(MAIN, root, false, "clone").unwrap();
         clone
             .checkout_head(Some(CheckoutBuilder::new().force()))
