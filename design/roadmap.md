@@ -21,8 +21,9 @@ data **and** a behaviour. One pull request for each item, and no change of the b
 6. **Action on a project** ([0047](decision/0047-one-type-for-the-actions-on-a-project.md)): the panels give a
    `ProjectAction`, and `run` does it. `Offer` is a drop: a label, a color, and the action or the reason of the refusal.
    The code is written.
-7. **Message of a commit**: the text field of several lines, its height, its focus and its button. The commit form
-   and the edit of a message have `message_field.rs`. The dialog that changes the history still has its own.
+7. **Message of a commit** ([0050](decision/0050-one-field-for-the-message-of-a-commit.md)): the text
+   field of several lines, its height, its focus and Ctrl+Enter. `MessageField` is in the commit form, in the edit of a
+   message, and in the dialog of a squash or of a revert. The code is written.
 8. **Move of a branch** (core): the branch, its old commit, its new commit and the text of the reflog.
    `rebase::finish` already does it for 5 actions, but it is in `rebase.rs`, and `reset.rs` has its own copy of the
    lock and of the check.

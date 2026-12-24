@@ -1,6 +1,7 @@
 //! The dialog of a change in the history of a branch: a message to write, or the confirmation of a move of pushed
 //! commits. It writes nothing: the worker does it.
 
+use std::mem;
 use std::path::{
     Path,
     PathBuf,
@@ -9,7 +10,6 @@ use std::path::{
 use eframe::egui::{
     self,
     RichText,
-    TextEdit,
 };
 use git2::Oid;
 use gitkree_core::git::{
@@ -22,6 +22,7 @@ use gitkree_core::rewrite::{
 };
 use gitkree_exit::OrNone as _;
 
+use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
 use crate::window::{
     Answer,
@@ -32,8 +33,6 @@ use crate::window::{
 };
 use crate::worker::Request;
 
-const MESSAGE_MIN_H: f32 = 60.0;
-const MESSAGE_ROWS: usize = 8;
 /// The height of the window that the message leaves to the rest of the dialog.
 const REST_H: f32 = 260.0;
 const WIDTH: f32 = 520.0;
@@ -71,36 +70,30 @@ impl Content for RewriteDialog {
 
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
         ui.label(RichText::new(format!("On the branch {}", self.order.branch)).weak());
+        let id = egui::Id::unique(("rewrite message", self.order.tip));
+        let mut enter = Enter::Click;
         let is_ready = match text_mut(&mut self.order.edit) {
             None => true,
             Some(text) => {
-                // A long message must not push the buttons out of the window
-                let height = (ui.ctx().content_rect().height() - REST_H).max(MESSAGE_MIN_H);
-                let field = egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .show(ui, |area| {
-                        return area.add(
-                            TextEdit::multiline(text)
-                                .desired_rows(MESSAGE_ROWS)
-                                .desired_width(f32::INFINITY),
-                        );
-                    })
-                    .inner
-                    .accessible_name("Commit message");
-                if self.is_new {
-                    field.request_focus();
-                }
+                let field = MessageField {
+                    hint: "",
+                    id,
+                    is_enabled: true,
+                    is_new: mem::replace(&mut self.is_new, false),
+                    // A long message must not push the buttons out of the window
+                    space_h: ui.ctx().content_rect().height() - REST_H,
+                };
+                enter = Enter::Message(field.show(ui, text));
                 !text.trim().is_empty()
             }
         };
-        self.is_new = false;
         if self.pushed > 0 {
             ui.label(pushed_warning(self.pushed));
         }
         let request = Request::Rewrite(self.project.clone(), self.order.clone());
         return Body {
             answer: is_ready.then_some(Answer::Run(request)),
-            enter: Enter::Click,
+            enter,
         };
     }
 }
@@ -159,6 +152,8 @@ fn texts(edit: &Edit) -> Texts {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::Harness;
+
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
@@ -167,9 +162,39 @@ mod tests {
     };
     use crate::screen::{
         Screen as _,
+        Tested,
         show,
     };
     use crate::window::Window;
+
+    #[test]
+    fn ctrl_enter_confirms_and_enter_adds_a_line() {
+        let snap = snapshot();
+        let revert = |text: &str| {
+            return order(Edit::Revert {
+                commit: oid(3),
+                text: text.to_owned(),
+            });
+        };
+        let project = PathBuf::from("/wt/shop");
+        let dialog = RewriteDialog::new(&project, &snap, revert(""));
+        let size = egui::vec2(800.0, 500.0);
+        let mut window = show(size, Window::new(dialog), |ui, shown| {
+            return shown.show(ui.ctx());
+        });
+        let confirm = |shown: &mut Harness<'_, Tested<Window<RewriteDialog>, Answer>>| {
+            shown.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+            shown.run_ok();
+            return shown.state_mut().answers();
+        };
+        assert_eq!(confirm(&mut window), [], "no message");
+        // The field has the focus from the first frame
+        window.event(egui::Event::Text("undo".to_owned()));
+        window.press(egui::Key::Enter);
+        assert_eq!(window.state_mut().answers(), []);
+        let run = Answer::Run(Request::Rewrite(project, revert("undo\n")));
+        assert_eq!(confirm(&mut window), [run]);
+    }
 
     fn order(edit: Edit) -> Order {
         return Order {

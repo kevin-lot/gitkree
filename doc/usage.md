@@ -135,6 +135,8 @@ the commit has one row: put the pointer on it to open its actions. A branch alon
   changes of the commits after it show as staged. No file is lost.
 - **Revert…**: a new commit does the opposite of this one, as `git revert`.
 
+Ctrl+Enter confirms the message of a squash or of a revert.
+
 To change the message, click its title, or the pencil after it. Write the text, then click "Save" or
 press Ctrl+Enter.
 

@@ -1,5 +1,7 @@
 //! The message of a commit in the details, when the user changes it. It writes nothing: the worker does it.
 
+use std::mem;
+
 use eframe::egui::containers::menu::MenuButton;
 use eframe::egui::{
     self,
@@ -111,17 +113,14 @@ impl MessageEdit {
     ) -> Option<Answer> {
         let id = egui::Id::unique(("edit message", self.commit));
         let is_saving = self.saving.is_some();
-        let field = MessageField {
+        let is_entered = MessageField {
             hint: "",
             id,
             is_enabled: !is_saving,
-            rest_h: button::HEIGHT + theme::LARGE,
+            is_new: mem::replace(&mut self.is_new, false),
+            space_h: ui.available_height() - button::HEIGHT - theme::LARGE,
         }
         .show(ui, &mut self.text);
-        if self.is_new {
-            field.response.request_focus();
-            self.is_new = false;
-        }
         let target = self.target(targets);
         let pushed = target.map_or(0, |found| return found.pushed);
         if pushed > 0 {
@@ -139,7 +138,7 @@ impl MessageEdit {
             .show_after(ui, |left| {
                 chosen = target.and_then(|found| return branch_choice(left, snap, targets, found));
             })
-            .or_else(|| return (can_save && field.is_entered).then_some(EndChoice::Main));
+            .or_else(|| return (can_save && is_entered).then_some(EndChoice::Main));
         let is_cancelled = choice == Some(EndChoice::Cancel);
         let answer = choice
             .and(target)
