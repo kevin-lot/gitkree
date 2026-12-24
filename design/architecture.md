@@ -37,6 +37,7 @@ How gitkree is built, and the rules for new code.
 | `gitkree-core/src/graph.rs` | Calculates the lanes, one time for each load. A change to the lanes comes with a test in this file. |
 | `gitkree/src/dump.rs` | Writes the model as a text, for `--dump`. |
 | `gitkree/src/button.rs` | The [buttons](decision/0038-one-place-for-the-buttons.md) of the app: one height, one size of text. |
+| `gitkree-core/src/moved_lines.rs` | Finds the lines of a diff that only change their place. |
 | `gitkree/src/folder_picker.rs` | The dialog "Add repository…". |
 | `gitkree/src/console.rs` | The only place that writes on the terminal. |
 | `gitkree/src/worker.rs` | Background thread: loads, `notify` watcher, debounce. Uses channels. |

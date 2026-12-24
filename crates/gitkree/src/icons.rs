@@ -30,6 +30,8 @@ pub(crate) const LINKED_WORKTREE: &str = regular::LINK;
 pub(crate) const LOCAL_BRANCH: &str = regular::LAPTOP;
 /// The main worktree: the first folder of the project.
 pub(crate) const MAIN_WORKTREE: &str = regular::HOUSE;
+/// The lines of a diff that only change their place.
+pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.

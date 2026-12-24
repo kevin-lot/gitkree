@@ -299,7 +299,8 @@ added, a minus is deleted, a pencil is modified, and an arrow is renamed (`old â
 Click a file to see its diff in place of the graph, and click another file to see the next one. The
 cross, `Esc` or a second click on the file hides the diff, and the file stays selected. The rows icon shows the unified diff, and
 the columns icon puts the old text on the left and the new one on the right. The pilcrow (Â¶) hides
-the whitespace changes and the blank lines; click it again to show them. The icon with two arrows
+the whitespace changes and the blank lines; click it again to show them. The icon with two squares
+shows in gray the lines that only move to a different place of the file. The icon with two arrows
 shows all the lines of the file; click it again to see only the lines near the changes.
 
 Click "Uncommitted changes" to see the files of the worktree that are not committed, in two lists:

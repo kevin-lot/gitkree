@@ -21,7 +21,10 @@ use crate::changes::{
     CommitRange,
     FilesError,
 };
-use crate::git;
+use crate::{
+    git,
+    moved_lines,
+};
 
 /// A comparison of the files of a worktree: [`changes::staged_diff`], [`changes::unstaged_diff`] or
 /// [`changes::worktree_diff`].
@@ -99,6 +102,8 @@ pub enum Whitespace {
 pub struct Line {
     /// The line ends with CRLF, and a different changed line does not.
     pub has_crlf_mark: bool,
+    /// The line only changes its place: the diff also has it with the other sign.
+    pub is_moved: bool,
     pub kind: LineKind,
     /// The line number after the change.
     pub new_number: Option<u32>,
@@ -341,6 +346,7 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
         hunk_start = lines.len();
         lines.push(Line {
             has_crlf_mark: false,
+            is_moved: false,
             kind: LineKind::Hunk,
             new_number: None,
             old_number: None,
@@ -384,6 +390,7 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
             };
             lines.push(Line {
                 has_crlf_mark: false,
+                is_moved: false,
                 kind,
                 new_number,
                 old_number,
@@ -406,6 +413,10 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
                 Some(line) => line.has_crlf_mark = true,
             }
         }
+    }
+    let moved = moved_lines::find(&lines);
+    for (line, is_moved) in lines.iter_mut().zip(moved) {
+        line.is_moved = is_moved;
     }
     return Ok(FileDiff::Text(TextDiff { is_cut, lines }));
 }
@@ -760,6 +771,24 @@ mod tests {
                 (LineKind::Context, Some(6), Some(6)),
             ]
         );
+    }
+
+    #[test]
+    fn a_moved_block_has_a_mark() {
+        let block = "fn total(cart: &Cart) {\n    cart.sum()\n}\n";
+        let context = "a\nb\nc\nd\ne\nf\ng\nh\n";
+        let before = format!("{block}{context}");
+        let after = format!("{context}{block}new\n");
+        let diff = diff_of(
+            Some(regular(before.as_bytes())),
+            Some(regular(after.as_bytes())),
+        );
+        let changes: Vec<bool> = lines(&diff)
+            .iter()
+            .filter(|line| return matches!(line.kind, LineKind::Added | LineKind::Deleted))
+            .map(|line| return line.is_moved)
+            .collect();
+        assert_eq!(changes, [true, true, true, true, true, true, false]);
     }
 
     #[test]

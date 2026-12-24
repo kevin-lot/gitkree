@@ -11,6 +11,9 @@ What the app does not do, and why.
   `crates/gitkree-core/src/file_diff.rs`): the comparison stops the worker for some seconds. It shows
   the first 50 000 lines of a diff (`MAX_LINES`), and the first 2000 characters of a line
   (`MAX_LINE_CHARS`): a line that is cut ends with "…".
+- A moved block of a diff is gray only when its two places are in the same file. A line that is deleted in more than 64
+  places (`MAX_PLACES` in `crates/gitkree-core/src/moved_lines.rs`) is moved only with the lines around it, and a line of
+  more than 2000 bytes is never moved.
 - A copy from a diff takes only the lines on the screen: egui does not know the lines that it does
   not draw.
 - On Wayland, fingers that touch the touchpad without a move do not stop the content that continues:

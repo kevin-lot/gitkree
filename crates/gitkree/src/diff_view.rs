@@ -87,8 +87,15 @@ impl DiffText {
         };
     }
 
-    /// Shows the diff, or why there is no text. `kind` is the change of the file.
-    pub(crate) fn show(&self, ui: &mut egui::Ui, kind: ChangeKind, mode: DiffMode) {
+    /// Shows the diff, or why there is no text. `kind` is the change of the file. `dims_moved` shows the lines that
+    /// only change their place in gray.
+    pub(crate) fn show(
+        &self,
+        ui: &mut egui::Ui,
+        kind: ChangeKind,
+        mode: DiffMode,
+        dims_moved: bool,
+    ) {
         let text = match &self.diff {
             FileDiff::Binary => {
                 ui.label(RichText::new("Binary file: there is no text to show.").weak());
@@ -139,6 +146,7 @@ impl DiffText {
                     let rows = self.split.get(range).unwrap_or_default();
                     let view = SplitView {
                         char_width,
+                        dims_moved,
                         left,
                         lines: &text.lines,
                         width: list.available_width(),
@@ -151,11 +159,49 @@ impl DiffText {
                     let width = (MARGIN_CHARS * char_width + text_width.max(title_width))
                         .max(list.available_width());
                     for line in text.lines.get(range).unwrap_or_default() {
-                        line_row(list, line, width, char_width);
+                        let look = LineLook::new(list.visuals(), line, dims_moved);
+                        line_row(list, line, &look, width, char_width);
                     }
                 });
             }
         }
+    }
+}
+
+/// The colors of a line, and its sign.
+struct LineLook {
+    fill: Color32,
+    sign: &'static str,
+    sign_color: Color32,
+    text_color: Color32,
+}
+
+impl LineLook {
+    fn new(visuals: &egui::Visuals, line: &Line, dims_moved: bool) -> Self {
+        let weak = visuals.weak_text_color();
+        let (sign, color) = match line.kind {
+            LineKind::Added => ("+", ADDED),
+            LineKind::Context | LineKind::Note => ("", Color32::TRANSPARENT),
+            LineKind::Deleted => ("-", DELETED),
+            LineKind::Hunk => ("", HUNK),
+        };
+        if dims_moved && line.is_moved {
+            return Self {
+                fill: visuals.faint_bg_color,
+                sign,
+                sign_color: weak,
+                text_color: weak,
+            };
+        }
+        return Self {
+            fill: color.gamma_multiply(0.15),
+            sign,
+            sign_color: theme::readable(visuals, color),
+            text_color: match line.kind {
+                LineKind::Added | LineKind::Context | LineKind::Deleted => visuals.text_color(),
+                LineKind::Hunk | LineKind::Note => weak,
+            },
+        };
     }
 }
 
@@ -164,12 +210,6 @@ impl DiffText {
 enum Side {
     New,
     Old,
-}
-
-/// The sign of a line, and its color.
-struct Sign {
-    color: Color32,
-    text: &'static str,
 }
 
 /// A row of the split mode: the positions of its lines in the diff. The two sides of a context line
@@ -184,6 +224,7 @@ struct SplitRow {
 /// their texts do.
 struct SplitView<'view> {
     char_width: f32,
+    dims_moved: bool,
     /// The left side of the view on the screen.
     left: f32,
     lines: &'view [Line],
@@ -213,14 +254,14 @@ impl SplitView<'_> {
             (_, Side::New) => (line.new_number, side_rect),
             (_, Side::Old) => (line.old_number, side_rect),
         };
-        let Sign { color, text: sign } = sign(line.kind);
+        let look = LineLook::new(ui.visuals(), line, self.dims_moved);
         let weak = ui.visuals().weak_text_color();
         let painter = ui.painter();
-        painter.rect_filled(shown_rect, 0.0, color.gamma_multiply(0.15));
+        painter.rect_filled(shown_rect, 0.0, look.fill);
         // The right side of each column, in characters
         let columns = [
             (6.0, number_text(number), weak),
-            (8.5, sign.to_owned(), theme::readable(ui.visuals(), color)),
+            (8.5, look.sign.to_owned(), look.sign_color),
         ];
         for (right, text, text_color) in columns {
             let x = shown_rect.left() + right * self.char_width;
@@ -229,7 +270,7 @@ impl SplitView<'_> {
         }
         let clip = shown_rect.with_min_x(shown_rect.left() + SIDE_MARGIN_CHARS * self.char_width);
         let text_rect = clip.translate(Vec2::new(-scroll, 0.0));
-        line_label(ui, text_rect, clip, line);
+        line_label(ui, text_rect, clip, line, look.text_color);
     }
 
     /// The width of a row, with the part that the horizontal scroll shows. A text has one side, and a
@@ -275,12 +316,8 @@ fn column_count(text: &str) -> usize {
 }
 
 /// Writes the text of a line, and its CRLF mark. Only the part in `clip` is visible.
-fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line) {
+fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, color: Color32) {
     let weak = ui.visuals().weak_text_color();
-    let color = match line.kind {
-        LineKind::Added | LineKind::Context | LineKind::Deleted => ui.visuals().text_color(),
-        LineKind::Hunk | LineKind::Note => weak,
-    };
     let builder = egui::UiBuilder::new()
         .max_rect(rect)
         .layout(egui::Layout::left_to_right(Align::Center));
@@ -299,24 +336,23 @@ fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line) {
 }
 
 /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
-fn line_row(ui: &mut egui::Ui, line: &Line, width: f32, char_width: f32) {
+fn line_row(ui: &mut egui::Ui, line: &Line, look: &LineLook, width: f32, char_width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
-    let Sign { color, text: sign } = sign(line.kind);
     let weak = ui.visuals().weak_text_color();
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, color.gamma_multiply(0.15));
+    painter.rect_filled(rect, 0.0, look.fill);
     // The right side of each column, in characters
     let columns = [
         (6.0, number_text(line.old_number), weak),
         (13.0, number_text(line.new_number), weak),
-        (15.5, sign.to_owned(), theme::readable(ui.visuals(), color)),
+        (15.5, look.sign.to_owned(), look.sign_color),
     ];
     for (right, text, text_color) in columns {
         let position = Pos2::new(rect.left() + right * char_width, rect.center().y);
         painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
     }
     let text_rect = rect.with_min_x(rect.left() + MARGIN_CHARS * char_width);
-    line_label(ui, text_rect, text_rect, line);
+    line_label(ui, text_rect, text_rect, line, look.text_color);
 }
 
 /// The characters of the longest line.
@@ -341,17 +377,6 @@ const fn same_text_reason(kind: ChangeKind) -> &'static str {
         }
         ChangeKind::Renamed => return "The file has a new name, and the same text.",
     }
-}
-
-/// The sign of a line, and the color of its row.
-const fn sign(kind: LineKind) -> Sign {
-    let (text, color) = match kind {
-        LineKind::Added => ("+", ADDED),
-        LineKind::Context | LineKind::Note => ("", Color32::TRANSPARENT),
-        LineKind::Deleted => ("-", DELETED),
-        LineKind::Hunk => ("", HUNK),
-    };
-    return Sign { color, text };
 }
 
 /// Puts the deleted lines on the left of the added lines that replace them.
@@ -404,9 +429,32 @@ mod tests {
     }
 
     #[test]
+    fn line_look_is_gray_only_for_a_moved_line_when_the_user_asks_for_it() {
+        let visuals = egui::Visuals::dark();
+        let fill = |is_moved: bool, dims_moved: bool| {
+            let line = Line {
+                has_crlf_mark: false,
+                is_moved,
+                kind: LineKind::Added,
+                new_number: Some(1),
+                old_number: None,
+                text: "text".to_owned(),
+            };
+            let look = LineLook::new(&visuals, &line, dims_moved);
+            assert_eq!(look.sign, "+", "the sign stays");
+            return look.fill;
+        };
+        let green = ADDED.gamma_multiply(0.15);
+        assert_eq!(fill(true, true), visuals.faint_bg_color);
+        assert_eq!(fill(true, false), green);
+        assert_eq!(fill(false, true), green);
+    }
+
+    #[test]
     fn line_row_has_the_height_that_the_list_expects() {
         let line = Line {
             has_crlf_mark: true,
+            is_moved: false,
             kind: LineKind::Added,
             new_number: Some(1),
             old_number: None,
@@ -415,7 +463,8 @@ mod tests {
         let window = paint(WINDOW, 0.0, |ui, height| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let top = ui.cursor().top();
-            line_row(ui, &line, 200.0, 8.0);
+            let look = LineLook::new(ui.visuals(), &line, false);
+            line_row(ui, &line, &look, 200.0, 8.0);
             *height = ui.cursor().top() - top;
         });
         let height = window.state().data;
@@ -426,6 +475,7 @@ mod tests {
     fn row_width_compares_a_title_with_the_two_sides() {
         let view = SplitView {
             char_width: 1.0,
+            dims_moved: false,
             left: 0.0,
             lines: &[],
             width: 100.0,
@@ -445,6 +495,7 @@ mod tests {
             .map(|kind| {
                 return Line {
                     has_crlf_mark: false,
+                    is_moved: false,
                     kind: *kind,
                     new_number: None,
                     old_number: None,

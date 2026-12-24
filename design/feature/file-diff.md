@@ -68,8 +68,23 @@ When it hides the whitespace:
 The worker reads the diff again with the libgit2 options `ignore_whitespace` and
 `ignore_blank_lines`, then removes the blank lines that libgit2 keeps near another change.
 
+### Moved lines
+A button with two squares and arrows, on the right of the pilcrow, shows in gray the lines that only change their place.
+It is a toggle, as the pilcrow, and the app keeps it for the other files and after a restart. It is off at the start.
+
+- A block is moved when the diff deletes it in one place and adds it in another place. The two places are gray, and they
+  keep their `-` and `+`.
+- The indentation can change. The rest of the text and the line ending cannot.
+- A block has 20 letters or digits at least, as in git: a `}` alone is not moved.
+- A deleted block goes to one place: a second copy of it is a new text, and stays green.
+- A line that changes in a moved block stays red and green.
+- Only the file of the diff counts: a block that goes to a different file stays red and green.
+
+The worker finds the moved lines with each diff (`moved_lines.rs`): libgit2 does not have `git diff --color-moved`. The
+button only changes the colors.
+
 ### All the file
-A button with two arrows that go up and down, on the right of the pilcrow, shows all the lines of the
+A button with two arrows that go up and down, on the right of the moved lines, shows all the lines of the
 file or only the lines near the changes. It is a toggle, as the pilcrow, and the app keeps it for the
 other files and after a restart.
 
