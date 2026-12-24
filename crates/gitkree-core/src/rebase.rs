@@ -32,7 +32,9 @@ use crate::names::{
     RefName,
 };
 use crate::paths::{
+    self,
     ProjectPath,
+    RepoFilePath,
     WorktreePath,
 };
 use crate::settings;
@@ -44,8 +46,11 @@ use crate::squash::{
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
-    #[error("{commit} has a conflict in: {}", .files.join(", "))]
-    Conflict { commit: String, files: Vec<String> },
+    #[error("{commit} has a conflict in: {}", paths::list(.files))]
+    Conflict {
+        commit: String,
+        files: Vec<RepoFilePath>,
+    },
     #[error(transparent)]
     Files(#[from] FilesError),
     #[error("git refuses: {}", .0.message())]
@@ -246,12 +251,14 @@ pub(crate) fn tips(
 }
 
 /// The files in conflict of an index.
-fn conflicts(index: &Index) -> Result<Vec<String>, git2::Error> {
+fn conflicts(index: &Index) -> Result<Vec<RepoFilePath>, git2::Error> {
     let mut files = BTreeSet::new();
     for conflict in index.conflicts().or_error()? {
         let sides = conflict.or_error()?;
         let entry = sides.our.or(sides.their).or(sides.ancestor);
-        files.extend(entry.map(|side| return String::from_utf8_lossy(&side.path).into_owned()));
+        files.extend(entry.map(|side| {
+            return RepoFilePath::new(String::from_utf8_lossy(&side.path).into_owned());
+        }));
     }
     return Ok(files.into_iter().collect());
 }
@@ -478,7 +485,7 @@ mod tests {
             .unwrap();
         let error = rebase(&dir, "other", "refs/heads/rival").unwrap_err();
         assert!(
-            matches!(&error, Refusal::Conflict { commit: title, files } if title.ends_with("\"other\"") && files == &["a"]),
+            matches!(&error, Refusal::Conflict { commit: title, files } if title.ends_with("\"other\"") && files == &[RepoFilePath::new("a")]),
             "{error}"
         );
         assert_eq!(tip(&repo, "refs/heads/other"), next);

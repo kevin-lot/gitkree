@@ -19,7 +19,9 @@ use crate::git::{
     OpenError,
 };
 use crate::paths::{
+    self,
     ProjectPath,
+    RepoFilePath,
     WorktreePath,
 };
 
@@ -37,10 +39,10 @@ pub enum Refusal {
     #[error(transparent)]
     Open(#[from] OpenError),
     /// gitkree does not see the changes in a submodule.
-    #[error("the worktree has submodules: {}: use git", .0.join(", "))]
-    Submodules(Vec<String>),
-    #[error("the worktree has changes that are not committed: {}", .0.join(", "))]
-    Uncommitted(Vec<String>),
+    #[error("the worktree has submodules: {}: use git", paths::list(.0))]
+    Submodules(Vec<RepoFilePath>),
+    #[error("the worktree has changes that are not committed: {}", paths::list(.0))]
+    Uncommitted(Vec<RepoFilePath>),
 }
 
 /// Forgets the linked worktrees whose folder is missing, and gives their number.
@@ -88,15 +90,15 @@ pub fn remove(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusa
     }
     let status = changes::uncommitted_files(folder).or_error()?;
     if !status.is_empty() {
-        let mut paths: Vec<String> = status
+        let mut files: Vec<RepoFilePath> = status
             .staged
             .iter()
             .chain(&status.unstaged)
-            .map(|file| return file.path.to_string())
+            .map(|file| return file.path.clone())
             .collect();
-        paths.sort_unstable();
-        paths.dedup();
-        return Err(Refusal::Uncommitted(paths));
+        files.sort_unstable();
+        files.dedup();
+        return Err(Refusal::Uncommitted(files));
     }
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true);
@@ -105,13 +107,13 @@ pub fn remove(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusa
 
 /// The paths of the submodules of the worktree in `folder` that have their own repository. As for
 /// `git worktree remove`: the removal would delete their changes and their commits.
-fn initialized_submodules(folder: &WorktreePath) -> Result<Vec<String>, Refusal> {
+fn initialized_submodules(folder: &WorktreePath) -> Result<Vec<RepoFilePath>, Refusal> {
     let repo = git::open(folder).or_error()?;
     let submodules = repo.submodules().map_err(Refusal::Git).or_error()?;
     return Ok(submodules
         .iter()
         .filter(|submodule| return submodule.open().is_ok())
-        .map(|submodule| return submodule.path().display().to_string())
+        .map(|submodule| return RepoFilePath::new(submodule.path()))
         .collect());
 }
 
@@ -181,7 +183,7 @@ mod tests {
         let refused =
             remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
         assert!(
-            matches!(&refused, Refusal::Submodules(paths) if paths == &["sub"]),
+            matches!(&refused, Refusal::Submodules(paths) if paths == &[RepoFilePath::new("sub")]),
             "{refused}"
         );
         assert!(folder.join("sub").exists(), "nothing changes");
@@ -200,7 +202,7 @@ mod tests {
         let changed =
             remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
         assert!(
-            matches!(&changed, Refusal::Uncommitted(paths) if paths == &["new"]),
+            matches!(&changed, Refusal::Uncommitted(paths) if paths == &[RepoFilePath::new("new")]),
             "{changed}"
         );
         fs::remove_file(folder.join("new")).unwrap();

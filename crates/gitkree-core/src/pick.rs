@@ -117,6 +117,7 @@ fn pickable(repo: &Repository, commit: Oid, tip: Oid) -> Result<Commit<'_>, Refu
 
 #[cfg(test)]
 mod tests {
+    use crate::paths::RepoFilePath;
     use std::fs;
 
     use git2::build::CheckoutBuilder;
@@ -197,7 +198,7 @@ mod tests {
             matches!(
                 &conflict,
                 Refusal::Rebase(RebaseRefusal::Conflict { commit, files })
-                    if commit.ends_with("\"fix\"") && files == &["a"]
+                    if commit.ends_with("\"fix\"") && files == &[RepoFilePath::new("a")]
             ),
             "{conflict}"
         );

@@ -148,6 +148,7 @@ fn upstream(repo: &Repository, branch: &BranchName) -> Result<RefName, Refusal> 
 
 #[cfg(test)]
 mod tests {
+    use crate::paths::RepoFilePath;
     use std::fs;
     use std::path::Path;
 
@@ -224,7 +225,7 @@ mod tests {
         );
         let refused = pull(&dir, "main").unwrap_err();
         assert!(
-            matches!(&refused, Refusal::Move(branch_move::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            matches!(&refused, Refusal::Move(branch_move::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &[RepoFilePath::new("b")]),
             "{refused}"
         );
         assert_eq!(tip(&clone, MAIN), second);
@@ -354,7 +355,7 @@ mod tests {
         let staged = index.get_path(Path::new("b"), 0).unwrap().id;
         let refused = pull(&dir, "main").unwrap_err();
         assert!(
-            matches!(&refused, Refusal::Move(branch_move::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &["b"]),
+            matches!(&refused, Refusal::Move(branch_move::Refusal::Checkout(SwitchError::Conflicts(files))) if files == &[RepoFilePath::new("b")]),
             "{refused}"
         );
         assert_eq!(tip(&clone, MAIN), root);

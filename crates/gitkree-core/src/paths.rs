@@ -116,3 +116,9 @@ impl Display for WorktreePath {
         return self.0.display().fmt(f);
     }
 }
+
+/// The files in one text, for the message of a refusal.
+pub(crate) fn list(files: &[RepoFilePath]) -> String {
+    let texts: Vec<String> = files.iter().map(ToString::to_string).collect();
+    return texts.join(", ");
+}

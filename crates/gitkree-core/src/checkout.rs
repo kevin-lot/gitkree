@@ -5,10 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::iter;
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::PathBuf;
 
 use git2::build::CheckoutBuilder;
 use git2::{
@@ -42,7 +39,9 @@ use crate::names::{
     WorktreeName,
 };
 use crate::paths::{
+    self,
     ProjectPath,
+    RepoFilePath,
     WorktreePath,
 };
 
@@ -61,8 +60,8 @@ pub enum SwitchError {
     /// The branch, and the folder of the worktree that has it.
     #[error("{0} is checked out in the worktree {1}")]
     CheckedOut(BranchName, WorktreePath),
-    #[error("the changes that are not committed would be lost in: {}", .0.join(", "))]
-    Conflicts(Vec<String>),
+    #[error("the changes that are not committed would be lost in: {}", paths::list(.0))]
+    Conflicts(Vec<RepoFilePath>),
     /// The folder of a new worktree.
     #[error("cannot create the worktree {0}: the folder exists, or it has no name")]
     Folder(WorktreePath),
@@ -172,7 +171,7 @@ pub(crate) fn checkout(repo: &Repository, commit: &Commit<'_>) -> Result<(), Swi
     if !staged.is_empty() {
         return Err(SwitchError::Conflicts(staged));
     }
-    let mut conflicts: Vec<String> = Vec::new();
+    let mut conflicts: Vec<RepoFilePath> = Vec::new();
     let result = {
         let mut builder = CheckoutBuilder::new();
         builder
@@ -181,7 +180,7 @@ pub(crate) fn checkout(repo: &Repository, commit: &Commit<'_>) -> Result<(), Swi
             .notify(|_, path, _, _, _| {
                 match path {
                     None => {}
-                    Some(conflict) => conflicts.push(conflict.display().to_string()),
+                    Some(conflict) => conflicts.push(RepoFilePath::new(conflict)),
                 }
                 return true;
             });
@@ -398,12 +397,12 @@ fn attributes_have(repo: &Repository, tree: &Tree<'_>, matches: &dyn Fn(&str) ->
 }
 
 /// The paths of a diff.
-fn changed_paths(diff: &Diff<'_>) -> BTreeSet<PathBuf> {
+fn changed_paths(diff: &Diff<'_>) -> BTreeSet<RepoFilePath> {
     return diff
         .deltas()
         .flat_map(|delta| return [delta.old_file().path(), delta.new_file().path()])
         .flatten()
-        .map(Path::to_path_buf)
+        .map(RepoFilePath::new)
         .collect();
 }
 
@@ -544,7 +543,10 @@ fn source_commit<'repo>(
 }
 
 /// The files whose staged change the checkout of the commit would replace.
-fn staged_conflicts(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<String>, git2::Error> {
+fn staged_conflicts(
+    repo: &Repository,
+    commit: &Commit<'_>,
+) -> Result<Vec<RepoFilePath>, git2::Error> {
     // A HEAD without a commit has an empty tree
     let head = repo.head().and_then(|head| return head.peel_to_tree()).ok();
     let staged = repo
@@ -561,13 +563,10 @@ fn staged_conflicts(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<String
     let different = repo
         .diff_tree_to_index(Some(&tree), None, None)
         .or_error()?;
-    for paths in [changed_paths(&received), changed_paths(&different)] {
-        lost.retain(|path| return paths.contains(path));
+    for changed in [changed_paths(&received), changed_paths(&different)] {
+        lost.retain(|path| return changed.contains(path));
     }
-    return Ok(lost
-        .into_iter()
-        .map(|path| return path.display().to_string())
-        .collect());
+    return Ok(lost.into_iter().collect());
 }
 
 /// The commit of a new worktree.
@@ -776,7 +775,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&error, SwitchError::Conflicts(files) if files == &["a"]),
+            matches!(&error, SwitchError::Conflicts(files) if files == &[RepoFilePath::new("a")]),
             "{error}"
         );
         assert_eq!(head(&repo), "refs/heads/main");
