@@ -384,14 +384,9 @@ fn abort(worktree: &WorktreePath, operation: Operation) -> Result<Outcome, Refus
         None => {}
         Some(found) if found.has_other_commit(&repo) => return Err(Refusal::OtherCommit),
         // Only a rebase puts back a file that changed after its stage
-        Some(_) => run_git(command(&repo).args([
-            "restore",
-            "--source=HEAD",
-            "--staged",
-            "--worktree",
-            ":/",
-        ]))
-        .or_error()?,
+        Some(_) => {
+            run_git(command(&repo).args(["read-tree", "--reset", "-u", "HEAD"])).or_error()?;
+        }
     }
     run_git(command(&repo).args([operation.name(), "--abort"])).or_error()?;
     return Ok(Outcome::Aborted);
@@ -607,9 +602,11 @@ fn has_staged(repo: &Repository) -> Result<bool, git2::Error> {
 /// True when `git` would take a line of the user out of the message, as a comment.
 fn loses_a_line(message: &str, mark: &str) -> bool {
     let hint = format!("{mark} Conflicts:");
+    // With `commit.cleanup=scissors`, this line comes before the hint
+    let scissors = format!("{mark} ------------------------ >8 ------------------------");
     return message
         .lines()
-        .take_while(|line| return *line != hint)
+        .take_while(|line| return *line != hint && *line != scissors)
         .any(|line| return line.starts_with(mark));
 }
 
@@ -747,7 +744,8 @@ fn start_pick(worktree: &WorktreePath, pick: &Pick) -> Result<Outcome, Refusal> 
         .map_err(Refusal::Git)
         .or_error()?;
     let mut command = marked_command(&repo, Some(&free_mark(&texts).to_string()));
-    command.arg("cherry-pick");
+    // As the cherry-pick in memory: a commit that was empty stays
+    command.args(["cherry-pick", "--allow-empty"]);
     command.args(pick.commits.iter().map(ToString::to_string));
     let start = Start {
         branch: pick.branch.clone(),
@@ -1003,6 +1001,22 @@ mod tests {
         );
         let late = shop.run(&go).unwrap_err();
         assert_eq!(late.to_string(), "no cherry-pick is in progress");
+    }
+
+    #[test]
+    fn a_cherry_pick_keeps_a_commit_that_was_empty() {
+        let shop = Shop::new();
+        git(
+            &shop.cart,
+            &["commit", "--quiet", "--allow-empty", "--message", "release"],
+        );
+        let mut pick = shop.pick();
+        pick.commits.push(tip(&shop.cart, "cart"));
+        shop.run(&Order::StartPick(shop.main(), pick)).unwrap();
+        resolve(&shop.main(), "both");
+        let end = shop.run(&Order::Continue(shop.main(), Operation::CherryPick));
+        assert!(matches!(end, Ok(Outcome::Done(Some(_)))), "{end:?}");
+        assert_eq!(message(&shop.main(), "HEAD"), "release\n");
     }
 
     #[test]
@@ -1341,6 +1355,23 @@ mod tests {
     }
 
     #[test]
+    fn an_abort_of_a_cherry_pick_works_on_a_file_that_the_branch_deleted() {
+        let shop = Shop::new();
+        let main = shop.main();
+        git(&main, &["rm", "--quiet", "f"]);
+        git(&main, &["commit", "--quiet", "--message", "delete"]);
+        let old = tip(&main, "main");
+        shop.run(&Order::StartPick(main.clone(), shop.pick()))
+            .unwrap();
+        assert!(main.as_path().join("f").exists());
+        let abort = Order::Abort(main.clone(), Operation::CherryPick);
+        assert_eq!(shop.run(&abort).unwrap(), Outcome::Aborted);
+        assert_eq!(tip(&main, "main"), old);
+        assert!(!main.as_path().join("f").exists());
+        assert!(changes::uncommitted_files(&main).unwrap().is_empty());
+    }
+
+    #[test]
     fn an_abort_puts_the_branch_and_the_files_back() {
         let shop = Shop::new();
         let old = tip(&shop.cart, "cart");
@@ -1384,6 +1415,29 @@ mod tests {
         let repo = git::open(worktree).unwrap();
         let commit = repo.find_commit(tip(worktree, name)).unwrap();
         return commit.message().unwrap().to_owned();
+    }
+
+    #[test]
+    fn messages_with_scissors_are_continued() {
+        for operation in [Operation::CherryPick, Operation::Rebase] {
+            let shop = Shop::new();
+            git(&shop.main(), &["config", "commit.cleanup", "scissors"]);
+            let worktree = match operation {
+                Operation::CherryPick | Operation::Revert => {
+                    shop.run(&Order::StartPick(shop.main(), shop.pick()))
+                        .unwrap();
+                    shop.main()
+                }
+                Operation::Rebase => {
+                    shop.start();
+                    shop.cart.clone()
+                }
+            };
+            resolve(&worktree, "both");
+            let end = shop.run(&Order::Continue(worktree.clone(), operation));
+            assert!(matches!(end, Ok(Outcome::Done(Some(_)))), "{end:?}");
+            assert_eq!(message(&worktree, "HEAD~1"), "count\n", "{operation:?}");
+        }
     }
 
     /// A cherry-pick on `main` that waits at this place.
