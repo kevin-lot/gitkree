@@ -3259,11 +3259,13 @@ fn history_start(snap: &RepoSnapshot, diff: &OpenDiff) -> Option<HistoryStart> {
             });
         }
         ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
-            let commit = worktree_of(snap, folder)
-                .and_then(|found| return found.head)
-                .or_none()?;
-            // The last commit does not have the new name
-            let old = diff.file.old_path.as_ref();
+            let worktree = worktree_of(snap, folder).or_none()?;
+            let commit = worktree.head.or_none()?;
+            // The last commit does not have the new name. A file with a staged new name can also have other changes
+            let old = iter::once(&diff.file)
+                .chain(&worktree.changes.staged)
+                .filter(|file| return file.path == diff.file.path)
+                .find_map(|file| return file.old_path.as_ref());
             return Some(HistoryStart {
                 commit,
                 path: old.unwrap_or(path).clone(),
@@ -5138,11 +5140,15 @@ mod tests {
             view: View::default(),
         };
         diff.file.old_path = Some(changed_file("cart").path);
+        let staged = diff.file.clone();
         let expected = HistoryStart {
             commit: oid(4),
             path: changed_file("cart").path,
         };
-        assert_eq!(history_start(&snap, &diff), Some(expected));
+        assert_eq!(history_start(&snap, &diff), Some(expected.clone()));
+        diff.file.old_path = None;
+        snap.worktrees[1].changes.staged = vec![staged];
+        assert_eq!(history_start(&snap, &diff), Some(expected), "staged name");
         snap.worktrees[1].head = None;
         assert_eq!(history_start(&snap, &diff), None, "no commit");
     }
