@@ -220,6 +220,11 @@ pub(crate) fn contrasted(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(visuals.text_color(), 0.25);
 }
 
+/// The visuals of egui have no place for the choice: the color of the page tells it.
+pub(crate) fn has_contrast(visuals: &egui::Visuals) -> bool {
+    return [DARK_CONTRAST.page, LIGHT_CONTRAST.page].contains(&visuals.panel_fill);
+}
+
 /// The color of a text or of an icon on a [`tint`], or on the page.
 pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     if visuals.dark_mode {
@@ -312,11 +317,6 @@ fn fonts() -> FontDefinitions {
         .or_default()
         .push(ICONS.to_owned());
     return fonts;
-}
-
-/// The visuals of egui have no place for the choice: the color of the page tells it.
-fn has_contrast(visuals: &egui::Visuals) -> bool {
-    return [DARK_CONTRAST.page, LIGHT_CONTRAST.page].contains(&visuals.panel_fill);
 }
 
 /// Gives more space to the widgets than the egui defaults, and the colors of the app.
