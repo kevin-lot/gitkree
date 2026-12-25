@@ -221,6 +221,17 @@ impl State {
         return RefName::new(&full).ok().or_none()?.local_branch();
     }
 
+    /// The mark of the comments that `git` added to the message, before the files in conflict.
+    fn comment_mark(&self) -> Option<String> {
+        let text = self.read("message").or_none()?;
+        return text
+            .lines()
+            .rev()
+            .find_map(|line| return line.strip_suffix(" Conflicts:"))
+            .filter(|mark| return !mark.is_empty() && !mark.contains(char::is_whitespace))
+            .map(str::to_owned);
+    }
+
     /// None when no rebase is in progress. `git am` uses the same folder as the old rebase, without a mark.
     fn find(repo: &Repository) -> Option<Self> {
         let merge = repo.path().join("rebase-merge");
@@ -246,17 +257,6 @@ impl State {
             .lines()
             .last()
             .is_some_and(|line| return ["exec", "x"].contains(&first_word(line)));
-    }
-
-    /// The mark of the comments that `git` added to the message, before the files in conflict.
-    fn comment_mark(&self) -> Option<String> {
-        let text = self.read("message").or_none()?;
-        return text
-            .lines()
-            .rev()
-            .find_map(|line| return line.strip_suffix(" Conflicts:"))
-            .filter(|mark| return !mark.is_empty() && !mark.contains(char::is_whitespace))
-            .map(str::to_owned);
     }
 
     /// The message that a group of `fixup` steps keeps: the one of the commit before the group. None out of a group.
@@ -556,40 +556,6 @@ mod tests {
             return Self::with_message("count");
         }
 
-        /// The message is the one of the commit that has the conflict.
-        fn with_message(message: &str) -> Self {
-            let TestHistory { dir, repo, .. } = history();
-            let mut config = repo.config().unwrap();
-            for (key, value) in [
-                ("user.name", "Ann"),
-                ("user.email", "ann@example.invalid"),
-                ("rebase.updateRefs", "true"),
-            ] {
-                config.set_str(key, value).unwrap();
-            }
-            let main = WorktreePath::new(dir.path());
-            let cart = WorktreePath::new(dir.path().join("cart"));
-            fs::write(dir.path().join(".git/info/exclude"), "cart\n").unwrap();
-            git(&main, &["worktree", "add", "-b", "cart", "cart"]);
-            commit(&cart, "add", "add");
-            git(&cart, &["branch", "other"]);
-            write(&cart, "f", "count");
-            git(&cart, &["add", "f"]);
-            git(
-                &cart,
-                &[
-                    "commit",
-                    "--quiet",
-                    "--cleanup=verbatim",
-                    "--message",
-                    message,
-                ],
-            );
-            commit(&cart, "last", "last");
-            commit(&main, "f", "price");
-            return Self { cart, dir };
-        }
-
         fn project(&self) -> ProjectPath {
             return ProjectPath::new(self.dir.path());
         }
@@ -623,6 +589,40 @@ mod tests {
             return self
                 .run(&Order::StartRebase(self.cart.clone(), plan))
                 .unwrap();
+        }
+
+        /// The message is the one of the commit that has the conflict.
+        fn with_message(message: &str) -> Self {
+            let TestHistory { dir, repo, .. } = history();
+            let mut config = repo.config().unwrap();
+            for (key, value) in [
+                ("user.name", "Ann"),
+                ("user.email", "ann@example.invalid"),
+                ("rebase.updateRefs", "true"),
+            ] {
+                config.set_str(key, value).unwrap();
+            }
+            let main = WorktreePath::new(dir.path());
+            let cart = WorktreePath::new(dir.path().join("cart"));
+            fs::write(dir.path().join(".git/info/exclude"), "cart\n").unwrap();
+            git(&main, &["worktree", "add", "-b", "cart", "cart"]);
+            commit(&cart, "add", "add");
+            git(&cart, &["branch", "other"]);
+            write(&cart, "f", "count");
+            git(&cart, &["add", "f"]);
+            git(
+                &cart,
+                &[
+                    "commit",
+                    "--quiet",
+                    "--cleanup=verbatim",
+                    "--message",
+                    message,
+                ],
+            );
+            commit(&cart, "last", "last");
+            commit(&main, "f", "price");
+            return Self { cart, dir };
         }
     }
 
@@ -674,6 +674,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rebase_keeps_the_lines_that_look_like_a_comment() {
+        let text = "count\n\n#12 is the ticket\nend\n";
+        let shop = Shop::with_message(text);
+        shop.start();
+        shop.resolve("both");
+        assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
+        let repo = git::open(&shop.cart).unwrap();
+        let commit = repo.find_commit(tip(&shop.cart, "HEAD~1")).unwrap();
+        assert_eq!(commit.message().unwrap(), text);
+        let terminal = Shop::with_message(text);
+        let cart = git::open(&terminal.cart).unwrap();
+        run_git(command(&cart).args(["rebase", "main"])).unwrap_err();
+        terminal.resolve("both");
+        let refusal = terminal.continued().unwrap_err();
+        assert!(matches!(refusal, Refusal::Message), "{refusal}");
+    }
+
+    #[test]
     fn a_rebase_that_asks_for_a_message_is_not_continued() {
         let shop = Shop::new();
         shop.start();
@@ -695,6 +713,22 @@ mod tests {
         let group = shop.continued().unwrap_err();
         assert!(matches!(group, Refusal::Message), "{group}");
         fs::write(&done, last).unwrap();
+        assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
+    }
+
+    #[test]
+    fn a_rebase_that_git_resolves_alone_still_stops() {
+        let shop = Shop::new();
+        for key in ["rerere.enabled", "rerere.autoUpdate"] {
+            git(&shop.main(), &["config", key, "true"]);
+        }
+        shop.start();
+        shop.resolve("both");
+        shop.continued().unwrap();
+        git(&shop.cart, &["reset", "--quiet", "--hard", "ORIG_HEAD"]);
+        assert!(matches!(shop.start(), Outcome::Stopped(Some(_))));
+        let files = changes::uncommitted_files(&shop.cart).unwrap();
+        assert_eq!(files.conflicts(), []);
         assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
     }
 
@@ -723,40 +757,6 @@ mod tests {
         assert!(matches!(other.continued(), Ok(Outcome::Rebased(_))));
         let picked = cart.find_commit(tip(&other.cart, "HEAD~1")).unwrap();
         assert_eq!(picked.message().unwrap(), "count\n");
-    }
-
-    #[test]
-    fn a_rebase_keeps_the_lines_that_look_like_a_comment() {
-        let text = "count\n\n#12 is the ticket\nend\n";
-        let shop = Shop::with_message(text);
-        shop.start();
-        shop.resolve("both");
-        assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
-        let repo = git::open(&shop.cart).unwrap();
-        let commit = repo.find_commit(tip(&shop.cart, "HEAD~1")).unwrap();
-        assert_eq!(commit.message().unwrap(), text);
-        let terminal = Shop::with_message(text);
-        let cart = git::open(&terminal.cart).unwrap();
-        run_git(command(&cart).args(["rebase", "main"])).unwrap_err();
-        terminal.resolve("both");
-        let refusal = terminal.continued().unwrap_err();
-        assert!(matches!(refusal, Refusal::Message), "{refusal}");
-    }
-
-    #[test]
-    fn a_rebase_that_git_resolves_alone_still_stops() {
-        let shop = Shop::new();
-        for key in ["rerere.enabled", "rerere.autoUpdate"] {
-            git(&shop.main(), &["config", key, "true"]);
-        }
-        shop.start();
-        shop.resolve("both");
-        shop.continued().unwrap();
-        git(&shop.cart, &["reset", "--quiet", "--hard", "ORIG_HEAD"]);
-        assert!(matches!(shop.start(), Outcome::Stopped(Some(_))));
-        let files = changes::uncommitted_files(&shop.cart).unwrap();
-        assert_eq!(files.conflicts(), []);
-        assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
     }
 
     #[test]
