@@ -49,9 +49,11 @@ use crate::paths::{
 use crate::rebase;
 use crate::stage;
 
-/// The config of an apply. The renames are the ones of libgit2, which looks for the conflicts, and `stash.index` would
-/// take the staged files out of the index after a failure.
-const APPLY_CONFIG: [&str; 6] = [
+/// The config of an apply: the lines and the renames as libgit2, which looks for the conflicts. `stash.index` would take
+/// the staged files out of the index after a failure.
+const APPLY_CONFIG: [&str; 8] = [
+    "-c",
+    "diff.algorithm=myers",
     "-c",
     "merge.directoryRenames=false",
     "-c",
@@ -567,6 +569,26 @@ mod tests {
         assert_eq!(read_file(&repo, "f"), "again");
         let status = changes::uncommitted_files(&folder(&repo)).unwrap();
         assert_eq!([status.staged.len(), status.unstaged.len()], [1, 1]);
+    }
+
+    #[test]
+    fn apply_finds_the_conflicts_of_the_check() {
+        let TestHistory {
+            dir: _dir, repo, ..
+        } = shop();
+        let commit = |text: &str| {
+            write(&repo, "f", text);
+            git(&repo, &["commit", "--all", "--quiet", "--message", "f"]);
+        };
+        // The default algorithm of git has a conflict here
+        commit("b\na\n}\n}\na\n");
+        write(&repo, "f", "a\n}\n}\na\n");
+        stage(&repo, &["f"]);
+        create(&folder(&repo), "form").unwrap();
+        commit("a\na\n}\n");
+        let stash = list(&repo).unwrap()[0].oid;
+        apply(&folder(&repo), stash).unwrap();
+        assert!(!read_file(&repo, "f").contains('<'));
     }
 
     #[test]

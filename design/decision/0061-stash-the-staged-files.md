@@ -19,8 +19,8 @@ The user puts work aside before a switch or a rebase, and did it in a terminal. 
   - `git stash apply` leaves the marks of a conflict in the files. The app merges in memory first.
   - `git stash apply` writes over an ignored file, and restores only a part of the untracked files. A file in the way
     refuses the stash.
-- **The config of the user does not change the result**: the commands set the renames of the merge as libgit2, which looks
-  for the conflicts, and they ignore `stash.index` and `apply.whitespace`.
+- **The config of the user does not change the result**: the commands compare the lines and the renames as libgit2,
+  which looks for the conflicts, and they ignore `stash.index` and `apply.whitespace`.
 - **A drop** asks for a confirmation. The notification gives the `git stash store` that brings the stash back.
 
 ## Other options
