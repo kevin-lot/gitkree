@@ -71,8 +71,9 @@ impl Blame {
             .and_then(|found| return found.checked_sub(1))
             .and_then(|position| return self.lines.get(position));
         return match commit {
-            None => Author::Nobody,
-            Some(None) => Author::Uncommitted,
+            None if self.reads_new => Author::Nobody,
+            // The last commit does not have the file
+            None | Some(None) => Author::Uncommitted,
             Some(Some(oid)) => Author::Commit(*oid),
         };
     }
@@ -131,6 +132,8 @@ pub fn read(project: &ProjectPath, order: &Order) -> Result<Blame, FilesError> {
         .or_error()?;
     let found = match &staged {
         None => committed,
+        // libgit2 refuses an empty text
+        Some(text) if text.is_empty() => return Ok(blame),
         Some(text) => committed
             .blame_buffer(text)
             .map_err(FilesError::Blame)
@@ -193,6 +196,31 @@ mod tests {
     use crate::file_history::tests::TestProject;
 
     const TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\n";
+
+    #[test]
+    fn author_of_a_staged_text_that_the_last_commit_does_not_have_is_uncommitted() {
+        let cases = [
+            ("a\nb\n", vec!["a: uncommitted", "b: -", "new: uncommitted"]),
+            ("", vec!["a: uncommitted", "new: uncommitted"]),
+        ];
+        for (staged, expected) in cases {
+            let test = TestProject::new();
+            test.commit_file("other", "other", TEXT);
+            let write = |text: &str| fs::write(test.dir.path().join("cart"), text).unwrap();
+            write(staged);
+            test.git(&["add", "cart"]);
+            write("a\nnew\n");
+            assert_eq!(unstaged_authors(&test), expected);
+        }
+        // libgit2 refuses to compare a commit with an empty text
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", TEXT);
+        let write = |text: &str| fs::write(test.dir.path().join("cart"), text).unwrap();
+        write("");
+        test.git(&["add", "cart"]);
+        write("a\n");
+        assert_eq!(unstaged_authors(&test), ["a: uncommitted"]);
+    }
 
     /// Each line of the diff with the title of its commit.
     fn authors(test: &TestProject, set: &ChangeSet, name: &str, order: &Order) -> Vec<String> {
@@ -285,10 +313,10 @@ mod tests {
         let start = test.start("HEAD", "cart");
         let staged = Order {
             source: Source::LastCommit,
-            start: start.clone(),
+            start,
         };
         assert_eq!(
-            authors(&test, &ChangeSet::Staged(worktree.clone()), "cart", &staged),
+            authors(&test, &ChangeSet::Staged(worktree), "cart", &staged),
             [
                 "one: cart",
                 "two: -",
@@ -298,15 +326,8 @@ mod tests {
                 "five: cart"
             ]
         );
-        let unstaged = Order {
-            source: Source::Index(StagedFile {
-                path: RepoFilePath::new("cart"),
-                worktree: worktree.clone(),
-            }),
-            start,
-        };
         assert_eq!(
-            authors(&test, &ChangeSet::Unstaged(worktree), "cart", &unstaged),
+            unstaged_authors(&test),
             [
                 "staged: uncommitted",
                 "three: cart",
@@ -316,5 +337,18 @@ mod tests {
                 "six: cart"
             ]
         );
+    }
+
+    /// Each line of the unstaged diff of `cart` with the title of its commit.
+    fn unstaged_authors(test: &TestProject) -> Vec<String> {
+        let worktree = test.project().main_worktree();
+        let order = Order {
+            source: Source::Index(StagedFile {
+                path: RepoFilePath::new("cart"),
+                worktree: worktree.clone(),
+            }),
+            start: test.start("HEAD", "cart"),
+        };
+        return authors(test, &ChangeSet::Unstaged(worktree), "cart", &order);
     }
 }

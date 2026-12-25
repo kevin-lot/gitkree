@@ -123,8 +123,8 @@ impl<'view> Column<'view> {
             .cloned();
     }
 
-    /// The author of a line, when the line above has a different one. The line `first` always has its author: it is the first one
-    /// on the screen.
+    /// The author of a line, when the line above has a different one. The line `first` always has its author: it is
+    /// the first one on the screen.
     fn author(&self, at: usize, first: usize) -> Option<Author> {
         let author = |position: usize| {
             let line = self.lines.get(position);

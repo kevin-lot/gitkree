@@ -1203,7 +1203,13 @@ impl GitkreeApp {
                     && diff.file == *file
                     && diff.view == shown_view =>
             {
-                diff.state = Loaded::of(result.map(DiffText::new));
+                let new = Loaded::of(result.map(DiffText::new));
+                // The index can have a new text. The old commits stay on the screen until the new ones come
+                if matches!(change_set, ChangeSet::Unstaged(_)) && diff.state.ready() != new.ready()
+                {
+                    diff.load_blame(&self.worker);
+                }
+                diff.state = new;
             }
             None | Some(_) => {}
         }
@@ -1574,8 +1580,13 @@ impl GitkreeApp {
             None => {}
             Some(found) => {
                 diff.file = found;
-                // The index can have a new text. The old commits stay on the screen until the new ones come
-                diff.load_blame(&self.worker);
+                if diff
+                    .blame
+                    .as_ref()
+                    .is_some_and(|blame| return blame.state.is_error())
+                {
+                    diff.load_blame(&self.worker);
+                }
                 self.diff = Some(diff);
                 self.refresh_diff(&snap.path);
             }
@@ -5632,6 +5643,42 @@ mod tests {
         assert!(app.dialog.is_none(), "the user closed it");
         app.open_dialog(project, Topic::DeleteBranch(branch_name("fix")));
         assert!(matches!(app.dialog, Some(Dialog::Delete(_))), "at once");
+    }
+
+    #[test]
+    fn receive_diff_asks_the_blame_again_when_an_unstaged_text_changes() {
+        let mut app = shop_app(|_| {});
+        let project = ProjectPath::new(SHOP);
+        let unstaged = ChangeSet::Unstaged(project.main_worktree());
+        for (change_set, asked) in [(unstaged, [1, 0, 1]), (ChangeSet::Commit(oid(6)), [0; 3])] {
+            let file = changed_file("cart");
+            let mut diff = OpenDiff {
+                blame: None,
+                change_set: change_set.clone(),
+                file: file.clone(),
+                project: project.clone(),
+                shown: true,
+                state: Loaded::Loading,
+                view: View::default(),
+            };
+            let order = blame::Order {
+                source: blame::Source::Commit,
+                start: HistoryStart {
+                    commit: oid(6),
+                    path: file.path.clone(),
+                },
+            };
+            diff.blame = Some(FileBlame::new(Some(order)));
+            app.diff = Some(diff);
+            let counts = [FileDiff::SameText, FileDiff::SameText, FileDiff::Binary].map(|text| {
+                app.receive_diff(&project, &change_set, &file, View::default(), Ok(text));
+                thread::sleep(Duration::from_millis(300));
+                return iter::from_fn(|| return app.worker.next_response())
+                    .filter(|response| return matches!(response, Response::Blame(..)))
+                    .count();
+            });
+            assert_eq!(counts, asked, "{change_set:?}");
+        }
     }
 
     #[test]

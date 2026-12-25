@@ -78,6 +78,7 @@ pub(crate) struct DiffLook<'view> {
 }
 
 /// A diff, ready to show.
+#[derive(PartialEq)]
 pub(crate) struct DiffText {
     /// The characters of the longest line, without the titles of the hunks. It keeps the horizontal
     /// scroll when the rows change.
