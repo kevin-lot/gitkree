@@ -34,8 +34,10 @@ The open project shows these sections, in this order. In a section, the branches
 - A branch that is checked out is only under the title of its worktree.
 - A section without a row does not show. The tags are not in the sidebar.
 - A worktree without a branch shows "detached at <short id>", in the warning color.
-- "prune 2" is on the title "main worktree" when the folders of two worktrees are missing. A click forgets these
-  worktrees.
+- A worktree whose folder is missing stays, because git keeps its branch. Its title is in the error color, with "prune"
+  on its right. The message "folder is missing" is above its branch.
+  - "prune" forgets this worktree, and its branch goes to "local branches". A locked worktree has no "prune".
+  - It has no drag, and accepts no drop.
 
 ### Rows
 A row has a dot in the [color of the branch](graph.md#colors), its name, then its counts. A count of zero does not show.

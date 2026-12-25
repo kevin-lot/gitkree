@@ -954,7 +954,9 @@ impl GitkreeApp {
                 let found = plan.map_err(pull::Refusal::Rebase);
                 self.receive_plan(&project, &branch, &onto, found);
             }
-            Response::Pruned(project, result) => self.report(&project, report::pruned(&result)),
+            Response::Pruned(project, folder, result) => {
+                self.report(&project, report::pruned(&folder, &result));
+            }
             Response::PullPlanned(project, branch, onto, plan) => {
                 self.fetching.remove(&project);
                 self.receive_plan(&project, &branch, &onto, plan);
@@ -1507,7 +1509,7 @@ impl GitkreeApp {
             ProjectAction::Pick(commits, branch) => {
                 self.worker.send(Request::Pick(path, commits, branch));
             }
-            ProjectAction::Prune => self.worker.send(Request::Prune(path)),
+            ProjectAction::Prune(folder) => self.worker.send(Request::Prune(path, folder)),
             ProjectAction::Pull(order) => self.pull(path, order),
             ProjectAction::Push(branch) => self.push(path, branch),
             ProjectAction::Remove => self.remove_project(project),
@@ -2034,7 +2036,7 @@ impl GitkreeApp {
         }
     }
 
-    /// The worktree that has this branch in the project.
+    /// The worktree that has this branch in the project, when its folder exists.
     fn worktree_with(&self, project: &ProjectPath, branch: &BranchName) -> Option<WorktreePath> {
         return self
             .projects
@@ -2042,6 +2044,7 @@ impl GitkreeApp {
             .or_none()?
             .worktrees
             .iter()
+            .filter(|worktree| return !worktree.prunable)
             .find(|worktree| return worktree.branch.as_ref() == Some(branch))
             .map(|worktree| return worktree.path.clone());
     }
@@ -4556,7 +4559,7 @@ mod tests {
         app.saved.active = Some(project.clone());
         app.projects
             .receive(project.clone(), Ok(empty_snapshot(&project)));
-        let mut commands = git_command::prune(&project);
+        let mut commands = git_command::remove_worktree(&project, &WorktreePath::new("/wt/cart"));
         commands.extend(git_command::delete_branch(&project, &branch_name("fix")));
         app.receive(Response::Ran(project, commands));
         // The commands of a frame are lost with the next one
@@ -4573,7 +4576,7 @@ mod tests {
         );
         for part in [last, icons::COPY] {
             window.click_text(part);
-            let text = "git -C /project worktree prune && git -C /project branch -D fix";
+            let text = "git -C /project worktree remove /wt/cart && git -C /project branch -D fix";
             let copied = window.state_mut().answers();
             assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
         }

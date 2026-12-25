@@ -206,10 +206,10 @@ pub(crate) fn picked(
     }
 }
 
-pub(crate) fn pruned(result: &Result<usize, worktree::Refusal>) -> Report {
+pub(crate) fn pruned(folder: &WorktreePath, result: &Result<(), worktree::Refusal>) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No prune: {refusal}")),
-        Ok(count) => return Report::done(format!("Pruned {count} missing worktrees")),
+        Err(refusal) => return Report::failed(format!("No prune of {folder}: {refusal}")),
+        Ok(()) => return Report::done(format!("Pruned the missing worktree {folder}")),
     }
 }
 
@@ -632,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn removed_and_pruned_give_the_folder_and_the_count() {
+    fn removed_and_pruned_give_the_folder() {
         let folder = &WorktreePath::new("/dev/.worktrees/project-feature");
         assert_eq!(
             removed(folder, &Ok(())).text,
@@ -644,7 +644,10 @@ mod tests {
             "No removal of /dev/.worktrees/project-feature: the worktree is locked: unlock it with \
              git worktree unlock"
         );
-        assert_eq!(pruned(&Ok(2)).text, "Pruned 2 missing worktrees");
+        assert_eq!(
+            pruned(folder, &Ok(())).text,
+            "Pruned the missing worktree /dev/.worktrees/project-feature"
+        );
     }
 
     #[test]

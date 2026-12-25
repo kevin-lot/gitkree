@@ -71,6 +71,8 @@ const ITEM_ROW_H: f32 = theme::ROW_H;
 const MAIN_TITLE: &str = "main worktree";
 /// The width of a dot, and of the space after it.
 const MARK_W: f32 = theme::MEDIUM;
+/// The message of a worktree without a folder.
+const MISSING: &str = "folder is missing";
 /// The size of the text of a name.
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row.
@@ -184,7 +186,7 @@ struct Parts<'snap> {
     remotes: Vec<Remote<'snap>>,
     /// The local branches that no worktree has.
     shelf: Vec<&'snap Item>,
-    /// The worktrees whose folder exists, the main one first.
+    /// The worktrees, the main one first.
     slots: Vec<Slot<'snap>>,
 }
 
@@ -592,13 +594,26 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     };
 }
 
-/// The number of the linked worktrees whose folder is missing: they have no slot.
-fn missing_count(snap: &RepoSnapshot) -> usize {
-    return snap
-        .worktrees
-        .iter()
-        .filter(|worktree| return worktree.prunable)
-        .count();
+/// What the tooltip of a worktree adds when its folder is missing.
+const fn missing_hint(worktree: &WorktreeInfo) -> &'static str {
+    match (worktree.prunable, worktree.locked) {
+        (false, _) => return "",
+        (true, false) => return "\nIts folder is missing",
+        (true, true) => return "\nIts folder is missing. It is locked: git keeps it",
+    }
+}
+
+/// Tells that the folder of a worktree is missing, above its branch.
+fn missing_row(ui: &mut egui::Ui) {
+    let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter_at(rect).text(
+        egui::pos2(rect.left() + NAME_LEFT + MARK_W, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        MISSING,
+        egui::FontId::proportional(NAME_FONT),
+        ui.visuals().error_fg_color,
+    );
 }
 
 /// Draws the title of `origin`. The user can drag it, to change its URL.
@@ -608,13 +623,12 @@ fn origin_title(ui: &mut egui::Ui, snap: &RepoSnapshot) {
     title_drag(ui, snap, DragKind::Origin, hint, title.rect);
 }
 
-/// Puts the items of a project in their parts. A worktree whose folder is missing has no slot.
+/// Puts the items of a project in their parts.
 fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     let slots = snap
         .worktrees
         .iter()
         .enumerate()
-        .filter(|(_, worktree)| return !worktree.prunable)
         .map(|(place, worktree)| {
             let position = WorktreeIndex::new(place);
             return Slot {
@@ -635,18 +649,18 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     };
 }
 
-/// The badge that forgets the worktrees whose folder is missing.
-fn prune_badge(missing: usize) -> Option<Badge> {
-    return (missing > 0).then(|| {
+/// The badge that forgets a worktree whose folder is missing. git keeps a locked one.
+fn prune_badge(worktree: &WorktreeInfo) -> Option<Badge> {
+    return (worktree.prunable && !worktree.locked).then(|| {
         return Badge {
             button: Some(BadgeButton {
-                action: ProjectAction::Prune,
+                action: ProjectAction::Prune(worktree.path.clone()),
                 color: ACTION_COLOR,
-                hint: format!("Forget the worktrees whose folder is missing: {missing}"),
+                hint: "Forget this worktree. Its branch stays".to_owned(),
                 word: "",
             }),
             is_warning: false,
-            text: format!("prune {missing}"),
+            text: "prune".to_owned(),
         };
     });
 }
@@ -896,7 +910,8 @@ fn rows_frame() -> egui::Frame {
 /// The title of a section of branches. Gives its place.
 fn section_title(ui: &mut egui::Ui, name: &str) -> Title {
     let title = title_band(ui);
-    title_name(ui, &title, name, TITLE_GAP);
+    let color = ui.visuals().weak_text_color();
+    title_name(ui, &title, name, color, TITLE_GAP);
     return title;
 }
 
@@ -933,37 +948,41 @@ fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<Proj
     return branch_row(ui, snap, item, &shelf_look(ui.visuals(), snap, item), &hint);
 }
 
-/// The badge at the end of the title of a slot: the main worktree tells that worktrees are missing.
-fn slot_badge(snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<Badge> {
-    return (slot.position == WorktreeIndex::MAIN)
-        .then(|| return prune_badge(missing_count(snap)))
-        .flatten();
+/// The color of the title of a worktree.
+fn slot_color(visuals: &egui::Visuals, worktree: &WorktreeInfo) -> Color32 {
+    if worktree.prunable {
+        return visuals.error_fg_color;
+    }
+    return visuals.weak_text_color();
 }
 
 /// The section of a worktree: its title with its badge, then its branch. A drop on the title switches the worktree, and
-/// the drag of the title of a linked worktree removes it.
+/// the drag of the title of a linked worktree removes it. Without its folder, it has a message in place of the two.
 fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ProjectAction> {
     let worktree = slot.worktree;
-    let offer = drag::current(ui.ctx(), snap).and_then(|dragged| {
-        return drag::worktree_offer(snap, &worktree.path, &dragged.kind);
-    });
+    let offer = drag::current(ui.ctx(), snap)
+        .filter(|_| return !worktree.prunable)
+        .and_then(|dragged| {
+            return drag::worktree_offer(snap, &worktree.path, &dragged.kind);
+        });
     let folder = worktree.path.to_string();
-    // Only the main worktree has no drag: nothing removes it
-    let kind = (slot.position != WorktreeIndex::MAIN)
+    // Nothing removes the main worktree, and "prune" forgets one without a folder
+    let kind = (slot.position != WorktreeIndex::MAIN && !worktree.prunable)
         .then(|| return DragKind::Worktree(worktree.path.clone()));
     let is_moved = kind
         .as_ref()
         .is_some_and(|kind| return is_dragged(ui, snap, kind));
     let title = title_band(ui);
-    let button = title_button(ui, &folder, slot_badge(snap, slot), title.rect);
+    let button = title_button(ui, &folder, prune_badge(worktree), title.rect);
     let label = offer.as_ref().map(|found| return found.label);
     let end = title_end(
         ui,
         label.or_else(|| return is_moved.then_some(DRAGGED)),
         button.width,
     );
-    let hint = format!("Worktree: {folder}");
-    title_name(ui, &title, &slot_title(slot), end).on_hover_text(&hint);
+    let hint = format!("Worktree: {folder}{}", missing_hint(worktree));
+    let color = slot_color(ui.visuals(), worktree);
+    title_name(ui, &title, &slot_title(slot), color, end).on_hover_text(&hint);
     match kind {
         None => {}
         Some(kind) => {
@@ -972,9 +991,13 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         }
     }
     let dropped = title_drop(ui, &worktree.path, offer, &title);
-    return rows(ui, |list| return slot_item(list, snap, slot))
-        .or(button.action)
-        .or(dropped);
+    let row = rows(ui, |list| {
+        if worktree.prunable {
+            missing_row(list);
+        }
+        return slot_item(list, snap, slot);
+    });
+    return row.or(button.action).or(dropped);
 }
 
 /// The tooltip of the item of a slot: the folder, the rebase, the conflicts, the changes, the distance to the upstream, then the
@@ -985,7 +1008,11 @@ fn slot_hint(slot: &Slot<'_>) -> String {
         .and_then(|item| return item.divergence)
         .map(divergence_hint);
     let lines: Vec<String> = [
-        Some(format!("Worktree: {}", slot.worktree.path)),
+        Some(format!(
+            "Worktree: {}{}",
+            slot.worktree.path,
+            missing_hint(slot.worktree)
+        )),
         slot.worktree.rebasing.as_ref().map(rebase_hint),
         conflicts_hint(slot.worktree),
         changes_hint(slot.worktree),
@@ -1003,6 +1030,8 @@ fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<
     let look = slot_look(ui.visuals(), snap, slot);
     let hint = slot_hint(slot);
     match slot.item {
+        // Its message is enough
+        None if slot.worktree.prunable => return None,
         None => {
             item_row(ui, &look, &RowDrag::Idle).row.on_hover_text(hint);
             return None;
@@ -1055,12 +1084,15 @@ fn slot_title(slot: &Slot<'_>) -> String {
 
 /// The width that the section of a worktree needs for its title and for its branch.
 fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
-    let button = slot_badge(snap, slot).map_or(0.0, |badge| {
+    let button = prune_badge(slot.worktree).map_or(0.0, |badge| {
         return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
     });
     let title = title_width(ui, &slot_title(slot)) + button;
     let branch = row_width(ui, &slot_look(ui.visuals(), snap, slot));
-    return title.max(branch);
+    let missing = slot.worktree.prunable.then(|| {
+        return NAME_LEFT + MARK_W + text_width(ui, MISSING, NAME_FONT) + END_GAP;
+    });
+    return title.max(branch).max(missing.unwrap_or_default());
 }
 
 /// The tooltip of a stash: its full message, its branch, and what a drag does.
@@ -1237,14 +1269,20 @@ fn title_end(ui: &egui::Ui, label: Option<&str>, button_w: f32) -> f32 {
 }
 
 /// Draws the name of a title, which stops before `end`.
-fn title_name(ui: &mut egui::Ui, title: &Title, name: &str, end: f32) -> egui::Response {
+fn title_name(
+    ui: &mut egui::Ui,
+    title: &Title,
+    name: &str,
+    color: Color32,
+    end: f32,
+) -> egui::Response {
     let rect = title.rect;
     let place = rect
         .with_min_x(rect.left() + TITLE_GAP)
         .with_max_x(rect.right() - end);
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let mut line = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(layout));
-    let text = RichText::new(name).size(BADGE_FONT).weak();
+    let text = RichText::new(name).size(BADGE_FONT).color(color);
     return line.add(egui::Label::new(text).selectable(false).truncate());
 }
 
@@ -1356,6 +1394,30 @@ mod tests {
         assert_eq!(drag_to(main, spike), (None, [0, 2, 1]));
         assert_eq!(drag_to(remote, fix), (None, [0, 0, 1]));
         assert_eq!(drag_to(fix, fix).0, None, "on itself");
+    }
+
+    #[test]
+    fn a_missing_worktree_keeps_its_branch_under_a_message_with_a_prune() {
+        let mut snap = snapshot();
+        snap.items
+            .push(item("refs/heads/login", ItemKind::Worktree, Some(2)));
+        let missing = snap.worktrees[2].path.clone();
+        let mut shown = window(snap);
+        let tops = ["gone", MISSING, "login", SHELF_TITLE].map(|text| return shown.center(text).y);
+        assert!(tops.is_sorted(), "{tops:?}");
+        assert_eq!(shown.rects("prune").len(), 1);
+        let (start, title) = (shown.center("fix"), shown.center("gone"));
+        shown.drag(start, title);
+        assert_eq!(shown.rects("switch").len(), 2, "not without a folder");
+        shown.release(title);
+        assert_eq!(shown.state_mut().answers(), []);
+        shown.click_text("prune");
+        let pruned = ProjectAction::Prune(missing);
+        assert_eq!(shown.state_mut().answers(), [pruned]);
+        let mut locked = snapshot();
+        locked.worktrees[2].locked = true;
+        let window = window(locked);
+        assert!(window.has_text(MISSING) && !window.has_text("prune"));
     }
 
     #[test]
@@ -1534,8 +1596,9 @@ mod tests {
             [
                 (WorktreeIndex::MAIN, Some(item_key("refs/heads/main"))),
                 (WorktreeIndex::new(1), Some(item_key("/wt/spike"))),
+                (WorktreeIndex::new(2), None),
             ],
-            "a missing worktree has no slot"
+            "a missing worktree keeps its slot"
         );
         assert_eq!(
             keys(&found.shelf),
@@ -1892,11 +1955,9 @@ mod tests {
     }
 
     #[test]
-    fn title_of_the_main_worktree_prunes_and_the_one_of_origin_moves() {
+    fn title_of_origin_moves() {
         let snap = snapshot();
         let mut window = window(snapshot());
-        window.click_text("prune 1");
-        assert_eq!(window.state_mut().answers(), [ProjectAction::Prune]);
         let origin = window.center("origin branches");
         window.move_to(origin);
         assert!(!window.has_text("edit url"), "no word");

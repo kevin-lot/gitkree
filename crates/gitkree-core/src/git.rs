@@ -6,7 +6,10 @@ use std::collections::{
     HashSet,
 };
 use std::hash::BuildHasher;
-use std::path::PathBuf;
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use git2::{
     BranchType,
@@ -353,6 +356,7 @@ pub struct WorktreeInfo {
     /// "main" for the main worktree, or the git name of the worktree.
     pub name: WorktreeName,
     pub path: WorktreePath,
+    /// The folder is missing. The worktree keeps its branch until git forgets it.
     pub prunable: bool,
     /// The rebase that is in progress. The HEAD has no branch then.
     pub rebasing: Option<Rebasing>,
@@ -739,7 +743,12 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         match main.find_worktree(name) {
             Err(_) => {}
             Ok(worktree) => {
-                out.push(worktree_info(WorktreeName::new(name), &worktree));
+                let git_folder = main.commondir().join("worktrees").join(name);
+                out.push(worktree_info(
+                    WorktreeName::new(name),
+                    &worktree,
+                    &git_folder,
+                ));
             }
         }
     }
@@ -987,7 +996,8 @@ fn walk(
     });
 }
 
-fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
+/// Reads a linked worktree. `git_folder` is its place in the `.git` folder: it stays when the folder is missing.
+fn worktree_info(name: WorktreeName, worktree: &Worktree, git_folder: &Path) -> WorktreeInfo {
     let prunable = worktree.validate().is_err();
     let mut info = WorktreeInfo {
         name,
@@ -1000,16 +1010,17 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
         rebasing: None,
         versus_main: None,
     };
-    if !prunable {
-        match Repository::open_from_worktree(worktree) {
-            Err(_) => {}
-            Ok(repo) => {
-                let head = head_info(&repo);
-                info.head = head.oid;
-                info.branch = head.branch;
-                info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
-                info.rebasing = resolve::rebasing(&repo);
-            }
+    // Without its folder, libgit2 does not open the worktree itself
+    let opened =
+        Repository::open_from_worktree(worktree).or_else(|_| return Repository::open(git_folder));
+    match opened {
+        Err(_) => {}
+        Ok(repo) => {
+            let head = head_info(&repo);
+            info.head = head.oid;
+            info.branch = head.branch;
+            info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
+            info.rebasing = resolve::rebasing(&repo);
         }
     }
     return info;
@@ -1347,6 +1358,35 @@ mod tests {
             behind: 1,
         };
         assert_eq!(distances, [None, Some(feature)]);
+    }
+
+    #[test]
+    fn load_keeps_the_branch_of_a_worktree_whose_folder_is_missing() {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let root = repo
+            .commit(Some("HEAD"), &author, &author, "root", &tree, &[])
+            .unwrap();
+        let folder = dir.path().join("linked");
+        // The branch of the new worktree has its name
+        repo.worktree("linked", &folder, None).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
+        let missing = &snap.worktrees[1];
+        assert!(missing.prunable);
+        assert_eq!(missing.branch, Some(branch_name("linked")));
+        assert_eq!(missing.head, Some(root));
+        assert!(missing.changes.is_empty());
+        let held = snap
+            .items
+            .iter()
+            .find(|item| return item.name == "linked")
+            .unwrap();
+        assert_eq!(held.worktree, Some(WorktreeIndex::new(1)));
     }
 
     #[test]

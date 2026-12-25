@@ -23,13 +23,11 @@ What the app does not do, and why.
   winit does not give this gesture. A click or a move stops it.
 - A change to a file of a worktree can take 5 seconds to show (`CHECK_INTERVAL` in
   `crates/gitkree/src/worker.rs`), and it shows only when the window has the focus. The watcher sees
-  only the `.git` folder.
+  only the `.git` folder. This is also the case of the folder of a worktree that is deleted.
 - The uncommitted changes of a repository without a commit have no row: there is no commit to link
   them to.
 - A worktree that the app cannot read has no row of uncommitted changes, and no error. This is also
   the case of a folder that has no `.git` (`core.worktree`).
-- A worktree that is deleted without `git worktree remove` stays in the sidebar until the next
-  change in the `.git` folder: the watcher sees only this folder.
 - When the system refuses to watch a `.git` folder (the limit of inotify, some network folders),
   the app writes it on the terminal only. Start the app again to see the changes.
 - The switch of a branch does not run the git hooks, and does not update the submodules. It is refused
