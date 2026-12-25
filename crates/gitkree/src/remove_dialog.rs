@@ -143,7 +143,7 @@ mod tests {
                 name: WorktreeName::new("linked".to_owned()),
                 path: WorktreePath::new("/linked"),
                 prunable: false,
-                rebasing: None,
+                progress: None,
                 versus_main: None,
             }],
         };

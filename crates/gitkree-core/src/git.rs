@@ -59,7 +59,7 @@ use crate::positions::{
 use crate::push;
 use crate::resolve::{
     self,
-    Rebasing,
+    Progress,
 };
 use crate::settings::{
     self,
@@ -220,7 +220,7 @@ pub struct RepoSnapshot {
     pub stashes: Vec<Stash>,
     /// true if the history stops at `max_commits`.
     pub truncated: bool,
-    /// The worktrees with changes that are not committed, or with a rebase in progress.
+    /// The worktrees with changes that are not committed, or with an operation in progress.
     pub uncommitted: Vec<Uncommitted>,
     /// Index 0 = main worktree.
     pub worktrees: Vec<WorktreeInfo>,
@@ -356,21 +356,21 @@ pub struct WorktreeInfo {
     /// "main" for the main worktree, or the git name of the worktree.
     pub name: WorktreeName,
     pub path: WorktreePath,
+    /// The operation that is in progress. The HEAD has no branch during a rebase.
+    pub progress: Option<Progress>,
     /// The folder is missing. The worktree keeps its branch until git forgets it.
     pub prunable: bool,
-    /// The rebase that is in progress. The HEAD has no branch then.
-    pub rebasing: Option<Rebasing>,
     /// The distance of the HEAD of this worktree to the HEAD of the main worktree. None for the main
     /// worktree, and when a HEAD is missing.
     pub versus_main: Option<Divergence>,
 }
 
 impl WorktreeInfo {
-    /// Tells if the graph has a row for its changes, or for its rebase: the user must continue it. Without the folder,
+    /// Tells if the graph has a row for its changes, or for its operation: the user must continue it. Without the folder,
     /// nothing can.
     #[must_use]
     pub const fn has_row(&self) -> bool {
-        return !self.prunable && (!self.changes.is_empty() || self.rebasing.is_some());
+        return !self.prunable && (!self.changes.is_empty() || self.progress.is_some());
     }
 
     /// The branch of the worktree, or "detached HEAD". None in a repository without a commit.
@@ -387,7 +387,7 @@ impl WorktreeInfo {
     #[must_use]
     pub fn held_branch(&self) -> Option<&BranchName> {
         let rebased = self
-            .rebasing
+            .progress
             .as_ref()
             .and_then(|found| return found.branch.as_ref());
         return self.branch.as_ref().or(rebased);
@@ -435,6 +435,14 @@ struct Refs {
 /// When `project` is not in a repository.
 pub fn common_folder(project: &ProjectPath) -> Result<GitFolder, OpenError> {
     return open_main(project).map(|repo| return GitFolder::new(repo.commondir()));
+}
+
+/// The branch of HEAD. A detached HEAD has none.
+pub(crate) fn head_branch(head: &Reference<'_>) -> Option<BranchName> {
+    if !head.is_branch() {
+        return None;
+    }
+    return BranchName::new(head.shorthand().ok().or_none()?).ok();
 }
 
 /// Reads the repository that contains `project`. The history stops at `max_commits`.
@@ -610,7 +618,7 @@ pub fn short_id(oid: Oid) -> String {
     return oid.to_string().chars().take(8).collect();
 }
 
-/// The worktrees that have changes or a rebase in progress, with their last commit. The changes before the first commit
+/// The worktrees that have changes or an operation in progress, with their last commit. The changes before the first commit
 /// of a repository have no row: the graph has no commit to link them to.
 fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
     return worktrees
@@ -736,7 +744,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         head: main_head.oid,
         locked: false,
         prunable: false,
-        rebasing: resolve::rebasing(main),
+        progress: resolve::progress(main),
         versus_main: None,
     }];
 
@@ -792,14 +800,6 @@ where
         next = commit.parents.first().copied();
     }
     return chain;
-}
-
-/// The branch of HEAD. A detached HEAD has none.
-fn head_branch(head: &Reference<'_>) -> Option<BranchName> {
-    if !head.is_branch() {
-        return None;
-    }
-    return BranchName::new(head.shorthand().ok().or_none()?).ok();
 }
 
 fn head_info(repo: &Repository) -> HeadInfo {
@@ -1011,7 +1011,7 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree, git_folder: &Path) -> 
         head: None,
         locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
         prunable,
-        rebasing: None,
+        progress: None,
         versus_main: None,
     };
     // Without its folder, libgit2 does not open the worktree itself
@@ -1024,7 +1024,7 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree, git_folder: &Path) -> 
             info.head = head.oid;
             info.branch = head.branch;
             info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
-            info.rebasing = resolve::rebasing(&repo);
+            info.progress = resolve::progress(&repo);
         }
     }
     return info;
@@ -1047,6 +1047,7 @@ mod tests {
         branch_name,
         ref_name,
     };
+    use crate::resolve::Operation;
 
     fn branch(full: &str, tip: u8) -> Branch {
         let full = ref_name(full);
@@ -1198,19 +1199,20 @@ mod tests {
     }
 
     #[test]
-    fn has_row_needs_the_folder_and_a_change_or_a_rebase() {
+    fn has_row_needs_the_folder_and_a_change_or_an_operation() {
         let mut worktree = worktree("linked", None, Some(1));
         assert!(!worktree.has_row(), "no change");
-        worktree.rebasing = Some(Rebasing {
+        worktree.progress = Some(Progress {
             branch: None,
             commit: None,
             number: 1,
-            onto: "main".to_owned(),
+            onto: None,
+            operation: Operation::Revert,
             total: 2,
         });
         assert!(worktree.has_row());
         worktree.prunable = true;
-        assert!(!worktree.has_row(), "nothing can continue the rebase");
+        assert!(!worktree.has_row(), "nothing can continue the revert");
     }
     #[test]
     fn items_are_sorted_and_a_checked_out_branch_is_a_worktree() {
@@ -1596,7 +1598,7 @@ mod tests {
             head: head.map(oid),
             locked: false,
             prunable: false,
-            rebasing: None,
+            progress: None,
             versus_main: None,
         };
     }

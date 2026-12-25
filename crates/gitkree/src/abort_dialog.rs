@@ -58,25 +58,20 @@ impl Content for AbortDialog {
 }
 
 /// What comes back.
-const fn back_text(order: &Order) -> &'static str {
-    match order {
-        Order::AbortRebase(_) | Order::ContinueRebase(_) | Order::StartRebase(..) => {
-            return "The branch goes back to its last commit before the rebase.";
-        }
-        Order::AbortStash(..) | Order::ApplyStash(..) => {
-            return "The files go back to the last commit. The stash stays.";
-        }
-    }
+fn back_text(order: &Order) -> String {
+    return order.operation().map_or_else(
+        || return "The files go back to the last commit. The stash stays.".to_owned(),
+        |operation| {
+            let name = operation.name();
+            return format!("The branch goes back to its last commit before the {name}.");
+        },
+    );
 }
 
 /// What does not go away.
 const fn stays_text(order: &Order) -> &'static str {
-    match order {
-        Order::AbortRebase(_) | Order::ContinueRebase(_) | Order::StartRebase(..) => {
-            return "The files that git does not track stay.";
-        }
-        Order::AbortStash(..) | Order::ApplyStash(..) => {
-            return "The files that git does not track stay, without the ones of the stash.";
-        }
+    match order.operation() {
+        None => return "The files that git does not track stay, without the ones of the stash.",
+        Some(_) => return "The files that git does not track stay.",
     }
 }

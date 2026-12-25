@@ -21,7 +21,7 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
-use gitkree_core::resolve::Rebasing;
+use gitkree_core::resolve::Progress;
 use gitkree_core::stash::Stash;
 use gitkree_exit::OrNone as _;
 use jiff::Timestamp;
@@ -374,10 +374,10 @@ fn badge_button(
 /// The texts on the right of the branch of a worktree: its changes, then its distance to its upstream.
 fn branch_badges(snap: &RepoSnapshot, slot: &Slot<'_>) -> Vec<Badge> {
     // The branch of a rebase does not move before the end: its distance is old
-    match &slot.worktree.rebasing {
+    match slot.worktree.progress.as_ref().and_then(Progress::place) {
         None => {}
-        Some(rebase) => {
-            let text = format!("{} {} / {}", icons::CONFLICT, rebase.number, rebase.total);
+        Some([number, total]) => {
+            let text = format!("{} {number} / {total}", icons::CONFLICT);
             return vec![Badge::warning(text)];
         }
     }
@@ -649,6 +649,14 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     };
 }
 
+fn progress_hint(progress: &Progress) -> String {
+    let name = progress.operation.title();
+    return progress.place().map_or_else(
+        || return format!("{name} in progress"),
+        |[number, total]| return format!("{name} in progress: commit {number} of {total}"),
+    );
+}
+
 /// The badge that forgets a worktree whose folder is missing. git keeps a locked one.
 fn prune_badge(worktree: &WorktreeInfo) -> Option<Badge> {
     return (worktree.prunable && !worktree.locked).then(|| {
@@ -739,13 +747,6 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
         word: "pull first",
         action: ProjectAction::Pull(order),
     });
-}
-
-fn rebase_hint(rebase: &Rebasing) -> String {
-    return format!(
-        "Rebase in progress: commit {} of {}",
-        rebase.number, rebase.total
-    );
 }
 
 /// The section of a remote: its title, then its branches.
@@ -1013,7 +1014,7 @@ fn slot_hint(slot: &Slot<'_>) -> String {
             slot.worktree.path,
             missing_hint(slot.worktree)
         )),
-        slot.worktree.rebasing.as_ref().map(rebase_hint),
+        slot.worktree.progress.as_ref().map(progress_hint),
         conflicts_hint(slot.worktree),
         changes_hint(slot.worktree),
         upstream,
@@ -1328,6 +1329,8 @@ mod tests {
     use gitkree_core::graph;
     use gitkree_core::settings::Settings;
     use gitkree_core::stash::Order;
+
+    use gitkree_core::resolve::Operation;
 
     use super::*;
     use crate::commit_menu;
@@ -1805,11 +1808,12 @@ mod tests {
                 .collect::<Vec<_>>();
         };
         assert_eq!(text(&snap), [format!("{} 1", icons::CONFLICT)]);
-        snap.worktrees[1].rebasing = Some(Rebasing {
+        snap.worktrees[1].progress = Some(Progress {
             branch: None,
             commit: None,
             number: 2,
-            onto: "shop".to_owned(),
+            onto: Some("shop".to_owned()),
+            operation: Operation::Rebase,
             total: 3,
         });
         assert_eq!(text(&snap), [format!("{} 2 / 3", icons::CONFLICT)]);
@@ -1997,7 +2001,7 @@ mod tests {
             name: WorktreeName::new(name.to_owned()),
             path: WorktreePath::new(format!("/wt/{name}")),
             prunable,
-            rebasing: None,
+            progress: None,
             versus_main: None,
         };
     }

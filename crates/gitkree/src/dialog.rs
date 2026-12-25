@@ -221,6 +221,8 @@ mod tests {
         tag,
     };
 
+    use gitkree_core::resolve::Operation;
+
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
@@ -298,7 +300,7 @@ mod tests {
     fn enter_confirms_only_what_a_frame_showed() {
         let folder = WorktreePath::new("/wt/shop-cart");
         let order = reset_order();
-        let abort = resolve::Order::AbortRebase(folder.clone());
+        let abort = resolve::Order::Abort(folder.clone(), Operation::Rebase);
         let cases = [
             (
                 Topic::Abort(abort.clone()),
