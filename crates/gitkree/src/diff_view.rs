@@ -24,11 +24,19 @@ use gitkree_core::file_diff::{
     Line,
     LineKind,
 };
+use gitkree_core::file_history::Version;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_exit::OrNone as _;
 use serde::{
     Deserialize,
     Serialize,
 };
 
+use crate::blame_column::{
+    self,
+    Column,
+    FileBlame,
+};
 use crate::theme;
 
 const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
@@ -57,6 +65,18 @@ pub(crate) enum DiffMode {
     Unified,
 }
 
+/// How to show a diff.
+pub(crate) struct DiffLook<'view> {
+    /// The column of the authors, when the user wants it.
+    pub blame: Option<&'view FileBlame>,
+    /// Shows the lines that only change their place in gray.
+    pub dims_moved: bool,
+    /// The change of the file.
+    pub kind: ChangeKind,
+    pub mode: DiffMode,
+    pub snap: &'view RepoSnapshot,
+}
+
 /// A diff, ready to show.
 pub(crate) struct DiffText {
     /// The characters of the longest line, without the titles of the hunks. It keeps the horizontal
@@ -70,6 +90,11 @@ pub(crate) struct DiffText {
 }
 
 impl DiffText {
+    /// The diff has lines to show, not a reason.
+    pub(crate) const fn has_lines(&self) -> bool {
+        return matches!(self.diff, FileDiff::Text(_));
+    }
+
     pub(crate) fn new(diff: FileDiff) -> Self {
         let lines = match &diff {
             FileDiff::Binary
@@ -93,42 +118,35 @@ impl DiffText {
         };
     }
 
-    /// Shows the diff, or why there is no text. `kind` is the change of the file. `dims_moved` shows the lines that
-    /// only change their place in gray.
-    pub(crate) fn show(
-        &self,
-        ui: &mut egui::Ui,
-        kind: ChangeKind,
-        mode: DiffMode,
-        dims_moved: bool,
-    ) {
+    /// Shows the diff, or why there is no text. Gives the commit that the user clicks in the column of the authors.
+    pub(crate) fn show(&self, ui: &mut egui::Ui, look: &DiffLook<'_>) -> Option<Version> {
         let text = match &self.diff {
             FileDiff::Binary => {
                 ui.label(RichText::new("Binary file: there is no text to show.").weak());
-                return;
+                return None;
             }
             FileDiff::NewType => {
                 let reason = "The file has a new type: a link becomes a file, or a file a link.";
                 ui.label(RichText::new(reason).weak());
-                return;
+                return None;
             }
             FileDiff::Repository => {
                 ui.label(RichText::new("This folder is a different git repository.").weak());
-                return;
+                return None;
             }
             FileDiff::SameText => {
-                ui.label(RichText::new(same_text_reason(kind)).weak());
-                return;
+                ui.label(RichText::new(same_text_reason(look.kind)).weak());
+                return None;
             }
             FileDiff::Text(text) => text,
             FileDiff::TooLarge => {
                 ui.label(RichText::new("The file is too large to show its diff.").weak());
-                return;
+                return None;
             }
             FileDiff::Whitespace => {
                 let reason = "Only the whitespace changes. Show the whitespace to see the diff.";
                 ui.label(RichText::new(reason).weak());
-                return;
+                return None;
             }
         };
         if text.is_cut {
@@ -143,34 +161,55 @@ impl DiffText {
             let columns = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
             return (columns + END_CHARS) * char_width;
         });
+        let column = look.blame.map(|blame| {
+            return Column::new(look.snap, blame.state.ready(), &text.lines);
+        });
+        let column_w = column.as_ref().map_or(0.0, |_| return blame_column::WIDTH);
+        let mut clicked = None;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let area = egui::ScrollArea::both().auto_shrink([false, false]);
-        match mode {
+        match look.mode {
             DiffMode::Split => {
-                let left = ui.cursor().left();
+                let left = ui.cursor().left() + column_w;
                 area.show_rows(ui, ROW_H, self.split.len(), |list, range| {
-                    let rows = self.split.get(range).unwrap_or_default();
                     let view = SplitView {
                         char_width,
-                        dims_moved,
+                        column: column.as_ref(),
+                        dims_moved: look.dims_moved,
                         left,
                         lines: &text.lines,
-                        width: list.available_width(),
+                        width: list.available_width() - column_w,
                     };
-                    view.show(list, rows, view.row_width(text_width, title_width));
+                    let width = column_w + view.row_width(text_width, title_width);
+                    clicked = view.show(list, &self.split, range, width);
                 });
             }
             DiffMode::Unified => {
                 area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
-                    let width = (MARGIN_CHARS * char_width + text_width.max(title_width))
-                        .max(list.available_width());
-                    for line in text.lines.get(range).unwrap_or_default() {
-                        let look = LineLook::new(list.visuals(), line, dims_moved);
-                        line_row(list, line, &look, width, char_width);
+                    let texts_w = MARGIN_CHARS * char_width + text_width.max(title_width);
+                    let width = (column_w + texts_w).max(list.available_width());
+                    for (at, line) in text
+                        .lines
+                        .iter()
+                        .enumerate()
+                        .take(range.end)
+                        .skip(range.start)
+                    {
+                        let size = Vec2::new(width, ROW_H);
+                        let (rect, _) = list.allocate_exact_size(size, Sense::hover());
+                        let middle = rect.left() + column_w;
+                        let author = rect.with_max_x(middle);
+                        let chosen = column
+                            .as_ref()
+                            .and_then(|shown| return shown.show(list, author, at, range.start));
+                        clicked = clicked.take().or(chosen);
+                        let colors = LineLook::new(list.visuals(), line, look.dims_moved);
+                        line_row(list, rect.with_min_x(middle), line, &colors, char_width);
                     }
                 });
             }
         }
+        return clicked;
     }
 }
 
@@ -234,8 +273,10 @@ struct SplitRow {
 /// their texts do.
 struct SplitView<'view> {
     char_width: f32,
+    /// The authors of the lines, on the left of the two sides.
+    column: Option<&'view Column<'view>>,
     dims_moved: bool,
-    /// The left side of the view on the screen.
+    /// The left side of the texts on the screen.
     left: f32,
     lines: &'view [Line],
     width: f32,
@@ -292,17 +333,25 @@ impl SplitView<'_> {
         return self.width + hidden_text.max(hidden_title).max(0.0);
     }
 
-    /// Draws the rows.
-    fn show(&self, ui: &mut egui::Ui, rows: &[SplitRow], row_width: f32) {
+    /// Draws the `visible` rows, and gives the commit that the user clicks.
+    fn show(
+        &self,
+        ui: &mut egui::Ui,
+        all: &[SplitRow],
+        visible: Range<usize>,
+        row_width: f32,
+    ) -> Option<Version> {
         let size = Vec2::new(row_width, ROW_H);
+        let rows = all.get(visible).unwrap_or_default();
         let rects: Vec<Rect> = rows
             .iter()
             .map(|_| return ui.allocate_exact_size(size, Sense::hover()).0)
             .collect();
+        let column_w = self.column.map_or(0.0, |_| return blame_column::WIDTH);
         // A side after the other: a selection of the text stays in its side
         for side in [Side::Old, Side::New] {
             for (row, rect) in rows.iter().zip(&rects) {
-                let scroll = self.left - rect.left();
+                let scroll = self.left - column_w - rect.left();
                 let shown = Rect::from_min_size(
                     Pos2::new(self.left, rect.top()),
                     Vec2::new(self.width, ROW_H),
@@ -310,6 +359,22 @@ impl SplitView<'_> {
                 self.draw_side(ui, shown, row, side, scroll);
             }
         }
+        let column = self.column.or_none()?;
+        let mut clicked = None;
+        let first = rows.iter().find_map(|row| return row.new).unwrap_or(0);
+        for (row, rect) in rows.iter().zip(&rects) {
+            let at = match row.new {
+                None => continue,
+                Some(at) => at,
+            };
+            let place = Rect::from_min_size(
+                Pos2::new(self.left - column_w, rect.top()),
+                Vec2::new(column_w, ROW_H),
+            );
+            let chosen = column.show(ui, place, at, first);
+            clicked = clicked.take().or(chosen);
+        }
+        return clicked;
     }
 }
 
@@ -366,8 +431,7 @@ fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &Lin
 }
 
 /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
-fn line_row(ui: &mut egui::Ui, line: &Line, look: &LineLook, width: f32, char_width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
+fn line_row(ui: &mut egui::Ui, rect: Rect, line: &Line, look: &LineLook, char_width: f32) {
     let weak = ui.visuals().weak_text_color();
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, look.fill);
@@ -522,7 +586,8 @@ mod tests {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let top = ui.cursor().top();
             let look = LineLook::new(ui.visuals(), &line, false);
-            line_row(ui, &line, &look, 200.0, 8.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(200.0, ROW_H), Sense::hover());
+            line_row(ui, rect, &line, &look, 8.0);
             *height = ui.cursor().top() - top;
         });
         let height = window.state().data;
@@ -532,6 +597,7 @@ mod tests {
     #[test]
     fn row_width_compares_a_title_with_the_two_sides() {
         let view = SplitView {
+            column: None,
             char_width: 1.0,
             dims_moved: false,
             left: 0.0,

@@ -35,6 +35,10 @@ use notify::{
 };
 
 use git2::Oid;
+use gitkree_core::blame::{
+    self,
+    Blame,
+};
 use gitkree_core::changes::{
     self,
     ChangeSet,
@@ -129,6 +133,8 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) enum Request {
     /// Create a worktree of this repository: where it starts, and the folder.
     AddWorktree(ProjectPath, Start, WorktreePath),
+    /// Find the commit of each line of a file of this repository.
+    Blame(ProjectPath, blame::Order),
     /// Commit the staged files of a worktree of this repository.
     Commit(ProjectPath, WorktreePath, commit::Order),
     /// Delete a local branch of this repository: its short name, and the last commit that the user
@@ -206,6 +212,8 @@ pub(crate) enum Request {
 pub(crate) enum Response {
     /// The new worktree of this repository, or the error.
     Added(ProjectPath, Result<AddedWorktree, SwitchError>),
+    /// The commit of each line of a file of this repository, or the error.
+    Blame(ProjectPath, blame::Order, Result<Blame, FilesError>),
     /// The worktrees of the followed repository are read: the text of their files can be different.
     Checked(ProjectPath),
     /// The commit of a worktree of this repository, or the refusal.
@@ -356,6 +364,8 @@ impl Worker {
         let (response_tx, rx) = mpsc::channel::<Response>();
         let watcher = start_watcher(tx.clone());
         let state = State {
+            blame_next: None,
+            is_blaming: false,
             changes: BTreeMap::new(),
             check_at: None,
             ctx,
@@ -387,6 +397,8 @@ impl Drop for Worker {
 }
 
 enum Msg {
+    /// The commits of the lines of a file are found: the project, the file and the result.
+    Blamed(ProjectPath, blame::Order, Result<Blame, FilesError>),
     /// The UI does not use the worker any more.
     Closed,
     /// A commit is at its end: the project, the worktree and the result.
@@ -452,8 +464,17 @@ enum Msg {
     Ui(Request),
 }
 
+/// A file whose lines wait for their commits.
+struct BlameJob {
+    order: blame::Order,
+    project: ProjectPath,
+}
+
 /// What the worker thread keeps between two messages.
 struct State {
+    /// The next file to blame, and its state. libgit2 cannot stop a blame: one runs at a time, and only the last
+    /// request waits.
+    blame_next: Option<BlameJob>,
     /// project -> the changes of its worktrees, at the last load.
     changes: BTreeMap<ProjectPath, Vec<WorktreeChanges>>,
     /// The time of the next read of the worktrees of the followed project.
@@ -462,6 +483,7 @@ struct State {
     followed: Option<ProjectPath>,
     /// Stops the last read of the history of a file.
     history_stop: Arc<AtomicBool>,
+    is_blaming: bool,
     /// The end of the wait for a request of the UI: continuous events must not delay it.
     load_by: Option<Instant>,
     max_commits: usize,
@@ -486,6 +508,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Added(project, result));
             }
+            Request::Blame(project, order) => self.blame(Some(BlameJob { order, project })),
             Request::Commit(project, worktree, order) => self.commit(project, worktree, order),
             Request::DeleteBranch(project, branch, confirmed) => {
                 let result = delete::branch(&project, &branch, confirmed);
@@ -576,6 +599,29 @@ impl State {
             Request::Tag(project, order) => self.tag(project, order, commands),
             Request::Undo(project, order) => self.undo(project, order, commands),
         }
+    }
+
+    /// Starts the next blame in a thread of its own, when no other one is running. A new one takes the place of the
+    /// one that waits.
+    fn blame(&mut self, new: Option<BlameJob>) {
+        self.blame_next = new.or_else(|| return self.blame_next.take());
+        let job = match self.blame_next.take_if(|_| return !self.is_blaming) {
+            None => return,
+            Some(job) => job,
+        };
+        let BlameJob { order, project } = job;
+        let (folder, wanted) = (project.clone(), order.clone());
+        self.is_blaming = self.start(
+            project.clone(),
+            "gitkree-blame",
+            move || {
+                let result = blame::read(&folder, &wanted);
+                return Msg::Blamed(folder, wanted, result);
+            },
+            |error| {
+                return Response::Blame(project, order, Err(FilesError::Start(error)));
+            },
+        );
     }
 
     /// Reads the worktrees of the followed project, and loads the project when a change is new.
@@ -765,6 +811,11 @@ impl State {
 
     fn handle(&mut self, message: Msg) {
         match message {
+            Msg::Blamed(project, order, result) => {
+                self.is_blaming = false;
+                self.blame(None);
+                self.reply(Response::Blame(project, order, result));
+            }
             // The loop stops before
             Msg::Closed => {}
             Msg::Committed(project, worktree, result) => {
@@ -954,8 +1005,8 @@ impl State {
     }
 
     /// Runs a job in a thread of its own, which sends its end to the worker. When the thread does not start,
-    /// the UI gets the response of `refused`.
-    fn start<F, R>(&self, project: ProjectPath, name: &str, job: F, refused: R)
+    /// the UI gets the response of `refused`. Tells if the thread starts.
+    fn start<F, R>(&self, project: ProjectPath, name: &str, job: F, refused: R) -> bool
     where
         F: FnOnce() -> Msg + Send + 'static,
         R: FnOnce(RunError) -> Response,
@@ -968,8 +1019,11 @@ impl State {
             drop(messages.send(Msg::Ran(project, git_command::take())));
         });
         match started {
-            Err(error) => self.reply(refused(RunError::Start(error))),
-            Ok(_) => {}
+            Err(error) => {
+                self.reply(refused(RunError::Start(error)));
+                return false;
+            }
+            Ok(_) => return true,
         }
     }
 
@@ -1050,6 +1104,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         }
         Request::Commit(..)
         | Request::DeleteOnRemote(..)
+        | Request::Blame(..)
         | Request::Diff(..)
         | Request::Fetch(_)
         | Request::FileHistory(..)
@@ -1262,6 +1317,7 @@ mod tests {
                 let left = end.saturating_duration_since(Instant::now());
                 match self.worker.rx.recv_timeout(left).unwrap() {
                     Response::Added(..)
+                    | Response::Blame(..)
                     | Response::Checked(_)
                     | Response::Committed(..)
                     | Response::DeletePlanned(..)
@@ -1317,6 +1373,7 @@ mod tests {
                     }
                     Ok(
                         Response::Added(..)
+                        | Response::Blame(..)
                         | Response::Checked(_)
                         | Response::Committed(..)
                         | Response::DeletePlanned(..)
@@ -1357,6 +1414,31 @@ mod tests {
         fn wait_until_quiet(&self) {
             while self.worker.rx.recv_timeout(QUIET).is_ok() {}
         }
+    }
+
+    #[test]
+    fn a_blame_that_waits_gives_its_place_to_the_last_one() {
+        let project = Project::loaded();
+        let commit = project.repo.head().unwrap().target().unwrap();
+        let orders = ["a", "b", "c"].map(|name| {
+            return blame::Order {
+                source: blame::Source::Commit,
+                start: file_history::Start {
+                    commit,
+                    path: RepoFilePath::new(name),
+                },
+            };
+        });
+        for order in orders.clone() {
+            project.worker.send(Request::Blame(project.path(), order));
+        }
+        let last = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| {
+            return matches!(response, Response::Blame(_, order, Ok(_)) if Some(order) == orders.last());
+        });
+        assert!(last.is_some());
     }
 
     #[test]
@@ -1434,6 +1516,7 @@ mod tests {
         while let Ok(response) = project.worker.rx.recv_timeout(QUIET) {
             match response {
                 Response::Added(..)
+                | Response::Blame(..)
                 | Response::Checked(_)
                 | Response::Committed(..)
                 | Response::DeletePlanned(..)
@@ -1784,6 +1867,7 @@ mod tests {
                 plan
             }
             Response::Added(..)
+            | Response::Blame(..)
             | Response::Checked(_)
             | Response::Committed(..)
             | Response::DeletePlanned(..)
@@ -2067,6 +2151,7 @@ mod tests {
             loop {
                 match project.worker.rx.recv_timeout(TIMEOUT).unwrap() {
                     Response::Added(..)
+                    | Response::Blame(..)
                     | Response::Checked(_)
                     | Response::Committed(..)
                     | Response::DeletePlanned(..)

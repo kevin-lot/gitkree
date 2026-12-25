@@ -67,6 +67,10 @@ struct Visit {
     version: Option<Version>,
 }
 
+pub(crate) fn has_file(commit: &Commit<'_>, path: &RepoFilePath) -> Result<bool, FilesError> {
+    return entry(commit, path).map(|found| return found.is_some());
+}
+
 /// Gives the commits that change the file, the last one first. A new name does not end the history. It reads
 /// `max_commits` commits at most, and it ends early after `stop`.
 ///
@@ -102,6 +106,39 @@ pub fn read(
         );
     }
     return Ok(versions);
+}
+
+/// The change of a file in a commit that changes it, compared to the first parent.
+pub(crate) fn version(
+    project: &ProjectPath,
+    commit: &Commit<'_>,
+    path: &RepoFilePath,
+) -> Result<Version, FilesError> {
+    let is_here = has_file(commit, path).or_error()?;
+    let is_before = commit.parent(0).map_or_else(
+        |_| return Ok(false),
+        |parent| return has_file(&parent, path),
+    );
+    let is_new = is_here && !is_before.or_error()?;
+    let old_name = is_new
+        .then(|| return old_path(project, commit.id(), path))
+        .transpose()
+        .or_error()?
+        .flatten();
+    let kind = match (is_here, is_new, &old_name) {
+        (false, _, _) => ChangeKind::Deleted,
+        (true, false, _) => ChangeKind::Modified,
+        (true, true, None) => ChangeKind::Added,
+        (true, true, Some(_)) => ChangeKind::Renamed,
+    };
+    return Ok(Version {
+        commit: commit.id(),
+        file: ChangedFile {
+            kind,
+            old_path: old_name,
+            path: path.clone(),
+        },
+    });
 }
 
 /// The file in a commit. None when the commit does not have it.
@@ -168,42 +205,26 @@ fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, F
         // A parent without the file counts too: an older commit can delete a file that comes back
         parents.push(step(&parent, &at.path));
     }
-    let old_name = match (here, is_in_first) {
-        (None, false) => {
-            return Ok(Visit {
-                parents,
-                version: None,
-            });
-        }
-        (None | Some(_), true) => None,
-        (Some(_), false) => old_path(project, at.commit, &at.path).or_error()?,
-    };
+    if here.is_none() && !is_in_first {
+        return Ok(Visit {
+            parents,
+            version: None,
+        });
+    }
+    let found = version(project, &commit, &at.path).or_error()?;
     // The first parent has the file with its old name
-    match (&old_name, parents.first_mut()) {
+    match (&found.file.old_path, parents.first_mut()) {
         (None, _) | (_, None) => {}
         (Some(name), Some(parent)) => parent.path.clone_from(name),
     }
-    let kind = match (here, is_in_first, &old_name) {
-        (None, _, _) => ChangeKind::Deleted,
-        (Some(_), true, _) => ChangeKind::Modified,
-        (Some(_), false, None) => ChangeKind::Added,
-        (Some(_), false, Some(_)) => ChangeKind::Renamed,
-    };
     return Ok(Visit {
         parents,
-        version: Some(Version {
-            commit: at.commit,
-            file: ChangedFile {
-                kind,
-                old_path: old_name,
-                path: at.path.clone(),
-            },
-        }),
+        version: Some(found),
     });
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
@@ -215,25 +236,46 @@ mod tests {
     const TEXT: &str = "a text\nthat is long enough\nfor the search of the renamed files\n";
 
     /// A repository where each commit is one second after the one before.
-    struct TestProject {
-        dir: TempDir,
+    pub(crate) struct TestProject {
+        pub dir: TempDir,
     }
 
     impl TestProject {
         /// Commits all the files.
-        fn commit(&self, title: &str) {
+        pub(crate) fn commit(&self, title: &str) {
             self.git(&["add", "--all"]);
             self.git(&["commit", "-q", "--allow-empty", "-m", title]);
         }
 
         /// Writes a file and commits it.
-        fn commit_file(&self, title: &str, name: &str, text: &str) {
+        pub(crate) fn commit_file(&self, title: &str, name: &str, text: &str) {
             fs::write(self.dir.path().join(name), text).unwrap();
             self.commit(title);
         }
 
-        fn git(&self, words: &[&str]) {
+        pub(crate) fn git(&self, words: &[&str]) {
             assert!(self.is_done(words), "git {words:?}");
+        }
+
+        pub(crate) fn new() -> Self {
+            let test = Self {
+                dir: TempDir::new().unwrap(),
+            };
+            test.git(&["init", "-q", "-b", "main"]);
+            return test;
+        }
+
+        pub(crate) fn project(&self) -> ProjectPath {
+            return ProjectPath::new(self.dir.path());
+        }
+
+        pub(crate) fn start(&self, commit: &str, path: &str) -> Start {
+            let repo = Repository::open(self.dir.path()).unwrap();
+            let commit = repo.revparse_single(commit).unwrap().id();
+            return Start {
+                commit,
+                path: RepoFilePath::new(Path::new(path)),
+            };
         }
 
         /// The title of each commit, and the kind of its change.
@@ -271,27 +313,6 @@ mod tests {
                 .unwrap()
                 .status
                 .success();
-        }
-
-        fn new() -> Self {
-            let test = Self {
-                dir: TempDir::new().unwrap(),
-            };
-            test.git(&["init", "-q", "-b", "main"]);
-            return test;
-        }
-
-        fn project(&self) -> ProjectPath {
-            return ProjectPath::new(self.dir.path());
-        }
-
-        fn start(&self, commit: &str, path: &str) -> Start {
-            let repo = Repository::open(self.dir.path()).unwrap();
-            let commit = repo.revparse_single(commit).unwrap().id();
-            return Start {
-                commit,
-                path: RepoFilePath::new(Path::new(path)),
-            };
         }
     }
 

@@ -91,6 +91,8 @@ impl ChangeSet {
 /// Why the changed files cannot be read.
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
+    #[error("cannot find the commit of each line: {}", .0.message())]
+    Blame(#[source] git2::Error),
     #[error("cannot compare the commit with its parent: {}", .0.message())]
     Compare(#[source] git2::Error),
     #[error("cannot compare the files of the worktree with the last commit: {}", .0.message())]

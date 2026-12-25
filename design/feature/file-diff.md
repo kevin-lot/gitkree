@@ -27,7 +27,8 @@ The app keeps each choice for the other files, and after a restart.
 | Moved lines | Shows in gray the lines that only change their place. |
 | All the file | Shows all the lines of the file. |
 
-The clock opens the [history of the file](#history-of-the-file). The app does not keep it after a restart.
+The person shows the [commit of each line](#commit-of-each-line): the app also keeps this choice. The clock opens the
+[history of the file](#history-of-the-file), which does not stay open after a restart.
 
 ### History of the file
 The clock shows the commits that change the file, above its diff: title, author and age, the last one first.
@@ -39,6 +40,18 @@ The clock shows the commits that change the file, above its diff: title, author 
 - The list has only the commits that the app loaded.
 - Another file has its own history: the list starts again. The history closes with the diff.
 - The list is read-only: it does not put an old version back.
+
+### Commit of each line
+The person opens a column on the left of the diff, as `git blame`: the title and the age of the commit that wrote each
+line.
+
+- A group of lines with the same commit has one title, on its first line. The first line on the screen also has it.
+- A click on a title selects the commit and shows its diff of the file, with the name that the file had. A tooltip gives
+  the full title, the author and the age.
+- A deleted line has no commit. A line that is not committed has "Uncommitted".
+- A commit that the app did not load has its short id, and no click.
+- The search follows a file that has a new name, and it has no limit of commits.
+- One search runs at a time: libgit2 cannot stop it. The last file waits, the files between are skipped.
 
 ### Changed characters
 - A deleted line is compared with the added line of its row in Split. Unified shows the same characters.
@@ -59,5 +72,7 @@ libgit2 does not have `git diff --color-moved`: `moved_lines.rs` finds these lin
 Good: the user reads the diff of `app.rs`, then clicks `worker.rs`: the center shows the diff of `worker.rs`.
 
 Good: the user opens the history of `cart.rs`, and presses ↓ to see how each commit changes it.
+
+Good: the user reads a strange line, and clicks its title in the column: the commit explains it.
 
 Bad: the diff hides the list of the files. The user must close it before each file.

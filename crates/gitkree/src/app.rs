@@ -43,6 +43,10 @@ use crate::action::{
     ProjectAction,
     PullOrder,
 };
+use crate::blame_column::{
+    self,
+    FileBlame,
+};
 use crate::button::{
     self,
     CopyText,
@@ -63,6 +67,7 @@ use crate::dialog::{
     Topic,
 };
 use crate::diff_view::{
+    DiffLook,
     DiffMode,
     DiffText,
 };
@@ -127,6 +132,10 @@ use crate::worker::{
     Response,
     SpawnError,
     Worker,
+};
+use gitkree_core::blame::{
+    self,
+    Blame,
 };
 use gitkree_core::changes::{
     ChangeKind,
@@ -631,6 +640,32 @@ impl GitkreeApp {
         self.worker.send(Request::Follow(followed));
     }
 
+    /// Asks the commits of the lines of the diff, when the user wants them and when the last ones are of another text.
+    fn follow_blame(&mut self, snap: &RepoSnapshot) {
+        let wants = self.saved.blame == blame_column::Choice::Shown;
+        let diff = match &mut self.diff {
+            None => return,
+            Some(diff) => diff,
+        };
+        if !wants {
+            diff.blame = None;
+            return;
+        }
+        if !diff.state.ready().is_some_and(DiffText::has_lines) {
+            return;
+        }
+        let order = blame_order(snap, diff);
+        if diff
+            .blame
+            .as_ref()
+            .is_some_and(|blame| return blame.order == order)
+        {
+            return;
+        }
+        diff.blame = Some(FileBlame::new(order));
+        diff.load_blame(&self.worker);
+    }
+
     /// Selects the new commit after a change of its message, when the graph has it.
     fn follow_rewritten(&mut self, snap: &RepoSnapshot) {
         let follow = match self.follow {
@@ -993,6 +1028,7 @@ impl GitkreeApp {
     fn receive(&mut self, response: Response) {
         match response {
             Response::Added(project, result) => self.report(&project, report::added(&result)),
+            Response::Blame(project, order, end) => self.receive_blame(&project, &order, end),
             Response::Checked(project) => self.refresh_diff(&project),
             Response::Committed(project, worktree, result) => {
                 self.receive_committed(&project, worktree, &result);
@@ -1089,6 +1125,25 @@ impl GitkreeApp {
             Response::Undone(project, order, result) => {
                 self.report(&project, report::undone(&order, &result));
             }
+        }
+    }
+
+    /// Gives the commits of the lines to the diff, if it still shows this text.
+    fn receive_blame(
+        &mut self,
+        project: &ProjectPath,
+        order: &blame::Order,
+        result: Result<Blame, FilesError>,
+    ) {
+        let shown = self
+            .diff
+            .as_mut()
+            .filter(|diff| return diff.project == *project)
+            .and_then(|diff| return diff.blame.as_mut())
+            .filter(|blame| return blame.order.as_ref() == Some(order));
+        match shown {
+            None => {}
+            Some(blame) => blame.state = Loaded::of(result),
         }
     }
 
@@ -1519,6 +1574,8 @@ impl GitkreeApp {
             None => {}
             Some(found) => {
                 diff.file = found;
+                // The index can have a new text. The old commits stay on the screen until the new ones come
+                diff.load_blame(&self.worker);
                 self.diff = Some(diff);
                 self.refresh_diff(&snap.path);
             }
@@ -1734,6 +1791,7 @@ impl GitkreeApp {
         shown: bool,
     ) {
         let diff = OpenDiff {
+            blame: None,
             change_set,
             file,
             project: project.clone(),
@@ -1873,6 +1931,13 @@ impl GitkreeApp {
     /// Selects a commit of the history of the file, and shows its diff of the file. The list stays the same.
     fn show_version(&mut self, snap: &RepoSnapshot, version: Version, reveals: bool) {
         let change_set = ChangeSet::Commit(version.commit);
+        // A click on the commit of the diff keeps the place of the scroll
+        let is_shown = self.diff.as_ref().is_some_and(|diff| {
+            return diff.change_set == change_set && diff.file.path == version.file.path;
+        });
+        if is_shown {
+            return;
+        }
         self.marked = Vec::new();
         self.selected = Some(change_set.clone());
         self.reveal_row = snap.graph_row(version.commit);
@@ -2335,6 +2400,7 @@ impl eframe::App for GitkreeApp {
                         let click = diff_panel(panel, &shown, &mut self.saved);
                         self.click_diff(snap, click);
                         self.follow_view();
+                        self.follow_blame(snap);
                         return;
                     }
                     (None | Some(_), _) => {}
@@ -2453,6 +2519,8 @@ struct NextRow {
 
 /// The selected file, and its diff.
 struct OpenDiff {
+    /// The commits of the lines, when the user wants them.
+    blame: Option<FileBlame>,
     change_set: ChangeSet,
     file: ChangedFile,
     project: ProjectPath,
@@ -2478,6 +2546,18 @@ impl OpenDiff {
         }
     }
 
+    /// Asks the worker to find the commit of each line.
+    fn load_blame(&self, worker: &Worker) {
+        match self
+            .blame
+            .as_ref()
+            .and_then(|blame| return blame.order.as_ref())
+        {
+            None => {}
+            Some(order) => worker.send(Request::Blame(self.project.clone(), order.clone())),
+        }
+    }
+
     /// The request that reads this diff.
     fn request(&self) -> Request {
         return Request::Diff(
@@ -2494,6 +2574,8 @@ impl OpenDiff {
 #[serde(default)]
 struct Persisted {
     active: Option<ProjectPath>,
+    /// The diffs show the commit of each line.
+    blame: blame_column::Choice,
     /// The height of the description of a commit that the user chose.
     description_h: Option<f32>,
     /// The width of the details that the user chose.
@@ -2581,6 +2663,37 @@ fn all_resolved(ui: &mut egui::Ui) {
     let green = theme::ink(ui.visuals(), theme::GREEN);
     ui.label(RichText::new("All resolved").color(green));
     ui.add_space(theme::MEDIUM);
+}
+
+/// Shows why the commits of the lines are missing.
+fn blame_error(ui: &mut egui::Ui, diff: &OpenDiff) {
+    match diff.blame.as_ref().map(|blame| return &blame.state) {
+        None | Some(Loaded::Loading | Loaded::Ready(_)) => {}
+        Some(Loaded::Error(error)) => {
+            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+        }
+    }
+}
+
+/// The tooltip of the button of the authors.
+const fn blame_hint(is_shown: bool) -> &'static str {
+    if is_shown {
+        return "Hide the commit of each line";
+    }
+    return "Show the commit of each line";
+}
+
+/// The text of the diff whose lines have a commit. None in a repository without a commit.
+fn blame_order(snap: &RepoSnapshot, diff: &OpenDiff) -> Option<blame::Order> {
+    let source = match &diff.change_set {
+        ChangeSet::Commit(_) | ChangeSet::Commits(_) => blame::Source::Commit,
+        ChangeSet::Staged(_) | ChangeSet::Worktree(_) => blame::Source::LastCommit,
+        ChangeSet::Unstaged(worktree) => blame::Source::Index(blame::StagedFile {
+            path: diff.file.path.clone(),
+            worktree: worktree.clone(),
+        }),
+    };
+    return history_start(snap, diff).map(|start| return blame::Order { source, start });
 }
 
 /// What the graph of a project calculated for the last load.
@@ -2895,13 +3008,24 @@ fn diff_panel(
         .inner;
     theme::separator(ui);
     let version = history_panel(ui, shown);
+    blame_error(ui, diff);
+    let look = DiffLook {
+        blame: diff.blame.as_ref(),
+        dims_moved: saved.dims_moved,
+        kind: diff.file.kind,
+        mode: saved.diff_mode,
+        snap: shown.snap,
+    };
     // Each file has its own scroll position
-    diff.state.show(ui, |center, text| {
-        center.push_id((&diff.change_set, &diff.file.path), |body| {
-            text.show(body, diff.file.kind, saved.diff_mode, saved.dims_moved);
-        });
+    let author = diff.state.show(ui, |center, text| {
+        return center
+            .push_id((&diff.change_set, &diff.file.path), |body| {
+                return text.show(body, &look);
+            })
+            .inner;
     });
-    return click.or_else(|| return version.map(DiffClick::Version));
+    let chosen = version.or_else(|| return author.flatten());
+    return click.or_else(|| return chosen.map(DiffClick::Version));
 }
 
 /// The buttons of a diff, from the right: they have the same height, and a line between two groups.
@@ -2943,6 +3067,11 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
     tool_line(ui);
     let history = button::icon(ui, icons::HISTORY, has_history);
     let is_history = history.on_hover_text(history_hint(has_history)).clicked();
+    let has_blame = saved.blame == blame_column::Choice::Shown;
+    let blame = button::icon(ui, icons::BLAME, has_blame);
+    if blame.on_hover_text(blame_hint(has_blame)).clicked() {
+        saved.blame = saved.blame.toggle();
+    }
     ui.add_space(theme::SMALL);
     return is_closed
         .then_some(DiffClick::Close)
@@ -3877,6 +4006,12 @@ mod tests {
     };
 
     use super::*;
+    use gitkree_core::file_diff::{
+        Line,
+        LineKind,
+        TextDiff,
+    };
+
     use crate::commit_menu::tests::{
         branch_name,
         item_key,
@@ -5132,6 +5267,7 @@ mod tests {
         let mut snap = named_snapshot(&project);
         let folder = snap.worktrees[1].path.clone();
         let mut diff = OpenDiff {
+            blame: None,
             change_set: ChangeSet::Staged(folder),
             file: changed_file("basket"),
             project,
@@ -5832,6 +5968,93 @@ mod tests {
             next_row(&snap, Some(&staged), Step::Forward).map(|next| return next.row),
             Some(RowIndex::new(1))
         );
+    }
+
+    #[test]
+    fn the_blame_shows_the_commit_of_each_group_of_lines() {
+        let mut app = shop_app(|_| {});
+        app.saved.blame = blame_column::Choice::Shown;
+        let project = ProjectPath::new(SHOP);
+        let (last, before) = (oid(6), oid(3));
+        let cart = || return changed_file("cart");
+        let change_set = ChangeSet::Commit(last);
+        app.selected = Some(change_set.clone());
+        app.select_file(
+            &project,
+            ListedFile {
+                change_set: change_set.clone(),
+                file: cart(),
+            },
+            true,
+        );
+        let line = |number: u32, kind: LineKind| {
+            return Line {
+                changed: Vec::new(),
+                has_crlf_mark: false,
+                is_moved: false,
+                kind,
+                new_number: (kind != LineKind::Deleted).then_some(number),
+                old_number: (kind != LineKind::Added).then_some(number),
+                text: format!("line {number}"),
+            };
+        };
+        let text = FileDiff::Text(TextDiff {
+            is_cut: false,
+            lines: vec![
+                line(1, LineKind::Context),
+                line(2, LineKind::Context),
+                line(3, LineKind::Deleted),
+                line(3, LineKind::Added),
+                line(4, LineKind::Context),
+            ],
+        });
+        let mut window = window(app);
+        receive(
+            &mut window,
+            Response::Diff(
+                project.clone(),
+                change_set,
+                cart(),
+                View::default(),
+                Ok(text),
+            ),
+        );
+        let start = HistoryStart {
+            commit: last,
+            path: cart().path,
+        };
+        let version = |commit: Oid| {
+            return Version {
+                commit,
+                file: cart(),
+            };
+        };
+        let blame = Blame {
+            lines: vec![Some(before), Some(before), Some(last), Some(oid(99))],
+            reads_new: true,
+            versions: vec![version(before), version(last)],
+        };
+        let order = blame::Order {
+            source: blame::Source::Commit,
+            start,
+        };
+        receive(&mut window, Response::Blame(project, order, Ok(blame)));
+        for mode in [DiffMode::Split, DiffMode::Unified] {
+            window.state_mut().data.saved.diff_mode = mode;
+            window.run_ok();
+            assert_eq!(window.rects("message 3").len(), 1, "two lines, one title");
+            assert!(window.has_text("6363636"), "a commit that is not loaded");
+        }
+        window.click_text("message 3");
+        let shown = &window.state().data;
+        assert_eq!(shown.selected, Some(ChangeSet::Commit(before)));
+        assert_eq!(shown.diff.as_ref().unwrap().file, cart());
+        window.click_text(icons::BLAME);
+        assert_eq!(
+            window.state().data.saved.blame,
+            blame_column::Choice::Hidden
+        );
+        assert!(window.state().data.diff.as_ref().unwrap().blame.is_none());
     }
 
     #[test]

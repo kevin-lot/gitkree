@@ -24,12 +24,12 @@ use jiff::Timestamp;
 
 use crate::graph_view::{
     self,
-    branch_color,
     selected_commit,
 };
 use crate::loaded::Loaded;
 use crate::search::Step;
 use crate::{
+    commit_line,
     drag,
     theme,
     time_marks,
@@ -37,7 +37,6 @@ use crate::{
 
 /// The most characters of an author: the title of the commit needs the space.
 const AUTHOR_MAX: usize = 24;
-const DOT_RADIUS: f32 = 4.0;
 /// The most rows on the screen: a longer list scrolls.
 const ROWS_SHOWN: f32 = 6.0;
 
@@ -175,38 +174,13 @@ impl Row<'_> {
             (false, true) => visuals.widgets.hovered.weak_bg_fill,
             (false, false) => egui::Color32::TRANSPARENT,
         };
-        let color = self
-            .commit
-            .owner
-            .and_then(|owner| return snap.colors.get(owner.get()).copied().flatten())
-            .map_or_else(
-                || return visuals.weak_text_color(),
-                |found| return branch_color(visuals, found),
-            );
         ui.painter().rect_filled(rect, theme::RADIUS, fill);
-        let inside = rect.shrink2(egui::vec2(theme::SMALL, 0.0));
-        let center = egui::pos2(inside.left() + DOT_RADIUS, inside.center().y);
-        ui.painter().circle_filled(center, DOT_RADIUS, color);
-        let texts = inside.with_min_x(center.x + DOT_RADIUS + theme::SMALL);
-        let layout = egui::Layout::right_to_left(egui::Align::Center);
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(texts).layout(layout),
-            |right| {
-                right.spacing_mut().item_spacing.x = theme::MEDIUM;
-                let author = drag::cut(self.commit.author.name.as_str(), AUTHOR_MAX);
-                for text in [time_marks::age(self.commit.time, now), author] {
-                    right.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
-                }
-                let left = egui::Layout::left_to_right(egui::Align::Center);
-                right.with_layout(left, |title| {
-                    title.add(
-                        egui::Label::new(&self.commit.summary)
-                            .selectable(false)
-                            .truncate(),
-                    );
-                });
-            },
-        );
+        let ends = [
+            time_marks::age(self.commit.time, now),
+            drag::cut(self.commit.author.name.as_str(), AUTHOR_MAX),
+        ];
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        commit_line::show(ui, rect, snap, self.commit, &font, &ends);
         return response.on_hover_cursor(CursorIcon::PointingHand);
     }
 }
