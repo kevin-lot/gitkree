@@ -54,6 +54,7 @@ remote has the commit. The notification has an [undo](commit-actions.md#undo).
 | A staged submodule | Refused: the list does not show it. |
 | A discard, and the state of the file changed since the question | Refused: the dialog told another result. |
 | A discard after `git add --intent-to-add` | Refused: the index has no text, and the file would become empty. |
+| A discard of a changed file with a backslash in its name | Refused: libgit2 does not find it. |
 | A discard, and something that git does not track is in the way, a filter with a driver, or a sparse checkout | Refused, except for a new file with a filter or a sparse checkout. |
 | A hook fails, or git cannot sign | The messages show under the button. |
 

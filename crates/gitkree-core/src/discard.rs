@@ -62,6 +62,9 @@ impl Effect {
 /// Why the file does not change.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
+    /// libgit2 reads it as an escape, and finds no file.
+    #[error("its name has a backslash: discard it with git")]
+    Backslash,
     /// The user confirmed another effect.
     #[error("its state changed since the question")]
     Changed,
@@ -160,6 +163,15 @@ fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Re
     if checkout::is_sparse(repo) {
         return Err(Refusal::Sparse);
     }
+    let has_backslash = order
+        .path
+        .as_path()
+        .as_os_str()
+        .as_encoded_bytes()
+        .contains(&b'\\');
+    if has_backslash {
+        return Err(Refusal::Backslash);
+    }
     let driver = stage::filter_driver(repo, &order.path, &DRIVER_KEYS)
         .map_err(Refusal::Git)
         .or_error()?;
@@ -173,6 +185,12 @@ fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Re
     match in_the_way_of(order, index) {
         None => {}
         Some(path) => return Err(Refusal::InTheWay(path)),
+    }
+    // libgit2 writes through a link, in its target
+    if stage::is_on_disk(&order.worktree, &order.path) {
+        fs::remove_file(order.worktree.as_path().join(order.path.as_path()))
+            .map_err(Refusal::Delete)
+            .or_error()?;
     }
     let mut options = CheckoutBuilder::new();
     options
@@ -188,6 +206,8 @@ fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Re
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
     use std::path::Path;
     use std::process::Command;
 
@@ -283,6 +303,37 @@ mod tests {
         let refusal = apply(&order(&test, "f")).unwrap_err();
         assert_eq!(refusal.to_string(), "f is in the way");
         assert_eq!(read(&test, "f/new"), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_file_goes_away_and_its_target_stays() {
+        let test = fixture::history();
+        write(&test, "target", "a file of the user");
+        let [file, target] = ["f", "target"].map(|name| return test.dir.path().join(name));
+        fs::remove_file(&file).unwrap();
+        symlink(&target, &file).unwrap();
+        apply(&order(&test, "f")).unwrap();
+        assert!(!file.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(read(&test, "f"), "second");
+        assert_eq!(read(&test, "target"), "a file of the user");
+        fs::remove_file(&file).unwrap();
+        fs::hard_link(&target, &file).unwrap();
+        apply(&order(&test, "f")).unwrap();
+        assert_eq!(read(&test, "f"), "second");
+        assert_eq!(read(&test, "target"), "a file of the user");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_with_a_backslash_is_refused() {
+        let test = fixture::history();
+        write(&test, "a\\b", "first");
+        add(&test, "a\\b");
+        write(&test, "a\\b", "changed");
+        let refusal = apply(&order(&test, "a\\b")).unwrap_err();
+        assert!(matches!(refusal, Refusal::Backslash), "{refusal}");
+        assert_eq!(read(&test, "a\\b"), "changed");
     }
 
     #[test]
