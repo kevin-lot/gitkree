@@ -354,7 +354,17 @@ impl Worker {
     }
 }
 
+impl Drop for Worker {
+    /// The thread has a sender of its own channel: without this message, it keeps its watcher until the end of the app.
+    fn drop(&mut self) {
+        // Without a receiver, the thread is already at its end
+        drop(self.tx.send(Msg::Closed));
+    }
+}
+
 enum Msg {
+    /// The UI does not use the worker any more.
+    Closed,
     /// A commit is at its end: the project, the worktree and the result.
     Committed(
         ProjectPath,
@@ -692,6 +702,8 @@ impl State {
 
     fn handle(&mut self, message: Msg) {
         match message {
+            // The loop stops before
+            Msg::Closed => {}
             Msg::Committed(project, worktree, result) => {
                 // Also after a refusal: a hook can change the files
                 self.request_known_load(&project);
@@ -1021,20 +1033,20 @@ fn next_message_before(
     }
 }
 
-/// Runs until the UI closes one of the channels.
+/// Runs until the UI drops the worker.
 fn run(messages: &Receiver<Msg>, mut state: State) {
     loop {
         if state.pending.is_empty() {
             state.load_by = None;
             match next_message_before(messages, state.check_at) {
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) | Ok(Msg::Closed) => return,
                 Err(RecvTimeoutError::Timeout) => state.check(),
                 Ok(message) => state.handle(message),
             }
             continue;
         }
         match next_message(messages, state.delay()) {
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) | Ok(Msg::Closed) => return,
             // The debounce window is over: process all pending events
             Err(RecvTimeoutError::Timeout) => {
                 for project in mem::take(&mut state.pending) {
@@ -1876,6 +1888,18 @@ mod tests {
         let links: Vec<_> = commits.iter().collect();
         repo.commit(Some("HEAD"), &author, &author, "test", &tree, &links)
             .unwrap();
+    }
+
+    #[test]
+    fn a_worker_that_the_ui_drops_stops_its_thread() {
+        let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
+        let messages = worker.tx.clone();
+        drop(worker);
+        let end = Instant::now().checked_add(TIMEOUT).unwrap();
+        while messages.send(Msg::EventsLost).is_ok() {
+            assert!(Instant::now() < end, "the thread still reads its messages");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
