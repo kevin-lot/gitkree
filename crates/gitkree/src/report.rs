@@ -35,6 +35,8 @@ use gitkree_core::reset::{
 };
 use gitkree_core::resolve::{
     self,
+    Moved,
+    Operation,
     Outcome,
 };
 use gitkree_core::rewrite::{
@@ -282,48 +284,41 @@ pub(crate) fn reset(order: &Order, result: &Result<(), reset::Refusal>) -> Repor
     }
 }
 
-/// What a step of a rebase or of a stash did.
+/// What a step of an operation or of a stash did.
 pub(crate) fn resolved(
     order: &resolve::Order,
     result: &Result<Outcome, resolve::Refusal>,
 ) -> Report {
     let place = folder_name(order.worktree());
+    let name = order.operation().map_or("Stash", Operation::title);
     let step = match order {
-        resolve::Order::AbortRebase(_) => "Rebase not aborted",
-        resolve::Order::AbortStash(..) => "Stash not aborted",
-        resolve::Order::ApplyStash(..) => "Stash not applied",
-        resolve::Order::ContinueRebase(_) => "Rebase not continued",
-        resolve::Order::StartRebase(..) => "Rebase not started",
+        resolve::Order::Abort(..) | resolve::Order::AbortStash(..) => "aborted",
+        resolve::Order::ApplyStash(..) => "applied",
+        resolve::Order::Continue(..) => "continued",
+        resolve::Order::StartPick(..)
+        | resolve::Order::StartRebase(..)
+        | resolve::Order::StartRevert(..) => "started",
     };
     match result {
-        Err(refusal) => return Report::failed(format!("{step} in {place}: {refusal}")),
+        Err(refusal) => return Report::failed(format!("{name} not {step} in {place}: {refusal}")),
         Ok(Outcome::Aborted) => {
             return Report::done(format!("Aborted: the files of {place} are back"));
         }
         Ok(Outcome::Applied) => {
             return Report::done(format!("Applied the stash in {place}. The stash stays"));
         }
-        Ok(Outcome::Rebased(None)) => return Report::done(format!("Rebased {place}")),
-        Ok(Outcome::Rebased(Some(moved))) => {
-            let text = format!(
-                "Rebased {}. It was at {}",
-                moved.branch,
-                git::short_id(moved.old)
-            );
-            let done = Report::done(text);
-            if moved.new == moved.old {
-                return done;
-            }
-            return done.with_undo(back(&moved.branch, [moved.new, moved.old]));
-        }
+        Ok(Outcome::Done(None)) => return Report::done(format!("{name} done in {place}")),
+        Ok(Outcome::Done(Some(moved))) => return ended(order.operation(), moved),
         Ok(Outcome::Stopped(None)) => {
             return Report::done(format!("Resolve the conflicts of the stash in {place}"));
         }
-        Ok(Outcome::Stopped(Some(rebase))) => {
-            return Report::done(format!(
-                "The rebase in {place} stopped at commit {} of {}",
-                rebase.number, rebase.total
-            ));
+        Ok(Outcome::Stopped(Some(progress))) => {
+            let action = progress.operation.name();
+            let end = progress.place().map_or_else(
+                || return "stopped: resolve the files".to_owned(),
+                |[number, total]| return format!("stopped at commit {number} of {total}"),
+            );
+            return Report::done(format!("The {action} in {place} {end}"));
         }
     }
 }
@@ -451,14 +446,35 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
     };
 }
 
+/// The end of an operation that started with a conflict. None is a stash, which has no end.
+fn ended(operation: Option<Operation>, moved: &Moved) -> Report {
+    let branch = &moved.branch;
+    let commits = moved
+        .commit
+        .map_or_else(|| return commits_text(moved.commits), git::short_id);
+    let text = match operation {
+        Some(Operation::CherryPick) => format!("Applied {commits} on {branch}"),
+        None | Some(Operation::Rebase) => format!("Rebased {branch}"),
+        Some(Operation::Revert) => format!("Reverted {commits} on {branch}"),
+    };
+    let is_rebase = operation == Some(Operation::Rebase);
+    if moved.new == moved.old && !is_rebase {
+        return Report::done(format!(
+            "{branch} stays: its files have no change to commit"
+        ));
+    }
+    let done = Report::done(format!("{text}. It was at {}", git::short_id(moved.old)));
+    if moved.new == moved.old {
+        return done;
+    }
+    return done.with_undo(back(branch, [moved.new, moved.old]));
+}
+
 #[cfg(test)]
 mod tests {
     use gitkree_core::branch_move;
     use gitkree_core::names::RemoteUrl;
-    use gitkree_core::resolve::{
-        Moved,
-        Rebasing,
-    };
+    use gitkree_core::resolve::Progress;
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -671,13 +687,48 @@ mod tests {
     }
 
     #[test]
+    fn resolved_gives_the_commits_of_a_cherry_pick_and_of_a_revert() {
+        let [old, new] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let end = |operation: Operation, commits: usize, tip: Oid| {
+            let order = resolve::Order::Continue(WorktreePath::new("/wt/shop-cart"), operation);
+            let moved = Moved {
+                branch: branch_name("feature"),
+                commit: (commits == 1).then_some(new),
+                commits,
+                new: tip,
+                old,
+            };
+            return resolved(&order, &Ok(Outcome::Done(Some(moved))));
+        };
+        let picked = end(Operation::CherryPick, 3, new);
+        assert_eq!(
+            picked.text,
+            "Applied 3 commits on feature. It was at 01010101"
+        );
+        assert_eq!(picked.undo, Some(back(&branch_name("feature"), [new, old])));
+        let reverted = end(Operation::Revert, 1, new);
+        assert_eq!(
+            reverted.text,
+            "Reverted 02020202 on feature. It was at 01010101"
+        );
+        let nothing = end(Operation::Revert, 1, old);
+        assert_eq!(
+            nothing.text,
+            "feature stays: its files have no change to commit"
+        );
+        assert_eq!(nothing.undo, None);
+    }
+
+    #[test]
     fn resolved_gives_the_undo_only_at_the_end_of_a_rebase() {
         let [old, new] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
-        let order = resolve::Order::ContinueRebase(WorktreePath::new("/wt/shop-cart"));
+        let order = resolve::Order::Continue(WorktreePath::new("/wt/shop-cart"), Operation::Rebase);
         let end = |tip: Oid| {
             let branch = branch_name("feature");
-            let result = Ok(Outcome::Rebased(Some(Moved {
+            let result = Ok(Outcome::Done(Some(Moved {
                 branch,
+                commit: None,
+                commits: 3,
                 new: tip,
                 old,
             })));
@@ -687,11 +738,12 @@ mod tests {
         assert_eq!(done.text, "Rebased feature. It was at 01010101");
         assert_eq!(done.undo, Some(back(&branch_name("feature"), [new, old])));
         assert_eq!(end(old).undo, None, "the branch did not move");
-        let stopped = Ok(Outcome::Stopped(Some(Rebasing {
+        let stopped = Ok(Outcome::Stopped(Some(Progress {
             branch: None,
             commit: None,
             number: 3,
-            onto: String::new(),
+            onto: None,
+            operation: Operation::Rebase,
             total: 4,
         })));
         let texts = [
@@ -703,7 +755,7 @@ mod tests {
         let expected = [
             "The rebase in shop-cart stopped at commit 3 of 4",
             "Aborted: the files of shop-cart are back",
-            "Rebase not continued in shop-cart: the rebase asks for a message: continue it with git",
+            "Rebase not continued in shop-cart: the message needs an editor: continue with git",
         ];
         assert_eq!(texts, expected);
     }

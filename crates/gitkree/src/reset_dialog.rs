@@ -144,7 +144,7 @@ mod tests {
                 name: WorktreeName::new("main".to_owned()),
                 path: WorktreePath::new("/project"),
                 prunable: false,
-                rebasing: None,
+                progress: None,
                 versus_main: None,
             }],
         };

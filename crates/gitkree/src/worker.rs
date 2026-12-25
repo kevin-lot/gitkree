@@ -1130,6 +1130,8 @@ mod tests {
     use std::path::Path;
     use tempfile::TempDir;
 
+    use gitkree_core::resolve::Operation;
+
     use super::*;
     use crate::commit_menu::tests::{
         branch_name,
@@ -1847,7 +1849,7 @@ mod tests {
     #[test]
     fn a_step_of_a_rebase_gives_its_result() {
         let project = Project::loaded();
-        let order = resolve::Order::ContinueRebase(project.path().main_worktree());
+        let order = resolve::Order::Continue(project.path().main_worktree(), Operation::Rebase);
         project
             .worker
             .send(Request::Resolve(project.path(), order.clone()));
@@ -1857,7 +1859,7 @@ mod tests {
         .find(|response| return matches!(response, Response::Resolved(..)));
         assert!(matches!(
             refused,
-            Some(Response::Resolved(_, asked, Err(resolve::Refusal::NoRebase))) if asked == order
+            Some(Response::Resolved(_, asked, Err(resolve::Refusal::NotInProgress(_)))) if asked == order
         ));
     }
 

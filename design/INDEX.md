@@ -15,7 +15,7 @@
 - [decision/0059-common-parts-of-the-ui.md](decision/0059-common-parts-of-the-ui.md)
 - [decision/0060-one-type-for-each-concept.md](decision/0060-one-type-for-each-concept.md)
 - [decision/0061-stash-the-staged-files.md](decision/0061-stash-the-staged-files.md)
-- [decision/0062-resolve-a-conflict-in-the-files.md](decision/0062-resolve-a-conflict-in-the-files.md)
+- [decision/0063-resolve-a-conflict-in-the-files.md](decision/0063-resolve-a-conflict-in-the-files.md)
 - [feature/branches.md](feature/branches.md)
 - [feature/commit-actions.md](feature/commit-actions.md)
 - [feature/commit-details.md](feature/commit-details.md)

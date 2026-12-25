@@ -270,6 +270,25 @@ pub(crate) fn signs(repo: &Repository) -> bool {
         .unwrap_or(false);
 }
 
+/// Gives the place of the commit to a conflict.
+pub(crate) fn stopped(refusal: Refusal, position: usize, total: usize) -> Refusal {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "only a conflict has a place"
+    )]
+    match refusal {
+        Refusal::Conflict { commit, files } => {
+            return Refusal::Stopped(Stop {
+                commit,
+                files,
+                number: position.saturating_add(1),
+                total,
+            });
+        }
+        other => return other,
+    }
+}
+
 /// The last commits of the two branches.
 pub(crate) fn tips(
     repo: &Repository,
@@ -372,25 +391,6 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<Rebased, Refusal> {
         commits: count,
         new_tip: last.id(),
     });
-}
-
-/// Gives the place of the commit to a conflict.
-fn stopped(refusal: Refusal, position: usize, total: usize) -> Refusal {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only a conflict has a place"
-    )]
-    match refusal {
-        Refusal::Conflict { commit, files } => {
-            return Refusal::Stopped(Stop {
-                commit,
-                files,
-                number: position.saturating_add(1),
-                total,
-            });
-        }
-        other => return other,
-    }
 }
 
 fn summaries(repo: &Repository, commits: &[Oid]) -> Result<Vec<String>, git2::Error> {

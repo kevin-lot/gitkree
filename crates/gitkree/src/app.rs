@@ -164,6 +164,10 @@ use gitkree_core::paths::{
     WorktreePath,
 };
 use gitkree_core::people::Person;
+use gitkree_core::pick::{
+    self,
+    Picked,
+};
 use gitkree_core::pull;
 use gitkree_core::push::{
     self,
@@ -267,7 +271,7 @@ pub(crate) struct GitkreeApp {
     notifications: Notifications,
     picker: FolderPicker,
     projects: Projects,
-    /// The worktrees whose step of a rebase or of a stash is in progress.
+    /// The worktrees whose step of an operation or of a stash is in progress.
     resolving: BTreeSet<WorktreePath>,
     /// The row of the graph to bring into the view with the least scroll.
     reveal_row: Option<RowIndex>,
@@ -837,6 +841,29 @@ impl GitkreeApp {
         }
     }
 
+    /// Lets the user start an action with its conflicts, or tells why not.
+    fn offer_conflict(
+        &mut self,
+        project: &ProjectPath,
+        branch: &BranchName,
+        mut report: Report,
+        make: impl FnOnce(WorktreePath) -> Conflict,
+    ) {
+        match self.worktree_with(project, branch) {
+            None => {
+                let advice = ". To resolve it, put the branch in a worktree";
+                report.text.push_str(advice);
+            }
+            // The user can open a different dialog during the check
+            Some(folder) if self.dialog.is_none() => {
+                self.open_dialog(project, Topic::Conflict(make(folder)));
+                return;
+            }
+            Some(_) => {}
+        }
+        self.report(project, report);
+    }
+
     /// Opens a dialog for a loaded project.
     fn open_dialog(&mut self, project: &ProjectPath, topic: Topic) {
         match self.projects.snapshot(project) {
@@ -948,7 +975,7 @@ impl GitkreeApp {
                 }
             }
             Response::Picked(project, commits, branch, result) => {
-                self.report(&project, report::picked(&commits, &branch, &result));
+                self.receive_picked(&project, resolve::Pick { branch, commits }, &result);
             }
             Response::Planned(project, branch, onto, plan) => {
                 let found = plan.map_err(pull::Refusal::Rebase);
@@ -1108,6 +1135,25 @@ impl GitkreeApp {
         }
     }
 
+    /// Tells what the cherry-pick did, or lets the user start it with its conflicts.
+    fn receive_picked(
+        &mut self,
+        project: &ProjectPath,
+        pick: resolve::Pick,
+        result: &Result<Picked, pick::Refusal>,
+    ) {
+        let report = report::picked(&pick.commits, &pick.branch, result);
+        match result {
+            Err(pick::Refusal::Rebase(rebase::Refusal::Stopped(stop))) => {
+                let branch = pick.branch.clone();
+                self.offer_conflict(project, &branch, report, |folder| {
+                    return Conflict::of_pick(folder, pick, stop);
+                });
+            }
+            Err(_) | Ok(_) => self.report(project, report),
+        }
+    }
+
     /// Gives the plan to the dialog that asked for it.
     fn receive_plan(
         &mut self,
@@ -1144,28 +1190,16 @@ impl GitkreeApp {
         plan: Plan,
         result: &Result<Rebased, rebase::Refusal>,
     ) {
-        let mut report = report::rebased(&plan, result);
-        let stop = match result {
-            Err(rebase::Refusal::Stopped(stop)) => stop,
-            Err(_) | Ok(_) => {
-                self.report(project, report);
-                return;
+        let report = report::rebased(&plan, result);
+        match result {
+            Err(rebase::Refusal::Stopped(stop)) => {
+                let branch = plan.branch.clone();
+                self.offer_conflict(project, &branch, report, |folder| {
+                    return Conflict::of_rebase(folder, plan, stop);
+                });
             }
-        };
-        match self.worktree_with(project, &plan.branch) {
-            None => {
-                let advice = ". To resolve it, put the branch in a worktree";
-                report.text.push_str(advice);
-            }
-            // The user can open a different dialog during the check
-            Some(folder) if self.dialog.is_none() => {
-                let conflict = Conflict::of_rebase(folder, plan, stop);
-                self.open_dialog(project, Topic::Conflict(conflict));
-                return;
-            }
-            Some(_) => {}
+            Err(_) | Ok(_) => self.report(project, report),
         }
-        self.report(project, report);
     }
 
     /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
@@ -1224,7 +1258,27 @@ impl GitkreeApp {
         result: &Result<Oid, rewrite::Refusal>,
     ) {
         self.finish_edit(order, result.as_ref().ok().copied());
-        self.report(project, report::rewritten(order, result));
+        let report = report::rewritten(order, result);
+        match (&order.edit, result) {
+            (
+                Edit::Revert { commit, text },
+                Err(rewrite::Refusal::Rebase(rebase::Refusal::Conflict {
+                    commit: name,
+                    files,
+                })),
+            ) => {
+                let revert = resolve::Revert {
+                    branch: order.branch.clone(),
+                    commit: *commit,
+                    text: text.clone(),
+                    tip: order.tip,
+                };
+                self.offer_conflict(project, &order.branch, report, |folder| {
+                    return Conflict::of_revert(folder, revert, name, files);
+                });
+            }
+            (_, Err(_) | Ok(_)) => self.report(project, report),
+        }
     }
 
     fn receive_snapshot(&mut self, requested: &ProjectPath, snap: Box<RepoSnapshot>) {
@@ -1421,7 +1475,7 @@ impl GitkreeApp {
     }
 
     /// Nothing watches a folder that is not a repository: only the user can load it again.
-    /// Starts a step of a rebase or of a stash. False when the worktree must wait.
+    /// Starts a step of an operation or of a stash. False when the worktree must wait.
     fn resolve(&mut self, project: ProjectPath, order: resolve::Order) -> bool {
         let worktree = order.worktree().clone();
         if self.is_busy(&worktree) {
@@ -1435,7 +1489,7 @@ impl GitkreeApp {
         return true;
     }
 
-    /// The panel of a rebase or of a stash that has a conflict. False when the worktree has none.
+    /// The panel of an operation or of a stash that has a conflict. False when the worktree has none.
     fn resolve_panel(
         &mut self,
         ui: &mut egui::Ui,
@@ -1460,16 +1514,19 @@ impl GitkreeApp {
         .show(ui);
         let worktree = folder.clone();
         let action = match (step, cause) {
-            (None, _) | (Some(_), Cause::Unknown) => return true,
-            (Some(ResolveStep::Abort), Cause::Rebase(..)) => {
-                ProjectAction::Open(Topic::Abort(resolve::Order::AbortRebase(worktree)))
+            (None, _)
+            | (Some(_), Cause::Unknown)
+            | (Some(ResolveStep::Continue), Cause::Stash(_)) => return true,
+            (Some(ResolveStep::Abort), Cause::Operation(progress, _)) => {
+                let order = resolve::Order::Abort(worktree, progress.operation);
+                ProjectAction::Open(Topic::Abort(order))
             }
             (Some(ResolveStep::Abort), Cause::Stash(stash)) => {
                 let order = resolve::Order::AbortStash(worktree, stash.clone());
                 ProjectAction::Open(Topic::Abort(order))
             }
-            (Some(ResolveStep::Continue), Cause::Rebase(..) | Cause::Stash(_)) => {
-                ProjectAction::Resolve(resolve::Order::ContinueRebase(worktree))
+            (Some(ResolveStep::Continue), Cause::Operation(progress, _)) => {
+                ProjectAction::Resolve(resolve::Order::Continue(worktree, progress.operation))
             }
         };
         self.run(&snap.path, action);
@@ -1980,7 +2037,7 @@ impl GitkreeApp {
             Some(found) => found,
         };
         let changes = &worktree.changes;
-        if worktree.rebasing.is_some() && changes.conflicts().is_empty() {
+        if worktree.progress.is_some() && changes.conflicts().is_empty() {
             all_resolved(ui);
         }
         // A change of the index during the hooks would go in the commit
@@ -2330,7 +2387,7 @@ fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
     return found;
 }
 
-/// The list of the conflicts of a rebase when it is empty.
+/// The list of the conflicts of an operation when it is empty.
 fn all_resolved(ui: &mut egui::Ui) {
     ui.label(RichText::new("Conflicts (0)").strong());
     let green = theme::ink(ui.visuals(), theme::GREEN);
@@ -2476,7 +2533,7 @@ fn commit_place<'snap>(
     };
 }
 
-/// What put the conflicts in the files of a worktree. None without a rebase and without a conflict.
+/// What put the conflicts in the files of a worktree. None without an operation and without a conflict.
 fn conflict_cause<'app>(
     visuals: &egui::Visuals,
     snap: &'app RepoSnapshot,
@@ -2484,15 +2541,15 @@ fn conflict_cause<'app>(
     folder: &WorktreePath,
 ) -> Option<Cause<'app>> {
     let worktree = worktree_of(snap, folder).or_none()?;
-    match &worktree.rebasing {
+    match &worktree.progress {
         None if worktree.changes.conflicts().is_empty() => return None,
         None => return Some(stashing.get(folder).map_or(Cause::Unknown, Cause::Stash)),
-        Some(rebase) => {
+        Some(progress) => {
             let color = worktree_item(snap, folder).map_or_else(
                 || return visuals.weak_text_color(),
                 |found| return sidebar::dot_color(visuals, snap, found.item.tip),
             );
-            return Some(Cause::Rebase(rebase, color));
+            return Some(Cause::Operation(progress, color));
         }
     }
 }
@@ -3399,7 +3456,7 @@ fn uncommitted_rows<'snap>(
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
                 name: &item.name,
-                rebasing: worktree.rebasing.as_ref(),
+                progress: worktree.progress.as_ref(),
             });
         })
         .collect();
@@ -3530,7 +3587,10 @@ mod tests {
 
     use std::slice;
 
-    use gitkree_core::resolve::Rebasing;
+    use gitkree_core::resolve::{
+        Operation,
+        Progress,
+    };
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -3605,6 +3665,59 @@ mod tests {
         app.follow = Some(follow);
         app.follow_rewritten(&snap);
         assert_eq!(app.follow, None, "the user selected another commit");
+    }
+
+    #[test]
+    fn a_cherry_pick_with_a_conflict_goes_from_the_dialog_to_the_panel() {
+        let project = ProjectPath::new(SHOP);
+        let cart = WorktreePath::new("/wt/shop-cart");
+        let at = Oid::from_bytes(&[9; 20]).unwrap();
+        let branch = branch_name("shop-cart");
+        let mut window = window(shop_app(|_| {}));
+        let stop = rebase::Stop {
+            commit: "Count the items".to_owned(),
+            files: vec![RepoFilePath::new("cart.rs")],
+            number: 2,
+            total: 3,
+        };
+        let pick = resolve::Pick {
+            branch: branch.clone(),
+            commits: vec![at, at, at],
+        };
+        let refused = Err(rebase::Refusal::Stopped(stop).into());
+        receive(
+            &mut window,
+            Response::Picked(project.clone(), pick.commits.clone(), branch, refused),
+        );
+        assert!(window.has_text("Commit 2 of 3: Count the items"));
+        assert!(window.has_text("3 commits onto shop-cart"));
+        window.click_text("Cherry-pick anyway");
+        assert!(window.state().data.is_busy(&cart));
+        let start = resolve::Order::StartPick(cart, pick);
+        let picking = Progress {
+            onto: None,
+            operation: Operation::CherryPick,
+            ..rebasing()
+        };
+        let stopped = Ok(Outcome::Stopped(Some(picking.clone())));
+        receive(
+            &mut window,
+            Response::Resolved(project.clone(), start, stopped),
+        );
+        let mut snap = rebase_snapshot(true);
+        snap.worktrees[1].progress = Some(picking);
+        receive(&mut window, Response::Loaded(project, snap));
+        for text in [
+            "Cherry-pick in progress",
+            "onto",
+            "Commit 2 of 3:",
+            "Cherry-pick in progress (2 / 3)",
+        ] {
+            assert!(window.has_text(text), "{text}: {:#?}", window.painted());
+        }
+        window.click_text("Abort");
+        assert!(window.has_text("The branch goes back to its last commit before the cherry-pick."));
+        window.press(egui::Key::Escape);
     }
 
     #[test]
@@ -3997,10 +4110,10 @@ mod tests {
         assert!(window.has_text("All resolved"), "no file has a change");
         window.click_text("Continue");
         assert!(window.state().data.is_busy(&cart));
-        let end = resolve::Order::ContinueRebase(cart.clone());
+        let end = resolve::Order::Continue(cart.clone(), Operation::Rebase);
         receive(
             &mut window,
-            Response::Resolved(project, end, Ok(Outcome::Rebased(None))),
+            Response::Resolved(project, end, Ok(Outcome::Done(None))),
         );
         assert!(!window.state().data.is_busy(&cart));
     }
@@ -4022,6 +4135,65 @@ mod tests {
         let mut shown = window(app);
         shown.run_ok();
         assert!(shown.has_text(text), "{:#?}", shown.painted());
+    }
+
+    #[test]
+    fn a_revert_with_a_conflict_goes_from_the_dialog_to_the_panel() {
+        let project = ProjectPath::new(SHOP);
+        let cart = WorktreePath::new("/wt/shop-cart");
+        let [at, tip] = [9, 4].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let branch = branch_name("shop-cart");
+        let mut window = window(shop_app(|_| {}));
+        let order = rewrite::Order {
+            branch: branch.clone(),
+            edit: Edit::Revert {
+                commit: at,
+                text: "Undo".to_owned(),
+            },
+            tip,
+        };
+        let conflict = rebase::Refusal::Conflict {
+            commit: "Add the total".to_owned(),
+            files: vec![RepoFilePath::new("cart.rs")],
+        };
+        receive(
+            &mut window,
+            Response::Rewritten(project.clone(), order, Err(conflict.into())),
+        );
+        assert!(window.has_text("Revert on shop-cart"));
+        window.click_text("Revert anyway");
+        let revert = resolve::Revert {
+            branch,
+            commit: at,
+            text: "Undo".to_owned(),
+            tip,
+        };
+        let reverting = Progress {
+            number: 1,
+            onto: None,
+            operation: Operation::Revert,
+            total: 1,
+            ..rebasing()
+        };
+        let mut resolved = rebase_snapshot(false);
+        resolved.worktrees[1].progress = Some(reverting.clone());
+        receive(
+            &mut window,
+            Response::Resolved(
+                project.clone(),
+                resolve::Order::StartRevert(cart, revert),
+                Ok(Outcome::Stopped(Some(reverting))),
+            ),
+        );
+        receive(&mut window, Response::Loaded(project, resolved));
+        for text in ["All resolved", "Commit:", "on"] {
+            assert!(window.has_text(text), "{text}: {:#?}", window.painted());
+        }
+        assert_eq!(
+            window.rects("Revert in progress").len(),
+            2,
+            "the panel and the graph"
+        );
     }
 
     #[test]
@@ -4152,14 +4324,14 @@ mod tests {
             Response::Resolved(project.clone(), order, stopped),
         );
         let mut snap = rebase_snapshot(true);
-        snap.worktrees[1].rebasing = None;
+        snap.worktrees[1].progress = None;
         receive(&mut window, Response::Loaded(project.clone(), snap));
         assert!(window.has_text("Stash in progress") && !window.has_text("Continue"));
         window.click_text("Abort");
         assert!(window.has_text("The files go back to the last commit. The stash stays."));
         window.press(egui::Key::Escape);
         let mut resolved = rebase_snapshot(false);
-        resolved.worktrees[1].rebasing = None;
+        resolved.worktrees[1].progress = None;
         resolved.worktrees[1].changes.staged = vec![changed_file("cart.rs")];
         receive(&mut window, Response::Loaded(project, resolved));
         assert!(window.has_text("Uncommitted changes") && window.has_text("Commit"));
@@ -4234,7 +4406,7 @@ mod tests {
             name: WorktreeName::new("main".to_owned()),
             path: path.main_worktree(),
             prunable: false,
-            rebasing: None,
+            progress: None,
             versus_main: None,
         }];
         return snap;
@@ -4595,7 +4767,7 @@ mod tests {
             name: WorktreeName::new("main".to_owned()),
             path: project.main_worktree(),
             prunable: false,
-            rebasing: None,
+            progress: None,
             versus_main: None,
         };
         snap.worktrees = vec![main];
@@ -4931,7 +5103,7 @@ mod tests {
         let app = shop_app(|snap| {
             let cart = &mut snap.worktrees[1];
             cart.branch = None;
-            cart.rebasing = Some(rebasing());
+            cart.progress = Some(rebasing());
             if has_conflict {
                 let mut file = changed_file("cart.rs");
                 file.kind = ChangeKind::Conflicted { has_marks: true };
@@ -4948,12 +5120,13 @@ mod tests {
         return Box::new(Rc::into_inner(snap.unwrap()).unwrap());
     }
 
-    fn rebasing() -> Rebasing {
-        return Rebasing {
+    fn rebasing() -> Progress {
+        return Progress {
             branch: Some(branch_name("shop-cart")),
             commit: Some("Count the items".to_owned()),
             number: 2,
-            onto: "shop".to_owned(),
+            onto: Some("shop".to_owned()),
+            operation: Operation::Rebase,
             total: 3,
         };
     }
@@ -4989,7 +5162,7 @@ mod tests {
                     name: WorktreeName::new(folder.to_owned()),
                     path: WorktreePath::new(folder),
                     prunable: false,
-                    rebasing: None,
+                    progress: None,
                     versus_main: None,
                 };
             })

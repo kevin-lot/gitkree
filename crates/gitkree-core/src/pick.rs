@@ -75,8 +75,9 @@ pub fn apply(
     }
     let committer = repo.signature().map_err(Refusal::Git).or_error()?;
     let mut last = repo.find_commit(old_tip).map_err(Refusal::Git).or_error()?;
-    for commit in &picked {
+    for (position, commit) in picked.iter().enumerate() {
         last = rebase::pick(&repo, commit, &last, &committer)
+            .map_err(|refusal| return rebase::stopped(refusal, position, picked.len()))
             .or_error()?
             .ok_or(Refusal::AlreadyThere)
             .or_error()?;
@@ -98,7 +99,7 @@ pub fn apply(
 }
 
 /// Reads a commit that the branch does not have and that has one parent.
-fn pickable(repo: &Repository, commit: Oid, tip: Oid) -> Result<Commit<'_>, Refusal> {
+pub(crate) fn pickable(repo: &Repository, commit: Oid, tip: Oid) -> Result<Commit<'_>, Refusal> {
     let picked = repo.find_commit(commit).map_err(Refusal::Git).or_error()?;
     let is_in = tip == commit
         || repo
@@ -134,6 +135,7 @@ mod tests {
         branch_name,
         text_file,
     };
+    use crate::rebase::Stop;
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";
@@ -197,7 +199,7 @@ mod tests {
         assert!(
             matches!(
                 &conflict,
-                Refusal::Rebase(RebaseRefusal::Conflict { commit, files })
+                Refusal::Rebase(RebaseRefusal::Stopped(Stop { commit, files, .. }))
                     if commit.ends_with("\"fix\"") && files == &[RepoFilePath::new("a")]
             ),
             "{conflict}"
@@ -274,7 +276,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(wrong, Refusal::Rebase(RebaseRefusal::Conflict { .. })),
+            matches!(wrong, Refusal::Rebase(RebaseRefusal::Stopped(_))),
             "{wrong}"
         );
         assert_eq!(repo.refname_to_id(FEATURE).unwrap(), root);
