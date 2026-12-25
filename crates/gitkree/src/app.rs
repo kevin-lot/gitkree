@@ -2979,18 +2979,6 @@ fn list_height(ui: &egui::Ui, files: usize, is_last: bool) -> f32 {
     return (rows_h + bar_h).min((space / 2.0 - title_h).max(theme::ROW_H));
 }
 
-/// Tells, on the right of the row, that the file still has the marks of a conflict. A long path moves it.
-fn marks_left(ui: &egui::Ui, row: egui::Rect, color: Color32) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let text = ui
-        .painter()
-        .layout_no_wrap("marks left".to_owned(), font, color);
-    let end = ui.clip_rect().right() - theme::SMALL - text.size().x;
-    let left = end.max(row.right() + theme::MEDIUM);
-    let top = row.center().y - text.size().y / 2.0;
-    ui.painter().galley(egui::pos2(left, top), text, color);
-}
-
 /// The ids and the summaries of the marked commits, on some lines at most: a longer list scrolls.
 fn marked_titles(ui: &mut egui::Ui, snap: &RepoSnapshot, marked: &[Oid]) {
     ui.scope(|block| {
@@ -3014,6 +3002,18 @@ fn marked_titles(ui: &mut egui::Ui, snap: &RepoSnapshot, marked: &[Oid]) {
                 }
             });
     });
+}
+
+/// Tells, on the right of the row, that the file still has the marks of a conflict. A long path moves it.
+fn marks_left(ui: &egui::Ui, row: egui::Rect, color: Color32) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap("marks left".to_owned(), font, color);
+    let end = ui.clip_rect().right() - theme::SMALL - text.size().x;
+    let left = end.max(row.right() + theme::MEDIUM);
+    let top = row.center().y - text.size().y / 2.0;
+    ui.painter().galley(egui::pos2(left, top), text, color);
 }
 
 /// The tooltip of the button of the moved lines.
@@ -4739,55 +4739,6 @@ mod tests {
         return snap;
     }
 
-    fn rebase_plan() -> Plan {
-        return Plan {
-            branch: branch_name("shop-cart"),
-            onto: ref_name("refs/heads/shop"),
-            onto_tip: Oid::from_bytes(&[6; 20]).unwrap(),
-            pushed: 0,
-            skipped: Vec::new(),
-            tip: Oid::from_bytes(&[4; 20]).unwrap(),
-            written: vec!["Count the items".to_owned()],
-        };
-    }
-
-    /// The project `shop` during a rebase of `shop-cart`.
-    fn rebase_snapshot(has_conflict: bool) -> Box<RepoSnapshot> {
-        let app = shop_app(|snap| {
-            let cart = &mut snap.worktrees[1];
-            cart.branch = None;
-            cart.rebasing = Some(rebasing());
-            if has_conflict {
-                let mut file = changed_file("cart.rs");
-                file.kind = ChangeKind::Conflicted { has_marks: true };
-                cart.changes.unstaged = vec![file];
-            }
-            snap.graph.rows.push(graph::Row::default());
-            snap.uncommitted = vec![Uncommitted {
-                line_end: RowIndex::new(1),
-                worktree: WorktreeIndex::new(1),
-            }];
-        });
-        let snap = app.projects.snapshot(&ProjectPath::new(SHOP)).cloned();
-        drop(app);
-        return Box::new(Rc::into_inner(snap.unwrap()).unwrap());
-    }
-
-    fn rebasing() -> Rebasing {
-        return Rebasing {
-            branch: Some(branch_name("shop-cart")),
-            commit: Some("Count the items".to_owned()),
-            number: 2,
-            onto: "shop".to_owned(),
-            total: 3,
-        };
-    }
-
-    fn receive(window: &mut Harness<'_, Tested<GitkreeApp, ()>>, response: Response) {
-        window.state_mut().data.receive(response);
-        window.run_ok();
-    }
-
     #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
         let mut window = show(WINDOW, (), |ui, ()| return navigation_key(ui.ctx()));
@@ -4958,6 +4909,55 @@ mod tests {
         app.fetching.insert(project.clone());
         app.receive(Response::Forced(project, plan, Ok(())));
         assert!(app.fetching.is_empty());
+    }
+
+    fn rebase_plan() -> Plan {
+        return Plan {
+            branch: branch_name("shop-cart"),
+            onto: ref_name("refs/heads/shop"),
+            onto_tip: Oid::from_bytes(&[6; 20]).unwrap(),
+            pushed: 0,
+            skipped: Vec::new(),
+            tip: Oid::from_bytes(&[4; 20]).unwrap(),
+            written: vec!["Count the items".to_owned()],
+        };
+    }
+
+    /// The project `shop` during a rebase of `shop-cart`.
+    fn rebase_snapshot(has_conflict: bool) -> Box<RepoSnapshot> {
+        let app = shop_app(|snap| {
+            let cart = &mut snap.worktrees[1];
+            cart.branch = None;
+            cart.rebasing = Some(rebasing());
+            if has_conflict {
+                let mut file = changed_file("cart.rs");
+                file.kind = ChangeKind::Conflicted { has_marks: true };
+                cart.changes.unstaged = vec![file];
+            }
+            snap.graph.rows.push(graph::Row::default());
+            snap.uncommitted = vec![Uncommitted {
+                line_end: RowIndex::new(1),
+                worktree: WorktreeIndex::new(1),
+            }];
+        });
+        let snap = app.projects.snapshot(&ProjectPath::new(SHOP)).cloned();
+        drop(app);
+        return Box::new(Rc::into_inner(snap.unwrap()).unwrap());
+    }
+
+    fn rebasing() -> Rebasing {
+        return Rebasing {
+            branch: Some(branch_name("shop-cart")),
+            commit: Some("Count the items".to_owned()),
+            number: 2,
+            onto: "shop".to_owned(),
+            total: 3,
+        };
+    }
+
+    fn receive(window: &mut Harness<'_, Tested<GitkreeApp, ()>>, response: Response) {
+        window.state_mut().data.receive(response);
+        window.run_ok();
     }
 
     #[test]

@@ -664,13 +664,6 @@ fn pull_hint(order: &PullOrder) -> String {
     );
 }
 
-fn rebase_hint(rebase: &Rebasing) -> String {
-    return format!(
-        "Rebase in progress: commit {} of {}",
-        rebase.number, rebase.total
-    );
-}
-
 /// The pull of a local branch, when its upstream has commits that it does not have.
 fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
     let branch = item.local_branch().or_none()?;
@@ -732,6 +725,13 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
         word: "pull first",
         action: ProjectAction::Pull(order),
     });
+}
+
+fn rebase_hint(rebase: &Rebasing) -> String {
+    return format!(
+        "Rebase in progress: commit {} of {}",
+        rebase.number, rebase.total
+    );
 }
 
 /// The section of a remote: its title, then its branches.

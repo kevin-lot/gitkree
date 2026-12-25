@@ -152,40 +152,17 @@ pub struct Rebasing {
     pub total: usize,
 }
 
-/// The rebase that is in progress in the worktree of `repo`.
-pub(crate) fn rebasing(repo: &Repository) -> Option<Rebasing> {
-    let state = State::find(repo).or_none()?;
-    let [number, total] = state.steps.map(|file| {
-        return state.read(file).or_none()?.parse().ok();
-    });
-    let branch = state.branch();
-    let commit = repo
-        .refname_to_id("REBASE_HEAD")
-        .and_then(|oid| return repo.find_commit(oid))
-        .ok();
-    return Some(Rebasing {
-        commit: commit.map(|found| return squash::summary(&found)),
-        number: number.unwrap_or(1),
-        onto: state
-            .oid("onto")
-            .map_or_default(|oid| return name_of(repo, oid, branch.as_ref())),
-        total: total.unwrap_or(1),
-        branch,
-    });
+/// A branch at a commit. The derived order puts a local branch first, then sorts by name.
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Candidate {
+    is_remote: bool,
+    name: String,
 }
 
-/// Does a step. It blocks until the end of `git` and of its hooks.
-///
-/// # Errors
-/// When `git` refuses the step.
-pub fn run(project: &ProjectPath, order: &Order) -> Result<Outcome, Refusal> {
-    match order {
-        Order::AbortRebase(worktree) => return abort_rebase(worktree),
-        Order::AbortStash(worktree, stash) => return abort_stash(worktree, stash),
-        Order::ApplyStash(worktree, stash) => return apply_stash(worktree, stash),
-        Order::ContinueRebase(worktree) => return continue_rebase(worktree),
-        Order::StartRebase(worktree, plan) => return start_rebase(project, worktree, plan),
-    }
+/// The branch of a rebase, and its last commit before the rebase.
+struct Start {
+    branch: BranchName,
+    tip: Oid,
 }
 
 /// The files that `git` keeps during a rebase.
@@ -298,6 +275,42 @@ impl State {
     }
 }
 
+/// The rebase that is in progress in the worktree of `repo`.
+pub(crate) fn rebasing(repo: &Repository) -> Option<Rebasing> {
+    let state = State::find(repo).or_none()?;
+    let [number, total] = state.steps.map(|file| {
+        return state.read(file).or_none()?.parse().ok();
+    });
+    let branch = state.branch();
+    let commit = repo
+        .refname_to_id("REBASE_HEAD")
+        .and_then(|oid| return repo.find_commit(oid))
+        .ok();
+    return Some(Rebasing {
+        commit: commit.map(|found| return squash::summary(&found)),
+        number: number.unwrap_or(1),
+        onto: state
+            .oid("onto")
+            .map_or_default(|oid| return name_of(repo, oid, branch.as_ref())),
+        total: total.unwrap_or(1),
+        branch,
+    });
+}
+
+/// Does a step. It blocks until the end of `git` and of its hooks.
+///
+/// # Errors
+/// When `git` refuses the step.
+pub fn run(project: &ProjectPath, order: &Order) -> Result<Outcome, Refusal> {
+    match order {
+        Order::AbortRebase(worktree) => return abort_rebase(worktree),
+        Order::AbortStash(worktree, stash) => return abort_stash(worktree, stash),
+        Order::ApplyStash(worktree, stash) => return apply_stash(worktree, stash),
+        Order::ContinueRebase(worktree) => return continue_rebase(worktree),
+        Order::StartRebase(worktree, plan) => return start_rebase(project, worktree, plan),
+    }
+}
+
 fn abort_rebase(worktree: &WorktreePath) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     if State::find(&repo).is_none() {
@@ -377,7 +390,10 @@ fn continue_rebase(worktree: &WorktreePath) -> Result<Outcome, Refusal> {
     if state.asks_for_a_message() || state.loses_a_line(&repo, &mark) {
         return Err(Refusal::Message);
     }
-    let start = state.branch().zip(state.oid("orig-head"));
+    let start = state
+        .branch()
+        .zip(state.oid("orig-head"))
+        .map(|(branch, tip)| return Start { branch, tip });
     let before = rebasing(&repo).map(|found| return found.number);
     let mut command = command(&repo);
     if written.is_some() {
@@ -417,14 +433,21 @@ fn has_conflicts(worktree: &WorktreePath) -> Result<bool, Refusal> {
 }
 
 /// The move of a branch from its last commit before the rebase.
-fn moved(repo: &Repository, (branch, old): (BranchName, Oid)) -> Option<Moved> {
-    let new = repo.refname_to_id(branch.full().as_str()).ok().or_none()?;
-    return Some(Moved { branch, new, old });
+fn moved(repo: &Repository, start: Start) -> Option<Moved> {
+    let new = repo
+        .refname_to_id(start.branch.full().as_str())
+        .ok()
+        .or_none()?;
+    return Some(Moved {
+        branch: start.branch,
+        new,
+        old: start.tip,
+    });
 }
 
 /// The branch at this commit, except the one of the rebase. A local branch comes first.
 fn name_of(repo: &Repository, oid: Oid, rebased: Option<&BranchName>) -> String {
-    let mut names: Vec<(bool, String)> = repo
+    let mut names: Vec<Candidate> = repo
         .branches(None)
         .into_iter()
         .flatten()
@@ -432,15 +455,18 @@ fn name_of(repo: &Repository, oid: Oid, rebased: Option<&BranchName>) -> String 
         .filter(|(branch, _)| return branch.get().target() == Some(oid))
         .filter_map(|(branch, kind)| {
             let name = branch.name().ok().or_none()?.to_owned();
-            return Some((kind == git2::BranchType::Remote, name));
+            return Some(Candidate {
+                is_remote: kind == git2::BranchType::Remote,
+                name,
+            });
         })
-        .filter(|(_, name)| return rebased.map(BranchName::as_str) != Some(name))
+        .filter(|candidate| return rebased.map(BranchName::as_str) != Some(&candidate.name))
         .collect();
     names.sort();
-    return names
-        .into_iter()
-        .next()
-        .map_or_else(|| return git::short_id(oid), |(_, name)| return name);
+    return names.into_iter().next().map_or_else(
+        || return git::short_id(oid),
+        |candidate| return candidate.name,
+    );
 }
 
 /// What a command of a rebase did. `start` is the branch, and its last commit before the rebase. `before` is the place
@@ -448,7 +474,7 @@ fn name_of(repo: &Repository, oid: Oid, rebased: Option<&BranchName>) -> String 
 fn rebase_outcome(
     worktree: &WorktreePath,
     result: Result<(), Refusal>,
-    start: Option<(BranchName, Oid)>,
+    start: Option<Start>,
     before: Option<usize>,
 ) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
@@ -514,7 +540,10 @@ fn start_rebase(
     return rebase_outcome(
         worktree,
         result,
-        Some((plan.branch.clone(), plan.tip)),
+        Some(Start {
+            branch: plan.branch.clone(),
+            tip: plan.tip,
+        }),
         None,
     );
 }
