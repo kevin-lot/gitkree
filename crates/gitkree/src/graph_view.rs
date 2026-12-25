@@ -33,6 +33,7 @@ use std::collections::{
     HashSet,
 };
 use std::f32::consts::TAU;
+use std::rc::Rc;
 use std::time::Duration;
 
 use git2::Oid;
@@ -67,9 +68,17 @@ use crate::drag::{
     self,
     DragKind,
 };
+use crate::search::{
+    self,
+    Marker,
+    Query,
+    Search,
+};
 use crate::{
+    button,
     commit_menu,
     drop_zones,
+    icons,
     theme,
     time_marks,
 };
@@ -122,6 +131,8 @@ const DASH: f32 = 3.0;
 const DASH_GAP: f32 = 2.0;
 /// The most words of a description that a row shows.
 const DESCRIPTION_WORDS: usize = 40;
+/// The opacity of the texts of a commit that the search does not find.
+const DIMMED: f32 = 0.35;
 const LANE_W: f32 = 18.0;
 /// The width of the line of a branch that a worktree has, and of the other ones.
 const LINE_ACTIVE_W: f32 = 3.0;
@@ -138,6 +149,11 @@ const MAX_LANES: usize = 40;
 const MESSAGE_MIN_W: f32 = 120.0;
 const NODE_ACTIVE_R: f32 = 5.0;
 const NODE_R: f32 = 4.0;
+/// The texts that the search does not read.
+const NO_MARK: Marker<'static> = Marker {
+    color: Color32::TRANSPARENT,
+    query: None,
+};
 /// The padding around the labels of a column.
 const POPUP_PAD: f32 = 6.0;
 const ROW_H: f32 = 30.0;
@@ -154,6 +170,8 @@ const TITLE_TAG: &str = "tag";
 
 /// What the graph calculates one time for each load: a frame does not read all the commits.
 pub(crate) struct Calculated {
+    /// The commits of the last search.
+    found: Option<Found>,
     /// The commits that have a branch or a tag.
     labelled: Vec<CommitIndex>,
     /// For each row, the masks of the lanes at its top.
@@ -181,6 +199,7 @@ impl Calculated {
 
     pub(crate) fn new(snap: &RepoSnapshot, masks: Vec<u64>) -> Self {
         return Self {
+            found: None,
             labelled: snap
                 .commits
                 .iter()
@@ -196,6 +215,30 @@ impl Calculated {
             ),
             pushed: HashMap::new(),
         };
+    }
+
+    /// The commits that have the text. Another frame with the same text does not read them again.
+    fn find(&mut self, snap: &RepoSnapshot, query: &Query) -> Rc<[CommitIndex]> {
+        let known = self
+            .found
+            .take()
+            .filter(|found| return found.query == *query);
+        let found = known.unwrap_or_else(|| {
+            return Found {
+                commits: Rc::from(query.find(snap)),
+                query: query.clone(),
+            };
+        });
+        return Rc::clone(&self.found.insert(found).commits);
+    }
+
+    /// The masks of the lanes at the top of a row.
+    fn lanes(&self, row: RowIndex) -> &[u64] {
+        return self.lane_masks.get(row.get()).map_or_default(Vec::as_slice);
+    }
+
+    fn mask(&self, row: RowIndex) -> u64 {
+        return self.masks.get(row.get()).copied().unwrap_or(0);
     }
 }
 
@@ -221,6 +264,8 @@ pub(crate) struct ViewState<'view> {
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
     pub reveal: &'view mut Option<RowIndex>,
     pub scroll_to: &'view mut Option<RowIndex>,
+    /// The search that is open.
+    pub search: &'view mut Option<Search>,
     pub selected: &'view mut Option<ChangeSet>,
     /// The first rows of the graph.
     pub uncommitted: &'view [UncommittedRow<'view>],
@@ -299,12 +344,13 @@ struct Chip {
 
 impl Chip {
     /// Draws the label. A text that is too long ends with "…".
-    fn draw(&self, painter: &egui::Painter, text: &str) {
+    fn draw(&self, painter: &egui::Painter, text: &str, marker: &Marker<'_>) {
         let mut format = TextFormat::simple(FontId::proportional(CHIP_FONT), self.color);
         if self.is_underlined {
             format.underline = Stroke::new(1.0, self.color);
         }
-        let mut job = LayoutJob::single_section(text.to_owned(), format);
+        let mut job = LayoutJob::default();
+        marker.append(&mut job, text, 0.0, &format);
         job.break_on_newline = false;
         job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
         let galley = painter.layout_job(job);
@@ -328,6 +374,12 @@ impl Chip {
     }
 }
 
+/// The commits that have the text of a search.
+struct Found {
+    commits: Rc<[CommitIndex]>,
+    query: Query,
+}
+
 /// A row on the screen.
 struct RowView<'view> {
     is_hovered: bool,
@@ -338,6 +390,8 @@ struct RowView<'view> {
     painter: egui::Painter,
     rect: Rect,
     row: RowIndex,
+    /// The painter of the texts: they are pale when the search does not find the commit.
+    texts: egui::Painter,
 }
 
 impl RowView<'_> {
@@ -348,7 +402,7 @@ impl RowView<'_> {
 
     /// Writes a text in a column of the row.
     fn text(&self, x: f32, text: &str, font: &FontId, color: Color32) {
-        self.painter.text(
+        self.texts.text(
             Pos2::new(x, self.rect.center().y),
             Align2::LEFT_CENTER,
             text,
@@ -370,6 +424,7 @@ struct Scene<'view> {
     hover_fill: Color32,
     /// The line of a time mark.
     mark_stroke: Stroke,
+    marker: Marker<'view>,
     /// For each row below a time mark, the text of the mark.
     marks: BTreeMap<RowIndex, String>,
     panel_fill: Color32,
@@ -418,7 +473,7 @@ impl<'view> Scene<'view> {
         let SplitRefs { branches, tags } = split_refs(&commit.refs, &self.active_branches);
         // Before the graph: the lanes go over the line
         self.draw_mark(view);
-        self.draw_labels(view, &view.painter, view.rect.left(), &branches);
+        self.draw_labels(view, &view.texts, view.rect.left(), &branches);
         self.draw_lanes(view, graph);
         self.draw_commit_node(view, graph, commit);
         self.draw_texts(view, commit, &tags);
@@ -441,7 +496,7 @@ impl<'view> Scene<'view> {
             middle,
             ..self.chip(painter, first, self.mask_color(view.mask))
         };
-        chip.draw(painter, first.name.short());
+        chip.draw(painter, first.name.short(), &self.marker);
         match count_text(refs) {
             None => {}
             Some(count) => {
@@ -449,7 +504,7 @@ impl<'view> Scene<'view> {
                 chip.is_underlined = false;
                 chip.left += chip.width;
                 chip.width = text_w(painter, &count);
-                chip.draw(painter, &count);
+                chip.draw(painter, &count, &NO_MARK);
             }
         }
     }
@@ -526,7 +581,7 @@ impl<'view> Scene<'view> {
                 middle: middle + px(position) * (CHIP_H + CHIP_GAP),
                 ..self.chip(&self.popup, label, color)
             };
-            chip.draw(&self.popup, label.name.short());
+            chip.draw(&self.popup, label.name.short(), &self.marker);
         }
     }
 
@@ -535,7 +590,7 @@ impl<'view> Scene<'view> {
         let end = view.rect.right() - MARK_W;
         let left = view.rect.left() + self.branches_w + self.graph_w;
         let columns = view
-            .painter
+            .texts
             .with_clip_rect(Rect::from_x_y_ranges(left..=end, view.rect.y_range()));
         // The column under the pointer can be wider than the first tag
         let tags_x = match (tags, view.is_hovered) {
@@ -545,15 +600,13 @@ impl<'view> Scene<'view> {
         self.draw_labels(view, &columns, tags_x, tags);
         let right = end - group_w(&columns, tags) - COL_GAP;
         let (text_color, weak_color) = (self.text_color, self.weak_color);
-        let mut job = LayoutJob::single_section(
-            commit.summary.clone(),
-            TextFormat::simple(self.font.clone(), text_color),
-        );
-        job.append(
-            &first_words(&commit.description),
-            COL_GAP,
-            TextFormat::simple(self.font.clone(), weak_color),
-        );
+        let mut job = LayoutJob::default();
+        let format = |color: Color32| return TextFormat::simple(self.font.clone(), color);
+        self.marker
+            .append(&mut job, &commit.summary, 0.0, &format(text_color));
+        let description = first_words(&commit.description);
+        self.marker
+            .append(&mut job, &description, COL_GAP, &format(weak_color));
         job.wrap = TextWrapping::truncate_at_width((right - left).max(0.0));
         let galley = columns.layout_job(job);
         let top = view.rect.center().y - galley.size().y / 2.0;
@@ -565,11 +618,12 @@ impl<'view> Scene<'view> {
         let texts = painter.with_clip_rect(view.intersect(painter.clip_rect()));
         let graph = row.min + self.branches_w;
         let end = row.max - MARK_W;
+        let age = row.max - button::ICON_W - theme::SMALL;
         let mut titles = vec![
             (row.min + CHIP_PAD, Align2::LEFT_CENTER, TITLE_BRANCH),
             (graph, Align2::LEFT_CENTER, TITLE_GRAPH),
             (graph + self.graph_w, Align2::LEFT_CENTER, TITLE_MESSAGE),
-            (row.max - CHIP_PAD, Align2::RIGHT_CENTER, TITLE_AGE),
+            (age, Align2::RIGHT_CENTER, TITLE_AGE),
         ];
         if self.tags_w > COL_GAP {
             titles.push((end - CHIP_PAD, Align2::RIGHT_CENTER, TITLE_TAG));
@@ -615,25 +669,37 @@ impl<'view> Scene<'view> {
         ));
     }
 
-    /// Draws the titles of the columns, or the buttons of a dragged commit in their place. It gives what a drop
-    /// on a button asks for.
+    /// Draws the titles of the columns. The buttons of a dragged commit, or the search, take their place. It gives
+    /// what a drop on a button asks for.
     fn header(
         &self,
         ui: &mut egui::Ui,
         snap: &RepoSnapshot,
         view: Rect,
         row: Rangef,
+        search: &mut Option<Search>,
+        count: &str,
     ) -> Option<ProjectAction> {
         let line = view.bottom() - 0.5;
         ui.painter().hline(view.x_range(), line, self.mark_stroke);
         let place = Rect::from_min_size(view.min, Vec2::new(view.width(), theme::ROW_H));
         match drop_zones::commit_offers(ui.ctx(), snap) {
-            None => {
-                self.draw_titles(ui.painter(), place, row);
-                return None;
-            }
+            None => {}
             Some(offers) => return drop_zones::show_line(ui, place, offers),
         }
+        match search {
+            None => {
+                let titles = place.with_max_x(place.right() - button::ICON_W - theme::SMALL);
+                self.draw_titles(ui.painter(), titles, row);
+                *search = search_button(ui, place).then(Search::new);
+            }
+            Some(open) => {
+                if open.show(ui, place, count) {
+                    *search = None;
+                }
+            }
+        }
+        return None;
     }
 
     /// A line that comes from the top of the row in a lane.
@@ -684,6 +750,7 @@ impl<'view> Scene<'view> {
         snap: &'view RepoSnapshot,
         calculated: &Calculated,
         uncommitted: &'view [UncommittedRow<'view>],
+        query: Option<&'view Query>,
     ) -> Self {
         let visuals = ui.visuals();
         let active_branches: HashSet<&str> = snap
@@ -725,6 +792,7 @@ impl<'view> Scene<'view> {
                     return (RowIndex::new(row), text);
                 })
                 .collect(),
+            marker: Marker::new(visuals, query),
             panel_fill: visuals.panel_fill,
             popup: ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
@@ -851,10 +919,23 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         marked,
         reveal,
         scroll_to,
+        search,
         selected,
         uncommitted,
     } = state;
-    let scene = Scene::new(ui, snap, calculated, uncommitted);
+    let query = search.as_ref().and_then(Search::query);
+    let found = query
+        .as_ref()
+        .map(|asked| return calculated.find(snap, asked));
+    let commits = found.as_deref();
+    match search_row(ui.ctx(), snap, search, commits, selected.as_ref()) {
+        None => {}
+        Some(row) => {
+            *selected = row_kind(snap, uncommitted, row).map(RowKind::change_set);
+            *reveal = Some(row);
+        }
+    }
+    let scene = Scene::new(ui, snap, calculated, uncommitted, query.as_ref());
     // The marks move when no event comes
     ui.ctx().request_repaint_after(MARK_UPDATE);
 
@@ -864,15 +945,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     // Before the scroll area: the titles stay when the rows move
     let titles_size = Vec2::new(ui.available_width(), TITLE_H);
     let (_, titles_rect) = ui.allocate_space(titles_size);
-    let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
-    match scroll_to.take() {
-        None => {}
-        Some(row) => {
-            let target = (px(row.get()) * ROW_H - ui.available_height() / 3.0).max(0.0);
-            area = area.vertical_scroll_offset(target);
-        }
-    }
-
+    let area = scroll_area(ui, scroll_to.take());
     let shown = area.show_rows(ui, ROW_H, snap.graph.rows.len(), |list, range| {
         match reveal.take() {
             None => {}
@@ -906,18 +979,10 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 let modifiers = list.input(|input| return input.modifiers);
                 click(snap, kind, modifiers, selected, marked);
             }
-            match (&kind, response.interact_pointer_pos()) {
-                (RowKind::Commit(commit), Some(clicked_at)) if response.double_clicked() => {
-                    let branches = split_refs(&commit.refs, &scene.active_branches).branches;
-                    // Under the pointer, all the labels have the width of the widest one
-                    let label_w = widest_w(&painter, &branches);
-                    *action = branch_at(&branches, label_w, clicked_at.x - rect.left())
-                        .map(ProjectAction::Switch)
-                        .or_else(|| return action.take());
-                }
-                (RowKind::Commit(_) | RowKind::Uncommitted(_), _) => {}
+            if response.double_clicked() {
+                *action = double_click(&scene, &painter, kind, &response)
+                    .or_else(|| return action.take());
             }
-
             *action = row_menu(
                 &response,
                 snap,
@@ -927,17 +992,15 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 marked,
             )
             .or_else(|| return action.take());
-            let mask = calculated.masks.get(row.get()).copied().unwrap_or(0);
+            let texts = texts_painter(&painter, is_dimmed(commits, row, uncommitted.len()));
             let view = RowView {
                 is_hovered: response.hovered(),
-                lanes: calculated
-                    .lane_masks
-                    .get(row.get())
-                    .map_or_default(Vec::as_slice),
-                mask,
+                lanes: calculated.lanes(row),
+                mask: calculated.mask(row),
                 painter,
                 rect,
                 row,
+                texts,
             };
             match kind {
                 RowKind::Commit(commit) => scene.draw_commit_row(&view, graph, commit),
@@ -948,8 +1011,9 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
     });
     let left = shown.inner_rect.left() - shown.state.unclamped_offset().x;
     let row = Rangef::new(left, left + shown.inner);
+    let count = search_count(snap, commits, selected.as_ref());
     *action = scene
-        .header(ui, snap, titles_rect, row)
+        .header(ui, snap, titles_rect, row, search, &count)
         .or_else(|| return action.take());
 }
 
@@ -1018,8 +1082,34 @@ fn count_text(refs: &[&RefLabel]) -> Option<String> {
     }
 }
 
+/// The position of the selected commit.
+fn current_commit(snap: &RepoSnapshot, selected: Option<&ChangeSet>) -> Option<CommitIndex> {
+    let oid = selected.and_then(selected_commit).or_none()?;
+    return snap.index.get(&oid).copied();
+}
+
 fn dashes(path: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
     return egui::Shape::dashed_line(path, stroke, DASH, DASH_GAP);
+}
+
+/// The switch to the branch of a double-click on its label.
+fn double_click(
+    scene: &Scene<'_>,
+    painter: &egui::Painter,
+    kind: RowKind<'_>,
+    response: &egui::Response,
+) -> Option<ProjectAction> {
+    let clicked_at = response.interact_pointer_pos().or_none()?;
+    match kind {
+        RowKind::Commit(commit) => {
+            let branches = split_refs(&commit.refs, &scene.active_branches).branches;
+            // Under the pointer, all the labels have the width of the widest one
+            let label_w = widest_w(painter, &branches);
+            return branch_at(&branches, label_w, clicked_at.x - response.rect.left())
+                .map(ProjectAction::Switch);
+        }
+        RowKind::Uncommitted(_) => return None,
+    }
 }
 
 /// Drags the commit of a row, or the marked commits with it: a commit dropped on a branch goes on it.
@@ -1047,6 +1137,15 @@ fn group_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
         return ref_w(painter, label);
     });
     return first + counter;
+}
+
+/// Tells if the search does not find the commit of a row. `before` is the number of the rows before the commits.
+fn is_dimmed(found: Option<&[CommitIndex]>, row: RowIndex, before: usize) -> bool {
+    return found.is_some_and(|commits| {
+        return row.get().checked_sub(before).is_none_or(|position| {
+            return commits.binary_search(&CommitIndex::new(position)).is_err();
+        });
+    });
 }
 
 /// The highest width of a label of this kind.
@@ -1173,6 +1272,56 @@ fn s_curve(painter: &egui::Painter, segment: &Segment) {
     painter.add(curve);
 }
 
+/// Draws the button of the search at the right end of the titles, and tells if the user clicks it.
+fn search_button(ui: &mut egui::Ui, place: Rect) -> bool {
+    let rect = place.with_min_x(place.right() - button::ICON_W);
+    let mut end = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    return button::icon(&mut end, icons::SEARCH, false)
+        .on_hover_text(search::HINT)
+        .clicked();
+}
+
+/// The area of the rows, scrolled to a row when something asks for it.
+fn scroll_area(ui: &egui::Ui, scroll_to: Option<RowIndex>) -> egui::ScrollArea {
+    let area = egui::ScrollArea::both().auto_shrink([false, false]);
+    match scroll_to {
+        None => return area,
+        Some(row) => {
+            let target = (px(row.get()) * ROW_H - ui.available_height() / 3.0).max(0.0);
+            return area.vertical_scroll_offset(target);
+        }
+    }
+}
+
+/// The place of the selected commit in the ones of the search.
+fn search_count(
+    snap: &RepoSnapshot,
+    found: Option<&[CommitIndex]>,
+    selected: Option<&ChangeSet>,
+) -> String {
+    return found.map_or_default(|commits| {
+        return search::count(commits, current_commit(snap, selected), snap.commits.len());
+    });
+}
+
+/// The row that the search selects in this frame.
+fn search_row(
+    ctx: &egui::Context,
+    snap: &RepoSnapshot,
+    search: &mut Option<Search>,
+    found: Option<&[CommitIndex]>,
+    selected: Option<&ChangeSet>,
+) -> Option<RowIndex> {
+    let current = current_commit(snap, selected);
+    let next = search
+        .as_mut()
+        .or_none()?
+        .follow(ctx, found.unwrap_or_default(), current)
+        .or_none()?;
+    let commit = snap.commits.get(next.get()).or_none()?;
+    return snap.graph_row(commit.oid);
+}
+
 /// Puts the branches of the worktrees first: the row shows only one label. Then come the other local branches,
 /// and the ones of the remotes.
 fn split_refs<'refs>(refs: &'refs [RefLabel], active_branches: &HashSet<&str>) -> SplitRefs<'refs> {
@@ -1200,6 +1349,15 @@ fn text_w(painter: &egui::Painter, text: &str) -> f32 {
         Color32::WHITE,
     );
     return galley.size().x + 2.0 * CHIP_PAD;
+}
+
+/// The painter of the texts of a row.
+fn texts_painter(painter: &egui::Painter, is_dimmed: bool) -> egui::Painter {
+    let mut texts = painter.clone();
+    if is_dimmed {
+        texts.multiply_opacity(DIMMED);
+    }
+    return texts;
 }
 
 fn uncommitted_text(row: &UncommittedRow<'_>) -> String {
@@ -1588,6 +1746,7 @@ mod tests {
                     marked: &mut Vec::new(),
                     reveal: &mut None,
                     scroll_to: &mut None,
+                    search: &mut None,
                     selected: &mut shown.selected,
                     uncommitted: &[],
                 },

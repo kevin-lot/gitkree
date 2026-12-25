@@ -19,6 +19,8 @@ number of commits to load, and the folder of the new worktrees.
 - The main branch is gray, and always on the left of the graph. The other branches have a color. The branch of a
   worktree has a frame and a thick line.
 - Click a branch to see its last commit, a commit to see its files, and a file to see its diff.
+- Click the magnifier over the graph, or press Ctrl+F, to find a commit: a word of its message, a name, the start of its
+  id, a branch or a tag. Enter goes to the next one.
 - The line at the bottom shows the `git` command of the last action. Click it to copy it.
 
 ## Drag

@@ -38,6 +38,7 @@ mod resolve_panel;
 mod rewrite_dialog;
 #[cfg(test)]
 mod screen;
+mod search;
 mod settings_dialog;
 mod side_panel;
 mod sidebar;

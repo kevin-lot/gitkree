@@ -28,10 +28,15 @@ pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 /// The lines of a diff that only change their place.
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
+/// The commit after the current one, in the ones of a search.
+pub(crate) const NEXT: &str = regular::CARET_DOWN;
 /// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
+/// The commit before the current one, in the ones of a search.
+pub(crate) const PREVIOUS: &str = regular::CARET_UP;
+pub(crate) const SEARCH: &str = regular::MAGNIFYING_GLASS;
 /// The split mode of a diff: the old text on the left, the new text on the right.
 pub(crate) const SPLIT: &str = regular::COLUMNS;
 /// The changes that a stash keeps.

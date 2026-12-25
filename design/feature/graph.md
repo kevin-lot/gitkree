@@ -49,6 +49,24 @@ A thin line between two commits shows an age: the commits below it are older.
 - A month has 30 days, and a year has 365 days.
 - The mark is above the first commit that reaches the age. When several ages start there, only the oldest one shows.
 
+### Search
+The magnifier at the right end of the titles, or Ctrl+F, opens the search. Its field takes the place of the titles. The
+magnifier has a background only under the pointer.
+
+| It reads | How |
+|---|---|
+| The message | The title and the full description. |
+| The people | The names of the author and of the co-authors. |
+| The id | Its start, from 4 characters. A shorter text finds too many commits by chance. |
+| The branches and the tags | Their short name. |
+
+- The case does not count. The search reads only the commits that the app loaded.
+- The graph keeps all its rows. The texts of the other commits are pale, and the lines keep their colors.
+- The text found has a background, also in the description on the right.
+- A new text selects the first commit that has it, from the selected one. The search goes round.
+- `2 / 3` is the place of the selected commit. Without a result, `0 / 0 in 5000 commits` tells how many it read.
+- Esc or the cross closes the search. The commit stays selected.
+
 ### Uncommitted changes
 The first rows are "Uncommitted changes (n)": one for each worktree with changes, the main one first. A dashed line in
 the color of the branch goes to the last commit of the worktree. A click shows the [files to commit](commit.md).
@@ -56,5 +74,10 @@ the color of the branch goes to the last commit of the worktree. A click shows t
 ## Examples
 Good: `feat/cart` has 2 commits more than `feat/login`, which has 1 commit on `shop`, the main branch. The 2 commits
 have the color of `feat/cart`, the next one has the color of `feat/login`, and `shop` is gray in lane 0.
+
+Good: the user searches `cart`, and presses Enter two times. The third commit about the cart is selected, with its
+lines to the other commits.
+
+Bad: the search hides the other commits, and the lines of the graph go to nothing.
 
 Bad: `feat/cart` is in lane 0 because its commits are newer, and the main branch starts in lane 1.

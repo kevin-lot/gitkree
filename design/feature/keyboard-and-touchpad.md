@@ -14,12 +14,15 @@ leave the touchpad.
 | ↑ / ↓ | The row before or after in the graph. Without a selection, the first row. |
 | ← / → | The file before or after. A shown diff follows, and a hidden diff stays hidden. |
 | Enter | Shows the diff of the selected file, or hides it. Without a selected file, selects the first one. |
-| Esc | Hides the diff. The file stays selected. |
+| Esc | Hides the diff. The file stays selected. Without a diff, closes the search. |
+| Ctrl+F (Cmd on macOS) | Opens the [search](graph.md#search) in place of the diff. In an open search, selects its text. |
+| Enter or ↓, Shift+Enter or ↑ | In the field of the search: the commit after or before that has the text. |
 
 - The selection does not go round: ↓ on the last row does nothing.
 - The files that are not staged and the staged ones make one list.
 - A new row has no selected file: a shown diff closes.
-- A text field with the focus, an open menu or an open dialog keeps the keys. A key with Shift or Ctrl does nothing.
+- A text field with the focus, an open menu or an open dialog keeps the keys. Another key with Shift or
+  Ctrl does nothing.
 - The worker reads a diff only when it is shown.
 
 ### Touchpad
