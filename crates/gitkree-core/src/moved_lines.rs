@@ -323,6 +323,7 @@ mod tests {
             .map(|line| {
                 let (sign, text) = line.split_at(1);
                 return Line {
+                    changed: Vec::new(),
                     has_crlf_mark: false,
                     is_moved: false,
                     kind: match sign {

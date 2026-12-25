@@ -33,6 +33,7 @@ pub mod tag;
 pub mod undo;
 pub mod worktree;
 
+mod changed_parts;
 #[cfg(test)]
 mod fixture;
 mod moved_lines;

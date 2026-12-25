@@ -1,5 +1,7 @@
 //! The diff of one file, committed or not. It reads the repository: it runs in the worker thread.
 
+use std::ops::Range;
+
 use git2::{
     Delta,
     Diff,
@@ -24,6 +26,7 @@ use crate::paths::{
     WorktreePath,
 };
 use crate::{
+    changed_parts,
     git,
     moved_lines,
 };
@@ -102,6 +105,8 @@ pub enum Whitespace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// The bytes of the text that change, when the line replaces a line that is almost the same.
+    pub changed: Vec<Range<usize>>,
     /// The line ends with CRLF, and a different changed line does not.
     pub has_crlf_mark: bool,
     /// The line only changes its place: the diff also has it with the other sign.
@@ -355,6 +360,7 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
         }
         hunk_start = lines.len();
         lines.push(Line {
+            changed: Vec::new(),
             has_crlf_mark: false,
             is_moved: false,
             kind: LineKind::Hunk,
@@ -399,6 +405,7 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
                 LineKind::Hunk | LineKind::Note => (None, None),
             };
             lines.push(Line {
+                changed: Vec::new(),
                 has_crlf_mark: false,
                 is_moved: false,
                 kind,
@@ -427,6 +434,10 @@ fn text_diff(patch: &Patch<'_>, whitespace: Whitespace) -> Result<FileDiff, git2
     let moved = moved_lines::find(&lines);
     for (line, is_moved) in lines.iter_mut().zip(moved) {
         line.is_moved = is_moved;
+    }
+    let changed = changed_parts::find(&lines, whitespace).or_error()?;
+    for (line, parts) in lines.iter_mut().zip(changed) {
+        line.changed = parts;
     }
     return Ok(FileDiff::Text(TextDiff { is_cut, lines }));
 }
@@ -794,6 +805,24 @@ mod tests {
                 (LineKind::Context, Some(6), Some(6)),
             ]
         );
+    }
+
+    #[test]
+    fn a_modified_line_gives_the_characters_that_change() {
+        let diff = diff_of(
+            Some(regular(b"tax = 0.2\n")),
+            Some(regular(b"tax = 0.35\n")),
+        );
+        let changed: Vec<&str> = lines(&diff)
+            .iter()
+            .flat_map(|line| {
+                return line
+                    .changed
+                    .iter()
+                    .filter_map(|part| return line.text.get(part.clone()));
+            })
+            .collect();
+        assert_eq!(changed, ["2", "35"]);
     }
 
     #[test]
