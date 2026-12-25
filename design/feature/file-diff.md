@@ -30,6 +30,8 @@ The app keeps each choice for the other files, and after a restart.
 The person shows the [commit of each line](#commit-of-each-line): the app also keeps this choice. The clock opens the
 [history of the file](#history-of-the-file), which does not stay open after a restart.
 
+In a narrow window, the buttons go under the name of the file.
+
 ### History of the file
 The clock shows the commits that change the file, above its diff: title, author and age, the last one first.
 
