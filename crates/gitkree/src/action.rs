@@ -23,8 +23,8 @@ pub(crate) enum ProjectAction {
     Open(Topic),
     /// Apply commits on a local branch, the oldest first.
     Pick(Vec<Oid>, BranchName),
-    /// Forget the worktrees whose folder is missing.
-    Prune,
+    /// Forget a worktree whose folder is missing.
+    Prune(WorktreePath),
     /// Bring the new commits of the upstream of a branch.
     Pull(PullOrder),
     /// Send the new commits of a branch to its upstream.

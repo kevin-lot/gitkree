@@ -156,8 +156,8 @@ pub(crate) enum Request {
     /// Tell what the rebase of a local branch of this repository does: its short name, and the full
     /// name of the other branch.
     PlanRebase(ProjectPath, BranchName, RefName),
-    /// Forget the linked worktrees of this repository whose folder is missing.
-    Prune(ProjectPath),
+    /// Forget a linked worktree of this repository whose folder is missing.
+    Prune(ProjectPath, WorktreePath),
     /// Fetch the remote of the upstream, then move a local branch of this repository forward to it: its short
     /// name.
     Pull(ProjectPath, BranchName),
@@ -254,8 +254,8 @@ pub(crate) enum Response {
     ),
     /// The plan of a rebase: the repository, the branch and the other branch of the request.
     Planned(ProjectPath, BranchName, RefName, Result<Plan, Refusal>),
-    /// The prune of the worktrees of this repository: their number, or the refusal.
-    Pruned(ProjectPath, Result<usize, worktree::Refusal>),
+    /// The prune of a linked worktree of this repository: its folder, and the result.
+    Pruned(ProjectPath, WorktreePath, Result<(), worktree::Refusal>),
     /// The plan of a pull with a rebase: the project, the branch, its upstream, and the plan or the
     /// refusal.
     PullPlanned(
@@ -501,10 +501,10 @@ impl State {
                 let plan = rebase::plan(&project, &branch, &onto);
                 self.reply(Response::Planned(project, branch, onto, plan));
             }
-            Request::Prune(project) => {
-                let result = worktree::prune(&project);
+            Request::Prune(project, folder) => {
+                let result = worktree::prune(&project, &folder);
                 self.finish(&project, result.is_ok(), commands);
-                self.reply(Response::Pruned(project, result));
+                self.reply(Response::Pruned(project, folder, result));
             }
             Request::Pull(project, branch) => self.fetch_for_pull(project, branch),
             Request::Push(project, branch) => self.push(project, branch),
@@ -554,10 +554,15 @@ impl State {
             Some(followed) => followed.clone(),
         };
         let has_new_change = self.changes.get(&project).is_some_and(|worktrees| {
-            return worktrees.iter().any(|worktree| {
-                let found = changes::uncommitted_files(&worktree.folder).unwrap_or_default();
-                return found != worktree.status;
+            // The main worktree is the first one: without its folder, the project has an error
+            let has_new_folder = worktrees.iter().skip(1).any(|worktree| {
+                return worktree.is_missing == worktree.folder.as_path().exists();
             });
+            return has_new_folder
+                || worktrees.iter().any(|worktree| {
+                    let found = changes::uncommitted_files(&worktree.folder).unwrap_or_default();
+                    return found != worktree.status;
+                });
         });
         if has_new_change {
             self.pending.insert(project.clone());
@@ -781,6 +786,7 @@ impl State {
                     .map(|worktree| {
                         return WorktreeChanges {
                             folder: worktree.path.clone(),
+                            is_missing: worktree.prunable,
                             status: worktree.changes.clone(),
                         };
                     })
@@ -959,8 +965,10 @@ impl State {
     }
 }
 
+/// What the last load found in a worktree.
 struct WorktreeChanges {
     folder: WorktreePath,
+    is_missing: bool,
     status: WorktreeStatus,
 }
 
@@ -994,11 +1002,10 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         Request::Pick(project, commits, branch) => {
             return git_command::pick(project, commits, branch);
         }
-        Request::Prune(project) => return git_command::prune(project),
-        Request::Rebase(project, plan) => return git_command::rebase(project, plan),
-        Request::RemoveWorktree(project, folder) => {
+        Request::Prune(project, folder) | Request::RemoveWorktree(project, folder) => {
             return git_command::remove_worktree(project, folder);
         }
+        Request::Rebase(project, plan) => return git_command::rebase(project, plan),
         Request::Reset(project, order) => return git_command::reset(project, order),
         Request::Rewrite(project, order) => return git_command::rewrite(project, order),
         Request::Set(project, change) => return git_command::set(project, change),
@@ -1475,6 +1482,29 @@ mod tests {
     fn a_load_does_not_cause_a_new_load() {
         let project = Project::loaded();
         assert!(project.worker.rx.recv_timeout(QUIET).is_err());
+    }
+
+    #[test]
+    fn a_missing_folder_of_a_worktree_loads_again() {
+        let project = Project::loaded();
+        let folder = project.dir.path().join("linked");
+        project.repo.worktree("linked", &folder, None).unwrap();
+        let shows = |is_missing: bool| {
+            project.wait_for(|snap| {
+                return snap
+                    .worktrees
+                    .get(1)
+                    .is_some_and(|linked| return linked.prunable == is_missing);
+            });
+        };
+        shows(false);
+        project.wait_until_quiet();
+        project.worker.send(Request::Follow(Some(project.path())));
+        let moved = project.dir.path().join("moved");
+        fs::rename(&folder, &moved).unwrap();
+        shows(true);
+        fs::rename(&moved, &folder).unwrap();
+        shows(false);
     }
 
     #[test]

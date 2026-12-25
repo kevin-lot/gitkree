@@ -6,7 +6,10 @@ use std::collections::{
     HashSet,
 };
 use std::hash::BuildHasher;
-use std::path::PathBuf;
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use git2::{
     BranchType,
@@ -353,6 +356,7 @@ pub struct WorktreeInfo {
     /// "main" for the main worktree, or the git name of the worktree.
     pub name: WorktreeName,
     pub path: WorktreePath,
+    /// The folder is missing. The worktree keeps its branch until git forgets it.
     pub prunable: bool,
     /// The rebase that is in progress. The HEAD has no branch then.
     pub rebasing: Option<Rebasing>,
@@ -362,6 +366,13 @@ pub struct WorktreeInfo {
 }
 
 impl WorktreeInfo {
+    /// Tells if the graph has a row for its changes, or for its rebase: the user must continue it. Without the folder,
+    /// nothing can.
+    #[must_use]
+    pub const fn has_row(&self) -> bool {
+        return !self.prunable && (!self.changes.is_empty() || self.rebasing.is_some());
+    }
+
     /// The branch of the worktree, or "detached HEAD". None in a repository without a commit.
     #[must_use]
     pub fn head_text(&self) -> Option<&str> {
@@ -605,10 +616,7 @@ fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
     return worktrees
         .iter()
         .enumerate()
-        // A rebase has a row also without a change: the user must continue it
-        .filter(|(_, worktree)| {
-            return !worktree.changes.is_empty() || worktree.rebasing.is_some();
-        })
+        .filter(|(_, worktree)| return worktree.has_row())
         .filter_map(|(position, worktree)| {
             return worktree.head.map(|head| {
                 return ChangedWorktree {
@@ -739,7 +747,12 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         match main.find_worktree(name) {
             Err(_) => {}
             Ok(worktree) => {
-                out.push(worktree_info(WorktreeName::new(name), &worktree));
+                let git_folder = main.commondir().join("worktrees").join(name);
+                out.push(worktree_info(
+                    WorktreeName::new(name),
+                    &worktree,
+                    &git_folder,
+                ));
             }
         }
     }
@@ -987,7 +1000,8 @@ fn walk(
     });
 }
 
-fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
+/// Reads a linked worktree. `git_folder` is its place in the `.git` folder: it stays when the folder is missing.
+fn worktree_info(name: WorktreeName, worktree: &Worktree, git_folder: &Path) -> WorktreeInfo {
     let prunable = worktree.validate().is_err();
     let mut info = WorktreeInfo {
         name,
@@ -1000,16 +1014,17 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
         rebasing: None,
         versus_main: None,
     };
-    if !prunable {
-        match Repository::open_from_worktree(worktree) {
-            Err(_) => {}
-            Ok(repo) => {
-                let head = head_info(&repo);
-                info.head = head.oid;
-                info.branch = head.branch;
-                info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
-                info.rebasing = resolve::rebasing(&repo);
-            }
+    // Without its folder, libgit2 does not open the worktree itself
+    let opened =
+        Repository::open_from_worktree(worktree).or_else(|_| return Repository::open(git_folder));
+    match opened {
+        Err(_) => {}
+        Ok(repo) => {
+            let head = head_info(&repo);
+            info.head = head.oid;
+            info.branch = head.branch;
+            info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
+            info.rebasing = resolve::rebasing(&repo);
         }
     }
     return info;
@@ -1183,6 +1198,21 @@ mod tests {
     }
 
     #[test]
+    fn has_row_needs_the_folder_and_a_change_or_a_rebase() {
+        let mut worktree = worktree("linked", None, Some(1));
+        assert!(!worktree.has_row(), "no change");
+        worktree.rebasing = Some(Rebasing {
+            branch: None,
+            commit: None,
+            number: 1,
+            onto: "main".to_owned(),
+            total: 2,
+        });
+        assert!(worktree.has_row());
+        worktree.prunable = true;
+        assert!(!worktree.has_row(), "nothing can continue the rebase");
+    }
+    #[test]
     fn items_are_sorted_and_a_checked_out_branch_is_a_worktree() {
         let branches = vec![
             branch("refs/remotes/origin/main", 1),
@@ -1347,6 +1377,35 @@ mod tests {
             behind: 1,
         };
         assert_eq!(distances, [None, Some(feature)]);
+    }
+
+    #[test]
+    fn load_keeps_the_branch_of_a_worktree_whose_folder_is_missing() {
+        let dir = TempDir::new().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let author = Signature::now("Test", "test@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let root = repo
+            .commit(Some("HEAD"), &author, &author, "root", &tree, &[])
+            .unwrap();
+        let folder = dir.path().join("linked");
+        // The branch of the new worktree has its name
+        repo.worktree("linked", &folder, None).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
+        let missing = &snap.worktrees[1];
+        assert!(missing.prunable);
+        assert_eq!(missing.branch, Some(branch_name("linked")));
+        assert_eq!(missing.head, Some(root));
+        assert!(missing.changes.is_empty());
+        let held = snap
+            .items
+            .iter()
+            .find(|item| return item.name == "linked")
+            .unwrap();
+        assert_eq!(held.worktree, Some(WorktreeIndex::new(1)));
     }
 
     #[test]

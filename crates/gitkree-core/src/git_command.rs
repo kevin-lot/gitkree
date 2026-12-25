@@ -190,12 +190,6 @@ pub fn pick(project: &ProjectPath, commits: &[Oid], branch: &BranchName) -> Vec<
     return on_branch(project, branch, &words);
 }
 
-/// The equivalent of [`crate::worktree::prune`].
-#[must_use]
-pub fn prune(project: &ProjectPath) -> Vec<GitCommand> {
-    return equivalent(&project.main_worktree(), &["worktree", "prune"], &[]);
-}
-
 /// The equivalent of [`crate::rebase::apply`].
 #[must_use]
 pub fn rebase(project: &ProjectPath, plan: &Plan) -> Vec<GitCommand> {
@@ -232,7 +226,7 @@ pub(crate) fn record(command: &Command, words: Option<Vec<String>>) {
     RAN.with_borrow_mut(|commands| commands.push(ran));
 }
 
-/// The equivalent of [`crate::worktree::remove`].
+/// The equivalent of [`crate::worktree::remove`], and of [`crate::worktree::prune`]: git accepts a missing folder.
 #[must_use]
 pub fn remove_worktree(project: &ProjectPath, folder: &WorktreePath) -> Vec<GitCommand> {
     let path = folder.to_string();

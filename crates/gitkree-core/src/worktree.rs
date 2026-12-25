@@ -1,5 +1,5 @@
-//! Removes a linked worktree, as `git worktree remove`, and forgets the worktrees whose folder is
-//! missing, as `git worktree prune`. The branches stay.
+//! Removes a linked worktree, or forgets one whose folder is missing: `git worktree remove` does the two. The branch
+//! stays.
 
 use git2::{
     Repository,
@@ -36,6 +36,8 @@ pub enum Refusal {
     Locked,
     #[error("{0} is not a linked worktree of the project")]
     NotLinked(WorktreePath),
+    #[error("the folder {0} exists")]
+    NotMissing(WorktreePath),
     #[error(transparent)]
     Open(#[from] OpenError),
     /// gitkree does not see the changes in a submodule.
@@ -45,28 +47,17 @@ pub enum Refusal {
     Uncommitted(Vec<RepoFilePath>),
 }
 
-/// Forgets the linked worktrees whose folder is missing, and gives their number.
-/// A locked worktree stays.
+/// Forgets the linked worktree of `folder`, which is missing. Its branch stays.
 ///
 /// # Errors
-/// When the repository cannot be read, or when git refuses.
-pub fn prune(project: &ProjectPath) -> Result<usize, Refusal> {
+/// When it is locked, or when its folder exists. Nothing changes then.
+pub fn prune(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let names = repo.worktrees().map_err(Refusal::Git).or_error()?;
-    let mut count: usize = 0;
-    for name in names.iter().flatten() {
-        let worktree = repo.find_worktree(name).map_err(Refusal::Git).or_error()?;
-        // The default options keep a worktree that is valid or locked
-        if worktree
-            .is_prunable(None)
-            .map_err(Refusal::Git)
-            .or_error()?
-        {
-            worktree.prune(None).map_err(Refusal::Git).or_error()?;
-            count = count.saturating_add(1);
-        }
+    let worktree = unlocked(&repo, folder).or_error()?;
+    if worktree.validate().is_ok() {
+        return Err(Refusal::NotMissing(folder.clone()));
     }
-    return Ok(count);
+    return worktree.prune(None).map_err(Refusal::Git);
 }
 
 /// Removes the linked worktree in `folder`, and its data in the `.git` folder. Its branch stays.
@@ -75,15 +66,7 @@ pub fn prune(project: &ProjectPath) -> Result<usize, Refusal> {
 /// When it is locked, or when it has changes that are not committed. Nothing changes then.
 pub fn remove(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let worktree = linked(&repo, folder)
-        .map_err(Refusal::Git)
-        .or_error()?
-        .ok_or_else(|| return Refusal::NotLinked(folder.clone()))
-        .or_error()?;
-    match worktree.is_locked().map_err(Refusal::Git).or_error()? {
-        WorktreeLockStatus::Locked(_) => return Err(Refusal::Locked),
-        WorktreeLockStatus::Unlocked => {}
-    }
+    let worktree = unlocked(&repo, folder).or_error()?;
     let submodules = initialized_submodules(folder).or_error()?;
     if !submodules.is_empty() {
         return Err(Refusal::Submodules(submodules));
@@ -129,6 +112,20 @@ fn linked(repo: &Repository, folder: &WorktreePath) -> Result<Option<Worktree>, 
     return Ok(None);
 }
 
+/// The linked worktree whose folder is `folder`, when it is not locked.
+fn unlocked(repo: &Repository, folder: &WorktreePath) -> Result<Worktree, Refusal> {
+    let worktree = linked(repo, folder)
+        .map_err(Refusal::Git)
+        .or_error()?
+        .ok_or_else(|| return Refusal::NotLinked(folder.clone()))
+        .or_error()?;
+    match worktree.is_locked().map_err(Refusal::Git).or_error()? {
+        WorktreeLockStatus::Locked(_) => return Err(Refusal::Locked),
+        WorktreeLockStatus::Unlocked => {}
+    }
+    return Ok(worktree);
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -160,16 +157,25 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_folder_is_pruned() {
+    fn a_missing_folder_is_pruned_and_the_other_worktrees_stay() {
         let Linked { dir, folder, repo } = with_linked();
-        assert_eq!(
-            prune(&ProjectPath::new(dir.path())).unwrap(),
-            0,
-            "a valid worktree stays"
-        );
+        let other = dir.path().join("other");
+        repo.worktree("other", &other, None).unwrap();
+        let project = ProjectPath::new(dir.path());
+        let missing = WorktreePath::new(&folder);
+        let refused = prune(&project, &missing).unwrap_err();
+        assert!(matches!(refused, Refusal::NotMissing(_)), "{refused}");
         fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(prune(&ProjectPath::new(dir.path())).unwrap(), 1);
+        fs::remove_dir_all(&other).unwrap();
+        let worktree = repo.find_worktree("linked").unwrap();
+        worktree.lock(None).unwrap();
+        let locked = prune(&project, &missing).unwrap_err();
+        assert!(matches!(locked, Refusal::Locked), "{locked}");
+        worktree.unlock().unwrap();
+        prune(&project, &missing).unwrap();
         assert!(repo.find_worktree("linked").is_err());
+        repo.find_worktree("other").unwrap();
+        repo.find_reference("refs/heads/feature").unwrap();
     }
 
     #[test]
