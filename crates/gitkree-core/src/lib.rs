@@ -36,3 +36,4 @@ pub mod worktree;
 #[cfg(test)]
 mod fixture;
 mod moved_lines;
+mod sequence;

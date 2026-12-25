@@ -44,7 +44,8 @@ repository.
 
 ### Refusals
 Nothing changes when:
-- a commit has a conflict: the notification gives the commit and the files;
+- a commit has a conflict: a cherry-pick and a revert can [start anyway](conflicts.md). For a move or a squash, the
+  notification gives the commit and the files;
 - the two commits of a move change the same lines;
 - the worktree has changes that are not committed;
 - the branch moved after the click;

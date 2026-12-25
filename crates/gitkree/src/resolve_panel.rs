@@ -6,7 +6,10 @@ use eframe::egui::{
     Color32,
     RichText,
 };
-use gitkree_core::resolve::Rebasing;
+use gitkree_core::resolve::{
+    Operation,
+    Progress,
+};
 use gitkree_core::stash::Stash;
 
 use crate::{
@@ -18,7 +21,7 @@ use crate::{
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Cause<'snap> {
     /// The rebase, and the color of its branch.
-    Rebase(&'snap Rebasing, Color32),
+    Operation(&'snap Progress, Color32),
     Stash(&'snap Stash),
     /// An action of a terminal, or a stash before a restart of the app.
     Unknown,
@@ -45,9 +48,11 @@ pub(crate) struct ResolvePanel<'snap> {
 impl ResolvePanel<'_> {
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> Option<Step> {
         match self.cause {
-            Cause::Rebase(rebase, color) => {
-                theme::title(ui, "Rebase in progress");
-                rebase_text(ui, rebase, color);
+            Cause::Operation(progress, color) => {
+                let name = progress.operation.title();
+                theme::title(ui, format!("{name} in progress"));
+                branch_text(ui, progress, color);
+                commit_text(ui, progress);
             }
             Cause::Stash(stash) => {
                 theme::title(ui, "Stash in progress");
@@ -74,7 +79,7 @@ impl ResolvePanel<'_> {
         let size = egui::vec2(ui.available_width(), button::HEIGHT);
         let from_right = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(size, from_right, |line| {
-            if matches!(self.cause, Cause::Rebase(..)) {
+            if matches!(self.cause, Cause::Operation(..)) {
                 let missing = self.missing();
                 let hint = missing.unwrap_or("Write the commit, then go on with the next ones");
                 let go = line
@@ -103,7 +108,7 @@ impl ResolvePanel<'_> {
         return step;
     }
 
-    /// What the rebase still needs.
+    /// What the operation still needs.
     const fn missing(&self) -> Option<&'static str> {
         match (self.conflicts, self.has_unstaged) {
             (0, false) => return None,
@@ -113,21 +118,47 @@ impl ResolvePanel<'_> {
     }
 }
 
-/// The branches, then the commit where the rebase stopped.
-fn rebase_text(ui: &mut egui::Ui, rebase: &Rebasing, color: Color32) {
+/// The branch that gets the commits, and the place of a rebase.
+fn branch_text(ui: &mut egui::Ui, progress: &Progress, color: Color32) {
+    let name = progress
+        .branch
+        .as_ref()
+        .map_or_else(|| return "detached HEAD".to_owned(), ToString::to_string);
+    let before = match progress.operation {
+        Operation::CherryPick => Some("onto".to_owned()),
+        Operation::Rebase => None,
+        Operation::Revert => Some("on".to_owned()),
+    };
+    let after = progress
+        .onto
+        .as_ref()
+        .map(|onto| return format!("onto {onto}"));
     ui.horizontal_wrapped(|line| {
-        let name = rebase
-            .branch
-            .as_ref()
-            .map_or_else(|| return "detached HEAD".to_owned(), ToString::to_string);
+        weak_label(line, before);
         line.label(RichText::new(name).color(color));
-        line.label(RichText::new(format!("onto {}", rebase.onto)).weak());
+        weak_label(line, after);
     });
+}
+
+/// The commit where the operation stopped.
+fn commit_text(ui: &mut egui::Ui, progress: &Progress) {
+    let place = progress.place().map_or_else(
+        || return "Commit:".to_owned(),
+        |[number, total]| return format!("Commit {number} of {total}:"),
+    );
     ui.horizontal_wrapped(|line| {
-        let place = format!("Commit {} of {}:", rebase.number, rebase.total);
         line.label(RichText::new(place).weak());
-        line.label(rebase.commit.as_deref().unwrap_or("no title"));
+        line.label(progress.commit.as_deref().unwrap_or("no title"));
     });
+}
+
+fn weak_label(ui: &mut egui::Ui, text: Option<String>) {
+    match text {
+        None => {}
+        Some(found) => {
+            ui.label(RichText::new(found).weak());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -193,17 +224,18 @@ mod tests {
         conflicts: usize,
         has_unstaged: bool,
         is_busy: bool,
-    ) -> Harness<'static, Tested<Rebasing, Step>> {
-        let rebase = Rebasing {
+    ) -> Harness<'static, Tested<Progress, Step>> {
+        let rebase = Progress {
             branch: Some(branch_name("feat/cart")),
             commit: Some("Count the items".to_owned()),
             number: 2,
-            onto: "feat/login".to_owned(),
+            onto: Some("feat/login".to_owned()),
+            operation: Operation::Rebase,
             total: 3,
         };
         return show(WINDOW, rebase, move |ui, found| {
             return ResolvePanel {
-                cause: Cause::Rebase(found, Color32::WHITE),
+                cause: Cause::Operation(found, Color32::WHITE),
                 conflicts,
                 has_unstaged,
                 is_busy,

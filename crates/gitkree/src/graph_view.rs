@@ -58,7 +58,7 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
-use gitkree_core::resolve::Rebasing;
+use gitkree_core::resolve::Progress;
 
 use gitkree_exit::OrNone as _;
 
@@ -283,7 +283,7 @@ pub(crate) struct UncommittedRow<'view> {
     pub line_end: RowIndex,
     /// The name of the worktree, as in the sidebar.
     pub name: &'view str,
-    pub rebasing: Option<&'view Rebasing>,
+    pub progress: Option<&'view Progress>,
 }
 
 pub(crate) struct ViewState<'view> {
@@ -1396,10 +1396,14 @@ fn texts_painter(painter: &egui::Painter, is_dimmed: bool) -> egui::Painter {
 }
 
 fn uncommitted_text(row: &UncommittedRow<'_>) -> String {
-    return row.rebasing.map_or_else(
+    return row.progress.map_or_else(
         || return format!("Uncommitted changes ({})", row.count),
-        |rebase| {
-            return format!("Rebase in progress ({} / {})", rebase.number, rebase.total);
+        |progress| {
+            let name = progress.operation.title();
+            return progress.place().map_or_else(
+                || return format!("{name} in progress"),
+                |[number, total]| return format!("{name} in progress ({number} / {total})"),
+            );
         },
     );
 }

@@ -1,4 +1,4 @@
-//! The dialog of a rebase or of a stash that has a conflict: nothing has changed, and the user can start it anyway. It
+//! The dialog of an action that has a conflict: nothing has changed, and the user can start it anyway. It
 //! writes nothing: the worker does it.
 
 use eframe::egui::{
@@ -14,10 +14,15 @@ use gitkree_core::rebase::{
     Plan,
     Stop,
 };
-use gitkree_core::resolve::Order;
+use gitkree_core::resolve::{
+    Order,
+    Pick,
+    Revert,
+};
 use gitkree_core::stash::Stash;
 
 use crate::icons;
+use crate::rebase_dialog::commits_text;
 use crate::sidebar::folder_name;
 use crate::theme;
 use crate::window::{
@@ -49,14 +54,42 @@ pub(crate) struct Conflict {
 }
 
 impl Conflict {
+    pub(crate) fn of_pick(worktree: WorktreePath, pick: Pick, stop: &Stop) -> Self {
+        return Self {
+            commit: stop_text(stop),
+            files: stop.files.clone(),
+            main: "Cherry-pick anyway",
+            summary: format!("{} onto {}", commits_text(pick.commits.len()), pick.branch),
+            title: "Conflict in the cherry-pick",
+            order: Order::StartPick(worktree, pick),
+        };
+    }
+
     pub(crate) fn of_rebase(worktree: WorktreePath, plan: Plan, stop: &Stop) -> Self {
         return Self {
-            commit: format!("Commit {} of {}: {}", stop.number, stop.total, stop.commit),
+            commit: stop_text(stop),
             files: stop.files.clone(),
             main: "Rebase anyway",
             summary: format!("{} onto {}", plan.branch, plan.onto.short()),
             title: "Conflict in the rebase",
             order: Order::StartRebase(worktree, plan),
+        };
+    }
+
+    /// `commit` is the short id and the summary of the commit.
+    pub(crate) fn of_revert(
+        worktree: WorktreePath,
+        revert: Revert,
+        commit: &str,
+        files: &[RepoFilePath],
+    ) -> Self {
+        return Self {
+            commit: commit.to_owned(),
+            files: files.to_vec(),
+            main: "Revert anyway",
+            summary: format!("Revert on {}", revert.branch),
+            title: "Conflict in the revert",
+            order: Order::StartRevert(worktree, revert),
         };
     }
 
@@ -124,4 +157,12 @@ impl Content for ConflictDialog {
             enter: Enter::Click,
         };
     }
+}
+
+/// The commit that has the conflict, with its place when it is not alone.
+fn stop_text(stop: &Stop) -> String {
+    if stop.total == 1 {
+        return stop.commit.clone();
+    }
+    return format!("Commit {} of {}: {}", stop.number, stop.total, stop.commit);
 }
