@@ -33,6 +33,10 @@ use gitkree_core::reset::{
     self,
     Order,
 };
+use gitkree_core::resolve::{
+    self,
+    Outcome,
+};
 use gitkree_core::rewrite::{
     self,
     Edit,
@@ -278,6 +282,52 @@ pub(crate) fn reset(order: &Order, result: &Result<(), reset::Refusal>) -> Repor
     }
 }
 
+/// What a step of a rebase or of a stash did.
+pub(crate) fn resolved(
+    order: &resolve::Order,
+    result: &Result<Outcome, resolve::Refusal>,
+) -> Report {
+    let place = folder_name(order.worktree());
+    let step = match order {
+        resolve::Order::AbortRebase(_) => "Rebase not aborted",
+        resolve::Order::AbortStash(..) => "Stash not aborted",
+        resolve::Order::ApplyStash(..) => "Stash not applied",
+        resolve::Order::ContinueRebase(_) => "Rebase not continued",
+        resolve::Order::StartRebase(..) => "Rebase not started",
+    };
+    match result {
+        Err(refusal) => return Report::failed(format!("{step} in {place}: {refusal}")),
+        Ok(Outcome::Aborted) => {
+            return Report::done(format!("Aborted: the files of {place} are back"));
+        }
+        Ok(Outcome::Applied) => {
+            return Report::done(format!("Applied the stash in {place}. The stash stays"));
+        }
+        Ok(Outcome::Rebased(None)) => return Report::done(format!("Rebased {place}")),
+        Ok(Outcome::Rebased(Some(moved))) => {
+            let text = format!(
+                "Rebased {}. It was at {}",
+                moved.branch,
+                git::short_id(moved.old)
+            );
+            let done = Report::done(text);
+            if moved.new == moved.old {
+                return done;
+            }
+            return done.with_undo(back(&moved.branch, [moved.new, moved.old]));
+        }
+        Ok(Outcome::Stopped(None)) => {
+            return Report::done(format!("Resolve the conflicts of the stash in {place}"));
+        }
+        Ok(Outcome::Stopped(Some(rebase))) => {
+            return Report::done(format!(
+                "The rebase in {place} stopped at commit {} of {}",
+                rebase.number, rebase.total
+            ));
+        }
+    }
+}
+
 pub(crate) fn rewritten(order: &rewrite::Order, result: &Result<Oid, rewrite::Refusal>) -> Report {
     let branch = &order.branch;
     let (done, name) = match &order.edit {
@@ -405,6 +455,10 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
 mod tests {
     use gitkree_core::branch_move;
     use gitkree_core::names::RemoteUrl;
+    use gitkree_core::resolve::{
+        Moved,
+        Rebasing,
+    };
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -611,6 +665,44 @@ mod tests {
         assert_eq!(moved.undo, Some(soft));
         let refused = reset(&order, &Err(branch_move::Refusal::Moved.into())).text;
         assert!(refused.starts_with("No reset of feature: "), "{refused}");
+    }
+
+    #[test]
+    fn resolved_gives_the_undo_only_at_the_end_of_a_rebase() {
+        let [old, new] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let order = resolve::Order::ContinueRebase(WorktreePath::new("/wt/shop-cart"));
+        let end = |tip: Oid| {
+            let branch = branch_name("feature");
+            let result = Ok(Outcome::Rebased(Some(Moved {
+                branch,
+                new: tip,
+                old,
+            })));
+            return resolved(&order, &result);
+        };
+        let done = end(new);
+        assert_eq!(done.text, "Rebased feature. It was at 01010101");
+        assert_eq!(done.undo, Some(back(&branch_name("feature"), [new, old])));
+        assert_eq!(end(old).undo, None, "the branch did not move");
+        let stopped = Ok(Outcome::Stopped(Some(Rebasing {
+            branch: None,
+            commit: None,
+            number: 3,
+            onto: String::new(),
+            total: 4,
+        })));
+        let texts = [
+            stopped,
+            Ok(Outcome::Aborted),
+            Err(resolve::Refusal::Message),
+        ]
+        .map(|result| return resolved(&order, &result).text);
+        let expected = [
+            "The rebase in shop-cart stopped at commit 3 of 4",
+            "Aborted: the files of shop-cart are back",
+            "Rebase not continued in shop-cart: the rebase asks for a message: continue it with git",
+        ];
+        assert_eq!(texts, expected);
     }
 
     #[test]

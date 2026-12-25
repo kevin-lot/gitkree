@@ -16,7 +16,7 @@ A click on "Uncommitted changes" in the graph shows the worktree on the right: t
 | Staged | The index and the last commit | ⊖ unstages it | "unstage all" |
 
 - A file that is staged, then changed again, is in the two lists, with a different diff in each one.
-- A file in conflict is in "Not staged" only. To stage it marks the conflict as resolved.
+- A file in conflict is in the list "Conflicts": see [the conflicts](conflicts.md). To stage it marks it as resolved.
 - The changes in a submodule do not show.
 - A file with a filter driver, such as Git LFS, cannot be staged.
 - The files on the disk never change.

@@ -42,7 +42,7 @@ does not start the rebase.
 |---|---|
 | All the commits apply | The branch moves, with the files of its worktree. |
 | The branch has no commit of its own | The branch moves forward to the other branch. |
-| A commit has a conflict | Nothing changes. The notification gives the commit and the files. |
+| A commit has a conflict | Nothing changes. A dialog gives the commit and the files, and can [start anyway](conflicts.md). |
 
 After a squash merge, the other branch already has the changes of some commits. The rebase skips them, and the dialog
 shows their titles with a line through them.

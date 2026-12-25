@@ -21,6 +21,7 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
+use gitkree_core::resolve::Rebasing;
 use gitkree_core::stash::Stash;
 use gitkree_exit::OrNone as _;
 use jiff::Timestamp;
@@ -107,10 +108,19 @@ enum RowDrag {
 struct Badge {
     /// None when a click on it is a click on the row.
     button: Option<BadgeButton>,
+    /// It has the color of a warning.
+    is_warning: bool,
     text: String,
 }
 
 impl Badge {
+    const fn color(&self, visuals: &egui::Visuals, normal: Color32) -> Color32 {
+        if self.is_warning {
+            return visuals.warn_fg_color;
+        }
+        return normal;
+    }
+
     /// Under the pointer, the word of the button comes first.
     fn look(&self, visuals: &egui::Visuals, is_hovered: bool, color: Color32) -> BadgeLook {
         return self
@@ -120,7 +130,7 @@ impl Badge {
             .map_or_else(
                 || {
                     return BadgeLook {
-                        color,
+                        color: self.color(visuals, color),
                         text: self.text.clone(),
                     };
                 },
@@ -136,7 +146,19 @@ impl Badge {
 
     /// A badge without a button.
     const fn text(text: String) -> Self {
-        return Self { button: None, text };
+        return Self {
+            button: None,
+            is_warning: false,
+            text,
+        };
+    }
+
+    const fn warning(text: String) -> Self {
+        return Self {
+            button: None,
+            is_warning: true,
+            text,
+        };
     }
 }
 
@@ -349,6 +371,14 @@ fn badge_button(
 
 /// The texts on the right of the branch of a worktree: its changes, then its distance to its upstream.
 fn branch_badges(snap: &RepoSnapshot, slot: &Slot<'_>) -> Vec<Badge> {
+    // The branch of a rebase does not move before the end: its distance is old
+    match &slot.worktree.rebasing {
+        None => {}
+        Some(rebase) => {
+            let text = format!("{} {} / {}", icons::CONFLICT, rebase.number, rebase.total);
+            return vec![Badge::warning(text)];
+        }
+    }
     let distance = slot
         .item
         .map_or_default(|item| return divergence_badges(snap, item));
@@ -388,6 +418,10 @@ fn branch_row(
 
 /// The badge of the files of a worktree that are not committed. No file gives no badge.
 fn changes_badge(worktree: &WorktreeInfo) -> Option<Badge> {
+    let conflicts = worktree.changes.conflicts().len();
+    if conflicts > 0 {
+        return Some(Badge::warning(format!("{} {conflicts}", icons::CONFLICT)));
+    }
     let count = changes_count(worktree);
     return (count > 0).then(|| return Badge::text(format!("{} {count}", icons::CHANGES)));
 }
@@ -416,6 +450,14 @@ fn changes_hint(worktree: &WorktreeInfo) -> Option<String> {
     }
 }
 
+fn conflicts_hint(worktree: &WorktreeInfo) -> Option<String> {
+    match worktree.changes.conflicts().len() {
+        0 => return None,
+        1 => return Some("1 file is in conflict".to_owned()),
+        count => return Some(format!("{count} files are in conflict")),
+    }
+}
+
 /// The badges of the distance of a branch, such as "↑ 2" and "↓ 5". A count of zero gives no badge.
 fn divergence_badges(snap: &RepoSnapshot, item: &Item) -> Vec<Badge> {
     let distance = item.divergence.unwrap_or_default();
@@ -437,6 +479,7 @@ fn divergence_badges(snap: &RepoSnapshot, item: &Item) -> Vec<Badge> {
     .map(|(icon, count, button)| {
         return Badge {
             button,
+            is_warning: false,
             text: format!("{icon} {count}"),
         };
     })
@@ -602,6 +645,7 @@ fn prune_badge(missing: usize) -> Option<Badge> {
                 hint: format!("Forget the worktrees whose folder is missing: {missing}"),
                 word: "",
             }),
+            is_warning: false,
             text: format!("prune {missing}"),
         };
     });
@@ -617,6 +661,13 @@ fn pull_hint(order: &PullOrder) -> String {
                 onto.short()
             );
         },
+    );
+}
+
+fn rebase_hint(rebase: &Rebasing) -> String {
+    return format!(
+        "Rebase in progress: commit {} of {}",
+        rebase.number, rebase.total
     );
 }
 
@@ -926,7 +977,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         .or(dropped);
 }
 
-/// The tooltip of the item of a slot: the folder, the changes, the distance to the upstream, then the
+/// The tooltip of the item of a slot: the folder, the rebase, the conflicts, the changes, the distance to the upstream, then the
 /// distance to the main worktree.
 fn slot_hint(slot: &Slot<'_>) -> String {
     let upstream = slot
@@ -935,6 +986,8 @@ fn slot_hint(slot: &Slot<'_>) -> String {
         .map(divergence_hint);
     let lines: Vec<String> = [
         Some(format!("Worktree: {}", slot.worktree.path)),
+        slot.worktree.rebasing.as_ref().map(rebase_hint),
+        conflicts_hint(slot.worktree),
         changes_hint(slot.worktree),
         upstream,
         slot.worktree.versus_main.map(versus_main_hint),
@@ -1239,6 +1292,7 @@ mod tests {
     use gitkree_core::stash::Order;
 
     use super::*;
+    use crate::commit_menu;
     use crate::commit_menu::tests::{
         branch_name,
         item_key,
@@ -1666,6 +1720,46 @@ mod tests {
     }
 
     #[test]
+    fn slot_shows_the_conflicts_in_place_of_the_other_badges() {
+        let mut snap = commit_menu::tests::snapshot();
+        let file = |kind: ChangeKind, name: &str| {
+            return ChangedFile {
+                kind,
+                old_path: None,
+                path: RepoFilePath::new(name),
+            };
+        };
+        snap.worktrees[1].changes.unstaged = vec![
+            file(ChangeKind::Conflicted { has_marks: false }, "a"),
+            file(ChangeKind::Modified, "b"),
+        ];
+        let text = |shown: &RepoSnapshot| {
+            let badges = branch_badges(shown, &parts(shown).slots[1]);
+            assert!(badges.iter().all(|badge| return badge.is_warning));
+            return badges
+                .into_iter()
+                .map(|badge| return badge.text)
+                .collect::<Vec<_>>();
+        };
+        assert_eq!(text(&snap), [format!("{} 1", icons::CONFLICT)]);
+        snap.worktrees[1].rebasing = Some(Rebasing {
+            branch: None,
+            commit: None,
+            number: 2,
+            onto: "shop".to_owned(),
+            total: 3,
+        });
+        assert_eq!(text(&snap), [format!("{} 2 / 3", icons::CONFLICT)]);
+        let hint = slot_hint(&parts(&snap).slots[1]);
+        let lines = [
+            "Rebase in progress: commit 2 of 3",
+            "1 file is in conflict",
+            "2 files are not committed",
+        ];
+        assert!(hint.contains(&lines.join("\n")), "{hint}");
+    }
+
+    #[test]
     fn slot_title_of_a_linked_worktree_moves_and_the_main_one_stays() {
         let snap = snapshot();
         let mut window = window(snapshot());
@@ -1842,6 +1936,7 @@ mod tests {
             name: WorktreeName::new(name.to_owned()),
             path: WorktreePath::new(format!("/wt/{name}")),
             prunable,
+            rebasing: None,
             versus_main: None,
         };
     }

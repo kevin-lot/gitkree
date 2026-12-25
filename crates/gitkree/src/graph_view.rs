@@ -46,6 +46,7 @@ use gitkree_core::git::{
     RefKind,
     RefLabel,
     RepoSnapshot,
+    WorktreeInfo,
 };
 use gitkree_core::graph::{
     self,
@@ -56,6 +57,7 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
+use gitkree_core::resolve::Rebasing;
 
 use gitkree_exit::OrNone as _;
 
@@ -207,6 +209,7 @@ pub(crate) struct UncommittedRow<'view> {
     pub line_end: RowIndex,
     /// The name of the worktree, as in the sidebar.
     pub name: &'view str,
+    pub rebasing: Option<&'view Rebasing>,
 }
 
 pub(crate) struct ViewState<'view> {
@@ -597,7 +600,7 @@ impl<'view> Scene<'view> {
         painter.extend(dashes(&circle(node), Stroke::new(1.8, uncommitted.color)));
         view.text(
             view.rect.left() + self.branches_w + self.graph_w,
-            &uncommitted_text(uncommitted.count),
+            &uncommitted_text(uncommitted),
             &self.font,
             self.text_color,
         );
@@ -687,7 +690,7 @@ impl<'view> Scene<'view> {
             .worktrees
             .iter()
             .filter(|worktree| return worktree.head.is_some())
-            .filter_map(|worktree| return worktree.branch.as_ref())
+            .filter_map(WorktreeInfo::held_branch)
             .map(BranchName::as_str)
             .collect();
         // As wide as the widest group: the graph does not move when the user scrolls
@@ -1199,8 +1202,13 @@ fn text_w(painter: &egui::Painter, text: &str) -> f32 {
     return galley.size().x + 2.0 * CHIP_PAD;
 }
 
-fn uncommitted_text(count: usize) -> String {
-    return format!("Uncommitted changes ({count})");
+fn uncommitted_text(row: &UncommittedRow<'_>) -> String {
+    return row.rebasing.map_or_else(
+        || return format!("Uncommitted changes ({})", row.count),
+        |rebase| {
+            return format!("Rebase in progress ({} / {})", rebase.number, rebase.total);
+        },
+    );
 }
 
 /// The width of the widest label: the popup gives it to all the labels of a row.

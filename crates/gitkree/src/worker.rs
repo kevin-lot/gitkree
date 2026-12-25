@@ -92,6 +92,7 @@ use gitkree_core::settings::{
     WriteError,
 };
 use gitkree_core::{
+    resolve,
     rewrite,
     stage,
     stash,
@@ -168,6 +169,8 @@ pub(crate) enum Request {
     RemoveWorktree(ProjectPath, WorktreePath),
     /// Do the soft reset that the user confirmed.
     Reset(ProjectPath, Order),
+    /// Do a step of a rebase or of a stash that has a conflict.
+    Resolve(ProjectPath, resolve::Order),
     /// Change the history of a local branch.
     Rewrite(ProjectPath, rewrite::Order),
     /// Write a setting of this repository.
@@ -274,6 +277,12 @@ pub(crate) enum Response {
     Removed(ProjectPath, WorktreePath, Result<(), worktree::Refusal>),
     /// The soft reset of an order, and its result.
     Reset(ProjectPath, Order, Result<(), reset::Refusal>),
+    /// A step of a rebase or of a stash that has a conflict, and what it did.
+    Resolved(
+        ProjectPath,
+        resolve::Order,
+        Result<resolve::Outcome, resolve::Refusal>,
+    ),
     /// The change in the history of a branch: its new last commit, or the refusal.
     Rewritten(ProjectPath, rewrite::Order, Result<Oid, rewrite::Refusal>),
     /// The change of a setting of this repository, and its result.
@@ -390,6 +399,12 @@ enum Msg {
     Pushed(ProjectPath, BranchName, Result<usize, push::Refusal>),
     /// The `git` commands that a thread ran for this project.
     Ran(ProjectPath, Vec<GitCommand>),
+    /// A step of a rebase or of a stash is at its end: the project, the step and the result.
+    Resolved(
+        ProjectPath,
+        resolve::Order,
+        Result<resolve::Outcome, resolve::Refusal>,
+    ),
     /// The push of a tag is at its end: the project, the tag and the result.
     Tagged(ProjectPath, tag::Order, Result<(), tag::Refusal>),
     Ui(Request),
@@ -498,6 +513,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Reset(project, order, result));
             }
+            Request::Resolve(project, order) => self.resolve(project, order),
             Request::Rewrite(project, order) => self.rewrite(project, order, commands),
             Request::Set(project, change) => {
                 let result = settings::apply(&project, &change);
@@ -729,6 +745,10 @@ impl State {
                 self.reply(Response::Pushed(project, branch, result));
             }
             Msg::Ran(project, commands) => self.show_commands(project, commands),
+            Msg::Resolved(project, order, result) => {
+                self.request_known_load(&project);
+                self.reply(Response::Resolved(project, order, result));
+            }
             Msg::Tagged(project, order, result) => {
                 self.request_known_load(&project);
                 self.reply(Response::Tagged(project, order, result));
@@ -813,6 +833,22 @@ impl State {
         if self.load_by.is_none() {
             self.load_by = Instant::now().checked_add(DEBOUNCE);
         }
+    }
+
+    /// Does the step in a thread of its own, as [`State::commit`].
+    fn resolve(&self, project: ProjectPath, order: resolve::Order) {
+        let (folder, asked) = (project.clone(), order.clone());
+        self.start(
+            project.clone(),
+            "gitkree-resolve",
+            move || {
+                let result = resolve::run(&folder, &asked);
+                return Msg::Resolved(folder, asked, result);
+            },
+            |error| {
+                return Response::Resolved(project, order, Err(error.into()));
+            },
+        );
     }
 
     /// Changes the history of a branch.
@@ -938,7 +974,8 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::PlanPull(..)
         | Request::PlanRebase(..)
         | Request::Pull(..)
-        | Request::Push(..) => return Vec::new(),
+        | Request::Push(..)
+        | Request::Resolve(..) => return Vec::new(),
         Request::DeleteBranch(project, branch, _) => {
             return git_command::delete_branch(project, branch);
         }
@@ -1154,6 +1191,7 @@ mod tests {
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)
+                    | Response::Resolved(..)
                     | Response::Rewritten(..)
                     | Response::Set(..)
                     | Response::Staged(..)
@@ -1206,6 +1244,7 @@ mod tests {
                         | Response::Rebased(..)
                         | Response::Removed(..)
                         | Response::Reset(..)
+                        | Response::Resolved(..)
                         | Response::Rewritten(..)
                         | Response::Set(..)
                         | Response::Staged(..)
@@ -1320,6 +1359,7 @@ mod tests {
                 | Response::Rebased(..)
                 | Response::Removed(..)
                 | Response::Reset(..)
+                | Response::Resolved(..)
                 | Response::Rewritten(..)
                 | Response::Set(..)
                 | Response::Staged(..)
@@ -1621,6 +1661,7 @@ mod tests {
             | Response::Rebased(..)
             | Response::Removed(..)
             | Response::Reset(..)
+            | Response::Resolved(..)
             | Response::Rewritten(..)
             | Response::Set(..)
             | Response::Staged(..)
@@ -1762,6 +1803,23 @@ mod tests {
     }
 
     #[test]
+    fn a_step_of_a_rebase_gives_its_result() {
+        let project = Project::loaded();
+        let order = resolve::Order::ContinueRebase(project.path().main_worktree());
+        project
+            .worker
+            .send(Request::Resolve(project.path(), order.clone()));
+        let refused = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::Resolved(..)));
+        assert!(matches!(
+            refused,
+            Some(Response::Resolved(_, asked, Err(resolve::Refusal::NoRebase))) if asked == order
+        ));
+    }
+
+    #[test]
     fn a_switch_gives_its_result_and_loads_again() {
         let project = Project::loaded();
         let head = project.repo.head().unwrap().peel_to_commit().unwrap();
@@ -1871,6 +1929,7 @@ mod tests {
                     | Response::Rebased(..)
                     | Response::Removed(..)
                     | Response::Reset(..)
+                    | Response::Resolved(..)
                     | Response::Rewritten(..)
                     | Response::Set(..)
                     | Response::Staged(..)

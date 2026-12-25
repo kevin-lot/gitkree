@@ -1,10 +1,12 @@
 //! Gitkree: git history viewer for many projects, with a focus on worktrees.
 
+mod abort_dialog;
 mod action;
 mod app;
 mod button;
 mod commit_form;
 mod commit_menu;
+mod conflict_dialog;
 mod console;
 mod delete_dialog;
 mod delete_remote_branch_dialog;
@@ -32,6 +34,7 @@ mod rebase_dialog;
 mod remove_dialog;
 mod report;
 mod reset_dialog;
+mod resolve_panel;
 mod rewrite_dialog;
 #[cfg(test)]
 mod screen;

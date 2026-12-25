@@ -69,6 +69,9 @@ pub enum Refusal {
     /// libgit2 does not sign: the new commits would lose their signature.
     #[error("commit.gpgsign is on, and gitkree does not sign: rebase the branch with git")]
     Signed,
+    /// A commit of the rebase has a conflict.
+    #[error("{} has a conflict in: {}", .0.commit, paths::list(&.0.files))]
+    Stopped(Stop),
     #[error("the worktree {0} has changes that are not committed")]
     Uncommitted(WorktreePath),
     #[error("the two branches have no common commit")]
@@ -106,6 +109,18 @@ pub struct Rebased {
     pub new_tip: Oid,
 }
 
+/// Where a rebase has a conflict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    /// The short id and the summary of the commit.
+    pub commit: String,
+    pub files: Vec<RepoFilePath>,
+    /// The place of the commit, from 1.
+    pub number: usize,
+    /// The number of the commits to write again.
+    pub total: usize,
+}
+
 /// Does the rebase that the user confirmed. A commit whose changes are already there is dropped.
 ///
 /// # Errors
@@ -113,10 +128,7 @@ pub struct Rebased {
 /// An error of the disk can stop the write of the files halfway.
 pub fn apply(project: &ProjectPath, confirmed: &Plan) -> Result<Rebased, Refusal> {
     let repo = git::open_main(project).or_error()?;
-    let current = make_plan(&repo, &confirmed.branch, &confirmed.onto).or_error()?;
-    if current != *confirmed {
-        return Err(Refusal::Moved);
-    }
+    check_plan(&repo, confirmed).or_error()?;
     let rebased = replay(&repo, confirmed).or_error()?;
     let message = format!("rebase: onto {} ({})", confirmed.onto, confirmed.onto_tip);
     let branch_move = BranchMove {
@@ -157,6 +169,15 @@ pub(crate) fn check_index(index: &Index, commit: &Commit<'_>) -> Result<(), Refu
         commit: title(commit),
         files: conflicts(index).map_err(Refusal::Git).or_error()?,
     });
+}
+
+/// Refuses a plan that is old.
+pub(crate) fn check_plan(repo: &Repository, confirmed: &Plan) -> Result<(), Refusal> {
+    let current = make_plan(repo, &confirmed.branch, &confirmed.onto).or_error()?;
+    if current == *confirmed {
+        return Ok(());
+    }
+    return Err(Refusal::Moved);
 }
 
 /// Refuses a worktree whose state does not permit a write of its files.
@@ -333,9 +354,13 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<Rebased, Refusal> {
         .map_err(Refusal::Git)
         .or_error()?;
     let mut count = 0_usize;
-    for oid in commits {
+    for (position, oid) in commits.iter().enumerate() {
         let commit = repo.find_commit(*oid).map_err(Refusal::Git).or_error()?;
-        match pick(repo, &commit, &last, &committer).or_error()? {
+        let picked = pick(repo, &commit, &last, &committer);
+        match picked
+            .map_err(|refusal| return stopped(refusal, position, commits.len()))
+            .or_error()?
+        {
             None => {}
             Some(new) => {
                 last = new;
@@ -347,6 +372,25 @@ fn replay(repo: &Repository, plan: &Plan) -> Result<Rebased, Refusal> {
         commits: count,
         new_tip: last.id(),
     });
+}
+
+/// Gives the place of the commit to a conflict.
+fn stopped(refusal: Refusal, position: usize, total: usize) -> Refusal {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "only a conflict has a place"
+    )]
+    match refusal {
+        Refusal::Conflict { commit, files } => {
+            return Refusal::Stopped(Stop {
+                commit,
+                files,
+                number: position.saturating_add(1),
+                total,
+            });
+        }
+        other => return other,
+    }
 }
 
 fn summaries(repo: &Repository, commits: &[Oid]) -> Result<Vec<String>, git2::Error> {
@@ -485,7 +529,7 @@ mod tests {
             .unwrap();
         let error = rebase(&dir, "other", "refs/heads/rival").unwrap_err();
         assert!(
-            matches!(&error, Refusal::Conflict { commit: title, files } if title.ends_with("\"other\"") && files == &[RepoFilePath::new("a")]),
+            matches!(&error, Refusal::Stopped(stop) if stop.commit.ends_with("\"other\"") && stop.files == [RepoFilePath::new("a")]),
             "{error}"
         );
         assert_eq!(tip(&repo, "refs/heads/other"), next);

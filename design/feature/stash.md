@@ -31,11 +31,11 @@ Nothing changes after a refusal.
 | Stash | A staged file that also has changes that are not staged, a staged submodule, or no commit yet. |
 | Stash, apply | A merge or a rebase in progress. |
 | Apply | A commit in progress in the worktree: its hooks run, and the new files would go in the commit. |
-| Apply | A conflict with the last commit or with the staged files. |
+| Apply | A conflict with the last commit or with the staged files. Without other changes, it can [start anyway](conflicts.md). |
 | Apply | The stash changes a file with changes that are not staged, or creates a file that exists. |
 
 ## Examples
 Good: the user stages `login.rs`, writes "new form" and clicks "Stash". Later, they drag "new form" on `shop-cart`, look
 at the result, then drop the stash.
 
-Bad: a stash has a conflict, and `<<<<<<<` is in the files of the user.
+Bad: a stash has a conflict, and `<<<<<<<` is in the files before the user agrees.

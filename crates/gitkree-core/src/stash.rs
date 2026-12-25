@@ -2,6 +2,8 @@
 //! `git` creates and applies them: libgit2 cannot stash the staged files alone, and runs no filter.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::process::{
     Command,
@@ -106,11 +108,15 @@ pub enum Refusal {
     NotStaged(Vec<RepoFilePath>),
     #[error(transparent)]
     Open(#[from] OpenError),
+    #[error("a file of the stash stays: {0}")]
+    Remove(#[source] io::Error),
     #[error(transparent)]
     Run(#[from] RunError),
     /// The list of the staged files does not have it.
     #[error("the submodule {0} is staged, and gitkree does not show it: stash with git")]
     Submodule(RepoFilePath),
+    #[error("the worktree has changes that are not committed")]
+    Uncommitted,
 }
 
 /// A stash, in the words of `git stash list`.
@@ -145,6 +151,27 @@ struct Title {
     name: String,
 }
 
+/// Applies a stash that has a conflict: `git` puts its marks in the files. The worktree must have no change, so that the
+/// user can put it back.
+pub(crate) fn apply_anyway(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+    let repo = git::open(worktree).or_error()?;
+    refuse_operation(&repo).or_error()?;
+    if !changes::uncommitted_files(worktree).or_error()?.is_empty() {
+        return Err(Refusal::Uncommitted);
+    }
+    let commit = repo.find_commit(stash).map_err(Refusal::Git).or_error()?;
+    let mut index = repo.index().map_err(Refusal::Git).or_error()?;
+    let contents = contents(&repo, &commit).map_err(Refusal::Git).or_error()?;
+    refuse_overwrite(worktree, &contents, &index).or_error()?;
+    let result = run_apply(&repo, stash);
+    index.read(true).map_err(Refusal::Git).or_error()?;
+    // `git` ends with an error at a conflict
+    if index.has_conflicts() {
+        return Ok(());
+    }
+    return result;
+}
+
 /// The stashes of the repository, the last one first.
 pub(crate) fn list(repo: &Repository) -> Result<Vec<Stash>, git2::Error> {
     // libgit2 creates the reflog that it does not find
@@ -165,6 +192,22 @@ pub(crate) fn position(repo: &Repository, stash: Oid) -> Result<Option<usize>, g
     }
     let log = repo.reflog(STASH).or_error()?;
     return Ok(log.iter().position(|entry| return entry.id_new() == stash));
+}
+
+/// Deletes the new files that an apply of the stash gave and that `git` does not track. A file that changed stays.
+pub(crate) fn remove_untracked(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+    let repo = git::open(worktree).or_error()?;
+    let commit = repo.find_commit(stash).map_err(Refusal::Git).or_error()?;
+    for path in untracked(&commit).map_err(Refusal::Git).or_error()? {
+        let file = worktree.as_path().join(path.as_path());
+        if is_same(&commit, &path, &file)
+            .map_err(Refusal::Git)
+            .or_error()?
+        {
+            fs::remove_file(file).map_err(Refusal::Remove).or_error()?;
+        }
+    }
+    return Ok(());
 }
 
 /// Does an action with a stash.
@@ -191,12 +234,7 @@ fn apply(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
     refuse_conflict(&repo, &commit, &mut index).or_error()?;
     let contents = contents(&repo, &commit).map_err(Refusal::Git).or_error()?;
     refuse_overwrite(worktree, &contents, &index).or_error()?;
-    let id = stash.to_string();
-    let mut command = command(&repo);
-    command
-        .args(APPLY_CONFIG)
-        .args(["stash", "apply", "--quiet", &id]);
-    return run_git(&mut command, "git stash apply failed, without a message");
+    return run_apply(&repo, stash);
 }
 
 /// The app has no terminal: a filter such as Git LFS must fail and not ask.
@@ -323,6 +361,19 @@ fn in_the_way_of(
         .map(RepoFilePath::new);
 }
 
+/// Tells if the file on the disk is the one that `git` did not track in the stash. A link is never the same.
+fn is_same(stash: &Commit<'_>, path: &RepoFilePath, file: &Path) -> Result<bool, git2::Error> {
+    if !file
+        .symlink_metadata()
+        .is_ok_and(|data| return data.is_file())
+    {
+        return Ok(false);
+    }
+    let tree = stash.parent(2).or_error()?.tree().or_error()?;
+    let saved = tree.get_path(path.as_path()).or_error()?.id();
+    return Ok(Oid::hash_file(ObjectType::Blob, file).or_error()? == saved);
+}
+
 /// The files after the stash, on a tree of the index.
 fn merge(repo: &Repository, stash: &Commit<'_>, staged: Oid) -> Result<Index, git2::Error> {
     let base = stash.parent(0).or_error()?.tree().or_error()?;
@@ -439,6 +490,15 @@ fn refuse_overwrite(
     return Err(Refusal::Exists(in_the_way));
 }
 
+fn run_apply(repo: &Repository, stash: Oid) -> Result<(), Refusal> {
+    let id = stash.to_string();
+    let mut command = command(repo);
+    command
+        .args(APPLY_CONFIG)
+        .args(["stash", "apply", "--quiet", &id]);
+    return run_git(&mut command, "git stash apply failed, without a message");
+}
+
 /// Runs a command. `default` is the reason when `git` writes nothing.
 fn run_git(command: &mut Command, default: &str) -> Result<(), Refusal> {
     let ended = git_program::run(command).or_error()?;
@@ -497,7 +557,6 @@ fn untracked(stash: &Commit<'_>) -> Result<Vec<RepoFilePath>, git2::Error> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::slice::from_ref;
 
     use super::*;
