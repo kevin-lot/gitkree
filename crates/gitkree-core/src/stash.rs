@@ -133,18 +133,6 @@ struct Title {
     name: String,
 }
 
-/// Does an action with a stash.
-///
-/// # Errors
-/// When the action could lose a change of the user. Nothing changes then.
-pub fn run(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
-    match order {
-        Order::Apply(worktree, stash) => return apply(worktree, stash.oid),
-        Order::Create(worktree, message) => return create(worktree, message),
-        Order::Drop(stash) => return drop_entry(project, stash.oid),
-    }
-}
-
 /// The stashes of the repository, the last one first.
 pub(crate) fn list(repo: &Repository) -> Result<Vec<Stash>, git2::Error> {
     // libgit2 creates the reflog that it does not find
@@ -165,6 +153,18 @@ pub(crate) fn position(repo: &Repository, stash: Oid) -> Result<Option<usize>, g
     }
     let log = repo.reflog(STASH).or_error()?;
     return Ok(log.iter().position(|entry| return entry.id_new() == stash));
+}
+
+/// Does an action with a stash.
+///
+/// # Errors
+/// When the action could lose a change of the user. Nothing changes then.
+pub fn run(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
+    match order {
+        Order::Apply(worktree, stash) => return apply(worktree, stash.oid),
+        Order::Create(worktree, message) => return create(worktree, message),
+        Order::Drop(stash) => return drop_entry(project, stash.oid),
+    }
 }
 
 /// Applies a stash in a worktree, as `git stash apply`. The stash stays.
@@ -286,6 +286,36 @@ fn forget_copy(repo: &mut Repository, before: Option<Oid>) -> Result<(), git2::E
     return Ok(());
 }
 
+/// What is on the disk at the place of a new file: the file, or a file that git does not track in place of a folder.
+fn in_the_way_of(
+    worktree: &WorktreePath,
+    path: &RepoFilePath,
+    index: &Index,
+) -> Option<RepoFilePath> {
+    if stage::is_on_disk(worktree, path) {
+        return Some(path.clone());
+    }
+    return path
+        .as_path()
+        .ancestors()
+        .skip(1)
+        // The last one is the worktree
+        .filter(|folder| return !folder.as_os_str().is_empty())
+        .filter(|folder| return index.get_path(folder, 0).is_none())
+        .find(|folder| {
+            let found = worktree.as_path().join(folder).symlink_metadata();
+            return found.is_ok_and(|data| return !data.is_dir());
+        })
+        .map(RepoFilePath::new);
+}
+
+/// The files after the stash, on a tree of the index.
+fn merge(repo: &Repository, stash: &Commit<'_>, staged: Oid) -> Result<Index, git2::Error> {
+    let base = stash.parent(0).or_error()?.tree().or_error()?;
+    let ours = repo.find_tree(staged).or_error()?;
+    return repo.merge_trees(&base, &ours, &stash.tree().or_error()?, None);
+}
+
 /// Runs `git stash push`, without a trace of a stash that fails.
 fn push(repo: &mut Repository, message: &str) -> Result<(), Refusal> {
     let before = repo.refname_to_id(STASH).ok();
@@ -327,15 +357,7 @@ fn refuse_conflict(
         return Err(Refusal::Conflict(conflicts(index).or_error()?));
     }
     let ours = index.write_tree().map_err(Refusal::Git).or_error()?;
-    let merged = stash
-        .parent(0)
-        .and_then(|base| return base.tree())
-        .and_then(|base| {
-            let staged = repo.find_tree(ours).or_error()?;
-            return repo.merge_trees(&base, &staged, &stash.tree().or_error()?, None);
-        })
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let merged = merge(repo, stash, ours).map_err(Refusal::Git).or_error()?;
     if merged.has_conflicts() {
         return Err(Refusal::Conflict(conflicts(&merged).or_error()?));
     }
@@ -392,8 +414,7 @@ fn refuse_overwrite(
         .iter()
         .filter(|path| return index.get_path(path.as_path(), 0).is_none())
         .chain(&contents.untracked)
-        .filter(|path| return stage::is_on_disk(worktree, path))
-        .cloned()
+        .filter_map(|path| return in_the_way_of(worktree, path, index))
         .collect();
     if in_the_way.is_empty() {
         return Ok(());
@@ -531,6 +552,30 @@ mod tests {
         assert_eq!(read_file(&repo, "f"), "again");
         let status = changes::uncommitted_files(&folder(&repo)).unwrap();
         assert_eq!([status.staged.len(), status.unstaged.len()], [1, 1]);
+    }
+
+    #[test]
+    fn apply_refuses_an_ignored_file_in_place_of_a_folder() {
+        let TestHistory {
+            dir: _dir, repo, ..
+        } = shop();
+        write(&repo, "notes/a", "new");
+        stage(&repo, &["notes/a"]);
+        create(&folder(&repo), "form").unwrap();
+        let stash = list(&repo).unwrap()[0].oid;
+        let notes = repo.workdir().unwrap().join("notes");
+        assert!(!notes.exists());
+        fs::write(repo.path().join("info/exclude"), "notes\n").unwrap();
+        write(&repo, "notes", "mine");
+        let error = apply(&folder(&repo), stash).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the stash creates files that exist: notes"
+        );
+        assert_eq!(read_file(&repo, "notes"), "mine");
+        fs::remove_file(notes).unwrap();
+        apply(&folder(&repo), stash).unwrap();
+        assert_eq!(read_file(&repo, "notes/a"), "new");
     }
 
     #[test]

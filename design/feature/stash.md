@@ -30,6 +30,7 @@ Nothing changes after a refusal.
 | Stash | No staged file, or an amend: the button is off. |
 | Stash | A staged file that also has changes that are not staged, a staged submodule, or no commit yet. |
 | Stash, apply | A merge or a rebase in progress. |
+| Apply | A commit in progress in the worktree: its hooks run, and the new files would go in the commit. |
 | Apply | A conflict with the last commit or with the staged files. |
 | Apply | The stash changes a file with changes that are not staged, or creates a file that exists. |
 

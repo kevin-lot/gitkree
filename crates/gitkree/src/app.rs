@@ -1331,6 +1331,17 @@ impl GitkreeApp {
             ProjectAction::Retry => self.retry(path),
             ProjectAction::Rewrite(order) => self.worker.send(Request::Rewrite(path, order)),
             ProjectAction::Show(tip) => self.show_tip(path, tip),
+            // The new files of the stash would go in the commit
+            ProjectAction::Stash(stash::Order::Apply(worktree, stash))
+                if self.drafts.get(&worktree).is_some_and(Draft::is_running) =>
+            {
+                let folder = sidebar::folder_name(&worktree);
+                let text = format!(
+                    "\"{}\" not applied in {folder}: wait for the end of the commit or of the stash",
+                    stash.name
+                );
+                self.report(project, Report::failed(text));
+            }
             ProjectAction::Stash(order) => self.worker.send(Request::Stash(path, order)),
             ProjectAction::Switch(full) => self.switch_main(project, full),
             ProjectAction::SwitchIn(worktree, full) => {
@@ -3707,6 +3718,20 @@ mod tests {
         let result = Err(stash::Refusal::NoStagedFile);
         app.receive(Response::Stashed(project, order, result));
         assert!(!app.drafts[&folder].is_running(), "the next try");
+    }
+
+    #[test]
+    fn a_stash_waits_for_the_end_of_the_commit() {
+        let mut app = empty_app();
+        let project = ProjectPath::new("/repo");
+        let folder = project.main_worktree();
+        app.drafts.insert(folder.clone(), Draft::running());
+        let order = stash::Order::Apply(folder, stash("form"));
+        app.run(&project, ProjectAction::Stash(order));
+        let mut shown = window(app);
+        shown.run_ok();
+        let text = "\"form\" not applied in repo: wait for the end of the commit or of the stash";
+        assert!(shown.has_text(text));
     }
 
     #[test]
