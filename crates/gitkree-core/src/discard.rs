@@ -6,6 +6,8 @@ use std::io;
 
 use git2::build::CheckoutBuilder;
 use git2::{
+    AttrCheckFlags,
+    AttrValue,
     Index,
     IndexEntryExtendedFlag,
     Repository,
@@ -70,6 +72,8 @@ pub enum Refusal {
     Changed,
     #[error("cannot delete it: {0}")]
     Delete(#[source] io::Error),
+    #[error("it has a `working-tree-encoding`, which gitkree does not know: discard it with git")]
+    Encoding,
     #[error(transparent)]
     Files(#[from] FilesError),
     /// libgit2 does not run the drivers: the disk would get the file without its filter.
@@ -158,8 +162,8 @@ fn in_the_way_of(order: &Order, index: &Index) -> Option<RepoFilePath> {
     return stage::folder_in_the_way(&order.worktree, &order.path, index);
 }
 
-/// Writes the file of the index on the disk.
-fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Refusal> {
+/// Refuses a file that libgit2 cannot write as git does. Nothing is written yet.
+fn refuse(repo: &Repository, order: &Order, index: &Index) -> Result<(), Refusal> {
     if checkout::is_sparse(repo) {
         return Err(Refusal::Sparse);
     }
@@ -179,6 +183,18 @@ fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Re
         None => {}
         Some(name) => return Err(Refusal::Filter(name)),
     }
+    let encoding = repo
+        .get_attr_bytes(
+            order.path.as_path(),
+            "working-tree-encoding",
+            AttrCheckFlags::FILE_THEN_INDEX,
+        )
+        .map_err(Refusal::Git)
+        .or_error()?;
+    match AttrValue::from_bytes(encoding) {
+        AttrValue::Bytes(_) | AttrValue::String(_) => return Err(Refusal::Encoding),
+        AttrValue::False | AttrValue::True | AttrValue::Unspecified => {}
+    }
     if has_no_text(order, index) {
         return Err(Refusal::NoText);
     }
@@ -186,6 +202,17 @@ fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Re
         None => {}
         Some(path) => return Err(Refusal::InTheWay(path)),
     }
+    // libgit2 does not download the missing text of a partial clone
+    let entry = index
+        .get_path(order.path.as_path(), 0)
+        .ok_or(Refusal::Changed)
+        .or_error()?;
+    return repo.find_blob(entry.id).map(|_| {}).map_err(Refusal::Git);
+}
+
+/// Writes the file of the index on the disk.
+fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Refusal> {
+    refuse(repo, order, index).or_error()?;
     // libgit2 writes through a link, in its target
     if stage::is_on_disk(&order.worktree, &order.path) {
         fs::remove_file(order.worktree.as_path().join(order.path.as_path()))
@@ -196,6 +223,8 @@ fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Re
     options
         .disable_pathspec_match(true)
         .force()
+        // The index can have the lock of another command, after the write of the file
+        .update_index(false)
         .path(order.path.as_path())
         .map_err(Refusal::Git)
         .or_error()?;
@@ -266,6 +295,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_whose_old_text_is_missing_stays() {
+        let test = fixture::history();
+        write(&test, "f", "changed");
+        let entry = test.repo.index().unwrap().get_path(Path::new("f"), 0);
+        let id = entry.unwrap().id.to_string();
+        let (folder, name) = id.split_at(2);
+        let objects = test.repo.path().join("objects");
+        fs::remove_file(objects.join(folder).join(name)).unwrap();
+        assert!(matches!(apply(&order(&test, "f")), Err(Refusal::Git(_))));
+        assert_eq!(read(&test, "f"), "changed");
+    }
+
+    #[test]
     fn a_file_whose_state_changed_since_the_question_is_refused() {
         let test = fixture::history();
         write(&test, "f", "changed");
@@ -291,6 +333,19 @@ mod tests {
             matches!(&refusal, Refusal::Filter(name) if name == "lfs"),
             "{refusal}"
         );
+        assert_eq!(read(&test, "f"), "changed");
+    }
+
+    #[test]
+    fn a_file_with_an_encoding_is_refused() {
+        let test = fixture::history();
+        write(
+            &test,
+            ".gitattributes",
+            "f working-tree-encoding=UTF-16LE\n",
+        );
+        write(&test, "f", "changed");
+        assert!(matches!(apply(&order(&test, "f")), Err(Refusal::Encoding)));
         assert_eq!(read(&test, "f"), "changed");
     }
 
@@ -322,6 +377,16 @@ mod tests {
         apply(&order(&test, "f")).unwrap();
         assert_eq!(read(&test, "f"), "second");
         assert_eq!(read(&test, "target"), "a file of the user");
+    }
+
+    #[test]
+    fn a_lock_of_the_index_does_not_stop_a_discard() {
+        let test = fixture::history();
+        write(&test, "f", "changed");
+        write(&test, ".git/index.lock", "");
+        apply(&order(&test, "f")).unwrap();
+        assert_eq!(read(&test, "f"), "second");
+        assert_eq!(unstaged(&test), Vec::<String>::new());
     }
 
     #[cfg(unix)]
