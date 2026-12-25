@@ -105,7 +105,8 @@ impl Query {
 
     /// None for an empty text. The spaces around the text do not count.
     pub(crate) fn new(text: &str) -> Option<Self> {
-        let low = text.trim().to_lowercase();
+        // Letter by letter, as the texts of the commits: a text in lower case has a different "Σ" at its end
+        let low: String = text.trim().chars().flat_map(char::to_lowercase).collect();
         if low.is_empty() {
             return None;
         }
@@ -417,6 +418,8 @@ mod tests {
         assert_eq!(find(&id.to_uppercase()), commits(&[4]), "a full id");
         assert_eq!(find(id.get(..4).unwrap()), commits(&[4]));
         assert_eq!(find(id.get(..3).unwrap()), [], "too short for an id");
+        snap.commits[5].summary = "ΟΔΟΣ".to_owned();
+        assert_eq!(Query::new("ΟΔΟΣ").unwrap().find(&snap), commits(&[5]));
         assert!(Query::new("  ").is_none());
     }
 

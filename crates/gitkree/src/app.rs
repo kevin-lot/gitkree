@@ -5464,6 +5464,21 @@ mod tests {
     }
 
     #[test]
+    fn the_search_leaves_a_selection_of_several_commits() {
+        let mut window = window(shop_app(|_| {}));
+        window.click_text("message 6");
+        let last = window.center("message 4");
+        window.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        window.click_at(last);
+        window.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        assert_eq!(window.state().data.marked.len(), 2);
+        window.click_text(icons::SEARCH);
+        window.event(egui::Event::Text("message 6".to_owned()));
+        window.run_ok();
+        assert!(window.state().data.marked.is_empty());
+    }
+
+    #[test]
     fn the_search_opens_over_a_diff_and_selects_its_old_text() {
         let mut window = window(shop_app(|_| {}));
         window.click_text(icons::SEARCH);

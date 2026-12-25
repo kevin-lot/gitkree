@@ -932,6 +932,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
         None => {}
         Some(row) => {
             *selected = row_kind(snap, uncommitted, row).map(RowKind::change_set);
+            marked.clear();
             *reveal = Some(row);
         }
     }
