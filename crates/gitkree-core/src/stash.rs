@@ -320,7 +320,10 @@ fn merge(repo: &Repository, stash: &Commit<'_>, staged: Oid) -> Result<Index, gi
 fn push(repo: &mut Repository, message: &str) -> Result<(), Refusal> {
     let before = repo.refname_to_id(STASH).ok();
     let mut command = command(repo);
-    command.args(["stash", "push", "--quiet", "--staged"]);
+    command
+        // `git` takes the changes out of the files with a patch: the config of the user must not correct it
+        .args(["-c", "apply.whitespace=nowarn"])
+        .args(["stash", "push", "--quiet", "--staged"]);
     if !message.is_empty() {
         command.args(["--message", message]);
     }
@@ -632,6 +635,28 @@ mod tests {
         apply(&folder(&repo), stash.oid).unwrap();
         let texts = ["f", "dir/new", "other"].map(|name| return read_file(&repo, name));
         assert_eq!(texts, ["form", "new", "other"]);
+    }
+
+    #[test]
+    fn create_ignores_the_whitespace_rules_of_the_user() {
+        let TestHistory {
+            dir: _dir, repo, ..
+        } = shop();
+        let text = "a line with spaces at its end  \n";
+        write(&repo, "f", text);
+        git(
+            &repo,
+            &["commit", "--all", "--quiet", "--message", "spaces"],
+        );
+        for rule in ["error", "fix"] {
+            let mut config = repo.config().unwrap();
+            config.set_str("apply.whitespace", rule).unwrap();
+            write(&repo, "f", "form\n");
+            stage(&repo, &["f"]);
+            create(&folder(&repo), rule).unwrap();
+            assert_eq!(read_file(&repo, "f"), text, "{rule}");
+        }
+        assert_eq!(list(&repo).unwrap().len(), 2);
     }
 
     #[test]
