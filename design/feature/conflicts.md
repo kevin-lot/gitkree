@@ -27,7 +27,7 @@ The panel takes the place of the [commit form](commit.md#form). It shows also fo
 | Button | Result |
 |---|---|
 | Continue | The rebase goes on, to its end or to the next conflict. The button is off with a conflict, or with a changed file that is not staged. |
-| Abort | A confirmation. The branch and the files are as before the rebase, or as before the stash. |
+| Abort | A confirmation. The branch and the files are as before the rebase, or as before the stash. A new file of the stash that the user changed stays. |
 
 - A stash has no "continue": after the last file, the commit form comes back. The stash stays.
 - At the end of a rebase, the notification has an [undo](commit-actions.md#undo).
@@ -41,6 +41,7 @@ The panel takes the place of the [commit form](commit.md#form). It shows also fo
 | Case | Result |
 |---|---|
 | "continue" on a rebase with a message to write (`reword`, `squash`) | Refused: "continue it with git". |
+| "continue" in a rebase of a terminal, on a message with a line that starts with `#` | Refused too: git would delete the line. |
 | A merge, a cherry-pick or a revert that started in a terminal | The files can be staged. The user finishes it with git. |
 
 ## Examples

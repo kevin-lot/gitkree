@@ -1441,8 +1441,9 @@ impl GitkreeApp {
             (Some(ResolveStep::Abort), Cause::Rebase(..)) => {
                 ProjectAction::Open(Topic::Abort(resolve::Order::AbortRebase(worktree)))
             }
-            (Some(ResolveStep::Abort), Cause::Stash(_)) => {
-                ProjectAction::Open(Topic::Abort(resolve::Order::AbortStash(worktree)))
+            (Some(ResolveStep::Abort), Cause::Stash(stash)) => {
+                let order = resolve::Order::AbortStash(worktree, stash.clone());
+                ProjectAction::Open(Topic::Abort(order))
             }
             (Some(ResolveStep::Continue), Cause::Rebase(..) | Cause::Stash(_)) => {
                 ProjectAction::Resolve(resolve::Order::ContinueRebase(worktree))

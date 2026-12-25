@@ -2,6 +2,8 @@
 //! `git` creates and applies them: libgit2 cannot stash the staged files alone, and runs no filter.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::process::{
     Command,
@@ -106,6 +108,8 @@ pub enum Refusal {
     NotStaged(Vec<RepoFilePath>),
     #[error(transparent)]
     Open(#[from] OpenError),
+    #[error("a file of the stash stays: {0}")]
+    Remove(#[source] io::Error),
     #[error(transparent)]
     Run(#[from] RunError),
     /// The list of the staged files does not have it.
@@ -188,6 +192,22 @@ pub(crate) fn position(repo: &Repository, stash: Oid) -> Result<Option<usize>, g
     }
     let log = repo.reflog(STASH).or_error()?;
     return Ok(log.iter().position(|entry| return entry.id_new() == stash));
+}
+
+/// Deletes the new files that an apply of the stash gave and that `git` does not track. A file that changed stays.
+pub(crate) fn remove_untracked(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+    let repo = git::open(worktree).or_error()?;
+    let commit = repo.find_commit(stash).map_err(Refusal::Git).or_error()?;
+    for path in untracked(&commit).map_err(Refusal::Git).or_error()? {
+        let file = worktree.as_path().join(path.as_path());
+        if is_same(&commit, &path, &file)
+            .map_err(Refusal::Git)
+            .or_error()?
+        {
+            fs::remove_file(file).map_err(Refusal::Remove).or_error()?;
+        }
+    }
+    return Ok(());
 }
 
 /// Does an action with a stash.
@@ -339,6 +359,19 @@ fn in_the_way_of(
             return found.is_ok_and(|data| return !data.is_dir());
         })
         .map(RepoFilePath::new);
+}
+
+/// Tells if the file on the disk is the one that `git` did not track in the stash. A link is never the same.
+fn is_same(stash: &Commit<'_>, path: &RepoFilePath, file: &Path) -> Result<bool, git2::Error> {
+    if !file
+        .symlink_metadata()
+        .is_ok_and(|data| return data.is_file())
+    {
+        return Ok(false);
+    }
+    let tree = stash.parent(2).or_error()?.tree().or_error()?;
+    let saved = tree.get_path(path.as_path()).or_error()?.id();
+    return Ok(Oid::hash_file(ObjectType::Blob, file).or_error()? == saved);
 }
 
 /// The files after the stash, on a tree of the index.
@@ -524,7 +557,6 @@ fn untracked(stash: &Commit<'_>) -> Result<Vec<RepoFilePath>, git2::Error> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::slice::from_ref;
 
     use super::*;

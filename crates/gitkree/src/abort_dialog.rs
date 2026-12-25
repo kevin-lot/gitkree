@@ -48,8 +48,7 @@ impl Content for AbortDialog {
         ui.label(format!(
             "All the changes of {folder} that are not committed are lost, also the files that you resolved."
         ));
-        let stays = "The files that git does not track stay.";
-        ui.label(RichText::new(stays).weak());
+        ui.label(RichText::new(stays_text(&self.order)).weak());
         let request = Request::Resolve(self.project.clone(), self.order.clone());
         return Body {
             answer: Some(Answer::Run(request)),
@@ -64,8 +63,20 @@ const fn back_text(order: &Order) -> &'static str {
         Order::AbortRebase(_) | Order::ContinueRebase(_) | Order::StartRebase(..) => {
             return "The branch goes back to its last commit before the rebase.";
         }
-        Order::AbortStash(_) | Order::ApplyStash(..) => {
+        Order::AbortStash(..) | Order::ApplyStash(..) => {
             return "The files go back to the last commit. The stash stays.";
+        }
+    }
+}
+
+/// What does not go away.
+const fn stays_text(order: &Order) -> &'static str {
+    match order {
+        Order::AbortRebase(_) | Order::ContinueRebase(_) | Order::StartRebase(..) => {
+            return "The files that git does not track stay.";
+        }
+        Order::AbortStash(..) | Order::ApplyStash(..) => {
+            return "The files that git does not track stay, without the ones of the stash.";
         }
     }
 }

@@ -290,7 +290,7 @@ pub(crate) fn resolved(
     let place = folder_name(order.worktree());
     let step = match order {
         resolve::Order::AbortRebase(_) => "Rebase not aborted",
-        resolve::Order::AbortStash(_) => "Stash not aborted",
+        resolve::Order::AbortStash(..) => "Stash not aborted",
         resolve::Order::ApplyStash(..) => "Stash not applied",
         resolve::Order::ContinueRebase(_) => "Rebase not continued",
         resolve::Order::StartRebase(..) => "Rebase not started",
