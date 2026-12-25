@@ -1,4 +1,5 @@
-//! The commits that change a file, as `git log --follow` without the copies. It reads the trees of the commits, not their texts.
+//! The commits that change a file, as `git log --follow` without the copies. It reads the trees of the commits, not
+//! their texts.
 
 use std::collections::{
     BinaryHeap,
@@ -156,10 +157,11 @@ fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, F
             .map_err(FilesError::ReadParent)
             .or_error()?;
         let there = entry(&parent, &at.path).or_error()?;
-        // As git: a merge that takes the file of one parent changes nothing, and the other parents do not count
+        // As git: a merge that takes the file of one parent changes nothing, and the other parents do not count.
+        // Without the file on the two sides, an older commit can delete it
         if here == there {
             return Ok(Visit {
-                parents: Vec::from_iter(here.map(|_| return step(&parent, &at.path))),
+                parents: vec![step(&parent, &at.path)],
                 version: None,
             });
         }
@@ -300,6 +302,22 @@ mod tests {
         test.commit("no cart");
         test.commit_file("cart again", "cart", "new");
         assert_eq!(test.history("HEAD", "cart"), ["cart again Added"]);
+    }
+
+    #[test]
+    fn read_finds_the_commit_that_deletes_the_file_before_the_start() {
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", "text");
+        test.git(&["switch", "-qc", "clean"]);
+        test.git(&["rm", "-q", "cart"]);
+        test.commit("no cart");
+        test.git(&["switch", "-q", "main"]);
+        test.commit_file("other", "other", "text");
+        test.git(&["merge", "-q", "--no-edit", "clean"]);
+        let expected = ["no cart Deleted", "cart Added"];
+        assert_eq!(test.history("HEAD", "cart"), expected, "a merge");
+        test.commit_file("form", "form", "text");
+        assert_eq!(test.history("HEAD", "cart"), expected, "a later commit");
     }
 
     #[test]

@@ -977,8 +977,6 @@ impl GitkreeApp {
         }
     }
 
-    /// Keeps the result of a load. The user can remove a project during its load: its result is then
-    /// ignored.
     /// Opens the history that starts at this commit.
     fn read_history(&mut self, project: ProjectPath, start: Option<HistoryStart>) {
         match &start {
@@ -990,6 +988,8 @@ impl GitkreeApp {
         self.history = Some(FileHistory::new(project, start));
     }
 
+    /// Keeps the result of a load. The user can remove a project during its load: its result is then
+    /// ignored.
     fn receive(&mut self, response: Response) {
         match response {
             Response::Added(project, result) => self.report(&project, report::added(&result)),
