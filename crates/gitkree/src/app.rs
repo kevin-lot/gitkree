@@ -104,6 +104,13 @@ use crate::resolve_panel::{
     ResolvePanel,
     Step as ResolveStep,
 };
+use crate::search::{
+    self,
+    Marker,
+    Query,
+    Search,
+    Step,
+};
 use crate::settings_dialog::Field;
 use crate::side_panel::SidePanel;
 use crate::sidebar;
@@ -250,7 +257,7 @@ pub(crate) struct GitkreeApp {
     follow: Option<Follow>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<ProjectPath>,
-    /// A text field had the focus at the end of the last frame.
+    /// A text field had the focus at the end of the last frame. The field of the search does not count.
     is_typing: bool,
     /// The commits that the user selected together, the last one first. Empty for one commit.
     marked: Vec<Oid>,
@@ -270,6 +277,8 @@ pub(crate) struct GitkreeApp {
     saved: Persisted,
     /// The row of the graph to show.
     scroll_to: Option<RowIndex>,
+    /// The search that is open in the graph.
+    search: Option<Search>,
     selected: Option<ChangeSet>,
     /// worktree -> the stash whose conflicts the user resolves. `git` does not keep it.
     stashing: BTreeMap<WorktreePath, Stash>,
@@ -308,6 +317,7 @@ impl GitkreeApp {
             reveal_row: None,
             reveals_file: false,
             scroll_to: None,
+            search: None,
             diff: None,
             dialog: None,
             is_typing: false,
@@ -374,6 +384,15 @@ impl GitkreeApp {
                     return shown.path == diff.project && has_changes(shown, &diff.change_set);
                 });
         });
+    }
+
+    /// `Esc` closes the diff, or the search when no diff is over the graph.
+    fn close_with_key(&mut self) {
+        if self.diff.as_ref().is_some_and(|diff| return diff.shown) {
+            self.hide_diff();
+            return;
+        }
+        self.search = None;
     }
 
     fn commit_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, oid: Oid) {
@@ -454,7 +473,8 @@ impl GitkreeApp {
                     return;
                 }
                 ui.add_space(theme::SMALL);
-                description(ui, commit, &mut self.saved.description_h);
+                let query = self.search.as_ref().and_then(Search::query);
+                description(ui, commit, query.as_ref(), &mut self.saved.description_h);
                 return;
             }
             Some(edit) => edit.show(ui, snap, targets, &commit.message),
@@ -685,6 +705,7 @@ impl GitkreeApp {
                 marked: &mut self.marked,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
+                search: &mut self.search,
                 selected: &mut self.selected,
                 uncommitted: &uncommitted,
             },
@@ -1851,6 +1872,19 @@ impl GitkreeApp {
     }
 
     /// Selects a file and shows its diff. A click on the selected file shows its diff or hides it.
+    /// Does what the keys ask, when no dialog is open.
+    fn take_keys(&mut self, ctx: &egui::Context) {
+        // `Esc` in a text field only leaves the field
+        if !self.is_typing && is_escaped(ctx) {
+            self.close_with_key();
+        }
+        if search::is_asked(ctx) {
+            self.hide_diff();
+            self.search.get_or_insert_with(Search::new).restart();
+        }
+        self.navigate_active(navigation_key(ctx));
+    }
+
     fn toggle_diff(&mut self, project: &ProjectPath, change_set: ChangeSet, file: ChangedFile) {
         let is_selected = self
             .diff
@@ -2039,11 +2073,7 @@ impl eframe::App for GitkreeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // An open dialog keeps the keys
         if self.dialog.is_none() {
-            // `Esc` in a text field only leaves the field
-            if !self.is_typing && escapes_diff(ui.ctx()) {
-                self.hide_diff();
-            }
-            self.navigate_active(navigation_key(ui.ctx()));
+            self.take_keys(ui.ctx());
         }
         let panel_frame = Frame::side_top_panel(ui.style()).inner_margin(theme::PANEL_MARGIN);
         // The footer takes the full width of the window
@@ -2108,7 +2138,7 @@ impl eframe::App for GitkreeApp {
         // The open dialog shows the theme before the user saves it
         let shown = self.dialog.as_ref().and_then(Dialog::theme);
         theme::choose(ui.ctx(), shown.unwrap_or(self.saved.options.theme));
-        self.is_typing = ui.ctx().egui_wants_keyboard_input();
+        self.is_typing = ui.ctx().egui_wants_keyboard_input() && !Search::has_focus(ui.ctx());
         match self.notifications.show(ui.ctx(), footer_h) {
             None => {}
             Some(undo) => self.worker.send(undo),
@@ -2140,13 +2170,6 @@ enum Navigation {
     Row(Step),
     /// Enter: shows the diff of the selected file, or hides it.
     Toggle,
-}
-
-/// A move to the item before or after.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Back,
-    Forward,
 }
 
 /// How the UI shows a kind of change.
@@ -2508,7 +2531,12 @@ fn date_text(seconds: i64) -> String {
 
 /// The description of a commit. The user changes its height with the line below it. A small space
 /// makes it lower, but the height that the user chose stays for a larger space.
-fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) {
+fn description(
+    ui: &mut egui::Ui,
+    commit: &CommitRow,
+    query: Option<&Query>,
+    chosen: &mut Option<f32>,
+) {
     let space = ui.available_height();
     // In a low window, the files count more than the lowest height
     let low = (space - DESCRIPTION_REST_MIN_H).clamp(DESCRIPTION_ROW_H, DESCRIPTION_MIN_H);
@@ -2526,8 +2554,17 @@ fn description(ui: &mut egui::Ui, commit: &CommitRow, chosen: &mut Option<f32>) 
             .min_scrolled_height(height)
             .max_height(height)
             .show(frame, |area| {
-                let text = RichText::new(&commit.description);
-                return area.label(text.line_height(Some(DESCRIPTION_ROW_H)));
+                let font = egui::TextStyle::Body.resolve(area.style());
+                let mut format = TextFormat::simple(font, area.visuals().text_color());
+                format.line_height = Some(DESCRIPTION_ROW_H);
+                let mut job = LayoutJob::default();
+                Marker::new(area.visuals(), query).append(
+                    &mut job,
+                    &commit.description,
+                    0.0,
+                    &format,
+                );
+                return area.label(job);
             });
     });
     // The line on the left separates the description from the title
@@ -2679,13 +2716,6 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadErr
         }
         Some(Loaded::Loading) => return center.spinner(),
     });
-}
-
-/// Tells if the user closes the diff with the keyboard. Call it before the panels: with an open menu,
-/// `Esc` closes only the menu.
-fn escapes_diff(ctx: &egui::Context) -> bool {
-    return !egui::Popup::is_any_open(ctx)
-        && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
 /// Shows the button that fetches the remotes, and tells if the user clicks it. A spinner replaces it during
@@ -2898,6 +2928,13 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
             });
         }
     }
+}
+
+/// Tells if the user closes the diff or the search with the keyboard. Call it before the panels: with an open menu,
+/// `Esc` closes only the menu.
+fn is_escaped(ctx: &egui::Context) -> bool {
+    return !egui::Popup::is_any_open(ctx)
+        && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
 /// Draws the last `git` command of the project from the right, and tells if the user copies it. The full command is
@@ -4351,6 +4388,7 @@ mod tests {
             reveals_file: false,
             saved: Persisted::default(),
             scroll_to: None,
+            search: None,
             selected: None,
             worker: Worker::spawn(theme::tests::context(), 1).unwrap(),
         };
@@ -4372,25 +4410,6 @@ mod tests {
             uncommitted: Vec::new(),
             worktrees: Vec::new(),
         });
-    }
-
-    #[test]
-    fn escapes_diff_with_the_key_and_without_a_menu() {
-        let is_escaped = |key: egui::Key, has_menu: bool| {
-            let mut window = show(WINDOW, (), |ui, ()| {
-                let is_escaped = escapes_diff(ui.ctx());
-                let button = ui.button("menu");
-                egui::Popup::menu(&button)
-                    .open_memory(has_menu.then_some(egui::SetOpenCommand::Bool(true)))
-                    .show(|menu| return menu.label("text"));
-                return is_escaped.then_some(());
-            });
-            window.press(key);
-            return !window.state_mut().answers().is_empty();
-        };
-        assert!(is_escaped(egui::Key::Escape, false));
-        assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
-        assert!(!is_escaped(egui::Key::A, false), "a different key");
     }
 
     #[test]
@@ -4623,6 +4642,25 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         return false;
+    }
+
+    #[test]
+    fn is_escaped_with_the_key_and_without_a_menu() {
+        let is_escaped = |key: egui::Key, has_menu: bool| {
+            let mut window = show(WINDOW, (), |ui, ()| {
+                let is_escaped = is_escaped(ui.ctx());
+                let button = ui.button("menu");
+                egui::Popup::menu(&button)
+                    .open_memory(has_menu.then_some(egui::SetOpenCommand::Bool(true)))
+                    .show(|menu| return menu.label("text"));
+                return is_escaped.then_some(());
+            });
+            window.press(key);
+            return !window.state_mut().answers().is_empty();
+        };
+        assert!(is_escaped(egui::Key::Escape, false));
+        assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
+        assert!(!is_escaped(egui::Key::A, false), "a different key");
     }
 
     fn item(name: &str, worktree: Option<usize>) -> Item {
@@ -5376,6 +5414,86 @@ mod tests {
         eframe::set_value(&mut written, eframe::APP_KEY, &read);
         let text = written.0.unwrap();
         assert!(text.contains("projects:[\"/a\",\"/b\"]"), "{text}");
+    }
+
+    #[test]
+    fn the_search_goes_from_a_commit_to_the_next_one() {
+        let mut window = window(shop_app(|snap| {
+            snap.commits[1].summary = "Fix the cart".to_owned();
+            snap.commits[4].description = "For the cart".to_owned();
+        }));
+        let tips = [1, 4].map(|at| {
+            let snap = window.state().data.active_snapshot().unwrap();
+            return Some(ChangeSet::Commit(snap.commits[at].oid));
+        });
+        let [first, second] = tips;
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+        window.run_ok();
+        assert!(
+            !window.has_text("branch"),
+            "the search takes the place of the titles"
+        );
+        window.event(egui::Event::Text("cart".to_owned()));
+        window.run_ok();
+        assert_eq!(window.state().data.selected, first);
+        assert!(window.has_text("1 / 2"), "{:#?}", window.painted());
+        window.press(egui::Key::Enter);
+        assert_eq!(window.state().data.selected, second);
+        assert!(window.has_text("2 / 2"));
+        window.press(egui::Key::ArrowDown);
+        assert_eq!(window.state().data.selected, first, "the search goes round");
+        window.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+        window.run_ok();
+        assert_eq!(window.state().data.selected, second);
+        window.click_text(icons::NEXT);
+        assert_eq!(window.state().data.selected, first);
+        window.event(egui::Event::Text("zzz".to_owned()));
+        window.run_ok();
+        assert!(
+            window.has_text("0 / 0 in 6 commits"),
+            "the field has the focus again"
+        );
+        assert_eq!(window.state().data.selected, first);
+        window.press(egui::Key::Escape);
+        assert!(window.has_text("branch"));
+        assert_eq!(
+            window.state().data.selected,
+            first,
+            "the commit stays selected"
+        );
+    }
+
+    #[test]
+    fn the_search_leaves_a_selection_of_several_commits() {
+        let mut window = window(shop_app(|_| {}));
+        window.click_text("message 6");
+        let last = window.center("message 4");
+        window.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        window.click_at(last);
+        window.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        assert_eq!(window.state().data.marked.len(), 2);
+        window.click_text(icons::SEARCH);
+        window.event(egui::Event::Text("message 6".to_owned()));
+        window.run_ok();
+        assert_eq!(window.state().data.marked, []);
+    }
+
+    #[test]
+    fn the_search_opens_over_a_diff_and_selects_its_old_text() {
+        let mut window = window(shop_app(|_| {}));
+        window.click_text(icons::SEARCH);
+        window.event(egui::Event::Text("message 3".to_owned()));
+        window.run_ok();
+        assert!(window.has_text("1 / 1"));
+        window.click_text("message 5");
+        assert!(window.has_text("– / 1"));
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+        window.run_ok();
+        window.event(egui::Event::Text("message".to_owned()));
+        window.run_ok();
+        assert!(window.has_text("2 / 6"), "{:#?}", window.painted());
+        window.click_text(icons::CLOSE);
+        assert!(window.state().data.search.is_none());
     }
 
     #[test]
