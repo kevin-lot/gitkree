@@ -49,6 +49,16 @@ use crate::paths::{
 use crate::rebase;
 use crate::stage;
 
+/// The config of an apply. The renames are the ones of libgit2, which looks for the conflicts, and `stash.index` would
+/// take the staged files out of the index after a failure.
+const APPLY_CONFIG: [&str; 6] = [
+    "-c",
+    "merge.directoryRenames=false",
+    "-c",
+    "merge.renames=true",
+    "-c",
+    "stash.index=false",
+];
 /// The number of the lines of `git` that an error shows. The first ones have the reason.
 const MAX_LINES: usize = 3;
 /// The reference of the last stash. Its reflog has the others.
@@ -181,7 +191,9 @@ fn apply(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
     refuse_overwrite(worktree, &contents, &index).or_error()?;
     let id = stash.to_string();
     let mut command = command(&repo);
-    command.args(["stash", "apply", "--quiet", &id]);
+    command
+        .args(APPLY_CONFIG)
+        .args(["stash", "apply", "--quiet", &id]);
     return run_git(&mut command, "git stash apply failed, without a message");
 }
 
@@ -555,6 +567,40 @@ mod tests {
         assert_eq!(read_file(&repo, "f"), "again");
         let status = changes::uncommitted_files(&folder(&repo)).unwrap();
         assert_eq!([status.staged.len(), status.unstaged.len()], [1, 1]);
+    }
+
+    #[test]
+    fn apply_follows_the_renames_and_keeps_the_staged_files() {
+        let TestHistory {
+            dir: _dir, repo, ..
+        } = shop();
+        let lines = "one\ntwo\nthree\nfour\nfive\n";
+        for name in ["old/a", "old/b", "other"] {
+            write(&repo, name, &format!("{name}\n{lines}"));
+        }
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "--quiet", "--message", "files"]);
+        write(&repo, "old/a", &format!("old/a\n{lines}six\n"));
+        write(&repo, "old/new", "new");
+        stage(&repo, &["old/a", "old/new"]);
+        create(&folder(&repo), "form").unwrap();
+        let stash = list(&repo).unwrap()[0].oid;
+        git(&repo, &["mv", "old", "lib"]);
+        git(&repo, &["commit", "--quiet", "--message", "move"]);
+        for (key, value) in [("merge.renames", "false"), ("stash.index", "true")] {
+            repo.config().unwrap().set_str(key, value).unwrap();
+        }
+        write(&repo, "other", "staged");
+        stage(&repo, &["other"]);
+        apply(&folder(&repo), stash).unwrap();
+        assert!(read_file(&repo, "lib/a").ends_with("six\n"));
+        assert_eq!(read_file(&repo, "old/new"), "new");
+        let files = changes::uncommitted_files(&folder(&repo)).unwrap();
+        let staged = files.staged.iter().map(|file| return file.path.clone());
+        assert_eq!(
+            staged.collect::<Vec<_>>(),
+            ["old/new", "other"].map(RepoFilePath::new)
+        );
     }
 
     #[test]
