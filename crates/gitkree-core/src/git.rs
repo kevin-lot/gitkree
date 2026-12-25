@@ -366,6 +366,13 @@ pub struct WorktreeInfo {
 }
 
 impl WorktreeInfo {
+    /// Tells if the graph has a row for its changes, or for its rebase: the user must continue it. Without the folder,
+    /// nothing can.
+    #[must_use]
+    pub const fn has_row(&self) -> bool {
+        return !self.prunable && (!self.changes.is_empty() || self.rebasing.is_some());
+    }
+
     /// The branch of the worktree, or "detached HEAD". None in a repository without a commit.
     #[must_use]
     pub fn head_text(&self) -> Option<&str> {
@@ -609,10 +616,7 @@ fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
     return worktrees
         .iter()
         .enumerate()
-        // A rebase has a row also without a change: the user must continue it
-        .filter(|(_, worktree)| {
-            return !worktree.changes.is_empty() || worktree.rebasing.is_some();
-        })
+        .filter(|(_, worktree)| return worktree.has_row())
         .filter_map(|(position, worktree)| {
             return worktree.head.map(|head| {
                 return ChangedWorktree {
@@ -1193,6 +1197,21 @@ mod tests {
         };
     }
 
+    #[test]
+    fn has_row_needs_the_folder_and_a_change_or_a_rebase() {
+        let mut worktree = worktree("linked", None, Some(1));
+        assert!(!worktree.has_row(), "no change");
+        worktree.rebasing = Some(Rebasing {
+            branch: None,
+            commit: None,
+            number: 1,
+            onto: "main".to_owned(),
+            total: 2,
+        });
+        assert!(worktree.has_row());
+        worktree.prunable = true;
+        assert!(!worktree.has_row(), "nothing can continue the rebase");
+    }
     #[test]
     fn items_are_sorted_and_a_checked_out_branch_is_a_worktree() {
         let branches = vec![

@@ -2922,7 +2922,7 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
                 let changes = &found.changes;
                 return match change_set {
                     ChangeSet::Commit(_) | ChangeSet::Commits(_) | ChangeSet::Worktree(_) => {
-                        !changes.is_empty() || found.rebasing.is_some()
+                        found.has_row()
                     }
                     ChangeSet::Staged(_) | ChangeSet::Unstaged(_) => {
                         !changes.of(change_set).is_empty()
