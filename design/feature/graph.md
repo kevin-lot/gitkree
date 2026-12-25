@@ -24,6 +24,7 @@ Lane 0 has the last commit of the main branch and its first parents. The second 
 - A local branch and its branch on a remote, with the same name, have the same color.
 - Two branches have different colors, as long as there are 12 or fewer. A branch can change its color when a branch
   appears or goes away.
+- The colors are soft. With a high contrast, they are strong, and each one is easy to tell from the others.
 - A line has the color of its commit. A line that joins the lane of another line takes the color of this lane.
 - The line of a branch that a worktree has is thick. The other lines are thin.
 

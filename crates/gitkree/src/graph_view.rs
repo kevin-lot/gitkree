@@ -102,6 +102,21 @@ const BRANCH_COLORS_DARK: [Color32; COLOR_COUNT] = [
     Color32::from_rgb(0xab, 0x8a, 0x6a),
     Color32::from_rgb(0xb9, 0x6f, 0xb4),
 ];
+/// Near hues for the dark mode with more contrast, but strong: each color is easy to tell from the others.
+const BRANCH_COLORS_DARK_CONTRAST: [Color32; COLOR_COUNT] = [
+    Color32::from_rgb(0xed, 0xd2, 0x07),
+    Color32::from_rgb(0x0d, 0xc9, 0x90),
+    Color32::from_rgb(0xfe, 0x94, 0x98),
+    Color32::from_rgb(0x06, 0xbd, 0xe8),
+    Color32::from_rgb(0xd2, 0x83, 0xfe),
+    Color32::from_rgb(0xf1, 0x91, 0x00),
+    Color32::from_rgb(0xa2, 0xb8, 0x01),
+    Color32::from_rgb(0x72, 0x9a, 0xfc),
+    Color32::from_rgb(0xff, 0x6f, 0xc2),
+    Color32::from_rgb(0x0d, 0xee, 0xed),
+    Color32::from_rgb(0x6a, 0xf3, 0x7b),
+    Color32::from_rgb(0xff, 0xb3, 0xfa),
+];
 /// The same colors, darker: they are readable on a light page.
 const BRANCH_COLORS_LIGHT: [Color32; COLOR_COUNT] = [
     Color32::from_rgb(0x6e, 0x5a, 0x25),
@@ -116,6 +131,21 @@ const BRANCH_COLORS_LIGHT: [Color32; COLOR_COUNT] = [
     Color32::from_rgb(0x2e, 0x64, 0x6a),
     Color32::from_rgb(0x73, 0x57, 0x3c),
     Color32::from_rgb(0x88, 0x42, 0x83),
+];
+/// The strong colors of the light mode with more contrast.
+const BRANCH_COLORS_LIGHT_CONTRAST: [Color32; COLOR_COUNT] = [
+    Color32::from_rgb(0x59, 0x3e, 0x03),
+    Color32::from_rgb(0x01, 0x59, 0x37),
+    Color32::from_rgb(0x7f, 0x02, 0x3c),
+    Color32::from_rgb(0x03, 0x4f, 0x79),
+    Color32::from_rgb(0x4d, 0x13, 0xa2),
+    Color32::from_rgb(0x83, 0x3b, 0x01),
+    Color32::from_rgb(0x46, 0x51, 0x02),
+    Color32::from_rgb(0x13, 0x2d, 0xac),
+    Color32::from_rgb(0x90, 0x02, 0x6f),
+    Color32::from_rgb(0x04, 0x4d, 0x53),
+    Color32::from_rgb(0x9e, 0x00, 0x08),
+    Color32::from_rgb(0x74, 0x00, 0x8c),
 ];
 /// The width of each branch label. A longer name ends with "…".
 const BRANCH_LABEL_W: f32 = 180.0;
@@ -883,10 +913,13 @@ struct SplitRefs<'refs> {
 
 /// The color k of the branches.
 pub(crate) fn branch_color(visuals: &egui::Visuals, color: ColorIndex) -> Color32 {
-    if visuals.dark_mode {
-        return theme::contrasted(visuals, palette(&BRANCH_COLORS_DARK, color));
-    }
-    return theme::contrasted(visuals, palette(&BRANCH_COLORS_LIGHT, color));
+    let colors = match (visuals.dark_mode, theme::has_contrast(visuals)) {
+        (false, false) => &BRANCH_COLORS_LIGHT,
+        (false, true) => &BRANCH_COLORS_LIGHT_CONTRAST,
+        (true, false) => &BRANCH_COLORS_DARK,
+        (true, true) => &BRANCH_COLORS_DARK_CONTRAST,
+    };
+    return palette(colors, color);
 }
 
 /// Scrolls the least to show a `row` of a list of rows of height `row_h`. Call it in `show_rows`,
@@ -1405,6 +1438,7 @@ mod tests {
         paint,
         show as show_window,
     };
+    use crate::theme::Choice;
     use crate::theme::tests::ThemeCase;
 
     /// The height of the window.
@@ -1517,6 +1551,28 @@ mod tests {
                 assert!(found >= least, "{choice:?} {slot} {found}");
             }
         }
+    }
+
+    #[test]
+    fn branch_colors_are_stronger_with_more_contrast() {
+        let strength = |choice: Choice| {
+            let theme = theme::tests::each_theme()
+                .into_iter()
+                .find(|theme| return theme.choice == choice)
+                .unwrap();
+            // The distance of a color from gray
+            let total: u32 = (0..COLOR_COUNT)
+                .map(|slot| {
+                    let color = branch_color(&theme.visuals, ColorIndex::new(slot));
+                    let [red, green, blue, _] = color.to_array();
+                    let most = red.max(green).max(blue);
+                    return u32::from(most.abs_diff(red.min(green).min(blue)));
+                })
+                .sum();
+            return total;
+        };
+        assert!(strength(Choice::DarkContrast) > strength(Choice::Dark));
+        assert!(strength(Choice::LightContrast) > strength(Choice::Light));
     }
 
     #[test]
