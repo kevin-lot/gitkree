@@ -219,17 +219,18 @@ impl Calculated {
 
     /// The commits that have the text. Another frame with the same text does not read them again.
     fn find(&mut self, snap: &RepoSnapshot, query: &Query) -> Rc<[CommitIndex]> {
-        let known = self
-            .found
-            .take()
-            .filter(|found| return found.query == *query);
-        let found = known.unwrap_or_else(|| {
-            return Found {
-                commits: Rc::from(query.find(snap)),
-                query: query.clone(),
-            };
+        let commits = match self.found.take() {
+            Some(known) if known.query == *query => known.commits,
+            Some(known) if query.extends(&known.query) => {
+                Rc::from(query.find_in(snap, &known.commits))
+            }
+            None | Some(_) => Rc::from(query.find(snap)),
+        };
+        self.found = Some(Found {
+            commits: Rc::clone(&commits),
+            query: query.clone(),
         });
-        return Rc::clone(&self.found.insert(found).commits);
+        return commits;
     }
 
     /// The masks of the lanes at the top of a row.

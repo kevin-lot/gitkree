@@ -92,6 +92,13 @@ pub(crate) struct Query {
 }
 
 impl Query {
+    /// Tells if each commit that has this text also has the `other` one: the user added letters.
+    pub(crate) fn extends(&self, other: &Self) -> bool {
+        // A text that becomes long enough for an id can find new commits
+        let has_new_id = self.id.is_some() && other.id.is_none();
+        return !has_new_id && self.letters.starts_with(&other.letters);
+    }
+
     /// The commits that have the text, in the order of the history.
     pub(crate) fn find(&self, snap: &RepoSnapshot) -> Vec<CommitIndex> {
         return snap
@@ -100,6 +107,20 @@ impl Query {
             .enumerate()
             .filter(|(_, commit)| return self.is_in(commit))
             .map(|(position, _)| return CommitIndex::new(position))
+            .collect();
+    }
+
+    /// The commits of `found` that have the text.
+    pub(crate) fn find_in(&self, snap: &RepoSnapshot, found: &[CommitIndex]) -> Vec<CommitIndex> {
+        return found
+            .iter()
+            .filter(|position| {
+                return snap
+                    .commits
+                    .get(position.get())
+                    .is_some_and(|commit| return self.is_in(commit));
+            })
+            .copied()
             .collect();
     }
 
@@ -116,6 +137,12 @@ impl Query {
             letters: low.chars().collect(),
             id: is_id.then_some(low),
         });
+    }
+
+    /// A fast test of the first letter: a large project has millions of letters to read at each change of the text.
+    fn can_start(&self, letter: char) -> bool {
+        let low = letter.to_ascii_lowercase();
+        return !letter.is_ascii() || self.letters.first() == Some(&low);
     }
 
     /// The end of the text to find, when `text` starts with it.
@@ -158,7 +185,10 @@ impl Query {
     /// The first place of the text to find, from the byte `start`.
     fn next_place(&self, text: &str, start: usize) -> Option<Range<usize>> {
         let rest = text.get(start..).unwrap_or_default();
-        return rest.char_indices().find_map(|(at, _)| {
+        return rest.char_indices().find_map(|(at, letter)| {
+            if !self.can_start(letter) {
+                return None;
+            }
             let end = self.end_at_start(rest.get(at..).unwrap_or_default());
             let from = start.saturating_add(at);
             return end.map(|length| return from..from.saturating_add(length));
@@ -393,6 +423,20 @@ mod tests {
         assert_eq!(count(&found, Some(CommitIndex::new(4)), 9), "2 / 2");
         assert_eq!(count(&found, Some(CommitIndex::new(2)), 9), "– / 2");
         assert_eq!(count(&[], None, 9), "0 / 0 in 9 commits");
+    }
+
+    #[test]
+    fn extends_needs_the_same_start_and_no_new_id() {
+        let query = |text: &str| return Query::new(text).unwrap();
+        assert!(query("cart total").extends(&query("cart")));
+        assert!(!query("cart").extends(&query("cart total")));
+        assert!(!query("the cart").extends(&query("cart")));
+        assert!(!query("abcd").extends(&query("abc")), "it is now an id");
+        assert!(query("abcde").extends(&query("abcd")));
+        let snap = commit_menu::tests::snapshot();
+        let found = query("message").find(&snap);
+        let last = query("message 1");
+        assert_eq!(last.find_in(&snap, &found), last.find(&snap));
     }
 
     #[test]
