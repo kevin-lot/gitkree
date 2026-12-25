@@ -27,6 +27,19 @@ The app keeps each choice for the other files, and after a restart.
 | Moved lines | Shows in gray the lines that only change their place. |
 | All the file | Shows all the lines of the file. |
 
+The clock opens the [history of the file](#history-of-the-file). The app does not keep it after a restart.
+
+### History of the file
+The clock shows the commits that change the file, above its diff: title, author and age, the last one first.
+
+- It starts at the commit of the diff. For a change that is not committed, it starts at the last commit of the worktree.
+- A click on a commit, or ↑ / ↓, selects it and shows its diff of the file. The list stays the same.
+- The list follows a file that has a new name. It does not follow a copy, which `git log --follow` does.
+- A merge is in the list only when its file is different from the file of each parent.
+- The list has only the commits that the app loaded.
+- Another file has its own history: the list starts again. The history closes with the diff.
+- The list is read-only: it does not put an old version back.
+
 ### Changed characters
 - A deleted line is compared with the added line of its row in Split. Unified shows the same characters.
 - A word that changes has one marked part: `login` and `logout` mark `in` and `out`.
@@ -44,5 +57,7 @@ libgit2 does not have `git diff --color-moved`: `moved_lines.rs` finds these lin
 
 ## Examples
 Good: the user reads the diff of `app.rs`, then clicks `worker.rs`: the center shows the diff of `worker.rs`.
+
+Good: the user opens the history of `cart.rs`, and presses ↓ to see how each commit changes it.
 
 Bad: the diff hides the list of the files. The user must close it before each file.

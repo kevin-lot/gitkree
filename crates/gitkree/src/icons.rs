@@ -28,6 +28,8 @@ pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
+/// The commits that change the file of a diff.
+pub(crate) const HISTORY: &str = regular::CLOCK_COUNTER_CLOCKWISE;
 /// The lines of a diff that only change their place.
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The commit after the current one, in the ones of a search.

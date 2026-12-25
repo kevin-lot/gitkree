@@ -1,0 +1,373 @@
+//! The commits that change a file, as `git log --follow` without the copies. It reads the trees of the commits, not their texts.
+
+use std::collections::{
+    BinaryHeap,
+    HashSet,
+};
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
+
+use git2::{
+    Commit,
+    ObjectType,
+    Oid,
+    Repository,
+};
+use gitkree_exit::OrError as _;
+
+use crate::changes::{
+    self,
+    ChangeKind,
+    ChangedFile,
+    CommitRange,
+    FilesError,
+};
+use crate::git;
+use crate::paths::{
+    ProjectPath,
+    RepoFilePath,
+};
+
+/// The file at a commit: where the history starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub commit: Oid,
+    pub path: RepoFilePath,
+}
+
+/// A commit that changes the file, and the change of the file in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub commit: Oid,
+    pub file: ChangedFile,
+}
+
+/// A file in the tree of a commit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Entry {
+    /// A file that becomes a link or a program changes too.
+    mode: i32,
+    text: Oid,
+}
+
+/// A commit to read, and the name of the file in it. The most recent commit is the largest one.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Step {
+    time: i64,
+    commit: Oid,
+    path: RepoFilePath,
+}
+
+/// What a commit gives: its change of the file, and the parents where the history goes on.
+struct Visit {
+    parents: Vec<Step>,
+    version: Option<Version>,
+}
+
+/// Gives the commits that change the file, the last one first. A new name does not end the history. It reads
+/// `max_commits` commits at most, and it ends early after `stop`.
+///
+/// # Errors
+/// When the repository does not have a commit.
+pub fn read(
+    project: &ProjectPath,
+    start: &Start,
+    max_commits: usize,
+    stop: &AtomicBool,
+) -> Result<Vec<Version>, FilesError> {
+    let repo = git::open_main(project).or_error()?;
+    let first = repo
+        .find_commit(start.commit)
+        .map_err(FilesError::ReadCommit)
+        .or_error()?;
+    let mut waiting = BinaryHeap::from([step(&first, &start.path)]);
+    let mut seen: HashSet<Step> = waiting.iter().cloned().collect();
+    let mut versions = Vec::new();
+    let mut count: usize = 0;
+    while let Some(next) = waiting
+        .pop()
+        .filter(|_| return count < max_commits && !stop.load(Ordering::Relaxed))
+    {
+        count = count.saturating_add(1);
+        let found = visit(&repo, project, &next).or_error()?;
+        versions.extend(found.version);
+        waiting.extend(
+            found
+                .parents
+                .into_iter()
+                .filter(|parent| return seen.insert(parent.clone())),
+        );
+    }
+    return Ok(versions);
+}
+
+/// The file in a commit. None when the commit does not have it.
+fn entry(commit: &Commit<'_>, path: &RepoFilePath) -> Result<Option<Entry>, FilesError> {
+    let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
+    match tree.get_path(path.as_path()) {
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(FilesError::ReadCommit(error)),
+        // A folder takes the name of the file
+        Ok(found) if found.kind() == Some(ObjectType::Tree) => return Ok(None),
+        Ok(found) => {
+            return Ok(Some(Entry {
+                mode: found.filemode(),
+                text: found.id(),
+            }));
+        }
+    }
+}
+
+/// The old name of a file that a commit adds, when the commit gives it a new name.
+fn old_path(
+    project: &ProjectPath,
+    commit: Oid,
+    path: &RepoFilePath,
+) -> Result<Option<RepoFilePath>, FilesError> {
+    let files = changes::changed_files(project, CommitRange::one(commit)).or_error()?;
+    return Ok(files
+        .into_iter()
+        .find(|file| return file.path == *path)
+        .and_then(|file| return file.old_path));
+}
+
+fn step(commit: &Commit<'_>, path: &RepoFilePath) -> Step {
+    return Step {
+        time: commit.time().seconds(),
+        commit: commit.id(),
+        path: path.clone(),
+    };
+}
+
+/// Compares the file of a commit with the one of each parent.
+fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, FilesError> {
+    let commit = repo
+        .find_commit(at.commit)
+        .map_err(FilesError::ReadCommit)
+        .or_error()?;
+    let here = entry(&commit, &at.path).or_error()?;
+    let mut parents = Vec::new();
+    let mut is_in_first = false;
+    for position in 0..commit.parent_count() {
+        let parent = commit
+            .parent(position)
+            .map_err(FilesError::ReadParent)
+            .or_error()?;
+        let there = entry(&parent, &at.path).or_error()?;
+        // As git: a merge that takes the file of one parent changes nothing, and the other parents do not count
+        if here == there {
+            return Ok(Visit {
+                parents: Vec::from_iter(here.map(|_| return step(&parent, &at.path))),
+                version: None,
+            });
+        }
+        is_in_first |= position == 0 && there.is_some();
+        parents.extend(there.map(|_| return step(&parent, &at.path)));
+    }
+    let old_name = match (here, is_in_first) {
+        (None, false) => {
+            return Ok(Visit {
+                parents,
+                version: None,
+            });
+        }
+        (None | Some(_), true) => None,
+        (Some(_), false) => old_path(project, at.commit, &at.path).or_error()?,
+    };
+    match (&old_name, commit.parent(0)) {
+        (None, _) | (_, Err(_)) => {}
+        (Some(name), Ok(parent)) => parents.push(step(&parent, name)),
+    }
+    let kind = match (here, is_in_first, &old_name) {
+        (None, _, _) => ChangeKind::Deleted,
+        (Some(_), true, _) => ChangeKind::Modified,
+        (Some(_), false, None) => ChangeKind::Added,
+        (Some(_), false, Some(_)) => ChangeKind::Renamed,
+    };
+    return Ok(Visit {
+        parents,
+        version: Some(Version {
+            commit: at.commit,
+            file: ChangedFile {
+                kind,
+                old_path: old_name,
+                path: at.path.clone(),
+            },
+        }),
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const TEXT: &str = "a text\nthat is long enough\nfor the search of the renamed files\n";
+
+    /// A repository where each commit is one second after the one before.
+    struct TestProject {
+        dir: TempDir,
+    }
+
+    impl TestProject {
+        /// Commits all the files.
+        fn commit(&self, title: &str) {
+            self.git(&["add", "--all"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", title]);
+        }
+
+        /// Writes a file and commits it.
+        fn commit_file(&self, title: &str, name: &str, text: &str) {
+            fs::write(self.dir.path().join(name), text).unwrap();
+            self.commit(title);
+        }
+
+        fn git(&self, words: &[&str]) {
+            assert!(self.is_done(words), "git {words:?}");
+        }
+
+        /// The title of each commit, and the kind of its change.
+        fn history(&self, commit: &str, path: &str) -> Vec<String> {
+            let repo = Repository::open(self.dir.path()).unwrap();
+            return read(
+                &self.project(),
+                &self.start(commit, path),
+                100,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|version| {
+                let found = repo.find_commit(version.commit).unwrap();
+                let title = found.summary().unwrap().unwrap().to_owned();
+                return format!("{title} {:?}", version.file.kind);
+            })
+            .collect();
+        }
+
+        /// Runs git, and tells if it succeeds: a merge with a conflict does not.
+        fn is_done(&self, words: &[&str]) -> bool {
+            let count = fs::read_to_string(self.dir.path().join(".git/logs/HEAD"))
+                .map_or(0, |log| return log.lines().count());
+            let time = format!("{} +0000", 1_700_000_000_usize.saturating_add(count));
+            return Command::new("git")
+                .current_dir(self.dir.path())
+                .env("GIT_AUTHOR_DATE", &time)
+                .env("GIT_COMMITTER_DATE", &time)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(["-c", "commit.gpgSign=false"])
+                .args(words)
+                .output()
+                .unwrap()
+                .status
+                .success();
+        }
+
+        fn new() -> Self {
+            let test = Self {
+                dir: TempDir::new().unwrap(),
+            };
+            test.git(&["init", "-q", "-b", "main"]);
+            return test;
+        }
+
+        fn project(&self) -> ProjectPath {
+            return ProjectPath::new(self.dir.path());
+        }
+
+        fn start(&self, commit: &str, path: &str) -> Start {
+            let repo = Repository::open(self.dir.path()).unwrap();
+            let commit = repo.revparse_single(commit).unwrap().id();
+            return Start {
+                commit,
+                path: RepoFilePath::new(Path::new(path)),
+            };
+        }
+    }
+
+    #[test]
+    fn read_ends_at_the_commit_that_adds_the_file() {
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", "old");
+        test.git(&["rm", "-q", "cart"]);
+        test.commit("no cart");
+        test.commit_file("cart again", "cart", "new");
+        assert_eq!(test.history("HEAD", "cart"), ["cart again Added"]);
+    }
+
+    #[test]
+    fn read_follows_a_new_name() {
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", TEXT);
+        test.commit_file("other", "other", "text");
+        test.git(&["mv", "cart", "basket"]);
+        test.commit("basket");
+        test.commit_file("tax", "basket", "tax");
+        let expected = ["tax Modified", "basket Renamed", "cart Added"];
+        assert_eq!(test.history("HEAD", "basket"), expected);
+        assert_eq!(test.history("HEAD~1", "basket"), expected[1..]);
+        assert_eq!(
+            test.history("HEAD~1", "cart"),
+            ["basket Deleted", "cart Added"]
+        );
+    }
+
+    #[test]
+    fn read_gives_a_merge_only_when_it_changes_the_file() {
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", "one\n");
+        test.git(&["switch", "-qc", "tax"]);
+        test.commit_file("tax", "cart", "tax\n");
+        test.git(&["switch", "-q", "main"]);
+        test.commit_file("other", "other", "text");
+        test.git(&["merge", "-q", "--no-edit", "tax"]);
+        assert_eq!(test.history("HEAD", "cart"), ["tax Modified", "cart Added"]);
+        test.git(&["switch", "-qc", "round"]);
+        test.commit_file("round", "cart", "round\n");
+        test.git(&["switch", "-q", "main"]);
+        test.commit_file("price", "cart", "price\n");
+        assert!(!test.is_done(&["merge", "-q", "round"]), "a conflict");
+        test.commit_file("both", "cart", "price\nround\n");
+        assert_eq!(
+            test.history("HEAD", "cart"),
+            [
+                "both Modified",
+                "price Modified",
+                "round Modified",
+                "tax Modified",
+                "cart Added"
+            ]
+        );
+    }
+
+    #[test]
+    fn read_gives_nothing_for_a_file_that_the_commit_does_not_have() {
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", "text");
+        assert_eq!(test.history("HEAD", "new"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn read_stops_after_the_most_commits() {
+        let test = TestProject::new();
+        for text in ["one", "two", "three"] {
+            test.commit_file(text, "cart", text);
+        }
+        let start = test.start("HEAD", "cart");
+        assert_eq!(
+            read(&test.project(), &start, 2, &AtomicBool::new(false))
+                .unwrap()
+                .len(),
+            2
+        );
+        let stopped = read(&test.project(), &start, 9, &AtomicBool::new(true));
+        assert_eq!(stopped.unwrap(), []);
+    }
+}

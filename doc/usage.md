@@ -21,6 +21,7 @@ number of commits to load, and the folder of the new worktrees.
 - Click a branch to see its last commit, a commit to see its files, and a file to see its diff.
 - Click the magnifier over the graph, or press Ctrl+F, to find a commit: a word of its message, a name, the start of its
   id, a branch or a tag. Enter goes to the next one.
+- Click the clock over a diff to see the commits that change the file. Click one of them to see its diff.
 - The line at the bottom shows the `git` command of the last action. Click it to copy it.
 
 ## Drag
@@ -90,7 +91,7 @@ hooks and your signature. gitkree cannot ask for a password:
 
 | Key | Action |
 |---|---|
-| ↑ / ↓ | Select the row before or after in the graph. |
+| ↑ / ↓ | Select the row before or after in the graph, or in the history of a file. |
 | ← / → | Select the file before or after. A shown diff follows the file. |
 | Enter | Show the diff of the selected file, or hide it. |
 | Esc | Hide the diff. |

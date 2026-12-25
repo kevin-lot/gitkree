@@ -11,6 +11,7 @@ pub mod delete_remote_branch;
 pub mod discard;
 pub mod fetch;
 pub mod file_diff;
+pub mod file_history;
 pub mod git;
 pub mod git_command;
 pub mod git_program;

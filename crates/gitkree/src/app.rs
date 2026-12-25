@@ -74,6 +74,7 @@ use crate::graph_view::{
     ACTIVE,
     Calculated,
 };
+use crate::history_list::FileHistory;
 use crate::icons;
 use crate::loaded::Loaded;
 use crate::message_edit::{
@@ -146,6 +147,10 @@ use gitkree_core::file_diff::{
     FileDiff,
     View,
     Whitespace,
+};
+use gitkree_core::file_history::{
+    Start as HistoryStart,
+    Version,
 };
 use gitkree_core::git::{
     self,
@@ -263,6 +268,8 @@ pub(crate) struct GitkreeApp {
     follow: Option<Follow>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<ProjectPath>,
+    /// The history of the file of the diff, when its list is open above the diff.
+    history: Option<FileHistory>,
     /// A text field had the focus at the end of the last frame. The field of the search does not count.
     is_typing: bool,
     /// The commits that the user selected together, the last one first. Empty for one commit.
@@ -326,6 +333,7 @@ impl GitkreeApp {
             search: None,
             diff: None,
             dialog: None,
+            history: None,
             is_typing: false,
             marked: Vec::new(),
             marked_shown: None,
@@ -377,6 +385,21 @@ impl GitkreeApp {
         );
     }
 
+    /// Does what the user clicks in the panel of the diff.
+    fn click_diff(&mut self, snap: &RepoSnapshot, click: Option<DiffClick>) {
+        // One frame is enough: after it, the user can scroll the list
+        match &mut self.history {
+            None => {}
+            Some(history) => history.reveals = false,
+        }
+        match click {
+            None => {}
+            Some(DiffClick::Close) => self.hide_diff(),
+            Some(DiffClick::History) => self.toggle_history(),
+            Some(DiffClick::Version(version)) => self.show_version(snap, version, false),
+        }
+    }
+
     /// Closes the diff when the details do not show its changes any more.
     fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
         match snap {
@@ -390,6 +413,7 @@ impl GitkreeApp {
                     return shown.path == diff.project && has_changes(shown, &diff.change_set);
                 });
         });
+        self.history = self.history.take().filter(|_| return self.diff.is_some());
     }
 
     /// `Esc` closes the diff, or the search when no diff is over the graph.
@@ -816,8 +840,18 @@ impl GitkreeApp {
         }
     }
 
-    /// Selects the row before or after the selected row of the graph.
+    /// Selects the row before or after the selected row of the graph, or of the history of the file.
     fn navigate_row(&mut self, snap: &RepoSnapshot, step: Step) {
+        match (&self.diff, &self.history) {
+            (Some(diff), Some(history)) if diff.shown => {
+                match history.next(snap, &diff.change_set, step) {
+                    None => {}
+                    Some(version) => self.show_version(snap, version, true),
+                }
+                return;
+            }
+            (None, _) | (_, None) | (Some(_), Some(_)) => {}
+        }
         match next_row(snap, self.selected.as_ref(), step) {
             None => {}
             Some(next) => {
@@ -841,6 +875,20 @@ impl GitkreeApp {
                 self.reveals_file = true;
             }
         }
+    }
+
+    /// The history of the file of the shown diff.
+    fn new_history(&self) -> Option<NewHistory> {
+        let diff = self
+            .diff
+            .as_ref()
+            .filter(|open| return open.shown)
+            .or_none()?;
+        let snap = self.projects.snapshot(&diff.project).or_none()?;
+        return Some(NewHistory {
+            project: diff.project.clone(),
+            start: history_start(snap, diff),
+        });
     }
 
     /// Lets the user start an action with its conflicts, or tells why not.
@@ -931,6 +979,17 @@ impl GitkreeApp {
 
     /// Keeps the result of a load. The user can remove a project during its load: its result is then
     /// ignored.
+    /// Opens the history that starts at this commit.
+    fn read_history(&mut self, project: ProjectPath, start: Option<HistoryStart>) {
+        match &start {
+            None => {}
+            Some(from) => self
+                .worker
+                .send(Request::FileHistory(project.clone(), from.clone())),
+        }
+        self.history = Some(FileHistory::new(project, start));
+    }
+
     fn receive(&mut self, response: Response) {
         match response {
             Response::Added(project, result) => self.report(&project, report::added(&result)),
@@ -963,9 +1022,8 @@ impl GitkreeApp {
             Response::Fetched(project, result) => {
                 self.report_remote(&project, report::fetched(&result));
             }
-            Response::Files(project, range, result) => {
-                self.receive_files(&project, range, result);
-            }
+            Response::FileHistory(project, at, end) => self.receive_history(&project, &at, end),
+            Response::Files(project, range, end) => self.receive_files(&project, range, end),
             Response::ForcePlanned(project, branch, plan) => {
                 self.receive_force_plan(&project, &branch, plan);
             }
@@ -1156,6 +1214,24 @@ impl GitkreeApp {
         }
     }
 
+    /// Gives the commits of a file to their list, if it still shows this file.
+    fn receive_history(
+        &mut self,
+        project: &ProjectPath,
+        start: &HistoryStart,
+        result: Result<Vec<Version>, FilesError>,
+    ) {
+        match &mut self.history {
+            Some(history)
+                if history.project == *project && history.start.as_ref() == Some(start) =>
+            {
+                history.state = Loaded::of(result);
+                history.reveals = true;
+            }
+            None | Some(_) => {}
+        }
+    }
+
     /// Tells what the cherry-pick did, or lets the user start it with its conflicts.
     fn receive_picked(
         &mut self,
@@ -1334,6 +1410,7 @@ impl GitkreeApp {
             return files.project != root || !files.state.is_error();
         });
         self.reload_diff(&snap);
+        self.reload_history(&snap);
         self.projects.receive(root, Ok(snap));
     }
 
@@ -1445,6 +1522,23 @@ impl GitkreeApp {
                 self.diff = Some(diff);
                 self.refresh_diff(&snap.path);
             }
+        }
+    }
+
+    /// Reads the history again when the worktree of the file has a new last commit.
+    fn reload_history(&mut self, snap: &RepoSnapshot) {
+        let start = match &self.diff {
+            Some(diff) if diff.project == snap.path && diff.change_set.worktree().is_some() => {
+                history_start(snap, diff)
+            }
+            None | Some(_) => return,
+        };
+        if self
+            .history
+            .as_ref()
+            .is_some_and(|history| return history.start != start)
+        {
+            self.read_history(snap.path.clone(), start);
         }
     }
 
@@ -1648,7 +1742,15 @@ impl GitkreeApp {
             view: view(&self.saved),
         };
         diff.load(&self.worker);
+        let is_other = self
+            .history
+            .as_ref()
+            .is_some_and(|history| return !history.has(&diff.change_set, &diff.file));
         self.diff = Some(diff);
+        if is_other {
+            self.history = None;
+            self.toggle_history();
+        }
     }
 
     /// The files of the selection, in the order of the details: the files of a commit, or the unstaged
@@ -1766,6 +1868,21 @@ impl GitkreeApp {
         self.saved.active = Some(project);
         self.selected = Some(ChangeSet::Commit(tip));
         self.scroll_to = row;
+    }
+
+    /// Selects a commit of the history of the file, and shows its diff of the file. The list stays the same.
+    fn show_version(&mut self, snap: &RepoSnapshot, version: Version, reveals: bool) {
+        let change_set = ChangeSet::Commit(version.commit);
+        self.marked = Vec::new();
+        self.selected = Some(change_set.clone());
+        self.reveal_row = snap.graph_row(version.commit);
+        self.reveals_file = true;
+        let file = version.file;
+        self.select_file(&snap.path, ListedFile { change_set, file }, true);
+        match &mut self.history {
+            None => {}
+            Some(history) => history.reveals = reveals,
+        }
     }
 
     /// Selects the last commit of a worktree, and shows its row.
@@ -1977,6 +2094,17 @@ impl GitkreeApp {
             return;
         }
         self.select_file(project, ListedFile { change_set, file }, true);
+    }
+
+    /// Opens the history of the file of a shown diff, or closes it.
+    fn toggle_history(&mut self) {
+        if self.history.take().is_some() {
+            return;
+        }
+        match self.new_history() {
+            None => {}
+            Some(NewHistory { project, start }) => self.read_history(project, start),
+        }
     }
 
     /// Shows the diff of the selected file, or hides it. The diff of a hidden file is read when it
@@ -2196,16 +2324,20 @@ impl eframe::App for GitkreeApp {
         egui::CentralPanel::default()
             .frame(Frame::central_panel(ui.style()).inner_margin(theme::PANEL_MARGIN))
             .show(ui, |panel| {
-                match &self.diff {
-                    Some(diff) if diff.shown => {
-                        let commits = self.marked.len();
-                        if diff_panel(panel, diff, commits, &mut self.saved) {
-                            self.hide_diff();
-                        }
+                match (&self.diff, &active) {
+                    (Some(diff), Some(snap)) if diff.shown => {
+                        let shown = ShownDiff {
+                            commits: self.marked.len(),
+                            diff,
+                            history: self.history.as_ref(),
+                            snap,
+                        };
+                        let click = diff_panel(panel, &shown, &mut self.saved);
+                        self.click_diff(snap, click);
                         self.follow_view();
                         return;
                     }
-                    None | Some(_) => {}
+                    (None | Some(_), _) => {}
                 }
                 match &active {
                     None => {}
@@ -2233,6 +2365,13 @@ impl eframe::App for GitkreeApp {
             Some(undo) => self.worker.send(undo),
         }
     }
+}
+
+/// What the user clicks in the panel of a diff.
+enum DiffClick {
+    Close,
+    History,
+    Version(Version),
 }
 
 /// What the user asks with the folder in the footer.
@@ -2298,6 +2437,12 @@ struct FileList<'files> {
 struct ListedFile {
     change_set: ChangeSet,
     file: ChangedFile,
+}
+
+/// The history that the user opens.
+struct NewHistory {
+    project: ProjectPath,
+    start: Option<HistoryStart>,
 }
 
 /// A row of the graph, and what it selects: the uncommitted changes of a worktree, or a commit.
@@ -2379,6 +2524,15 @@ struct RowResponse {
     acted: bool,
     discarded: bool,
     row: egui::Response,
+}
+
+/// What the panel of a diff shows.
+struct ShownDiff<'app> {
+    /// The number of the marked commits.
+    commits: usize,
+    diff: &'app OpenDiff,
+    history: Option<&'app FileHistory>,
+    snap: &'app RepoSnapshot,
 }
 
 /// The branches that can get a new message for a commit.
@@ -2711,42 +2865,47 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
         .inner;
 }
 
-/// Shows the diff of a file in the center, and tells if the user closes it. The buttons change the
-/// mode and the whitespace of the diffs in `saved`. `commits` is the number of the marked commits.
-fn diff_panel(ui: &mut egui::Ui, diff: &OpenDiff, commits: usize, saved: &mut Persisted) -> bool {
+/// Shows the diff of a file in the center, with the history of the file above it. The buttons change the
+/// mode and the whitespace of the diffs in `saved`.
+fn diff_panel(
+    ui: &mut egui::Ui,
+    shown: &ShownDiff<'_>,
+    saved: &mut Persisted,
+) -> Option<DiffClick> {
+    let diff = shown.diff;
     let ChangeLabel { color, icon, name } = change_label(ui.visuals(), diff.file.kind);
     let size = egui::vec2(ui.available_width(), theme::ROW_H);
     let layout = egui::Layout::right_to_left(egui::Align::Center);
-    let is_closed = ui
+    let click = ui
         .allocate_ui_with_layout(size, layout, |right| {
-            let is_closed = diff_tools(right, saved);
+            let click = diff_tools(right, saved, shown.history.is_some());
             // The path takes the space that is left
             let left = egui::Layout::left_to_right(egui::Align::Center);
             right.with_layout(left, |title| {
                 title
                     .label(RichText::new(icon).color(color))
                     .on_hover_text(name);
-                if commits > 1 {
-                    title.label(RichText::new(commits_text(commits)).weak());
+                if shown.commits > 1 {
+                    title.label(RichText::new(commits_text(shown.commits)).weak());
                 }
                 title.add(egui::Label::new(path_text(title, &diff.file)).truncate());
             });
-            return is_closed;
+            return click;
         })
         .inner;
     theme::separator(ui);
+    let version = history_panel(ui, shown);
     // Each file has its own scroll position
     diff.state.show(ui, |center, text| {
         center.push_id((&diff.change_set, &diff.file.path), |body| {
             text.show(body, diff.file.kind, saved.diff_mode, saved.dims_moved);
         });
     });
-    return is_closed;
+    return click.or_else(|| return version.map(DiffClick::Version));
 }
 
-/// The buttons of a diff, from the right: they have the same height, and a line between two groups. Tells if the
-/// user closes the diff.
-fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
+/// The buttons of a diff, from the right: they have the same height, and a line between two groups.
+fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Option<DiffClick> {
     ui.spacing_mut().item_spacing.x = theme::TINY;
     let is_closed = button::icon(ui, icons::CLOSE, false)
         .on_hover_text("Close (Esc)")
@@ -2781,8 +2940,13 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
             saved.diff_mode = mode;
         }
     }
+    tool_line(ui);
+    let history = button::icon(ui, icons::HISTORY, has_history);
+    let is_history = history.on_hover_text(history_hint(has_history)).clicked();
     ui.add_space(theme::SMALL);
-    return is_closed;
+    return is_closed
+        .then_some(DiffClick::Close)
+        .or_else(|| return is_history.then_some(DiffClick::History));
 }
 
 /// The button at the end of a row that discards the changes of its file. It shows only under the pointer.
@@ -3056,6 +3220,53 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
                         !changes.of(change_set).is_empty()
                     }
                 };
+            });
+        }
+    }
+}
+
+/// The tooltip of the button of the history.
+const fn history_hint(is_open: bool) -> &'static str {
+    if is_open {
+        return "Hide the commits that change this file";
+    }
+    return "Show the commits that change this file";
+}
+
+/// Shows the history of the file when it is open, and gives the version that the user clicks.
+fn history_panel(ui: &mut egui::Ui, shown: &ShownDiff<'_>) -> Option<Version> {
+    let history = shown.history.or_none()?;
+    let version = history.show(ui, shown.snap, &shown.diff.change_set);
+    theme::separator(ui);
+    return version;
+}
+
+/// Where the history of the file of a diff starts: the commit of the diff, or the last one of the worktree. None in
+/// a repository without a commit.
+fn history_start(snap: &RepoSnapshot, diff: &OpenDiff) -> Option<HistoryStart> {
+    let path = &diff.file.path;
+    match &diff.change_set {
+        ChangeSet::Commit(commit) => {
+            return Some(HistoryStart {
+                commit: *commit,
+                path: path.clone(),
+            });
+        }
+        ChangeSet::Commits(range) => {
+            return Some(HistoryStart {
+                commit: range.newest,
+                path: path.clone(),
+            });
+        }
+        ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
+            let commit = worktree_of(snap, folder)
+                .and_then(|found| return found.head)
+                .or_none()?;
+            // The last commit does not have the new name
+            let old = diff.file.old_path.as_ref();
+            return Some(HistoryStart {
+                commit,
+                path: old.unwrap_or(path).clone(),
             });
         }
     }
@@ -3667,6 +3878,7 @@ mod tests {
     use crate::commit_menu::tests::{
         branch_name,
         item_key,
+        oid,
         ref_name,
         remote_name,
         stash,
@@ -4637,6 +4849,7 @@ mod tests {
             commands: HashMap::new(),
             diff: None,
             dialog: None,
+            history: None,
             drafts: BTreeMap::new(),
             edit: None,
             fetching: BTreeSet::new(),
@@ -4909,6 +5122,29 @@ mod tests {
             time: 0,
             wt_mask: 0,
         };
+    }
+
+    #[test]
+    fn history_start_of_a_worktree_is_its_last_commit_with_the_old_name() {
+        let project = ProjectPath::new(SHOP);
+        let mut snap = named_snapshot(&project);
+        let folder = snap.worktrees[1].path.clone();
+        let mut diff = OpenDiff {
+            change_set: ChangeSet::Staged(folder),
+            file: changed_file("basket"),
+            project,
+            shown: true,
+            state: Loaded::Loading,
+            view: View::default(),
+        };
+        diff.file.old_path = Some(changed_file("cart").path);
+        let expected = HistoryStart {
+            commit: oid(4),
+            path: changed_file("cart").path,
+        };
+        assert_eq!(history_start(&snap, &diff), Some(expected));
+        snap.worktrees[1].head = None;
+        assert_eq!(history_start(&snap, &diff), None, "no commit");
     }
 
     /// Waits for an answer of the worker: it proves what the app asked.
@@ -5652,6 +5888,80 @@ mod tests {
     }
 
     #[test]
+    fn the_history_of_a_file_shows_the_diff_of_each_commit() {
+        let mut window = window(shop_app(|_| {}));
+        let project = ProjectPath::new(SHOP);
+        let (last, before) = (oid(6), oid(3));
+        window.state_mut().data.select_file(
+            &project,
+            ListedFile {
+                change_set: ChangeSet::Commit(last),
+                file: changed_file("cart"),
+            },
+            true,
+        );
+        window.state_mut().data.selected = Some(ChangeSet::Commit(last));
+        window.run_ok();
+        window.click_text(icons::HISTORY);
+        let start = HistoryStart {
+            commit: last,
+            path: changed_file("cart").path,
+        };
+        let versions = [last, before, oid(99)].map(|commit| {
+            return Version {
+                commit,
+                file: changed_file("cart"),
+            };
+        });
+        let other = HistoryStart {
+            commit: before,
+            ..start.clone()
+        };
+        for (from, found) in [(start, versions.to_vec()), (other, Vec::new())] {
+            receive(
+                &mut window,
+                Response::FileHistory(project.clone(), from, Ok(found)),
+            );
+        }
+        let shown = |shown_window: &Harness<'_, Tested<GitkreeApp, ()>>| {
+            let app = &shown_window.state().data;
+            let diff = app.diff.as_ref().unwrap();
+            assert_eq!(app.selected.as_ref(), Some(&diff.change_set));
+            assert!(diff.shown && app.history.is_some());
+            return graph_view::selected_commit(&diff.change_set).unwrap();
+        };
+        window.click_text("message 3");
+        assert_eq!(shown(&window), before);
+        window.press(egui::Key::ArrowUp);
+        assert_eq!(shown(&window), last);
+        window.press(egui::Key::ArrowUp);
+        assert_eq!(shown(&window), last, "no round");
+        window.press(egui::Key::ArrowDown);
+        window.press(egui::Key::ArrowDown);
+        assert_eq!(shown(&window), before, "the next commit is not loaded");
+        window.state_mut().data.select_file(
+            &project,
+            ListedFile {
+                change_set: ChangeSet::Commit(before),
+                file: changed_file("form"),
+            },
+            true,
+        );
+        let history = window.state().data.history.as_ref().unwrap();
+        assert_eq!(
+            history.start,
+            Some(HistoryStart {
+                commit: before,
+                path: changed_file("form").path,
+            }),
+            "the history of the other file"
+        );
+        window.run_ok();
+        window.click_text(icons::HISTORY);
+        assert!(window.state().data.history.is_none());
+    }
+
+    #[test]
     fn the_menu_of_a_commit_changes_the_history_or_opens_a_dialog() {
         let mut window = window(shop_app(|_| {}));
         let mut choose = |action: &str| {
@@ -5676,7 +5986,7 @@ mod tests {
         let mut window = paint(WINDOW, Persisted::default(), |ui, saved| {
             // As in the bar: from the right
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |bar| {
-                diff_tools(bar, saved);
+                diff_tools(bar, saved, false);
             });
         });
         for is_on in [true, false] {
