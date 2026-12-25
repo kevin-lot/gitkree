@@ -9,7 +9,6 @@ The next steps. A new kind of write in the repository needs a decision record fi
   - A tag that was never on origin: it stays, with a `↑`.
   - The app moves or deletes a local tag only if it is still on the commit of the list.
 - **Delete tag** with the drag of a commit, always in local and on origin. If origin refuses, the local tag stays.
-- **Stash**: the list of the stashes and their diff. Read only.
 - **Find a deleted worktree** without a change in the `.git` folder ([limits](limits.md)).
 - **Release the app for macOS**: a CI job that makes the `.app` with `cargo-packager`, signed and notarized. Without
   this, Gatekeeper shows a warning.

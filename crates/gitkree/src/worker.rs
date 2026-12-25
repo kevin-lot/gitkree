@@ -94,6 +94,7 @@ use gitkree_core::settings::{
 use gitkree_core::{
     rewrite,
     stage,
+    stash,
     tag,
     undo,
     worktree,
@@ -173,6 +174,8 @@ pub(crate) enum Request {
     Set(ProjectPath, Change),
     /// Change the index of a worktree of this repository.
     Stage(ProjectPath, stage::Order),
+    /// Do something with a stash.
+    Stash(ProjectPath, stash::Order),
     /// Switch a worktree of this repository to a branch: the folder of the worktree, and the full
     /// name of the branch.
     Switch(ProjectPath, WorktreePath, RefName),
@@ -278,6 +281,7 @@ pub(crate) enum Response {
     /// The change of the index of a worktree of this repository: the number of the paths, or the
     /// refusal.
     Staged(ProjectPath, Result<usize, stage::Refusal>),
+    Stashed(ProjectPath, stash::Order, Result<(), stash::Refusal>),
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
     Switched(ProjectPath, Result<BranchName, SwitchError>),
@@ -505,6 +509,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Staged(project, result));
             }
+            Request::Stash(project, order) => self.stash(project, order, commands),
             Request::Switch(project, worktree, full) => {
                 let result = checkout::switch(&project, &worktree, &full);
                 self.finish(&project, result.is_ok(), commands);
@@ -844,6 +849,13 @@ impl State {
         }
     }
 
+    fn stash(&mut self, project: ProjectPath, order: stash::Order, mut commands: Vec<GitCommand>) {
+        let result = stash::run(&project, &order);
+        commands.extend(git_command::take());
+        self.finish(&project, result.is_ok(), commands);
+        self.reply(Response::Stashed(project, order, result));
+    }
+
     /// Creates a tag, then pushes it in a thread of its own, as [`State::push`].
     fn tag(&mut self, project: ProjectPath, order: tag::Order, commands: Vec<GitCommand>) {
         let created = tag::create(&project, &order);
@@ -942,6 +954,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         Request::Rewrite(project, order) => return git_command::rewrite(project, order),
         Request::Set(project, change) => return git_command::set(project, change),
         Request::Stage(_, order) => return git_command::stage(order),
+        Request::Stash(project, order) => return git_command::stash(project, order),
         Request::Switch(project, worktree, full) => {
             return git_command::switch(project, worktree, full);
         }
@@ -1144,6 +1157,7 @@ mod tests {
                     | Response::Rewritten(..)
                     | Response::Set(..)
                     | Response::Staged(..)
+                    | Response::Stashed(..)
                     | Response::Switched(..)
                     | Response::Tagged(..)
                     | Response::Undone(..) => {}
@@ -1195,6 +1209,7 @@ mod tests {
                         | Response::Rewritten(..)
                         | Response::Set(..)
                         | Response::Staged(..)
+                        | Response::Stashed(..)
                         | Response::Switched(..)
                         | Response::Tagged(..)
                         | Response::Undone(..),
@@ -1308,6 +1323,7 @@ mod tests {
                 | Response::Rewritten(..)
                 | Response::Set(..)
                 | Response::Staged(..)
+                | Response::Stashed(..)
                 | Response::Switched(..)
                 | Response::Tagged(..)
                 | Response::Undone(..) => {}
@@ -1608,6 +1624,7 @@ mod tests {
             | Response::Rewritten(..)
             | Response::Set(..)
             | Response::Staged(..)
+            | Response::Stashed(..)
             | Response::Switched(..)
             | Response::Tagged(..)
             | Response::Undone(..) => panic!("no plan"),
@@ -1715,6 +1732,33 @@ mod tests {
         index.add_path(Path::new("new.txt")).unwrap();
         index.write().unwrap();
         project.wait_for(|snap| return !snap.worktrees[0].changes.is_empty());
+    }
+
+    #[test]
+    fn a_stash_shows_its_command_and_loads_again() {
+        let project = Project::loaded();
+        fs::write(project.dir.path().join("new.txt"), "new").unwrap();
+        let mut index = project.repo.index().unwrap();
+        index.add_path(Path::new("new.txt")).unwrap();
+        index.write().unwrap();
+        project.wait_until_quiet();
+        let send = |order| project.worker.send(Request::Stash(project.path(), order));
+        let main = project.path().main_worktree();
+        send(stash::Order::Create(main, "form".to_owned()));
+        let commands = project.wait_for_commands();
+        assert_eq!(
+            commands[0].short(),
+            "git stash push --staged --message form"
+        );
+        assert!(commands[0].is_run());
+        project.wait_for(|snap| {
+            return snap.stashes.len() == 1 && snap.worktrees[0].changes.is_empty();
+        });
+        let snap = git::load(&project.path(), 10).unwrap();
+        send(stash::Order::Drop(snap.stashes[0].clone()));
+        let dropped = project.wait_for_commands();
+        assert_eq!(dropped[0].short(), "git stash drop 'stash@{0}'");
+        project.wait_for(|loaded| return loaded.stashes.is_empty());
     }
 
     #[test]
@@ -1830,6 +1874,7 @@ mod tests {
                     | Response::Rewritten(..)
                     | Response::Set(..)
                     | Response::Staged(..)
+                    | Response::Stashed(..)
                     | Response::Switched(..)
                     | Response::Tagged(..)
                     | Response::Undone(..) => {}

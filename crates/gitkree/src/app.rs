@@ -50,6 +50,7 @@ use crate::button::{
     Link,
 };
 use crate::commit_form::{
+    Asked,
     Draft,
     Last,
     Place,
@@ -163,6 +164,10 @@ use gitkree_core::stage::{
     self,
     Action,
     Files,
+};
+use gitkree_core::stash::{
+    self,
+    Stash,
 };
 use gitkree_core::tag;
 use gitkree_exit::{
@@ -443,6 +448,14 @@ impl GitkreeApp {
         }
     }
 
+    /// A stash is a commit that the graph does not show.
+    fn commit_or_stash_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, oid: Oid) {
+        match stash_of(snap, oid) {
+            None => self.commit_details(ui, snap, oid),
+            Some(stash) => self.stash_details(ui, snap, stash),
+        }
+    }
+
     /// The title of a commit. A click on it or on its pencil changes the message, when a branch can get it.
     fn commit_title(&mut self, ui: &mut egui::Ui, commit: &CommitRow) {
         let can_edit = self
@@ -482,7 +495,7 @@ impl GitkreeApp {
             None | Some(ChangeSet::Commits(_)) => {
                 ui.label(RichText::new("Select a commit").weak());
             }
-            Some(ChangeSet::Commit(oid)) => self.commit_details(ui, snap, oid),
+            Some(ChangeSet::Commit(oid)) => self.commit_or_stash_details(ui, snap, oid),
             Some(
                 ChangeSet::Staged(folder)
                 | ChangeSet::Unstaged(folder)
@@ -929,6 +942,9 @@ impl GitkreeApp {
                 self.report(&project, report::set(&change, &result));
             }
             Response::Staged(project, result) => self.receive_stage(&project, &result),
+            Response::Stashed(project, order, result) => {
+                self.receive_stashed(&project, order, &result);
+            }
             Response::Switched(project, result) => self.receive_switch(&project, &result),
             Response::Tagged(project, order, result) => {
                 self.receive_tagged(&project, &order, &result);
@@ -961,6 +977,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::DeleteOnRemote(_)
+                | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
@@ -1024,6 +1041,7 @@ impl GitkreeApp {
             | Some(
                 Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
                 | Dialog::Remove(_)
@@ -1050,6 +1068,7 @@ impl GitkreeApp {
             | Some(
                 Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Remove(_)
@@ -1074,6 +1093,7 @@ impl GitkreeApp {
             None
             | Some(
                 Dialog::Delete(_)
+                | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
@@ -1135,6 +1155,22 @@ impl GitkreeApp {
                 self.report(project, Report::failed(text));
             }
             Ok(_) => {}
+        }
+    }
+
+    fn receive_stashed(
+        &mut self,
+        project: &ProjectPath,
+        order: stash::Order,
+        result: &Result<(), stash::Refusal>,
+    ) {
+        self.report(project, report::stashed(&order, result));
+        match order {
+            stash::Order::Apply(..) | stash::Order::Drop(_) => {}
+            stash::Order::Create(worktree, _) => {
+                let error = result.as_ref().err().map(ToString::to_string);
+                self.drafts.entry(worktree).or_default().finish(error);
+            }
         }
     }
 
@@ -1295,6 +1331,7 @@ impl GitkreeApp {
             ProjectAction::Retry => self.retry(path),
             ProjectAction::Rewrite(order) => self.worker.send(Request::Rewrite(path, order)),
             ProjectAction::Show(tip) => self.show_tip(path, tip),
+            ProjectAction::Stash(order) => self.worker.send(Request::Stash(path, order)),
             ProjectAction::Switch(full) => self.switch_main(project, full),
             ProjectAction::SwitchIn(worktree, full) => {
                 self.worker.send(Request::Switch(path, worktree, full));
@@ -1579,6 +1616,33 @@ impl GitkreeApp {
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
+    /// The details of a stash: where it comes from, and its files.
+    fn stash_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) {
+        theme::title(ui, "Stash");
+        ui.label(&stash.name);
+        theme::separator(ui);
+        ui.scope(|block| {
+            block.spacing_mut().item_spacing.y = 0.0;
+            detail(block, "Branch", |line| {
+                let branch = stash
+                    .branch
+                    .as_ref()
+                    .map_or("no branch", BranchName::as_str);
+                line.horizontal(|cell| return cell.add(egui::Label::new(branch).truncate()));
+            });
+            detail(block, "Date", |line| {
+                line.horizontal(|cell| return cell.label(date_text(stash.time)));
+            });
+        });
+        if stash.has_untracked {
+            let text =
+                "It also has new files that git did not track. This list does not show them.";
+            ui.label(RichText::new(text).weak());
+        }
+        theme::separator(ui);
+        self.commit_files(ui, &snap.path, CommitRange::one(stash.oid));
+    }
+
     /// Asks the worker to switch the main worktree of a loaded project to a branch. The branch of the main worktree
     /// needs no switch.
     fn switch_main(&self, project: &ProjectPath, full: RefName) {
@@ -1668,7 +1732,7 @@ impl GitkreeApp {
             (ChangeSet::Staged(folder.clone()), "Staged", Action::Unstage),
         ];
         // Before the lists: their length does not move it
-        let committed = draft.show(ui, folder, &place);
+        let asked = draft.show(ui, folder, &place);
         theme::separator(ui);
         let mut clicked = None;
         for (change_set, title, action) in lists {
@@ -1694,12 +1758,15 @@ impl GitkreeApp {
                 return found.map(|click| return (change_set.clone(), action, click));
             });
         }
-        match committed {
+        let (project, worktree) = (snap.path.clone(), folder.clone());
+        match asked {
             None => {}
-            Some(wanted) => {
-                let worktree = folder.clone();
-                self.worker
-                    .send(Request::Commit(snap.path.clone(), worktree, wanted));
+            Some(Asked::Commit(order)) => {
+                self.worker.send(Request::Commit(project, worktree, order));
+            }
+            Some(Asked::Stash(message)) => {
+                let order = stash::Order::Create(worktree, message);
+                self.worker.send(Request::Stash(project, order));
             }
         }
         match clicked {
@@ -2537,7 +2604,9 @@ fn footer_text(snap: &RepoSnapshot) -> String {
 /// Tells if the snapshot still has these changes.
 fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
     match change_set {
-        ChangeSet::Commit(oid) => return snap.index.contains_key(oid),
+        ChangeSet::Commit(oid) => {
+            return snap.index.contains_key(oid) || stash_of(snap, *oid).is_some();
+        }
         ChangeSet::Commits(range) => {
             return [range.newest, range.oldest]
                 .iter()
@@ -2967,6 +3036,11 @@ fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
     }
 }
 
+/// The stash that a commit id is. The graph does not show the stashes.
+fn stash_of(snap: &RepoSnapshot, oid: Oid) -> Option<&Stash> {
+    return snap.stashes.iter().find(|stash| return stash.oid == oid);
+}
+
 /// A word on the line of a project: only the pointer shows its background.
 fn title_word(ui: &mut egui::Ui, word: &str, hint: &str) -> bool {
     let color = ui.visuals().selection.stroke.color;
@@ -3134,6 +3208,7 @@ mod tests {
         item_key,
         ref_name,
         remote_name,
+        stash,
         tag_name,
     };
     use crate::history_limit::HistoryLimit;
@@ -3596,6 +3671,45 @@ mod tests {
     }
 
     #[test]
+    fn a_stash_shows_its_files_until_it_is_dropped() {
+        let mut window = window(shop_app(|snap| {
+            let mut found = stash("form");
+            found.has_untracked = true;
+            snap.stashes = vec![found];
+        }));
+        let project = ProjectPath::new(SHOP);
+        let oid = stash("form").oid;
+        window.click_text("form");
+        let files = Ok(vec![changed_file("cart")]);
+        let range = CommitRange::one(oid);
+        let app = &mut window.state_mut().data;
+        app.receive(Response::Files(project.clone(), range, files));
+        window.run_ok();
+        assert_eq!(window.rects("form").len(), 2, "the sidebar and the details");
+        assert!(window.has_text("Stash") && window.has_text("cart"));
+        let without = shop_app(|_| {}).projects.snapshot(&project).cloned();
+        let snap = Rc::into_inner(without.unwrap()).unwrap();
+        window
+            .state_mut()
+            .data
+            .receive(Response::Loaded(project, Box::new(snap)));
+        window.run_ok();
+        assert!(!window.has_text("form") && window.has_text("Select a commit"));
+    }
+
+    #[test]
+    fn a_stash_that_fails_keeps_its_message() {
+        let mut app = empty_app();
+        let project = ProjectPath::new("/repo");
+        let folder = project.main_worktree();
+        app.drafts.insert(folder.clone(), Draft::running());
+        let order = stash::Order::Create(folder.clone(), String::new());
+        let result = Err(stash::Refusal::NoStagedFile);
+        app.receive(Response::Stashed(project, order, result));
+        assert!(!app.drafts[&folder].is_running(), "the next try");
+    }
+
+    #[test]
     fn a_tag_push_waits_for_the_end_of_the_fetch() {
         let mut app = empty_app();
         let project = ProjectPath::new("/repo");
@@ -3833,6 +3947,7 @@ mod tests {
             name: String::new(),
             path: path.clone(),
             settings: Settings::default(),
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: Vec::new(),

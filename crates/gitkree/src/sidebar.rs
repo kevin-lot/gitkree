@@ -1,5 +1,6 @@
 //! The items of the open project in the sidebar: a section for each worktree with its branch, then one for the
-//! local branches that no worktree has, then one for each remote. The background of its title divides it from the one before.
+//! local branches that no worktree has, one for the stashes, then one for each remote. The background of its title divides
+//! it from the one before.
 
 use gitkree_core::positions::WorktreeIndex;
 use std::collections::BTreeMap;
@@ -20,7 +21,9 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
+use gitkree_core::stash::Stash;
 use gitkree_exit::OrNone as _;
+use jiff::Timestamp;
 
 use crate::action::{
     ProjectAction,
@@ -36,6 +39,7 @@ use crate::graph_view::branch_color;
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
+use crate::time_marks;
 use gitkree_core::paths::{
     RepoFilePath,
     WorktreePath,
@@ -72,6 +76,10 @@ const NAME_FONT: f32 = 13.0;
 const NAME_LEFT: f32 = theme::SMALL;
 /// The title of the local branches that no worktree has. The other ones are in their worktree.
 const SHELF_TITLE: &str = "local branches";
+/// The title of the stashes.
+const STASHES_TITLE: &str = "stashes";
+/// The most characters of the branch of a stash: its message needs the space.
+const STASH_BRANCH_MAX: usize = 20;
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
 /// The space on each side of a title: its name starts over the dots, under the name of the project.
@@ -260,6 +268,9 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<Pr
     }
     if !parts.shelf.is_empty() {
         action = shelf_content(ui, snap, &parts.shelf).or(action);
+    }
+    if !snap.stashes.is_empty() {
+        action = stashes_content(ui, snap).or(action);
     }
     for remote in &parts.remotes {
         action = remote_content(ui, snap, remote).or(action);
@@ -999,6 +1010,65 @@ fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
     return title.max(branch);
 }
 
+/// The tooltip of a stash: its full message, its branch, and what a drag does.
+fn stash_hint(stash: &Stash) -> String {
+    let branch = stash.branch.as_ref().map_or_else(
+        || return String::new(),
+        |name| return format!("\nFrom {name}"),
+    );
+    return format!(
+        "Stash: {}{branch}\nDrag it on the title of a worktree to apply it",
+        stash.name
+    );
+}
+
+/// How a stash looks: its message, its branch and its age.
+fn stash_look(stash: &Stash, now: i64) -> RowLook {
+    let branch = stash
+        .branch
+        .as_ref()
+        .map(|name| return drag::cut(name.as_str(), STASH_BRANCH_MAX));
+    return RowLook {
+        badges: branch
+            .into_iter()
+            .chain([time_marks::short_age(stash.time, now)])
+            .map(Badge::text)
+            .collect(),
+        dot: None,
+        icon: Some(icons::STASH),
+        is_warning: false,
+        name: stash.name.clone(),
+    };
+}
+
+/// Draws a stash. A click shows its files, and the user can drag it.
+fn stash_row(ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) -> Option<ProjectAction> {
+    let kind = DragKind::Stash(stash.clone());
+    let state = drag::current(ui.ctx(), snap)
+        .filter(|thing| return thing.kind == kind)
+        .map_or(RowDrag::Idle, |_| return RowDrag::Moved);
+    let look = stash_look(stash, Timestamp::now().as_second());
+    let response = item_row(ui, &look, &state)
+        .row
+        .on_hover_text(stash_hint(stash));
+    drag::start(&response, snap, kind);
+    return response
+        .clicked()
+        .then(|| return ProjectAction::Show(stash.oid));
+}
+
+/// The section of the stashes, the last one first.
+fn stashes_content(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectAction> {
+    section_title(ui, STASHES_TITLE);
+    return rows(ui, |list| {
+        let mut action = None;
+        for stash in &snap.stashes {
+            action = stash_row(list, snap, stash).or_else(|| return action.take());
+        }
+        return action;
+    });
+}
+
 /// The width of a text on one line.
 fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
     let font = egui::FontId::proportional(size);
@@ -1166,6 +1236,7 @@ mod tests {
     };
     use gitkree_core::graph;
     use gitkree_core::settings::Settings;
+    use gitkree_core::stash::Order;
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -1173,6 +1244,7 @@ mod tests {
         item_key,
         ref_name,
         remote_name,
+        stash,
     };
     use crate::screen::{
         Screen as _,
@@ -1627,6 +1699,7 @@ mod tests {
             name: "main".to_owned(),
             path: ProjectPath::new("/wt/main"),
             settings: Settings::default(),
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![
@@ -1635,6 +1708,26 @@ mod tests {
                 worktree("gone", true),
             ],
         };
+    }
+
+    #[test]
+    fn stashes_show_their_files_with_a_click_and_go_into_a_worktree_with_a_drag() {
+        let mut snap = snapshot();
+        assert!(!window(snapshot()).has_text(STASHES_TITLE), "no stash");
+        snap.stashes = vec![stash("form")];
+        let mut window = window(snap);
+        assert!(window.has_text(STASHES_TITLE) && window.has_text("shop"));
+        window.click_text("form");
+        let shown = ProjectAction::Show(stash("form").oid);
+        assert_eq!(window.state_mut().answers(), [shown]);
+        let (start, end) = (window.center("form"), window.center("spike"));
+        window.drag(start, end);
+        assert_eq!(window.rects("apply").len(), 2, "each worktree");
+        assert!(window.has_text(DRAGGED));
+        window.release(end);
+        let folder = WorktreePath::new("/wt/spike");
+        let applied = ProjectAction::Stash(Order::Apply(folder, stash("form")));
+        assert_eq!(window.state_mut().answers(), [applied]);
     }
 
     #[test]

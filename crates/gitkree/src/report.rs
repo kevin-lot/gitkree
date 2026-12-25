@@ -4,6 +4,7 @@ use git2::Oid;
 
 use crate::drag::commits_name;
 use crate::rebase_dialog::commits_text;
+use crate::sidebar::folder_name;
 use crate::worker::AddedWorktree;
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
@@ -11,6 +12,7 @@ use gitkree_core::delete;
 use gitkree_core::delete_remote_branch;
 use gitkree_core::fetch;
 use gitkree_core::git;
+use gitkree_core::git_command;
 use gitkree_core::names::BranchName;
 use gitkree_core::paths::WorktreePath;
 use gitkree_core::pick::{
@@ -40,6 +42,7 @@ use gitkree_core::settings::{
     WriteError,
 };
 use gitkree_core::{
+    stash,
     tag,
     undo,
     worktree,
@@ -326,6 +329,36 @@ pub(crate) fn set(change: &Change, result: &Result<(), WriteError>) -> Report {
     }
 }
 
+pub(crate) fn stashed(order: &stash::Order, result: &Result<(), stash::Refusal>) -> Report {
+    match (order, result) {
+        (stash::Order::Apply(folder, _), Err(refusal)) => {
+            let place = folder_name(folder);
+            return Report::failed(format!("Stash not applied in {place}: {refusal}"));
+        }
+        (stash::Order::Apply(folder, applied), Ok(())) => {
+            let (name, place) = (&applied.name, folder_name(folder));
+            return Report::done(format!("Applied \"{name}\" in {place}. The stash stays"));
+        }
+        (stash::Order::Create(..), Err(refusal)) => {
+            return Report::failed(format!("No stash: {refusal}"));
+        }
+        (stash::Order::Create(folder, _), Ok(())) => {
+            let place = folder_name(folder);
+            return Report::done(format!("Stashed the staged files of {place}"));
+        }
+        (stash::Order::Drop(_), Err(refusal)) => {
+            return Report::failed(format!("Stash not dropped: {refusal}"));
+        }
+        (stash::Order::Drop(dropped), Ok(())) => {
+            let back = git_command::store_stash(dropped);
+            return Report::done(format!(
+                "Dropped \"{}\". {back} brings it back",
+                dropped.name
+            ));
+        }
+    }
+}
+
 pub(crate) fn switched(result: &Result<BranchName, SwitchError>) -> Report {
     match result {
         Err(error) => return Report::failed(format!("No switch: {error}")),
@@ -378,6 +411,7 @@ mod tests {
         branch_name,
         ref_name,
         remote_name,
+        stash,
         tag_name,
     };
 
@@ -601,6 +635,32 @@ mod tests {
         let change =
             Change::Origin(RemoteUrl::new("https://me:secret@example.invalid/a.git").unwrap());
         assert_eq!(set(&change, &Ok(())).text, "Changed the URL of origin");
+    }
+
+    #[test]
+    fn stashed_tells_the_worktree_and_what_brings_a_stash_back() {
+        let folder = WorktreePath::new("/wt/shop-cart");
+        let cases = [
+            (
+                stash::Order::Apply(folder.clone(), stash("form")),
+                "Applied \"form\" in shop-cart. The stash stays",
+                "Stash not applied in shop-cart: the stash does not exist any more",
+            ),
+            (
+                stash::Order::Create(folder, String::new()),
+                "Stashed the staged files of shop-cart",
+                "No stash: the stash does not exist any more",
+            ),
+            (
+                stash::Order::Drop(stash("form")),
+                "Dropped \"form\". git stash store -m 'On shop: form' 09090909 brings it back",
+                "Stash not dropped: the stash does not exist any more",
+            ),
+        ];
+        for (order, done, refused) in cases {
+            assert_eq!(stashed(&order, &Ok(())).text, done);
+            assert_eq!(stashed(&order, &Err(stash::Refusal::Gone)).text, refused);
+        }
     }
 
     #[test]

@@ -16,7 +16,8 @@ const AGES: [i64; 9] = [
     6 * MONTH,
 ];
 const DAY: i64 = 24 * HOUR;
-const HOUR: i64 = 60 * 60;
+const HOUR: i64 = 60 * MINUTE;
+const MINUTE: i64 = 60;
 const MONTH: i64 = 30 * DAY;
 /// The units of the texts, from the longest.
 const UNITS: [Unit; 5] = [
@@ -76,6 +77,18 @@ pub(crate) fn oldest_times(times: impl Iterator<Item = i64>) -> Vec<i64> {
             return Some(*oldest);
         })
         .collect();
+}
+
+/// The age of a stash in a few characters: minutes, hours, then days.
+pub(crate) fn short_age(time: i64, now: i64) -> String {
+    let age = now.saturating_sub(time).max(0);
+    if age < HOUR {
+        return format!("{} min", age.div_euclid(MINUTE));
+    }
+    if age < DAY {
+        return format!("{} h", age.div_euclid(HOUR));
+    }
+    return format!("{} d", age.div_euclid(DAY));
 }
 
 /// The last age with a mark that a commit has reached, or 0.
@@ -173,6 +186,19 @@ mod tests {
                 "10 years ago",
             ]
         );
+    }
+
+    #[test]
+    fn short_age_has_one_unit() {
+        for (age, text) in [
+            (-5, "0 min"),
+            (59 * 60, "59 min"),
+            (HOUR, "1 h"),
+            (DAY - 1, "23 h"),
+            (40 * DAY, "40 d"),
+        ] {
+            assert_eq!(short_age(NOW - age, NOW), text);
+        }
     }
 
     /// The rows and the texts of the marks, for commits of these ages.

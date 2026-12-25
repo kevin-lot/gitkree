@@ -28,6 +28,7 @@ The open project shows these sections, in this order. In a section, the branches
 | Main worktree | "main worktree" | Its branch. |
 | Each linked worktree | The name of its folder | Its branch. |
 | Local branches | "local branches" | The ones that no worktree has. |
+| Stashes | "stashes" | The [stashes](stash.md) of all the worktrees. |
 | Each remote, `origin` first | "origin branches" | Its branches, without the name of the remote. |
 
 - A branch that is checked out is only under the title of its worktree.
@@ -64,6 +65,8 @@ The screen tells the result before the drop:
 | A local branch | "rename", "set upstream" | The dialog of the [setting](branches.md#settings). |
 | A branch | "delete branch" | A confirmation: [local](branches.md#delete), or on its [remote](remotes.md#delete-a-branch). |
 | The title of a linked worktree | "remove worktree" | A confirmation. The branch stays. |
+| A stash | The title of a worktree | The worktree gets its [changes](stash.md#actions). |
+| A stash | "drop stash" | A confirmation. |
 | The title "origin branches" | "edit url" | The dialog of the [URL](remotes.md#url-of-origin). |
 | Commits of the graph | A local branch that does not have them | A [cherry-pick](commit-actions.md#cherry-pick). |
 | One commit of the graph | "new branch", "new worktree", "new tag" | The dialog of the name, empty. |

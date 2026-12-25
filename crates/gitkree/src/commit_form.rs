@@ -13,6 +13,8 @@ use gitkree_core::names::BranchName;
 use crate::button::{
     self,
     EndButtons,
+    EndChoice,
+    OtherButton,
 };
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
@@ -23,6 +25,14 @@ use gitkree_core::paths::WorktreePath;
 const ERROR_H: f32 = 96.0;
 /// The height that a long message leaves: the line of the button, a separator, and the title and 2 files of each list.
 const REST_H: f32 = button::HEIGHT + 6.0 * theme::ROW_H + 4.0 * theme::MEDIUM;
+
+/// What the user does with the staged files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Commit(Order),
+    /// Its message. Empty when the user wrote none.
+    Stash(String),
+}
 
 /// The commit that the user writes for a worktree.
 #[derive(Debug, Default)]
@@ -38,7 +48,7 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    /// The end of the commit. A commit that fails keeps its message for the next try, and an amend gives back
+    /// The end of the commit or of the stash. One that fails keeps its message for the next try, and an amend gives back
     /// the message of the new commit.
     pub(crate) fn finish(&mut self, error: Option<String>) {
         if error.is_none() {
@@ -79,13 +89,13 @@ impl Draft {
         };
     }
 
-    /// Shows the form, and gives the order when the user commits. Without a branch, no commit is possible.
+    /// Shows the form, and gives what the user asks for. Without a branch, no commit is possible.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         worktree: &WorktreePath,
         place: &Place<'_>,
-    ) -> Option<Order> {
+    ) -> Option<Asked> {
         let branch = place.branch;
         let id = egui::Id::unique(("commit message", worktree));
         let ButtonTexts { hint, text } = button_texts(self.is_amend());
@@ -109,6 +119,7 @@ impl Draft {
             has_cancel: false,
             hint: Some(missing.unwrap_or(hint)),
             is_busy: self.is_running,
+            other: Some(self.stash_button(place)),
             ..EndButtons::new(text, can_commit)
         };
         let choice = buttons.show_after(ui, |left| {
@@ -135,15 +146,15 @@ impl Draft {
                     });
             }
         }
-        if !can_commit || !(choice.is_some() || is_entered) {
-            return None;
-        }
+        let asked = match choice {
+            Some(EndChoice::Other) => Asked::Stash(self.message.trim().to_owned()),
+            Some(EndChoice::Main) => self.order(),
+            None if can_commit && is_entered => self.order(),
+            None | Some(EndChoice::Cancel) => return None,
+        };
         self.error = None;
         self.is_running = true;
-        return Some(Order {
-            amended: self.amended,
-            message: self.message.clone(),
-        });
+        return Some(asked);
     }
 
     /// The box that replaces the last commit. A branch without a commit has it only to leave an amend.
@@ -166,7 +177,7 @@ impl Draft {
     /// What the commit still needs, for the tooltip of its button.
     fn missing(&self, place: &Place<'_>) -> Option<&'static str> {
         if self.is_running {
-            return Some("The commit is in progress");
+            return Some("The commit or the stash is in progress");
         }
         if place.branch.is_none() {
             return Some("The worktree has no branch: create one first");
@@ -181,6 +192,13 @@ impl Draft {
             .then_some("Write a message first");
     }
 
+    fn order(&self) -> Asked {
+        return Asked::Commit(Order {
+            amended: self.amended,
+            message: self.message.clone(),
+        });
+    }
+
     /// Starts an amend with the message of the last commit, or goes back to the new commit.
     fn set_amend(&mut self, last: Option<&Last<'_>>) {
         self.amended = last.map(|commit| return commit.oid);
@@ -191,6 +209,25 @@ impl Draft {
                 self.put_aside = mem::replace(&mut self.message, old);
             }
         }
+    }
+
+    /// The button that puts the staged files in a stash. The message of an amend is the one of a commit.
+    const fn stash_button(&self, place: &Place<'_>) -> OtherButton<'static> {
+        let missing = match (self.is_running, self.is_amend(), place.has_staged) {
+            (true, _, _) => Some("The commit or the stash is in progress"),
+            (false, true, _) => Some("Uncheck \"amend\" first"),
+            (false, false, false) => Some("Stage a file first"),
+            (false, false, true) => None,
+        };
+        let hint = match missing {
+            None => "Put the staged files in a stash, with or without a message",
+            Some(reason) => reason,
+        };
+        return OtherButton {
+            hint,
+            is_ready: missing.is_none(),
+            text: "Stash",
+        };
     }
 
     /// The warning of an amend of a commit that a remote has.
@@ -253,6 +290,7 @@ mod tests {
     use super::*;
     use crate::commit_menu::tests::branch_name;
     use crate::screen::{
+        Screen as _,
         Tested,
         WINDOW,
         paint,
@@ -307,10 +345,10 @@ mod tests {
         draft.set_amend(place.last.as_ref());
         let mut window = form(draft, place);
         focus(&mut window);
-        let expected = Order {
+        let expected = Asked::Commit(Order {
             amended: Some(oid),
             message: "feat: old".to_owned(),
-        };
+        });
         assert_eq!(enter(&mut window), [expected]);
         let shown = &mut window.state_mut().data.draft;
         shown.finish(None);
@@ -337,7 +375,7 @@ mod tests {
     }
 
     /// Presses Ctrl+Enter, and gives the orders. A commit in progress has a spinner: its frames never stop.
-    fn enter(window: &mut Harness<'_, Tested<Form<'_>, Order>>) -> Vec<Order> {
+    fn enter(window: &mut Harness<'_, Tested<Form<'_>, Asked>>) -> Vec<Asked> {
         window.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
         window.run_ok();
         return window.state_mut().answers();
@@ -357,14 +395,14 @@ mod tests {
         assert!(draft.message.is_empty() && draft.error.is_none());
     }
 
-    fn focus(window: &mut Harness<'_, Tested<Form<'_>, Order>>) {
+    fn focus(window: &mut Harness<'_, Tested<Form<'_>, Asked>>) {
         window.ctx.memory_mut(|memory| {
             memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
         });
         window.run();
     }
 
-    fn form(draft: Draft, place: Place<'_>) -> Harness<'_, Tested<Form<'_>, Order>> {
+    fn form(draft: Draft, place: Place<'_>) -> Harness<'_, Tested<Form<'_>, Asked>> {
         return show(WINDOW, Form { draft, place }, |ui, shown| {
             return shown.draft.show(ui, &WorktreePath::new("/a"), &shown.place);
         });
@@ -396,13 +434,36 @@ mod tests {
         };
         assert_eq!(enter(&mut window), [], "no staged file");
         window.state_mut().data.place = on(Some(&main));
-        let expected = Order {
+        let expected = Asked::Commit(Order {
             amended: None,
             message,
-        };
+        });
         assert_eq!(enter(&mut window), [expected], "no line is added");
         let shown = &window.state().data.draft;
         assert!(shown.is_running && shown.error.is_none());
         assert_eq!(enter(&mut window), [], "in progress");
+    }
+
+    #[test]
+    fn show_stashes_the_staged_files_without_a_message_or_with_one() {
+        let main = branch_name("main");
+        for (message, expected) in [("", ""), ("new form\n", "new form")] {
+            let draft = Draft {
+                message: message.to_owned(),
+                ..Draft::default()
+            };
+            let mut window = form(draft, on(Some(&main)));
+            window.state_mut().data.place.has_staged = false;
+            window.run();
+            window.click_text("Stash");
+            assert_eq!(window.state_mut().answers(), [], "no staged file");
+            window.state_mut().data.place.has_staged = true;
+            window.run();
+            window.click_text("Stash");
+            let stash = Asked::Stash(expected.to_owned());
+            assert_eq!(window.state_mut().answers(), [stash]);
+            window.state_mut().data.draft.finish(None);
+            assert_eq!(window.state().data.draft.message, "");
+        }
     }
 }

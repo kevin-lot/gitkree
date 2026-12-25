@@ -362,6 +362,7 @@ mod tests {
                 remotes: vec![remote_name("origin")],
                 upstreams: HashMap::from([(branch_name("main"), Upstream::new("origin/main"))]),
             },
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: Vec::new(),

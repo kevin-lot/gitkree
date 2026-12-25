@@ -1,5 +1,5 @@
-//! The drag and drop of a branch, of a commit, of `origin` or of a worktree: what moves, what a place of the sidebar does with it, and
-//! the name that follows the pointer.
+//! The drag and drop of a branch, of a commit, of `origin`, of a stash or of a worktree: what moves, what a place of the
+//! sidebar does with it, and the name that follows the pointer.
 
 use std::sync::Arc;
 
@@ -23,6 +23,10 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
+use gitkree_core::stash::{
+    Order,
+    Stash,
+};
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
@@ -39,6 +43,9 @@ use gitkree_core::paths::{
     WorktreePath,
 };
 
+const APPLY_COLOR: Color32 = theme::BLUE;
+/// The most characters of the message of a stash that follows the pointer.
+const GHOST_MAX: usize = 48;
 /// The space between the pointer and the name that follows it.
 const GHOST_OFFSET: egui::Vec2 = egui::vec2(theme::LARGE, theme::MEDIUM);
 /// The space around the name that follows the pointer.
@@ -56,6 +63,7 @@ pub(crate) enum DragKind {
     Commits(Vec<Oid>),
     /// The title of `origin`.
     Origin,
+    Stash(Stash),
     /// A linked worktree: its folder.
     Worktree(WorktreePath),
 }
@@ -129,7 +137,7 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
                 };
             });
         }
-        DragKind::Origin | DragKind::Worktree(_) => return None,
+        DragKind::Origin | DragKind::Stash(_) | DragKind::Worktree(_) => return None,
     }
 }
 
@@ -145,6 +153,15 @@ pub(crate) fn commits_name(commits: &[Oid]) -> String {
 pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Arc<Dragged>> {
     return egui::DragAndDrop::payload::<Dragged>(ctx)
         .filter(|dragged| return dragged.project == snap.path);
+}
+
+/// The start of a text that is longer than `most` characters.
+pub(crate) fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(most).collect();
+    return format!("{}…", start.trim_end());
 }
 
 /// Draws the name of the dragged thing next to the pointer, and the text of [`explain`] under it.
@@ -199,7 +216,8 @@ pub(crate) fn start(response: &egui::Response, snap: &RepoSnapshot, kind: DragKi
     }
 }
 
-/// What a drop on the name of a worktree does: it switches to a branch that no worktree has.
+/// What a drop on the name of a worktree does: it switches to a branch that no worktree has, or gets the changes of a
+/// stash.
 pub(crate) fn worktree_offer(
     snap: &RepoSnapshot,
     folder: &WorktreePath,
@@ -216,6 +234,16 @@ pub(crate) fn worktree_offer(
             });
         }
         DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => return None,
+        DragKind::Stash(stash) => {
+            return Some(Offer {
+                action: Ok(ProjectAction::Stash(Order::Apply(
+                    folder.clone(),
+                    stash.clone(),
+                ))),
+                color: APPLY_COLOR,
+                label: "apply",
+            });
+        }
     }
 }
 
@@ -260,6 +288,7 @@ fn ghost_name(kind: &DragKind) -> String {
         DragKind::Branch(full) => return full.short().to_owned(),
         DragKind::Commits(commits) => return commits_name(commits),
         DragKind::Origin => return ORIGIN.to_owned(),
+        DragKind::Stash(stash) => return cut(&stash.name, GHOST_MAX),
         DragKind::Worktree(folder) => return folder_name(folder),
     }
 }
@@ -267,7 +296,9 @@ fn ghost_name(kind: &DragKind) -> String {
 /// The full names of the branches that have one of the commits.
 fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<RefName> {
     match kind {
-        DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => return Vec::new(),
+        DragKind::Branch(_) | DragKind::Origin | DragKind::Stash(_) | DragKind::Worktree(_) => {
+            return Vec::new();
+        }
         DragKind::Commits(commits) => {
             return commits
                 .iter()
@@ -301,6 +332,7 @@ mod tests {
         branch_name,
         item_key,
         ref_name,
+        stash,
     };
 
     #[test]
@@ -348,6 +380,24 @@ mod tests {
     }
 
     #[test]
+    fn a_stash_goes_into_a_worktree_and_not_on_a_branch() {
+        let snap = snapshot();
+        let dragged = Dragged {
+            holders: Vec::new(),
+            kind: DragKind::Stash(stash("form")),
+            project: snap.path.clone(),
+        };
+        assert_eq!(branch_offer(&snap.items[0], &dragged), None);
+        let folder = WorktreePath::new("/wt/cart");
+        let on_title = worktree_offer(&snap, &folder, &dragged.kind).unwrap();
+        let applied = ProjectAction::Stash(Order::Apply(folder, stash("form")));
+        assert_eq!(on_title.action, Ok(applied));
+        assert_eq!(ghost_name(&dragged.kind), "form");
+        let long = DragKind::Stash(stash(&"é".repeat(60)));
+        assert_eq!(ghost_name(&long), format!("{}…", "é".repeat(48)));
+    }
+
+    #[test]
     fn holder_also_knows_the_local_branch_of_a_remote_one() {
         let snap = snapshot();
         let folder = |full: &str| {
@@ -385,6 +435,7 @@ mod tests {
             name: String::new(),
             path: ProjectPath::new("/wt/shop"),
             settings: Settings::default(),
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {

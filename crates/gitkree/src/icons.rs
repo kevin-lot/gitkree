@@ -32,6 +32,8 @@ pub(crate) const OPTIONS: &str = regular::GEAR;
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 /// The split mode of a diff: the old text on the left, the new text on the right.
 pub(crate) const SPLIT: &str = regular::COLUMNS;
+/// The changes that a stash keeps.
+pub(crate) const STASH: &str = regular::ARCHIVE;
 /// The unified mode of a diff: the old and the new lines in one column.
 pub(crate) const UNIFIED: &str = regular::ROWS;
 /// The whitespace of a diff: a pilcrow.
