@@ -157,8 +157,7 @@ fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, F
             .map_err(FilesError::ReadParent)
             .or_error()?;
         let there = entry(&parent, &at.path).or_error()?;
-        // As git: a merge that takes the file of one parent changes nothing, and the other parents do not count.
-        // Without the file on the two sides, an older commit can delete it
+        // As git: a merge that takes the file of one parent changes nothing, and the other parents do not count
         if here == there {
             return Ok(Visit {
                 parents: vec![step(&parent, &at.path)],
@@ -166,7 +165,8 @@ fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, F
             });
         }
         is_in_first |= position == 0 && there.is_some();
-        parents.extend(there.map(|_| return step(&parent, &at.path)));
+        // A parent without the file counts too: an older commit can delete a file that comes back
+        parents.push(step(&parent, &at.path));
     }
     let old_name = match (here, is_in_first) {
         (None, false) => {
@@ -178,9 +178,10 @@ fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, F
         (None | Some(_), true) => None,
         (Some(_), false) => old_path(project, at.commit, &at.path).or_error()?,
     };
-    match (&old_name, commit.parent(0)) {
-        (None, _) | (_, Err(_)) => {}
-        (Some(name), Ok(parent)) => parents.push(step(&parent, name)),
+    // The first parent has the file with its old name
+    match (&old_name, parents.first_mut()) {
+        (None, _) | (_, None) => {}
+        (Some(name), Some(parent)) => parent.path.clone_from(name),
     }
     let kind = match (here, is_in_first, &old_name) {
         (None, _, _) => ChangeKind::Deleted,
@@ -295,16 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn read_ends_at_the_commit_that_adds_the_file() {
-        let test = TestProject::new();
-        test.commit_file("cart", "cart", "old");
-        test.git(&["rm", "-q", "cart"]);
-        test.commit("no cart");
-        test.commit_file("cart again", "cart", "new");
-        assert_eq!(test.history("HEAD", "cart"), ["cart again Added"]);
-    }
-
-    #[test]
     fn read_finds_the_commit_that_deletes_the_file_before_the_start() {
         let test = TestProject::new();
         test.commit_file("cart", "cart", "text");
@@ -370,6 +361,17 @@ mod tests {
         let test = TestProject::new();
         test.commit_file("cart", "cart", "text");
         assert_eq!(test.history("HEAD", "new"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn read_goes_on_before_a_deleted_file_comes_back() {
+        let test = TestProject::new();
+        test.commit_file("cart", "cart", "old");
+        test.git(&["rm", "-q", "cart"]);
+        test.commit("no cart");
+        test.commit_file("cart again", "cart", "new");
+        let expected = ["cart again Added", "no cart Deleted", "cart Added"];
+        assert_eq!(test.history("HEAD", "cart"), expected);
     }
 
     #[test]
