@@ -11,6 +11,8 @@ pub(crate) const ADD: &str = regular::PLUS;
 pub(crate) const AHEAD: &str = regular::ARROW_UP;
 /// The commits of the upstream that the branch does not have.
 pub(crate) const BEHIND: &str = regular::ARROW_DOWN;
+/// The author of each line of a diff.
+pub(crate) const BLAME: &str = regular::USER;
 /// The files of a worktree that are not committed.
 pub(crate) const CHANGES: &str = regular::PENCIL_SIMPLE;
 /// A list opens under the text before it.

@@ -3,8 +3,10 @@
 mod abort_dialog;
 mod action;
 mod app;
+mod blame_column;
 mod button;
 mod commit_form;
+mod commit_line;
 mod commit_menu;
 mod conflict_dialog;
 mod console;

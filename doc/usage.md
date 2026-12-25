@@ -22,6 +22,7 @@ number of commits to load, and the folder of the new worktrees.
 - Click the magnifier over the graph, or press Ctrl+F, to find a commit: a word of its message, a name, the start of its
   id, a branch or a tag. Enter goes to the next one.
 - Click the clock over a diff to see the commits that change the file. Click one of them to see its diff.
+- Click the person over a diff to see the commit that wrote each line. Click its title to see its diff.
 - The line at the bottom shows the `git` command of the last action. Click it to copy it.
 
 ## Drag
