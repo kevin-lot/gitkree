@@ -259,15 +259,26 @@ impl State {
             .map(str::to_owned);
     }
 
+    /// The message that a group of `fixup` steps keeps: the one of the commit before the group. None out of a group.
+    fn joined_message(&self, repo: &Repository) -> Option<String> {
+        let done = self.read("done").or_none()?;
+        let is_joined = |line: &&str| return JOIN_STEPS.contains(&first_word(line));
+        done.lines().last().filter(is_joined).or_none()?;
+        let first = done.lines().rev().find(|line| return !is_joined(line));
+        let commit = first
+            .and_then(|line| return line.split_whitespace().nth(1))
+            .and_then(|word| return repo.revparse_single(word).ok())
+            .and_then(|found| return found.peel_to_commit().ok());
+        return Some(commit.map_or_default(|found| {
+            return String::from_utf8_lossy(found.message_bytes()).into_owned();
+        }));
+    }
+
     /// True when `git` would take a line of the user out of the message, as a comment.
     fn loses_a_line(&self, repo: &Repository, mark: &str) -> bool {
-        let done = self.read("done").unwrap_or_default();
-        let is_joined = done
-            .lines()
-            .last()
-            .is_some_and(|line| return JOIN_STEPS.contains(&first_word(line)));
-        // A `fixup` keeps the message of the last commit, and the file has the comments of `git`
-        let text = joined_message(is_joined, repo)
+        // For a `fixup`, the file has the comments of `git`
+        let text = self
+            .joined_message(repo)
             .or_else(|| return self.read("message"))
             .unwrap_or_default();
         let hint = format!("{mark} Conflicts:");
@@ -396,21 +407,6 @@ fn free_mark(repo: &Repository, plan: &Plan) -> Result<char, Refusal> {
         .into_iter()
         .find(|mark| return !used.contains(mark))
         .unwrap_or('#'));
-}
-
-/// The message of the last commit, when the step joins its commit with it.
-fn joined_message(is_joined: bool, repo: &Repository) -> Option<String> {
-    if !is_joined {
-        return None;
-    }
-    let commit = repo
-        .head()
-        .ok()
-        .or_none()?
-        .peel_to_commit()
-        .ok()
-        .or_none()?;
-    return Some(String::from_utf8_lossy(commit.message_bytes()).into_owned());
 }
 
 fn has_conflicts(worktree: &WorktreePath) -> Result<bool, Refusal> {
@@ -706,6 +702,11 @@ mod tests {
     fn a_rebase_with_a_fixup_goes_on_without_the_comments_of_git() {
         let shop = Shop::with_message("fixup! add");
         git(&shop.main(), &["config", "core.commentString", "//"]);
+        // The conflict is at the second one: the first one leaves the comments of git in its commit
+        git(&shop.cart, &["reset", "--quiet", "--hard", "HEAD~2"]);
+        commit(&shop.cart, "add", "fixup! add");
+        commit(&shop.cart, "f", "fixup! add");
+        commit(&shop.cart, "last", "last");
         let repo = git::open(&shop.cart).unwrap();
         let mut start = command(&repo);
         start.args(["rebase", "--interactive", "--autosquash", "main"]);
