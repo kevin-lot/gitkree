@@ -10,6 +10,7 @@ use gitkree_core::names::{
 };
 use gitkree_core::stash::Stash;
 use gitkree_core::{
+    discard,
     reset,
     resolve,
     rewrite,
@@ -22,6 +23,7 @@ use crate::conflict_dialog::{
 };
 use crate::delete_dialog::DeleteDialog;
 use crate::delete_remote_branch_dialog::DeleteRemoteBranchDialog;
+use crate::discard_dialog::DiscardDialog;
 use crate::drop_stash_dialog::DropStashDialog;
 use crate::options_dialog::{
     Options,
@@ -56,6 +58,7 @@ pub(crate) enum Dialog {
     Conflict(Window<ConflictDialog>),
     Delete(Window<DeleteDialog>),
     DeleteOnRemote(Window<DeleteRemoteBranchDialog>),
+    Discard(Window<DiscardDialog>),
     DropStash(Window<DropStashDialog>),
     Options(Window<OptionsDialog>),
     Push(Window<PushDialog>),
@@ -90,6 +93,9 @@ impl Dialog {
                 return Self::DeleteOnRemote(Window::new(DeleteRemoteBranchDialog::new(
                     project, target,
                 )));
+            }
+            Topic::Discard(order) => {
+                return Self::Discard(Window::new(DiscardDialog::new(project, order)));
             }
             Topic::DropStash(stash) => {
                 return Self::DropStash(Window::new(DropStashDialog::new(project, stash)));
@@ -129,6 +135,7 @@ impl Dialog {
             Self::Conflict(dialog) => return dialog.show(ctx),
             Self::Delete(dialog) => return dialog.show(ctx),
             Self::DeleteOnRemote(dialog) => return dialog.show(ctx),
+            Self::Discard(dialog) => return dialog.show(ctx),
             Self::DropStash(dialog) => return dialog.show(ctx),
             Self::Options(dialog) => return dialog.show(ctx),
             Self::Push(dialog) => return dialog.show(ctx),
@@ -149,6 +156,7 @@ impl Dialog {
             | Self::Conflict(_)
             | Self::Delete(_)
             | Self::DeleteOnRemote(_)
+            | Self::Discard(_)
             | Self::DropStash(_)
             | Self::Push(_)
             | Self::Rebase(_)
@@ -174,6 +182,8 @@ pub(crate) enum Topic {
     DeleteBranch(BranchName),
     /// The deletion of a branch of a remote.
     DeleteOnRemote(Target),
+    /// The end of the changes of a file that are not staged.
+    Discard(discard::Order),
     /// The deletion of a stash.
     DropStash(Stash),
     /// The force push of a local branch.
@@ -276,6 +286,7 @@ mod tests {
         let request = match topic {
             Topic::Abort(_)
             | Topic::Conflict(_)
+            | Topic::Discard(_)
             | Topic::DropStash(_)
             | Topic::NewWorktree(_)
             | Topic::RemoveWorktree(_)
@@ -294,6 +305,24 @@ mod tests {
             }
         };
         return Some(Answer::Ask(request));
+    }
+
+    #[test]
+    fn discard_needs_a_click() {
+        let mut window = window(Topic::Discard(discard_order()));
+        window.press(Key::Enter);
+        assert_eq!(window.state_mut().answers(), [], "Enter does nothing");
+        window.click_text("Discard");
+        let request = Request::Discard(project(), discard_order());
+        assert_eq!(window.state_mut().answers(), [Answer::Run(request)]);
+    }
+
+    fn discard_order() -> discard::Order {
+        return discard::Order {
+            effect: discard::Effect::LastCommit,
+            path: RepoFilePath::new("cart.rs"),
+            worktree: WorktreePath::new("/wt/shop-cart"),
+        };
     }
 
     #[test]
@@ -394,6 +423,7 @@ mod tests {
         let topics = [
             Topic::DeleteBranch(branch_name("shop-cart")),
             Topic::DeleteOnRemote(target()),
+            Topic::Discard(discard_order()),
             Topic::DropStash(stash("form")),
             Topic::ForcePush(branch_name("shop-cart")),
             Topic::NewWorktree(Place::Commit(oid(4))),
@@ -481,6 +511,7 @@ mod tests {
         match dialog {
             Dialog::Abort(_)
             | Dialog::Conflict(_)
+            | Dialog::Discard(_)
             | Dialog::DropStash(_)
             | Dialog::Options(_)
             | Dialog::Remove(_)

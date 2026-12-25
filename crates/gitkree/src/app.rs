@@ -139,6 +139,7 @@ use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::delete_remote_branch;
+use gitkree_core::discard;
 use gitkree_core::file_diff::{
     Context,
     DiffError,
@@ -161,6 +162,7 @@ use gitkree_core::names::{
 };
 use gitkree_core::paths::{
     ProjectPath,
+    RepoFilePath,
     WorktreePath,
 };
 use gitkree_core::people::Person;
@@ -952,6 +954,7 @@ impl GitkreeApp {
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, &file, shown_view, result);
             }
+            Response::Discarded(project, path, end) => self.receive_discard(&project, &path, &end),
             Response::Failed(path, error) => {
                 if self.saved.projects.contains(&path) {
                     self.projects.receive(path, Err(error));
@@ -1055,6 +1058,7 @@ impl GitkreeApp {
                 Dialog::Abort(_)
                 | Dialog::Conflict(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
@@ -1092,6 +1096,22 @@ impl GitkreeApp {
         }
     }
 
+    /// A discard that is done has no text: the file leaves the list.
+    fn receive_discard(
+        &mut self,
+        project: &ProjectPath,
+        path: &RepoFilePath,
+        result: &Result<(), discard::Refusal>,
+    ) {
+        match result {
+            Err(refusal) => {
+                let text = format!("{path} is not discarded: {refusal}");
+                self.report(project, Report::failed(text));
+            }
+            Ok(()) => {}
+        }
+    }
+
     /// Keeps the files of the commits, if the details still show them.
     fn receive_files(
         &mut self,
@@ -1121,6 +1141,7 @@ impl GitkreeApp {
                 | Dialog::Conflict(_)
                 | Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
@@ -1169,6 +1190,7 @@ impl GitkreeApp {
                 | Dialog::Conflict(_)
                 | Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
@@ -1215,6 +1237,7 @@ impl GitkreeApp {
                 Dialog::Abort(_)
                 | Dialog::Conflict(_)
                 | Dialog::Delete(_)
+                | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
@@ -2062,12 +2085,14 @@ impl GitkreeApp {
                 .as_ref()
                 .filter(|diff| return diff.change_set == change_set)
                 .map(|diff| return &diff.file);
+            // The user resolves the files in conflict one by one
+            let has_all = files.iter().all(|file| return !file.kind.is_conflict());
             let list = FileList {
                 action: can_stage.then_some(action),
                 change_set: &change_set,
                 files,
-                // The user resolves the files in conflict one by one
-                has_all: files.iter().all(|file| return !file.kind.is_conflict()),
+                has_all,
+                has_discard: can_stage && has_all && action == Action::Stage,
                 max_height: list_height(ui, files.len(), shown.peek().is_none()),
                 reveals_open: self.reveals_file,
                 title,
@@ -2079,6 +2104,10 @@ impl GitkreeApp {
         }
         match clicked {
             None => {}
+            Some((_, _, ListClick::Discard(file))) => {
+                let order = discard::Order::new(folder, &file, changes);
+                self.open_dialog(&snap.path, Topic::Discard(order));
+            }
             Some((change_set, _, ListClick::Open(file))) => {
                 self.toggle_diff(&snap.path, change_set, file);
             }
@@ -2215,6 +2244,8 @@ enum FolderAction {
 
 /// What the user does in a list of files.
 enum ListClick {
+    /// Asks to discard the changes of a file.
+    Discard(ChangedFile),
     /// Shows or hides the diff of a file.
     Open(ChangedFile),
     /// Stages or unstages files: the action of the list.
@@ -2254,6 +2285,8 @@ struct FileList<'files> {
     files: &'files [ChangedFile],
     /// The title has the button that acts on all the files.
     has_all: bool,
+    /// Each row has the button that discards its changes.
+    has_discard: bool,
     max_height: f32,
     /// The list brings the open file into the view.
     reveals_open: bool,
@@ -2341,9 +2374,10 @@ struct ProjectCard {
     drop_place: Option<egui::Rect>,
 }
 
-/// The row of a file, and a click on its button.
+/// The row of a file, and the clicks on its buttons.
 struct RowResponse {
     acted: bool,
+    discarded: bool,
     row: egui::Response,
 }
 
@@ -2478,6 +2512,7 @@ fn commit_files(
                 change_set: &commit.range.change_set(),
                 files,
                 has_all: false,
+                has_discard: false,
                 max_height: f32::INFINITY,
                 reveals_open,
                 title: "Files",
@@ -2750,6 +2785,34 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted) -> bool {
     return is_closed;
 }
 
+/// The button at the end of a row that discards the changes of its file. It shows only under the pointer.
+fn discard_button(ui: &egui::Ui, row: egui::Rect, path: &RepoFilePath) -> egui::Response {
+    let rect = row.with_min_x(row.right() - theme::ROW_H);
+    let response = ui
+        .interact(
+            rect,
+            ui.scope_id().with(("discard", path)),
+            egui::Sense::click(),
+        )
+        .on_hover_text("Discard the changes")
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if !ui.rect_contains_pointer(row) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    // A long path goes under the button
+    ui.painter()
+        .rect_filled(rect, theme::RADIUS, visuals.widgets.hovered.weak_bg_fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icons::DISCARD,
+        egui::TextStyle::Body.resolve(ui.style()),
+        visuals.error_fg_color,
+    );
+    return response;
+}
+
 /// Keeps the place of the drop buttons under the items of the project, during a drag that has some.
 fn drop_place(
     ui: &mut egui::Ui,
@@ -2837,9 +2900,12 @@ fn file_list(
                     Some(row) => graph_view::reveal_row(rows, range.start, row, theme::ROW_H),
                 }
                 for file in files.get(range).unwrap_or_default() {
-                    let shown = file_row(rows, file, open == Some(file), list.action);
+                    let shown = file_row(rows, file, open == Some(file), list);
                     if shown.acted {
                         clicked = Some(ListClick::Stage(Files::One(file.clone())));
+                    }
+                    if shown.discarded {
+                        clicked = Some(ListClick::Discard(file.clone()));
                     }
                     if shown.row.clicked() {
                         clicked = Some(ListClick::Open(file.clone()));
@@ -2850,13 +2916,13 @@ fn file_list(
     return clicked;
 }
 
-/// Draws one row of the file list, with the button of the action of the list. Its height must be
+/// Draws one row of the file list, with its buttons. Its height must be
 /// [`theme::ROW_H`]: the list calculates the visible rows with it.
 fn file_row(
     ui: &mut egui::Ui,
     file: &ChangedFile,
     is_open: bool,
-    action: Option<Action>,
+    list: &FileList<'_>,
 ) -> RowResponse {
     let ChangeLabel { color, icon, name } = change_label(ui.visuals(), file.kind);
     ui.spacing_mut().interact_size.y = theme::ROW_H;
@@ -2864,7 +2930,7 @@ fn file_row(
     let mut button = None;
     let row = ui
         .horizontal(|line| {
-            button = action.map(|act| return action_button(line, act));
+            button = list.action.map(|act| return action_button(line, act));
             if button.is_none() {
                 line.add_space(theme::SMALL);
             }
@@ -2895,8 +2961,12 @@ fn file_row(
         .interact(rect, ui.scope_id().with(&file.path), egui::Sense::click())
         .on_hover_text(name)
         .on_hover_cursor(CursorIcon::PointingHand);
+    let discard = list
+        .has_discard
+        .then(|| return discard_button(ui, rect.with_max_x(ui.clip_rect().right()), &file.path));
+    let is_discard = discard.as_ref().is_some_and(egui::Response::hovered);
     let visuals = ui.visuals();
-    let tint = match (is_open, response.hovered()) {
+    let tint = match (is_open, response.hovered() || is_discard) {
         (true, _) => visuals.selection.bg_fill.gamma_multiply(0.5),
         (false, true) => visuals.widgets.hovered.weak_bg_fill,
         (false, false) => Color32::TRANSPARENT,
@@ -2907,6 +2977,7 @@ fn file_row(
     );
     return RowResponse {
         acted: button.is_some_and(|shown| return shown.clicked()),
+        discarded: discard.is_some_and(|shown| return shown.clicked()),
         row: response,
     };
 }
@@ -3163,8 +3234,8 @@ fn open_folder(project: &ProjectPath) -> Option<Report> {
 /// The file of a click that opens a diff. The files of a commit have no other click.
 fn opened(click: ListClick) -> Option<ChangedFile> {
     match click {
+        ListClick::Discard(_) | ListClick::Stage(_) => return None,
         ListClick::Open(file) => return Some(file),
-        ListClick::Stage(_) => return None,
     }
 }
 
@@ -3898,6 +3969,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_staged_has_a_discard_under_the_pointer() {
+        let project = ProjectPath::new(SHOP);
+        let mut window = window(shop_app(|snap| {
+            snap.worktrees[0].changes = WorktreeStatus {
+                staged: vec![changed_file("staged.rs")],
+                unstaged: vec![changed_file("cart.rs")],
+            };
+        }));
+        window.state_mut().data.selected = Some(ChangeSet::Worktree(project.main_worktree()));
+        window.run_steps(2);
+        assert!(!window.has_text(icons::DISCARD));
+        let staged = window.center("staged.rs");
+        window.move_to(staged);
+        assert!(!window.has_text(icons::DISCARD), "unstage it first");
+        let row = window.center("cart.rs");
+        window.move_to(row);
+        let button = window.center(icons::DISCARD);
+        window.click_at(button);
+        let dialog = window.state().data.dialog.as_ref();
+        assert!(matches!(dialog, Some(Dialog::Discard(_))));
+        assert!(window.has_text("cart.rs goes back to the last commit."));
+    }
+
+    #[test]
     fn a_files_error_is_asked_again_after_a_load() {
         let (project, range) = (
             PathBuf::from("/project"),
@@ -4591,28 +4686,41 @@ mod tests {
     fn file_row_gives_the_click_of_its_button_apart() {
         let file = changed_file("doc/usage.md");
         let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
-            let shown = file_row(ui, &file, false, Some(Action::Stage));
+            let shown = file_row(
+                ui,
+                &file,
+                false,
+                &unstaged_list(&ChangeSet::Unstaged(WorktreePath::new(SHOP))),
+            );
             *rect = shown.row.rect;
-            let clicks = (shown.acted, shown.row.clicked());
-            return (clicks != (false, false)).then_some(clicks);
+            let clicks = [shown.acted, shown.row.clicked(), shown.discarded];
+            return clicks.contains(&true).then_some(clicks);
         });
         let rect = window.state().data;
         window.click_at(egui::pos2(rect.left() - 6.0, rect.center().y));
         let stage = window.state_mut().answers();
-        assert_eq!(stage, [(true, false)], "the button stages");
+        assert_eq!(stage, [[true, false, false]], "the button stages");
         window.click_at(rect.center());
         let open = window.state_mut().answers();
-        assert_eq!(open, [(false, true)], "the row opens the diff");
+        assert_eq!(open, [[false, true, false]], "the row opens the diff");
+        window.click_at(rect.right_center() - egui::vec2(8.0, 0.0));
+        let discard = window.state_mut().answers();
+        assert_eq!(discard, [[false, false, true]], "the end discards");
     }
 
     #[test]
     fn file_row_has_the_height_that_the_list_expects() {
         let file = changed_file("doc/usage.md");
         let window = paint(WINDOW, 0.0, |ui, height| {
-            *height = file_row(ui, &file, false, Some(Action::Stage))
-                .row
-                .rect
-                .height();
+            *height = file_row(
+                ui,
+                &file,
+                false,
+                &unstaged_list(&ChangeSet::Unstaged(WorktreePath::new(SHOP))),
+            )
+            .row
+            .rect
+            .height();
         });
         let height = window.state().data;
         assert!((height - theme::ROW_H).abs() < 0.1, "{height}");
@@ -5771,6 +5879,20 @@ mod tests {
         // The last commit of the worktree is not in a branch: gray
         let gray = visuals.weak_text_color();
         assert_eq!(rows, [("main".to_owned(), gray, 1)]);
+    }
+
+    /// A list whose rows have the two buttons.
+    const fn unstaged_list(change_set: &ChangeSet) -> FileList<'_> {
+        return FileList {
+            action: Some(Action::Stage),
+            change_set,
+            files: &[],
+            has_all: true,
+            has_discard: true,
+            max_height: f32::INFINITY,
+            reveals_open: false,
+            title: "Not staged",
+        };
     }
 
     /// The full window of the app.

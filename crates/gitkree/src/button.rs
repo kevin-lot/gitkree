@@ -40,6 +40,15 @@ pub(crate) enum EndChoice {
     Other,
 }
 
+/// How the button that confirms looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// Red: the action loses something that nothing brings back.
+    Danger,
+    /// Blue.
+    Normal,
+}
+
 /// A text to copy, and what its tooltip shows.
 pub(crate) struct CopyText<'text> {
     /// The last line of the tooltip: what the click copies.
@@ -48,7 +57,7 @@ pub(crate) struct CopyText<'text> {
     pub shown: &'text str,
 }
 
-/// The end of a dialog or of a form: the blue button that confirms on the right, and "Cancel" before it.
+/// The end of a dialog or of a form: the button that confirms on the right, and "Cancel" before it.
 #[derive(Clone, Copy)]
 pub(crate) struct EndButtons<'text> {
     /// False for a form that nothing closes.
@@ -63,6 +72,7 @@ pub(crate) struct EndButtons<'text> {
     pub main: &'text str,
     /// A second thing to do, before the button that confirms.
     pub other: Option<OtherButton<'text>>,
+    pub tone: Tone,
 }
 
 impl<'text> EndButtons<'text> {
@@ -75,6 +85,7 @@ impl<'text> EndButtons<'text> {
             is_ready,
             main,
             other: None,
+            tone: Tone::Normal,
         };
     }
 
@@ -93,10 +104,8 @@ impl<'text> EndButtons<'text> {
         let size = egui::vec2(ui.available_width(), HEIGHT);
         let from_right = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(size, from_right, |line| {
-            let mut confirm = line.add_enabled(
-                self.is_ready && !self.is_busy,
-                normal(self.main).selected(true),
-            );
+            let main = confirm_button(line.visuals(), self.main, self.tone);
+            let mut confirm = line.add_enabled(self.is_ready && !self.is_busy, main);
             match self.hint {
                 None => {}
                 Some(hint) => {
@@ -287,6 +296,17 @@ pub(crate) fn width(ui: &egui::Ui, label: &str) -> f32 {
         .painter()
         .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
     return galley.size().x + 2.0 * PAD;
+}
+
+/// The button that confirms: blue, or red.
+fn confirm_button(visuals: &egui::Visuals, text: &str, tone: Tone) -> egui::Button<'static> {
+    match tone {
+        Tone::Danger => {
+            let color = theme::ink(visuals, theme::RED);
+            return normal(RichText::new(text).color(color)).fill(theme::tint(visuals, theme::RED));
+        }
+        Tone::Normal => return normal(text).selected(true),
+    }
 }
 
 /// The full texts, then what the click does. A very long text is cut: the copy has all of it.

@@ -56,6 +56,7 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 | Ctrl+click or Shift+click commits | Select several commits: their common diff, and "Squash" with a right-click. |
 | Click the title of a commit | Change its message. Ctrl+Enter saves it. |
 | Click "Uncommitted changes" | Stage the files, then commit them with Ctrl+Enter. "amend" changes the last commit. "Stash" puts the staged files aside. |
+| Click the arrow at the end of a file that is not staged | Discard its changes, or delete a new file. A dialog asks first: there is no undo. |
 | Click a stash | Its files. |
 
 The notification of a change of the history has an "undo".

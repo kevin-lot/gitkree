@@ -8,6 +8,7 @@ pub mod colors;
 pub mod commit;
 pub mod delete;
 pub mod delete_remote_branch;
+pub mod discard;
 pub mod fetch;
 pub mod file_diff;
 pub mod git;

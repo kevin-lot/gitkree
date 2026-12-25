@@ -12,6 +12,7 @@ mod delete_dialog;
 mod delete_remote_branch_dialog;
 mod dialog;
 mod diff_view;
+mod discard_dialog;
 mod drag;
 mod drop_stash_dialog;
 mod drop_zones;

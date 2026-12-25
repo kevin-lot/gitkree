@@ -21,6 +21,8 @@ pub(crate) const CONFLICT: &str = regular::EXCLAMATION_MARK;
 pub(crate) const COPY: &str = regular::COPY;
 /// A worktree without a branch.
 pub(crate) const DETACHED: &str = regular::WARNING;
+/// The end of the changes of a file that are not staged.
+pub(crate) const DISCARD: &str = regular::ARROW_U_UP_LEFT;
 /// The change of the message of a commit.
 pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;

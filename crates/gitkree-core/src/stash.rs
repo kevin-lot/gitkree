@@ -347,18 +347,7 @@ fn in_the_way_of(
     if stage::is_on_disk(worktree, path) {
         return Some(path.clone());
     }
-    return path
-        .as_path()
-        .ancestors()
-        .skip(1)
-        // The last one is the worktree
-        .filter(|folder| return !folder.as_os_str().is_empty())
-        .filter(|folder| return index.get_path(folder, 0).is_none())
-        .find(|folder| {
-            let found = worktree.as_path().join(folder).symlink_metadata();
-            return found.is_ok_and(|data| return !data.is_dir());
-        })
-        .map(RepoFilePath::new);
+    return stage::folder_in_the_way(worktree, path, index);
 }
 
 /// Tells if the file on the disk is the one that `git` did not track in the stash. A link is never the same.
