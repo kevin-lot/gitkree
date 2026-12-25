@@ -33,7 +33,7 @@ What the app does not do, and why.
 - The switch of a branch does not run the git hooks, and does not update the submodules. It is refused
   in a repository with a sparse checkout, or whose `.gitattributes` use a filter of files (Git LFS):
   libgit2 does not know them
-  ([0053](decision/0053-write-without-a-loss.md)).
+  ([0064](decision/0064-write-without-a-loss.md)).
 - A commit runs the hooks with the `PATH` of the app, not the one of a terminal: a hook can miss a tool.
   The app cannot stop a hook that does not end.
 - The app loads 64 worktrees of a repository at most, with the main worktree. A

@@ -46,6 +46,7 @@ use gitkree_core::checkout::{
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::delete_remote_branch;
+use gitkree_core::discard;
 use gitkree_core::fetch;
 use gitkree_core::file_diff::{
     self,
@@ -106,6 +107,7 @@ use crate::console;
 use gitkree_core::paths::{
     GitFolder,
     ProjectPath,
+    RepoFilePath,
     WorktreePath,
 };
 
@@ -127,6 +129,8 @@ pub(crate) enum Request {
     DeleteOnRemote(ProjectPath, delete_remote_branch::Plan),
     /// Read the diff of a file of a change set of this repository.
     Diff(ProjectPath, ChangeSet, ChangedFile, View),
+    /// Discard the changes of a file of a worktree of this repository.
+    Discard(ProjectPath, discard::Order),
     /// Fetch the remotes of this repository.
     Fetch(ProjectPath),
     /// Read the files that commits of this repository change together.
@@ -229,6 +233,8 @@ pub(crate) enum Response {
         View,
         Result<FileDiff, DiffError>,
     ),
+    /// The changes of a file of this repository are discarded, or the refusal.
+    Discarded(ProjectPath, RepoFilePath, Result<(), discard::Refusal>),
     Failed(ProjectPath, LoadError),
     /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
@@ -463,6 +469,7 @@ impl State {
                 let diff = file_diff::read(&project, &change_set, &file, view);
                 self.reply(Response::Diff(project, change_set, file, view, diff));
             }
+            Request::Discard(project, order) => self.discard(project, order, commands),
             Request::Fetch(project) => self.fetch(project),
             Request::Files(project, range) => {
                 let changed = changes::changed_files(&project, range);
@@ -530,11 +537,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Set(project, change, result));
             }
-            Request::Stage(project, order) => {
-                let result = stage::apply(&order);
-                self.finish(&project, result.is_ok(), commands);
-                self.reply(Response::Staged(project, result));
-            }
+            Request::Stage(project, order) => self.stage(project, &order, commands),
             Request::Stash(project, order) => self.stash(project, order, commands),
             Request::Switch(project, worktree, full) => {
                 let result = checkout::switch(&project, &worktree, &full);
@@ -609,6 +612,12 @@ impl State {
                 return Response::DeletedOnRemote(project, plan, Err(refusal));
             },
         );
+    }
+
+    fn discard(&mut self, project: ProjectPath, order: discard::Order, commands: Vec<GitCommand>) {
+        let result = discard::apply(&order);
+        self.finish(&project, result.is_ok(), commands);
+        self.reply(Response::Discarded(project, order.path, result));
     }
 
     /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
@@ -883,6 +892,12 @@ impl State {
         }
     }
 
+    fn stage(&mut self, project: ProjectPath, order: &stage::Order, commands: Vec<GitCommand>) {
+        let result = stage::apply(order);
+        self.finish(&project, result.is_ok(), commands);
+        self.reply(Response::Staged(project, result));
+    }
+
     /// Runs a job in a thread of its own, which sends its end to the worker. When the thread does not start,
     /// the UI gets the response of `refused`.
     fn start<F, R>(&self, project: ProjectPath, name: &str, job: F, refused: R)
@@ -999,6 +1014,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         Request::DeleteBranch(project, branch, _) => {
             return git_command::delete_branch(project, branch);
         }
+        Request::Discard(_, order) => return git_command::discard(order),
         Request::Pick(project, commits, branch) => {
             return git_command::pick(project, commits, branch);
         }
@@ -1197,6 +1213,7 @@ mod tests {
                     | Response::Deleted(..)
                     | Response::DeletedOnRemote(..)
                     | Response::Diff(..)
+                    | Response::Discarded(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)
                     | Response::Files(..)
@@ -1250,6 +1267,7 @@ mod tests {
                         | Response::Deleted(..)
                         | Response::DeletedOnRemote(..)
                         | Response::Diff(..)
+                        | Response::Discarded(..)
                         | Response::Fetched(..)
                         | Response::Files(..)
                         | Response::ForcePlanned(..)
@@ -1365,6 +1383,7 @@ mod tests {
                 | Response::Deleted(..)
                 | Response::DeletedOnRemote(..)
                 | Response::Diff(..)
+                | Response::Discarded(..)
                 | Response::Failed(..)
                 | Response::Fetched(..)
                 | Response::Files(..)
@@ -1689,6 +1708,7 @@ mod tests {
             | Response::Deleted(..)
             | Response::DeletedOnRemote(..)
             | Response::Diff(..)
+            | Response::Discarded(..)
             | Response::Failed(..)
             | Response::Fetched(..)
             | Response::Files(..)
@@ -1969,6 +1989,7 @@ mod tests {
                     | Response::DeletePlannedOnRemote(..)
                     | Response::Deleted(..)
                     | Response::DeletedOnRemote(..)
+                    | Response::Discarded(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)
                     | Response::Files(..)

@@ -77,6 +77,47 @@ pub fn apply(order: &Order) -> Result<usize, Refusal> {
     }
 }
 
+/// The filter of a file, when the config has a driver for it with one of the `keys`.
+pub(crate) fn filter_driver(
+    repo: &Repository,
+    path: &RepoFilePath,
+    keys: &[&str],
+) -> Result<Option<String>, git2::Error> {
+    let value = repo
+        .get_attr_bytes(path.as_path(), "filter", AttrCheckFlags::FILE_THEN_INDEX)
+        .or_error()?;
+    let driver = match AttrValue::from_bytes(value) {
+        AttrValue::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        AttrValue::False | AttrValue::True | AttrValue::Unspecified => return Ok(None),
+        AttrValue::String(text) => text.to_owned(),
+    };
+    let config = repo.config().or_error()?;
+    let has_driver = keys.iter().any(|key| {
+        return config.get_entry(&format!("filter.{driver}.{key}")).is_ok();
+    });
+    return Ok(has_driver.then_some(driver));
+}
+
+/// A file or a link that git does not track, in place of a folder of the path.
+pub(crate) fn folder_in_the_way(
+    worktree: &WorktreePath,
+    path: &RepoFilePath,
+    index: &Index,
+) -> Option<RepoFilePath> {
+    return path
+        .as_path()
+        .ancestors()
+        .skip(1)
+        // The last one is the worktree
+        .filter(|folder| return !folder.as_os_str().is_empty())
+        .filter(|folder| return index.get_path(folder, 0).is_none())
+        .find(|folder| {
+            let found = worktree.as_path().join(folder).symlink_metadata();
+            return found.is_ok_and(|data| return !data.is_dir());
+        })
+        .map(RepoFilePath::new);
+}
+
 /// A link counts, also when its target is missing.
 pub(crate) fn is_on_disk(folder: &WorktreePath, path: &RepoFilePath) -> bool {
     return folder
@@ -121,26 +162,18 @@ fn listed(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
 /// Refuses a file whose filter has a driver, such as Git LFS: the index would get the file as it is
 /// on the disk.
 fn refuse_filter(repo: &Repository, path: &RepoFilePath) -> Result<(), Refusal> {
-    let value = repo
-        .get_attr_bytes(path.as_path(), "filter", AttrCheckFlags::FILE_THEN_INDEX)
+    match filter_driver(repo, path, &["clean", "process"])
         .map_err(Refusal::Git)
-        .or_error()?;
-    let driver = match AttrValue::from_bytes(value) {
-        AttrValue::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-        AttrValue::False | AttrValue::True | AttrValue::Unspecified => return Ok(()),
-        AttrValue::String(text) => text.to_owned(),
-    };
-    let config = repo.config().map_err(Refusal::Git).or_error()?;
-    let has_driver = ["clean", "process"].iter().any(|key| {
-        return config.get_entry(&format!("filter.{driver}.{key}")).is_ok();
-    });
-    if has_driver {
-        return Err(Refusal::Filter {
-            driver,
-            path: path.clone(),
-        });
+        .or_error()?
+    {
+        None => return Ok(()),
+        Some(driver) => {
+            return Err(Refusal::Filter {
+                driver,
+                path: path.clone(),
+            });
+        }
     }
-    return Ok(());
 }
 
 /// Puts the text of each file on the disk in the index, or removes a file that is not on the disk.

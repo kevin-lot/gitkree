@@ -10,6 +10,7 @@ use eframe::egui::{
 use crate::button::{
     EndButtons,
     EndChoice,
+    Tone,
 };
 use crate::options_dialog::Options;
 use crate::theme;
@@ -30,6 +31,11 @@ pub(crate) trait Content {
 
     /// Draws the content between the title and the buttons.
     fn show(&mut self, ui: &mut egui::Ui) -> Body;
+
+    /// The look of the main button.
+    fn tone(&self) -> Tone {
+        return Tone::Normal;
+    }
 }
 
 /// What the app does after a frame of a dialog. Only `Ask` keeps the dialog open.
@@ -131,7 +137,11 @@ impl<C: Content> Window<C> {
     fn body(&mut self, ui: &mut egui::Ui, main: &str) -> Option<Answer> {
         let Body { answer, enter } = self.content.show(ui);
         let is_entered = self.is_entered(ui, &enter, answer.is_some());
-        let choice = EndButtons::new(main, answer.is_some())
+        let buttons = EndButtons {
+            tone: self.content.tone(),
+            ..EndButtons::new(main, answer.is_some())
+        };
+        let choice = buttons
             .show(ui)
             .or_else(|| return is_entered.then_some(EndChoice::Main));
         match choice {

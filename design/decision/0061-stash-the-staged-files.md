@@ -4,7 +4,7 @@
 
 ## Context
 The user puts work aside before a switch or a rebase, and did it in a terminal. A new kind of write needs a decision
-([0053](0053-write-without-a-loss.md)), and so does a new use of the `git` program
+([0064](0064-write-without-a-loss.md)), and so does a new use of the `git` program
 ([0052](0052-run-git-for-the-network-and-the-commit.md)).
 
 ## Decision

@@ -20,6 +20,10 @@ use crate::checkout::{
     Start,
     Target,
 };
+use crate::discard::{
+    self,
+    Effect,
+};
 use crate::git;
 use crate::git_program::without_password;
 use crate::names::{
@@ -157,6 +161,17 @@ pub fn delete_branch(project: &ProjectPath, branch: &BranchName) -> Vec<GitComma
         &["branch", "-D"],
         &[branch.as_str()],
     );
+}
+
+/// The equivalent of [`discard::apply`].
+#[must_use]
+pub fn discard(order: &discard::Order) -> Vec<GitCommand> {
+    let path = literal(&order.path);
+    let words: &[&str] = match order.effect {
+        Effect::Delete => &["clean", "--force", "--", &path],
+        Effect::LastCommit | Effect::Staged => &["restore", "--", &path],
+    };
+    return equivalent(&order.worktree, words, &[]);
 }
 
 /// The equivalent of [`crate::pull::forward`].
@@ -991,6 +1006,19 @@ mod tests {
             }))
             .concat();
         };
+        let discarded = |effect: Effect| {
+            return shorts(&discard(&discard::Order {
+                effect,
+                path: RepoFilePath::new("*.rs"),
+                worktree: WorktreePath::new(shop.clone()),
+            }))
+            .concat();
+        };
+        assert_eq!(
+            discarded(Effect::Delete),
+            "git clean --force -- ':(literal)*.rs'"
+        );
+        assert_eq!(discarded(Effect::Staged), "git restore -- ':(literal)*.rs'");
         let file = Files::One(ChangedFile {
             kind: ChangeKind::Renamed,
             old_path: Some(RepoFilePath::new("a")),
