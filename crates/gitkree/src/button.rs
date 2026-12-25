@@ -37,6 +37,7 @@ const PAD: f32 = theme::MEDIUM;
 pub(crate) enum EndChoice {
     Cancel,
     Main,
+    Other,
 }
 
 /// A text to copy, and what its tooltip shows.
@@ -60,6 +61,8 @@ pub(crate) struct EndButtons<'text> {
     pub is_ready: bool,
     /// The text of the button that confirms.
     pub main: &'text str,
+    /// A second thing to do, before the button that confirms.
+    pub other: Option<OtherButton<'text>>,
 }
 
 impl<'text> EndButtons<'text> {
@@ -71,6 +74,7 @@ impl<'text> EndButtons<'text> {
             is_busy: false,
             is_ready,
             main,
+            other: None,
         };
     }
 
@@ -101,6 +105,18 @@ impl<'text> EndButtons<'text> {
             }
             if confirm.clicked() {
                 choice = Some(EndChoice::Main);
+            }
+            match self.other {
+                None => {}
+                Some(other) => {
+                    let button = line
+                        .add_enabled(other.is_ready && !self.is_busy, normal(other.text))
+                        .on_hover_text(other.hint)
+                        .on_disabled_hover_text(other.hint);
+                    if button.clicked() {
+                        choice = Some(EndChoice::Other);
+                    }
+                }
             }
             if self.has_cancel && line.add_enabled(!self.is_busy, normal("Cancel")).clicked() {
                 choice = Some(EndChoice::Cancel);
@@ -184,6 +200,15 @@ impl Link<'_> {
         }
         return response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
+}
+
+/// A button of a form that does not confirm it.
+#[derive(Clone, Copy)]
+pub(crate) struct OtherButton<'text> {
+    /// The tooltip, also when it is off.
+    pub hint: &'text str,
+    pub is_ready: bool,
+    pub text: &'text str,
 }
 
 /// The background and the text of a drop button.

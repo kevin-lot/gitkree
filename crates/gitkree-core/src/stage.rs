@@ -77,6 +77,15 @@ pub fn apply(order: &Order) -> Result<usize, Refusal> {
     }
 }
 
+/// A link counts, also when its target is missing.
+pub(crate) fn is_on_disk(folder: &WorktreePath, path: &RepoFilePath) -> bool {
+    return folder
+        .as_path()
+        .join(path.as_path())
+        .symlink_metadata()
+        .is_ok();
+}
+
 /// The paths of a file in the index: a renamed file has its old path too.
 pub(crate) fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &RepoFilePath> {
     return [Some(&file.path), file.old_path.as_ref()]
@@ -91,15 +100,6 @@ fn files_of(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
         Files::All => return listed(order),
         Files::One(file) => return Ok(vec![file.clone()]),
     }
-}
-
-/// A link counts, also when its target is missing.
-fn is_on_disk(folder: &WorktreePath, path: &RepoFilePath) -> bool {
-    return folder
-        .as_path()
-        .join(path.as_path())
-        .symlink_metadata()
-        .is_ok();
 }
 
 /// All the files of the list of the action: the unstaged files to stage, or the staged files.

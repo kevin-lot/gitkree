@@ -45,9 +45,11 @@ pub(crate) fn commit_offers(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<
             let tag = Offer::open("new tag", NEUTRAL, Topic::Tag(at));
             return Some([branch, worktree, tag]);
         }
-        DragKind::Branch(_) | DragKind::Commits(_) | DragKind::Origin | DragKind::Worktree(_) => {
-            return None;
-        }
+        DragKind::Branch(_)
+        | DragKind::Commits(_)
+        | DragKind::Origin
+        | DragKind::Stash(_)
+        | DragKind::Worktree(_) => return None,
     }
 }
 
@@ -245,6 +247,13 @@ fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
                 Topic::Setting(Field::Origin),
             )]]);
         }
+        DragKind::Stash(stash) => {
+            return Some(vec![vec![Offer::open(
+                "drop stash",
+                theme::RED,
+                Topic::DropStash(stash.clone()),
+            )]]);
+        }
         DragKind::Worktree(folder) => {
             return Some(vec![vec![Offer::open(
                 "remove worktree",
@@ -283,6 +292,7 @@ mod tests {
         item_key,
         ref_name,
         remote_name,
+        stash,
     };
     use crate::drag::Dragged;
     use crate::screen::{
@@ -301,6 +311,14 @@ mod tests {
 
     fn branch(full: &str) -> DragKind {
         return DragKind::Branch(ref_name(full));
+    }
+
+    #[test]
+    fn button_of_a_stash_asks_for_its_deletion() {
+        assert_eq!(
+            drops(&DragKind::Stash(stash("form"))),
+            [opens(Topic::DropStash(stash("form")))]
+        );
     }
 
     #[test]
@@ -444,7 +462,7 @@ mod tests {
     fn drops(kind: &DragKind) -> Vec<Option<ProjectAction>> {
         let place = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(700.0, 600.0));
         let labels: Vec<&str> = match kind {
-            DragKind::Branch(_) | DragKind::Origin | DragKind::Worktree(_) => {
+            DragKind::Branch(_) | DragKind::Origin | DragKind::Stash(_) | DragKind::Worktree(_) => {
                 let shown = offers(&snapshot(), kind).unwrap().into_iter().flatten();
                 shown.map(|offer| return offer.label).collect()
             }
@@ -530,6 +548,7 @@ mod tests {
                 remotes: vec![remote_name("fork"), remote_name("origin")],
                 ..Settings::default()
             },
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {

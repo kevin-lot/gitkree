@@ -27,6 +27,7 @@ pub mod rewrite;
 pub mod settings;
 pub mod squash;
 pub mod stage;
+pub mod stash;
 pub mod tag;
 pub mod undo;
 pub mod worktree;

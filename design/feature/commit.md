@@ -25,6 +25,7 @@ A click on "Uncommitted changes" in the graph shows the worktree on the right: t
 - The form is always there: a staged file does not move the lists.
 - "Commit" or Ctrl+Enter commits the staged files. The hooks run, and git signs when the config asks for it.
 - The branch that gets the commit is next to the button.
+- "Stash" puts the staged files in a [stash](stash.md), and the message is optional.
 - During the commit, the form and the buttons that stage are off.
 - Each worktree has its own message. It stays after a failure, and when the user selects something else, but not after a
   restart.

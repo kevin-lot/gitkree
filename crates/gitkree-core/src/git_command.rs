@@ -52,6 +52,10 @@ use crate::stage::{
     Action,
     Files,
 };
+use crate::stash::{
+    self,
+    Stash,
+};
 use crate::tag;
 use crate::undo;
 
@@ -334,6 +338,32 @@ pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
             return equivalent(&order.worktree, &words, &[]);
         }
     }
+}
+
+/// The equivalent of [`stash::run`] for a deletion: `git` runs for the others.
+#[must_use]
+pub fn stash(project: &ProjectPath, order: &stash::Order) -> Vec<GitCommand> {
+    let dropped = match order {
+        stash::Order::Apply(..) | stash::Order::Create(..) => return Vec::new(),
+        stash::Order::Drop(dropped) => dropped.oid,
+    };
+    return git::open_main(project)
+        .ok()
+        .and_then(|repo| return stash::position(&repo, dropped).ok().flatten())
+        .map_or_default(|place| {
+            let name = format!("stash@{{{place}}}");
+            return equivalent(&project.main_worktree(), &["stash", "drop"], &[&name]);
+        });
+}
+
+/// The command that brings a deleted stash back, for a shell.
+#[must_use]
+pub fn store_stash(stash: &Stash) -> String {
+    return format!(
+        "git stash store -m {} {}",
+        quoted(&stash.text),
+        git::short_id(stash.oid)
+    );
 }
 
 /// The equivalent of [`checkout::switch`].

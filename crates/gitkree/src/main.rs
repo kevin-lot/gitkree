@@ -11,6 +11,7 @@ mod delete_remote_branch_dialog;
 mod dialog;
 mod diff_view;
 mod drag;
+mod drop_stash_dialog;
 mod drop_zones;
 mod dump;
 mod folder_picker;

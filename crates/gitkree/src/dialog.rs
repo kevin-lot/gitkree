@@ -8,6 +8,7 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
+use gitkree_core::stash::Stash;
 use gitkree_core::{
     reset,
     rewrite,
@@ -15,6 +16,7 @@ use gitkree_core::{
 
 use crate::delete_dialog::DeleteDialog;
 use crate::delete_remote_branch_dialog::DeleteRemoteBranchDialog;
+use crate::drop_stash_dialog::DropStashDialog;
 use crate::options_dialog::{
     Options,
     OptionsDialog,
@@ -46,6 +48,7 @@ use gitkree_core::paths::{
 pub(crate) enum Dialog {
     Delete(Window<DeleteDialog>),
     DeleteOnRemote(Window<DeleteRemoteBranchDialog>),
+    DropStash(Window<DropStashDialog>),
     Options(Window<OptionsDialog>),
     Push(Window<PushDialog>),
     Rebase(Window<RebaseDialog>),
@@ -73,6 +76,9 @@ impl Dialog {
                 return Self::DeleteOnRemote(Window::new(DeleteRemoteBranchDialog::new(
                     project, target,
                 )));
+            }
+            Topic::DropStash(stash) => {
+                return Self::DropStash(Window::new(DropStashDialog::new(project, stash)));
             }
             Topic::ForcePush(branch) => {
                 return Self::Push(Window::new(PushDialog::new(project, branch)));
@@ -107,6 +113,7 @@ impl Dialog {
         match self {
             Self::Delete(dialog) => return dialog.show(ctx),
             Self::DeleteOnRemote(dialog) => return dialog.show(ctx),
+            Self::DropStash(dialog) => return dialog.show(ctx),
             Self::Options(dialog) => return dialog.show(ctx),
             Self::Push(dialog) => return dialog.show(ctx),
             Self::Rebase(dialog) => return dialog.show(ctx),
@@ -124,6 +131,7 @@ impl Dialog {
         match self {
             Self::Delete(_)
             | Self::DeleteOnRemote(_)
+            | Self::DropStash(_)
             | Self::Push(_)
             | Self::Rebase(_)
             | Self::Remove(_)
@@ -144,6 +152,8 @@ pub(crate) enum Topic {
     DeleteBranch(BranchName),
     /// The deletion of a branch of a remote.
     DeleteOnRemote(Target),
+    /// The deletion of a stash.
+    DropStash(Stash),
     /// The force push of a local branch.
     ForcePush(BranchName),
     /// A new worktree for a branch, or for a new branch at a commit.
@@ -179,6 +189,7 @@ mod tests {
     use gitkree_core::rebase::Plan;
     use gitkree_core::rewrite::Edit;
     use gitkree_core::settings::Change;
+    use gitkree_core::stash::Order;
     use gitkree_core::{
         delete_remote_branch,
         tag,
@@ -191,6 +202,7 @@ mod tests {
         ref_name,
         remote_name,
         snapshot,
+        stash,
         tag_name,
     };
     use crate::options_dialog::Example;
@@ -236,13 +248,14 @@ mod tests {
         let request = match topic {
             Topic::DeleteBranch(branch) => Request::PlanDelete(project(), branch.clone()),
             Topic::DeleteOnRemote(target) => Request::PlanDeleteOnRemote(project(), target.clone()),
-            Topic::ForcePush(branch) => Request::PlanForce(project(), branch.clone()),
-            Topic::NewWorktree(_)
+            Topic::DropStash(_)
+            | Topic::NewWorktree(_)
             | Topic::RemoveWorktree(_)
             | Topic::Reset(_)
             | Topic::Rewrite(_)
             | Topic::Setting(_)
             | Topic::Tag(_) => return None,
+            Topic::ForcePush(branch) => Request::PlanForce(project(), branch.clone()),
             Topic::Pull { branch, onto } => {
                 Request::PlanPull(project(), branch.clone(), onto.clone())
             }
@@ -261,6 +274,10 @@ mod tests {
             (
                 Topic::DeleteBranch(branch_name("shop-cart")),
                 Request::DeleteBranch(project(), branch_name("shop-cart"), oid(4)),
+            ),
+            (
+                Topic::DropStash(stash("form")),
+                Request::Stash(project(), Order::Drop(stash("form"))),
             ),
             (
                 Topic::RemoveWorktree(folder.clone()),
@@ -342,6 +359,7 @@ mod tests {
         let topics = [
             Topic::DeleteBranch(branch_name("shop-cart")),
             Topic::DeleteOnRemote(target()),
+            Topic::DropStash(stash("form")),
             Topic::ForcePush(branch_name("shop-cart")),
             Topic::NewWorktree(Place::Commit(oid(4))),
             Topic::Pull {
@@ -441,7 +459,8 @@ mod tests {
                     .content_mut()
                     .receive(&shop, &target(), Ok(remote_plan()));
             }
-            Dialog::Options(_)
+            Dialog::DropStash(_)
+            | Dialog::Options(_)
             | Dialog::Remove(_)
             | Dialog::Reset(_)
             | Dialog::Rewrite(_)

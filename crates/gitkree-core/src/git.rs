@@ -58,6 +58,10 @@ use crate::settings::{
     self,
     Settings,
 };
+use crate::stash::{
+    self,
+    Stash,
+};
 
 /// The names of the main branch, after the default branch of `origin`.
 pub(crate) const MAIN_NAMES: [&str; 2] = ["main", "master"];
@@ -205,6 +209,8 @@ pub struct RepoSnapshot {
     pub path: ProjectPath,
     /// The URL of `origin` and the upstreams of the branches.
     pub settings: Settings,
+    /// The stashes, the last one first.
+    pub stashes: Vec<Stash>,
     /// true if the history stops at `max_commits`.
     pub truncated: bool,
     /// The worktrees with changes that are not committed.
@@ -499,6 +505,7 @@ pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, L
         name,
         path: root,
         settings,
+        stashes: stash::list(&repo).unwrap_or_default(),
         truncated: is_truncated,
         uncommitted,
         worktrees,
@@ -1146,6 +1153,7 @@ mod tests {
             name: String::new(),
             path: ProjectPath::new(PathBuf::new()),
             settings: Settings::default(),
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: Vec::new(),

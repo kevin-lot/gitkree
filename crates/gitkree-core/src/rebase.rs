@@ -185,6 +185,19 @@ pub(crate) fn check_worktree(folder: &WorktreePath, onto: Oid) -> Result<(), Ref
     return Ok(());
 }
 
+/// The files in conflict of an index.
+pub(crate) fn conflicts(index: &Index) -> Result<Vec<RepoFilePath>, git2::Error> {
+    let mut files = BTreeSet::new();
+    for conflict in index.conflicts().or_error()? {
+        let sides = conflict.or_error()?;
+        let entry = sides.our.or(sides.their).or(sides.ancestor);
+        files.extend(entry.map(|side| {
+            return RepoFilePath::new(String::from_utf8_lossy(&side.path).into_owned());
+        }));
+    }
+    return Ok(files.into_iter().collect());
+}
+
 /// The commits that the branch has and that `onto` does not have, the oldest first. `is_local` leaves
 /// out the ones that a remote branch has.
 pub(crate) fn own_commits(
@@ -248,19 +261,6 @@ pub(crate) fn tips(
         local.peel_to_commit().or_error()?.id(),
         other.peel_to_commit().or_error()?.id(),
     ]);
-}
-
-/// The files in conflict of an index.
-fn conflicts(index: &Index) -> Result<Vec<RepoFilePath>, git2::Error> {
-    let mut files = BTreeSet::new();
-    for conflict in index.conflicts().or_error()? {
-        let sides = conflict.or_error()?;
-        let entry = sides.our.or(sides.their).or(sides.ancestor);
-        files.extend(entry.map(|side| {
-            return RepoFilePath::new(String::from_utf8_lossy(&side.path).into_owned());
-        }));
-    }
-    return Ok(files.into_iter().collect());
 }
 
 fn has_merge(repo: &Repository, commits: &[Oid]) -> Result<bool, git2::Error> {

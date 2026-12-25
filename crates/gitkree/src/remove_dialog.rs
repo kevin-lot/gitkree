@@ -132,6 +132,7 @@ mod tests {
             name: "project".to_owned(),
             path: ProjectPath::new("/project"),
             settings: Settings::default(),
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![WorktreeInfo {

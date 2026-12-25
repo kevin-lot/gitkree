@@ -36,6 +36,8 @@ drag.
 | Commits of the graph | A local branch | A cherry-pick, the oldest commit first. |
 | One commit of the graph | "new branch", "new worktree", "new tag" | A new branch, worktree or tag at this commit. |
 | The title of a linked worktree | "remove worktree" | The worktree goes away, and its branch stays. |
+| A stash | The title of a worktree | The worktree gets the changes, and the stash stays. |
+| A stash | "drop stash" | The deletion of the stash. |
 | The title "origin branches" | "edit url" | A new URL for `origin`. |
 | The title of a project | A different place | A new order of the projects. |
 
@@ -51,7 +53,8 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 | Right-click a commit | Move it, revert it, or reset its branch to it. The files stay, as with `git reset --soft`. |
 | Ctrl+click or Shift+click commits | Select several commits: their common diff, and "Squash" with a right-click. |
 | Click the title of a commit | Change its message. Ctrl+Enter saves it. |
-| Click "Uncommitted changes" | Stage the files, then commit them with Ctrl+Enter. "amend" changes the last commit. |
+| Click "Uncommitted changes" | Stage the files, then commit them with Ctrl+Enter. "amend" changes the last commit. "Stash" puts the staged files aside. |
+| Click a stash | Its files. |
 
 The notification of a change of the history has an "undo".
 
@@ -71,8 +74,8 @@ The other limits are in [the limits](../design/limits.md).
 
 ## Remotes and hooks
 
-The fetch, the push and the commit use the `git` program, with your SSH config, your credentials, your hooks and your
-signature. gitkree cannot ask for a password:
+The fetch, the push, the commit and the stash use the `git` program, with your SSH config, your credentials, your
+hooks and your signature. gitkree cannot ask for a password:
 
 - A key with a passphrase must be in your SSH agent (`ssh-add`).
 - For a new server, run `git fetch` one time in a terminal, to accept its key.

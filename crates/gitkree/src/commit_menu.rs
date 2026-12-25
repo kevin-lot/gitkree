@@ -405,6 +405,7 @@ pub(crate) mod tests {
     };
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
+    use gitkree_core::stash::Stash;
 
     use super::*;
 
@@ -505,9 +506,22 @@ pub(crate) mod tests {
             name: String::new(),
             path: ProjectPath::new("/wt/shop"),
             settings: Settings::default(),
+            stashes: Vec::new(),
             truncated: false,
             uncommitted: Vec::new(),
             worktrees: vec![worktree("shop", 6), worktree("shop-cart", 4)],
+        };
+    }
+
+    /// A stash of the branch `shop`.
+    pub(crate) fn stash(name: &str) -> Stash {
+        return Stash {
+            branch: Some(branch_name("shop")),
+            has_untracked: false,
+            name: name.to_owned(),
+            oid: oid(9),
+            text: format!("On shop: {name}"),
+            time: 0,
         };
     }
 

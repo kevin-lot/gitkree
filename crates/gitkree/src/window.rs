@@ -135,7 +135,8 @@ impl<C: Content> Window<C> {
             .show(ui)
             .or_else(|| return is_entered.then_some(EndChoice::Main));
         match choice {
-            None => return self.content.ask().map(Answer::Ask),
+            // No dialog has another button
+            None | Some(EndChoice::Other) => return self.content.ask().map(Answer::Ask),
             Some(EndChoice::Cancel) => return Some(Answer::Close),
             Some(EndChoice::Main) => return answer,
         }
