@@ -2,6 +2,9 @@
 
 The next steps. A new kind of write in the repository needs a decision record first.
 
+- **Conflicts of a rebase and of a stash**: today the app refuses them. The user can start the action anyway, resolve
+  the files in their IDE, and finish in the app: resolved, continue, abort. The app has no editor of conflicts, and does
+  not open the IDE.
 - **Tags in sync with origin**: origin is the reference. The app keeps the list of the tags of origin at the last fetch,
   in its own data, and compares it at each fetch.
   - A tag that is new or moved on origin: the same change in local.
