@@ -10,6 +10,8 @@ A click on a file shows its diff in the center, in place of the graph. The list 
 or a second click hides the diff: the file stays selected, and the graph comes back at the same place.
 
 - The diff has 3 lines of context, and the old and the new line numbers. A copy takes only the text of the lines.
+- In a line that replaces another one, the characters that change have a stronger color: see
+  [the changed characters](#changed-characters).
 - When a commit changes the line endings, a changed line that ends with CRLF shows `^M`.
 - When there is no text to show, a message tells why: a binary file, an empty file, a new type, a file that is too
   large…
@@ -24,6 +26,12 @@ The app keeps each choice for the other files, and after a restart.
 | Whitespace (¶) | Hides the changes that are only whitespace, and the blank lines. |
 | Moved lines | Shows in gray the lines that only change their place. |
 | All the file | Shows all the lines of the file. |
+
+### Changed characters
+- A deleted line is compared with the added line of its row in Split. Unified shows the same characters.
+- A word that changes has one marked part: `login` and `logout` mark `in` and `out`.
+- Two lines with less than half of their text in common have no mark: all the line is new.
+- A moved line has no mark. A change of the spaces has one only when the diff shows the whitespace.
 
 ### Moved lines
 - A block is moved when the diff deletes it in one place and adds it in another place of the same file.

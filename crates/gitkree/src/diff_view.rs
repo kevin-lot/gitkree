@@ -1,5 +1,11 @@
 //! The diff of a file: its lines with their numbers. Only the visible lines are drawn.
 
+use std::ops::Range;
+
+use eframe::egui::text::{
+    LayoutJob,
+    TextFormat,
+};
 use eframe::egui::{
     self,
     Align,
@@ -177,6 +183,8 @@ enum Side {
 
 /// The colors of a line, and its sign.
 struct LineLook {
+    /// The color behind the characters that change.
+    changed_fill: Color32,
     fill: Color32,
     sign: &'static str,
     sign_color: Color32,
@@ -194,6 +202,7 @@ impl LineLook {
         };
         if dims_moved && line.is_moved {
             return Self {
+                changed_fill: Color32::TRANSPARENT,
                 fill: visuals.faint_bg_color,
                 sign,
                 sign_color: weak,
@@ -201,6 +210,7 @@ impl LineLook {
             };
         }
         return Self {
+            changed_fill: color.gamma_multiply(0.45),
             fill: color.gamma_multiply(0.15),
             sign,
             sign_color: theme::readable(visuals, color),
@@ -270,7 +280,7 @@ impl SplitView<'_> {
         }
         let clip = shown_rect.with_min_x(shown_rect.left() + SIDE_MARGIN_CHARS * self.char_width);
         let text_rect = clip.translate(Vec2::new(-scroll, 0.0));
-        line_label(ui, text_rect, clip, line, look.text_color);
+        line_label(ui, text_rect, clip, line, &look);
     }
 
     /// The width of a row, with the part that the horizontal scroll shows. A text has one side, and a
@@ -315,8 +325,28 @@ fn column_count(text: &str) -> usize {
         .sum();
 }
 
+/// The text of a line, with a stronger color behind the characters that change.
+fn line_job(line: &Line, look: &LineLook) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let mut add = |range: Range<usize>, background: Color32| {
+        let format = TextFormat {
+            background,
+            ..TextFormat::simple(FONT, look.text_color)
+        };
+        job.append(line.text.get(range).unwrap_or_default(), 0.0, format);
+    };
+    let mut end = 0;
+    for part in &line.changed {
+        add(end..part.start, Color32::TRANSPARENT);
+        add(part.clone(), look.changed_fill);
+        end = part.end;
+    }
+    add(end..line.text.len(), Color32::TRANSPARENT);
+    return job;
+}
+
 /// Writes the text of a line, and its CRLF mark. Only the part in `clip` is visible.
-fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, color: Color32) {
+fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &LineLook) {
     let weak = ui.visuals().weak_text_color();
     let builder = egui::UiBuilder::new()
         .max_rect(rect)
@@ -324,7 +354,7 @@ fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, color: Col
     // A child: it does not change the place of the next row
     let mut child = ui.new_child(builder);
     child.shrink_clip_rect(clip);
-    let label = egui::Label::new(RichText::new(&line.text).font(FONT).color(color)).extend();
+    let label = egui::Label::new(line_job(line, look)).extend();
     let right = child.add(label).rect.right();
     // Out of the label: a copy does not take it
     if line.has_crlf_mark {
@@ -352,7 +382,7 @@ fn line_row(ui: &mut egui::Ui, line: &Line, look: &LineLook, width: f32, char_wi
         painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
     }
     let text_rect = rect.with_min_x(rect.left() + MARGIN_CHARS * char_width);
-    line_label(ui, text_rect, text_rect, line, look.text_color);
+    line_label(ui, text_rect, text_rect, line, look);
 }
 
 /// The characters of the longest line.
@@ -429,10 +459,37 @@ mod tests {
     }
 
     #[test]
+    fn line_job_marks_only_the_characters_that_change() {
+        let line = Line {
+            changed: vec![2..3, 6..7],
+            has_crlf_mark: false,
+            is_moved: false,
+            kind: LineKind::Added,
+            new_number: Some(1),
+            old_number: None,
+            text: "0.3 + 4".to_owned(),
+        };
+        let look = LineLook::new(&egui::Visuals::dark(), &line, false);
+        let job = line_job(&line, &look);
+        assert_eq!(job.text, line.text, "a copy has all the text");
+        let marked: Vec<&str> = job
+            .sections
+            .iter()
+            .filter(|section| return section.format.background == look.changed_fill)
+            .filter_map(|section| {
+                let range = &section.byte_range;
+                return job.text.get(range.start.0..range.end.0);
+            })
+            .collect();
+        assert_eq!(marked, ["3", "4"]);
+    }
+
+    #[test]
     fn line_look_is_gray_only_for_a_moved_line_when_the_user_asks_for_it() {
         let visuals = egui::Visuals::dark();
         let fill = |is_moved: bool, dims_moved: bool| {
             let line = Line {
+                changed: Vec::new(),
                 has_crlf_mark: false,
                 is_moved,
                 kind: LineKind::Added,
@@ -453,6 +510,7 @@ mod tests {
     #[test]
     fn line_row_has_the_height_that_the_list_expects() {
         let line = Line {
+            changed: Vec::new(),
             has_crlf_mark: true,
             is_moved: false,
             kind: LineKind::Added,
@@ -494,6 +552,7 @@ mod tests {
             .iter()
             .map(|kind| {
                 return Line {
+                    changed: Vec::new(),
                     has_crlf_mark: false,
                     is_moved: false,
                     kind: *kind,
