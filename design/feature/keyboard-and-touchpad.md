@@ -11,7 +11,7 @@ leave the touchpad.
 ### Keyboard
 | Key | Action |
 |---|---|
-| ↑ / ↓ | The row before or after in the graph. Without a selection, the first row. |
+| ↑ / ↓ | The row before or after in the graph. Without a selection, the first row. In the [history of a file](file-diff.md#history-of-the-file), the commit before or after. |
 | ← / → | The file before or after. A shown diff follows, and a hidden diff stays hidden. |
 | Enter | Shows the diff of the selected file, or hides it. Without a selected file, selects the first one. |
 | Esc | Hides the diff. The file stays selected. Without a diff, closes the search. |
@@ -20,7 +20,7 @@ leave the touchpad.
 
 - The selection does not go round: ↓ on the last row does nothing.
 - The files that are not staged and the staged ones make one list.
-- A new row has no selected file: a shown diff closes.
+- A new row of the graph has no selected file: a shown diff closes.
 - A text field with the focus, an open menu or an open dialog keeps the keys. Another key with Shift or
   Ctrl does nothing.
 - The worker reads a diff only when it is shown.

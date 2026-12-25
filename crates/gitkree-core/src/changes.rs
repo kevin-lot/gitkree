@@ -25,6 +25,7 @@ use crate::git::{
     self,
     OpenError,
 };
+use crate::git_program::RunError;
 use crate::paths::{
     ProjectPath,
     RepoFilePath,
@@ -104,6 +105,8 @@ pub enum FilesError {
     ReadIndex(#[source] git2::Error),
     #[error("cannot read the parent of the commit: {}", .0.message())]
     ReadParent(#[source] git2::Error),
+    #[error(transparent)]
+    Start(#[from] RunError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -50,6 +50,15 @@ struct Unit {
     seconds: i64,
 }
 
+/// The age of a commit in its longest unit, such as "2 hours ago".
+pub(crate) fn age(time: i64, now: i64) -> String {
+    let age = now.saturating_sub(time).max(0);
+    if age < HOUR {
+        return format!("{} min ago", age.div_euclid(MINUTE));
+    }
+    return text(age);
+}
+
 /// The text of the mark above each row that starts an age, from the result of [`oldest_times`].
 /// The graph calls it at each frame: it does not read all the commits.
 pub(crate) fn marks(oldest_times: &[i64], now: i64) -> BTreeMap<CommitIndex, String> {
@@ -160,6 +169,19 @@ mod tests {
             BTreeMap::new()
         );
         assert_eq!(marks(&oldest_times([i64::MIN].into_iter()), NOW).len(), 1);
+    }
+
+    #[test]
+    fn age_has_its_longest_unit() {
+        let ages = [
+            (-5, "0 min ago"),
+            (HOUR - 1, "59 min ago"),
+            (HOUR, "1 hour ago"),
+            (3 * DAY, "3 days ago"),
+        ];
+        for (seconds, expected) in ages {
+            assert_eq!(age(NOW - seconds, NOW), expected);
+        }
     }
 
     #[test]

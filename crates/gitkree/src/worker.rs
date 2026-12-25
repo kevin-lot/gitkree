@@ -8,6 +8,11 @@ use std::collections::{
 use std::io;
 use std::mem;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
 use std::sync::mpsc::{
     self,
     Receiver,
@@ -53,6 +58,10 @@ use gitkree_core::file_diff::{
     DiffError,
     FileDiff,
     View,
+};
+use gitkree_core::file_history::{
+    self,
+    Version,
 };
 use gitkree_core::git::{
     self,
@@ -133,6 +142,8 @@ pub(crate) enum Request {
     Discard(ProjectPath, discard::Order),
     /// Fetch the remotes of this repository.
     Fetch(ProjectPath),
+    /// Read the commits that change a file of this repository. It stops the read of the request before.
+    FileHistory(ProjectPath, file_history::Start),
     /// Read the files that commits of this repository change together.
     Files(ProjectPath, CommitRange),
     /// Read the worktrees of this repository now, then at a regular interval. It replaces the one
@@ -239,6 +250,12 @@ pub(crate) enum Response {
     /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
     Fetched(ProjectPath, Result<usize, fetch::Refusal>),
+    /// The commits that change a file of this repository, the last one first, or the error.
+    FileHistory(
+        ProjectPath,
+        file_history::Start,
+        Result<Vec<Version>, FilesError>,
+    ),
     /// The files that commits of this repository change together, or the error.
     Files(
         ProjectPath,
@@ -343,6 +360,7 @@ impl Worker {
             check_at: None,
             ctx,
             followed: None,
+            history_stop: Arc::default(),
             load_by: None,
             max_commits,
             messages: tx.clone(),
@@ -393,6 +411,14 @@ enum Msg {
     EventsLost,
     /// A fetch is at its end: the project and the result.
     Fetched(ProjectPath, Result<usize, fetch::Refusal>),
+    /// The history of a file is read: the project, where it starts, its commits, and if a later request
+    /// stopped the read.
+    FileHistory(
+        ProjectPath,
+        file_history::Start,
+        Result<Vec<Version>, FilesError>,
+        Arc<AtomicBool>,
+    ),
     /// A force push is at its end: the project, the plan and the result.
     Forced(ProjectPath, ForcePlan, Result<(), push::Refusal>),
     FsChanged(PathBuf),
@@ -434,6 +460,8 @@ struct State {
     check_at: Option<Instant>,
     ctx: egui::Context,
     followed: Option<ProjectPath>,
+    /// Stops the last read of the history of a file.
+    history_stop: Arc<AtomicBool>,
     /// The end of the wait for a request of the UI: continuous events must not delay it.
     load_by: Option<Instant>,
     max_commits: usize,
@@ -471,6 +499,7 @@ impl State {
             }
             Request::Discard(project, order) => self.discard(project, order, commands),
             Request::Fetch(project) => self.fetch(project),
+            Request::FileHistory(project, start) => self.file_history(project, start),
             Request::Files(project, range) => {
                 let changed = changes::changed_files(&project, range);
                 self.reply(Response::Files(project, range, changed));
@@ -671,6 +700,26 @@ impl State {
         );
     }
 
+    /// Reads the history of a file in a thread of its own: it can read all the commits.
+    fn file_history(&mut self, project: ProjectPath, start: file_history::Start) {
+        self.history_stop.store(true, Ordering::Relaxed);
+        self.history_stop = Arc::default();
+        let (stop, max_commits) = (Arc::clone(&self.history_stop), self.max_commits);
+        let (folder, from) = (project.clone(), start.clone());
+        self.start(
+            project.clone(),
+            "gitkree-history",
+            move || {
+                let result = file_history::read(&folder, &from, max_commits, &stop);
+                return Msg::FileHistory(folder, from, result, stop);
+            },
+            |error| {
+                let refusal = FilesError::Start(error);
+                return Response::FileHistory(project, start, Err(refusal));
+            },
+        );
+    }
+
     /// Ends an action of libgit2, whose equivalent is `commands`.
     fn finish(&mut self, project: &ProjectPath, is_done: bool, commands: Vec<GitCommand>) {
         // Also without a watcher: the UI shows the new state
@@ -735,6 +784,12 @@ impl State {
             Msg::Fetched(project, result) => {
                 self.request_known_load(&project);
                 self.reply(Response::Fetched(project, result));
+            }
+            // The commits of a stopped read are not complete
+            Msg::FileHistory(project, start, result, stop) => {
+                if !stop.load(Ordering::Relaxed) {
+                    self.reply(Response::FileHistory(project, start, result));
+                }
             }
             Msg::Forced(project, plan, result) => {
                 self.request_known_load(&project);
@@ -997,6 +1052,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::DeleteOnRemote(..)
         | Request::Diff(..)
         | Request::Fetch(_)
+        | Request::FileHistory(..)
         | Request::Files(..)
         | Request::Follow(_)
         | Request::ForcePush(..)
@@ -1216,6 +1272,7 @@ mod tests {
                     | Response::Discarded(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)
+                    | Response::FileHistory(..)
                     | Response::Files(..)
                     | Response::ForcePlanned(..)
                     | Response::Forced(..)
@@ -1269,6 +1326,7 @@ mod tests {
                         | Response::Diff(..)
                         | Response::Discarded(..)
                         | Response::Fetched(..)
+                        | Response::FileHistory(..)
                         | Response::Files(..)
                         | Response::ForcePlanned(..)
                         | Response::Forced(..)
@@ -1386,6 +1444,7 @@ mod tests {
                 | Response::Discarded(..)
                 | Response::Failed(..)
                 | Response::Fetched(..)
+                | Response::FileHistory(..)
                 | Response::Files(..)
                 | Response::ForcePlanned(..)
                 | Response::Forced(..)
@@ -1534,6 +1593,30 @@ mod tests {
         project.worker.send(Request::LimitHistory(0));
         project.worker.send(Request::Load(project.path()));
         project.wait_for(|snap| return snap.commits.is_empty() && snap.truncated);
+    }
+
+    #[test]
+    fn a_new_read_of_a_history_stops_the_one_before() {
+        let project = Project::loaded();
+        let commit = project.repo.head().unwrap().target().unwrap();
+        let starts = ["a", "b"].map(|name| {
+            return file_history::Start {
+                commit,
+                path: RepoFilePath::new(name),
+            };
+        });
+        for start in starts.clone() {
+            project
+                .worker
+                .send(Request::FileHistory(project.path(), start));
+        }
+        let last = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| {
+            return matches!(response, Response::FileHistory(_, start, Ok(_)) if Some(start) == starts.last());
+        });
+        assert!(last.is_some());
     }
 
     #[test]
@@ -1711,6 +1794,7 @@ mod tests {
             | Response::Discarded(..)
             | Response::Failed(..)
             | Response::Fetched(..)
+            | Response::FileHistory(..)
             | Response::Files(..)
             | Response::ForcePlanned(..)
             | Response::Forced(..)
@@ -1992,6 +2076,7 @@ mod tests {
                     | Response::Discarded(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)
+                    | Response::FileHistory(..)
                     | Response::Files(..)
                     | Response::ForcePlanned(..)
                     | Response::Forced(..)
