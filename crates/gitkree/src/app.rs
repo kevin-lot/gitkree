@@ -2718,13 +2718,6 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadErr
     });
 }
 
-/// Tells if the user closes the diff or the search with the keyboard. Call it before the panels: with an open menu,
-/// `Esc` closes only the menu.
-fn is_escaped(ctx: &egui::Context) -> bool {
-    return !egui::Popup::is_any_open(ctx)
-        && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
-}
-
 /// Shows the button that fetches the remotes, and tells if the user clicks it. A spinner replaces it during
 /// a fetch, with the same width.
 fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
@@ -2935,6 +2928,13 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
             });
         }
     }
+}
+
+/// Tells if the user closes the diff or the search with the keyboard. Call it before the panels: with an open menu,
+/// `Esc` closes only the menu.
+fn is_escaped(ctx: &egui::Context) -> bool {
+    return !egui::Popup::is_any_open(ctx)
+        && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
 /// Draws the last `git` command of the project from the right, and tells if the user copies it. The full command is
@@ -5475,7 +5475,7 @@ mod tests {
         window.click_text(icons::SEARCH);
         window.event(egui::Event::Text("message 6".to_owned()));
         window.run_ok();
-        assert!(window.state().data.marked.is_empty());
+        assert_eq!(window.state().data.marked, []);
     }
 
     #[test]

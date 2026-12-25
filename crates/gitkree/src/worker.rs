@@ -1877,6 +1877,18 @@ mod tests {
         assert_eq!(bare.refname_to_id("refs/tags/v1").unwrap(), at);
     }
 
+    #[test]
+    fn a_worker_that_the_ui_drops_stops_its_thread() {
+        let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
+        let messages = worker.tx.clone();
+        drop(worker);
+        let end = Instant::now().checked_add(TIMEOUT).unwrap();
+        while messages.send(Msg::EventsLost).is_ok() {
+            assert!(Instant::now() < end, "the thread still reads its messages");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn commit(repo: &Repository, parents: &[Oid]) {
         let author = Signature::now("Test", "test@example.com").unwrap();
         let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
@@ -1888,18 +1900,6 @@ mod tests {
         let links: Vec<_> = commits.iter().collect();
         repo.commit(Some("HEAD"), &author, &author, "test", &tree, &links)
             .unwrap();
-    }
-
-    #[test]
-    fn a_worker_that_the_ui_drops_stops_its_thread() {
-        let worker = Worker::spawn(egui::Context::default(), 100).unwrap();
-        let messages = worker.tx.clone();
-        drop(worker);
-        let end = Instant::now().checked_add(TIMEOUT).unwrap();
-        while messages.send(Msg::EventsLost).is_ok() {
-            assert!(Instant::now() < end, "the thread still reads its messages");
-            thread::sleep(Duration::from_millis(5));
-        }
     }
 
     #[test]

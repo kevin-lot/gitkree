@@ -1274,15 +1274,6 @@ fn s_curve(painter: &egui::Painter, segment: &Segment) {
     painter.add(curve);
 }
 
-/// Draws the button of the search at the right end of the titles, and tells if the user clicks it.
-fn search_button(ui: &mut egui::Ui, place: Rect) -> bool {
-    let rect = place.with_min_x(place.right() - button::ICON_W);
-    let mut end = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    return button::icon(&mut end, icons::SEARCH, false)
-        .on_hover_text(search::HINT)
-        .clicked();
-}
-
 /// The area of the rows, scrolled to a row when something asks for it.
 fn scroll_area(ui: &egui::Ui, scroll_to: Option<RowIndex>) -> egui::ScrollArea {
     let area = egui::ScrollArea::both().auto_shrink([false, false]);
@@ -1293,6 +1284,15 @@ fn scroll_area(ui: &egui::Ui, scroll_to: Option<RowIndex>) -> egui::ScrollArea {
             return area.vertical_scroll_offset(target);
         }
     }
+}
+
+/// Draws the button of the search at the right end of the titles, and tells if the user clicks it.
+fn search_button(ui: &mut egui::Ui, place: Rect) -> bool {
+    let rect = place.with_min_x(place.right() - button::ICON_W);
+    let mut end = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    return button::icon(&mut end, icons::SEARCH, false)
+        .on_hover_text(search::HINT)
+        .clicked();
 }
 
 /// The place of the selected commit in the ones of the search.
