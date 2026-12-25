@@ -248,19 +248,28 @@ impl State {
             .is_some_and(|line| return ["exec", "x"].contains(&first_word(line)));
     }
 
-    /// The character of the comments that `git` added to the message, before the files in conflict.
-    fn comment_mark(&self) -> Option<char> {
+    /// The mark of the comments that `git` added to the message, before the files in conflict.
+    fn comment_mark(&self) -> Option<String> {
         let text = self.read("message").or_none()?;
         return text
             .lines()
             .rev()
             .find_map(|line| return line.strip_suffix(" Conflicts:"))
-            .and_then(|mark| return mark.parse().ok());
+            .filter(|mark| return !mark.is_empty() && !mark.contains(char::is_whitespace))
+            .map(str::to_owned);
     }
 
     /// True when `git` would take a line of the user out of the message, as a comment.
-    fn loses_a_line(&self, mark: char) -> bool {
-        let text = self.read("message").unwrap_or_default();
+    fn loses_a_line(&self, repo: &Repository, mark: &str) -> bool {
+        let done = self.read("done").unwrap_or_default();
+        let is_joined = done
+            .lines()
+            .last()
+            .is_some_and(|line| return JOIN_STEPS.contains(&first_word(line)));
+        // A `fixup` keeps the message of the last commit, and the file has the comments of `git`
+        let text = joined_message(is_joined, repo)
+            .or_else(|| return self.read("message"))
+            .unwrap_or_default();
         let hint = format!("{mark} Conflicts:");
         return text
             .lines()
@@ -324,6 +333,16 @@ fn command(repo: &Repository) -> Command {
     return command;
 }
 
+/// The mark of the comments that the user chose.
+fn config_mark(repo: &Repository) -> String {
+    let config = repo.config().ok();
+    return ["core.commentString", "core.commentChar"]
+        .iter()
+        .filter_map(|key| return config.as_ref().or_none()?.get_string(key).ok())
+        .find(|mark| return mark != "auto")
+        .unwrap_or_else(|| return "#".to_owned());
+}
+
 fn continue_rebase(worktree: &WorktreePath) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     let state = match State::find(&repo) {
@@ -341,16 +360,19 @@ fn continue_rebase(worktree: &WorktreePath) -> Result<Outcome, Refusal> {
     if !left.is_empty() {
         return Err(Refusal::NotStaged(left));
     }
-    let mark = state.comment_mark().unwrap_or('#');
-    if state.asks_for_a_message() || state.loses_a_line(mark) {
+    // Without a mark in the message, `git` reads the config
+    let written = state.comment_mark();
+    let mark = written.clone().unwrap_or_else(|| return config_mark(&repo));
+    if state.asks_for_a_message() || state.loses_a_line(&repo, &mark) {
         return Err(Refusal::Message);
     }
     let start = state.branch().zip(state.oid("orig-head"));
     let before = rebasing(&repo).map(|found| return found.number);
     let mut command = command(&repo);
-    command
-        .args(["-c", &format!("core.commentChar={mark}")])
-        .args(["rebase", "--continue"]);
+    if written.is_some() {
+        command.args(["-c", &format!("core.commentChar={mark}")]);
+    }
+    command.args(["rebase", "--continue"]);
     let result = run_git(&mut command);
     return rebase_outcome(worktree, result, start, before);
 }
@@ -374,6 +396,21 @@ fn free_mark(repo: &Repository, plan: &Plan) -> Result<char, Refusal> {
         .into_iter()
         .find(|mark| return !used.contains(mark))
         .unwrap_or('#'));
+}
+
+/// The message of the last commit, when the step joins its commit with it.
+fn joined_message(is_joined: bool, repo: &Repository) -> Option<String> {
+    if !is_joined {
+        return None;
+    }
+    let commit = repo
+        .head()
+        .ok()
+        .or_none()?
+        .peel_to_commit()
+        .ok()
+        .or_none()?;
+    return Some(String::from_utf8_lossy(commit.message_bytes()).into_owned());
 }
 
 fn has_conflicts(worktree: &WorktreePath) -> Result<bool, Refusal> {
@@ -663,6 +700,28 @@ mod tests {
         assert!(matches!(group, Refusal::Message), "{group}");
         fs::write(&done, last).unwrap();
         assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
+    }
+
+    #[test]
+    fn a_rebase_with_a_fixup_goes_on_without_the_comments_of_git() {
+        let shop = Shop::with_message("fixup! add");
+        git(&shop.main(), &["config", "core.commentString", "//"]);
+        let repo = git::open(&shop.cart).unwrap();
+        let mut start = command(&repo);
+        start.args(["rebase", "--interactive", "--autosquash", "main"]);
+        run_git(&mut start).unwrap_err();
+        shop.resolve("both");
+        assert!(matches!(shop.continued(), Ok(Outcome::Rebased(_))));
+        let joined = repo.find_commit(tip(&shop.cart, "HEAD~1")).unwrap();
+        assert_eq!(joined.message().unwrap(), "add\n");
+        let other = Shop::new();
+        git(&other.main(), &["config", "core.commentString", "//"]);
+        let cart = git::open(&other.cart).unwrap();
+        run_git(command(&cart).args(["rebase", "main"])).unwrap_err();
+        other.resolve("both");
+        assert!(matches!(other.continued(), Ok(Outcome::Rebased(_))));
+        let picked = cart.find_commit(tip(&other.cart, "HEAD~1")).unwrap();
+        assert_eq!(picked.message().unwrap(), "count\n");
     }
 
     #[test]
