@@ -11,9 +11,15 @@ use gitkree_core::names::{
 use gitkree_core::stash::Stash;
 use gitkree_core::{
     reset,
+    resolve,
     rewrite,
 };
 
+use crate::abort_dialog::AbortDialog;
+use crate::conflict_dialog::{
+    Conflict,
+    ConflictDialog,
+};
 use crate::delete_dialog::DeleteDialog;
 use crate::delete_remote_branch_dialog::DeleteRemoteBranchDialog;
 use crate::drop_stash_dialog::DropStashDialog;
@@ -46,6 +52,8 @@ use gitkree_core::paths::{
 };
 
 pub(crate) enum Dialog {
+    Abort(Window<AbortDialog>),
+    Conflict(Window<ConflictDialog>),
     Delete(Window<DeleteDialog>),
     DeleteOnRemote(Window<DeleteRemoteBranchDialog>),
     DropStash(Window<DropStashDialog>),
@@ -69,6 +77,12 @@ impl Dialog {
         topic: Topic,
     ) -> Self {
         match topic {
+            Topic::Abort(order) => {
+                return Self::Abort(Window::new(AbortDialog::new(project, order)));
+            }
+            Topic::Conflict(conflict) => {
+                return Self::Conflict(Window::new(ConflictDialog::new(project, conflict)));
+            }
             Topic::DeleteBranch(branch) => {
                 return Self::Delete(Window::new(DeleteDialog::new(project, branch)));
             }
@@ -111,6 +125,8 @@ impl Dialog {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
         match self {
+            Self::Abort(dialog) => return dialog.show(ctx),
+            Self::Conflict(dialog) => return dialog.show(ctx),
             Self::Delete(dialog) => return dialog.show(ctx),
             Self::DeleteOnRemote(dialog) => return dialog.show(ctx),
             Self::DropStash(dialog) => return dialog.show(ctx),
@@ -129,7 +145,9 @@ impl Dialog {
     /// The theme that the user tries in the options.
     pub(crate) const fn theme(&self) -> Option<theme::Choice> {
         match self {
-            Self::Delete(_)
+            Self::Abort(_)
+            | Self::Conflict(_)
+            | Self::Delete(_)
             | Self::DeleteOnRemote(_)
             | Self::DropStash(_)
             | Self::Push(_)
@@ -148,6 +166,10 @@ impl Dialog {
 /// What a dialog is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
+    /// The end of a rebase or of a stash that has a conflict: the changes are lost.
+    Abort(resolve::Order),
+    /// A rebase or a stash that has a conflict, before a change.
+    Conflict(Conflict),
     /// The deletion of a local branch.
     DeleteBranch(BranchName),
     /// The deletion of a branch of a remote.
@@ -185,8 +207,12 @@ mod tests {
     use egui_kittest::Harness;
     use gitkree_core::checkout::Start;
     use gitkree_core::delete::Unmerged;
+    use gitkree_core::paths::RepoFilePath;
     use gitkree_core::push::ForcePlan;
-    use gitkree_core::rebase::Plan;
+    use gitkree_core::rebase::{
+        Plan,
+        Stop,
+    };
     use gitkree_core::rewrite::Edit;
     use gitkree_core::settings::Change;
     use gitkree_core::stash::Order;
@@ -246,15 +272,17 @@ mod tests {
 
     fn ask(topic: &Topic) -> Option<Answer> {
         let request = match topic {
-            Topic::DeleteBranch(branch) => Request::PlanDelete(project(), branch.clone()),
-            Topic::DeleteOnRemote(target) => Request::PlanDeleteOnRemote(project(), target.clone()),
-            Topic::DropStash(_)
+            Topic::Abort(_)
+            | Topic::Conflict(_)
+            | Topic::DropStash(_)
             | Topic::NewWorktree(_)
             | Topic::RemoveWorktree(_)
             | Topic::Reset(_)
             | Topic::Rewrite(_)
             | Topic::Setting(_)
             | Topic::Tag(_) => return None,
+            Topic::DeleteBranch(branch) => Request::PlanDelete(project(), branch.clone()),
+            Topic::DeleteOnRemote(target) => Request::PlanDeleteOnRemote(project(), target.clone()),
             Topic::ForcePush(branch) => Request::PlanForce(project(), branch.clone()),
             Topic::Pull { branch, onto } => {
                 Request::PlanPull(project(), branch.clone(), onto.clone())
@@ -270,7 +298,12 @@ mod tests {
     fn enter_confirms_only_what_a_frame_showed() {
         let folder = WorktreePath::new("/wt/shop-cart");
         let order = reset_order();
+        let abort = resolve::Order::AbortRebase(folder.clone());
         let cases = [
+            (
+                Topic::Abort(abort.clone()),
+                Request::Resolve(project(), abort),
+            ),
             (
                 Topic::DeleteBranch(branch_name("shop-cart")),
                 Request::DeleteBranch(project(), branch_name("shop-cart"), oid(4)),
@@ -444,6 +477,16 @@ mod tests {
     fn receive_plan(dialog: &mut Dialog) {
         let (shop, cart) = (project(), branch_name("shop-cart"));
         match dialog {
+            Dialog::Abort(_)
+            | Dialog::Conflict(_)
+            | Dialog::DropStash(_)
+            | Dialog::Options(_)
+            | Dialog::Remove(_)
+            | Dialog::Reset(_)
+            | Dialog::Rewrite(_)
+            | Dialog::Setting(_)
+            | Dialog::Tag(_)
+            | Dialog::Worktree(_) => {}
             Dialog::Delete(shown) => {
                 let unmerged = Unmerged {
                     count: 1,
@@ -459,14 +502,6 @@ mod tests {
                     .content_mut()
                     .receive(&shop, &target(), Ok(remote_plan()));
             }
-            Dialog::DropStash(_)
-            | Dialog::Options(_)
-            | Dialog::Remove(_)
-            | Dialog::Reset(_)
-            | Dialog::Rewrite(_)
-            | Dialog::Setting(_)
-            | Dialog::Tag(_)
-            | Dialog::Worktree(_) => {}
             Dialog::Push(shown) => shown.content_mut().receive(&shop, &cart, Ok(push_plan())),
             Dialog::Rebase(shown) => {
                 let onto = ref_name("refs/heads/shop");
@@ -504,7 +539,29 @@ mod tests {
 
     #[test]
     fn some_actions_need_a_click() {
+        let stop = Stop {
+            commit: "Count".to_owned(),
+            files: vec![RepoFilePath::new("cart.rs")],
+            number: 2,
+            total: 3,
+        };
+        let cart = WorktreePath::new("/wt/shop-cart");
+        let rebase = Conflict::of_rebase(cart.clone(), rebase_plan(), &stop);
+        let apply = Conflict::of_stash(cart.clone(), stash("form"), &stop.files);
         let cases = [
+            (
+                Topic::Conflict(rebase),
+                "Rebase anyway",
+                Request::Resolve(
+                    project(),
+                    resolve::Order::StartRebase(cart.clone(), rebase_plan()),
+                ),
+            ),
+            (
+                Topic::Conflict(apply),
+                "Apply anyway",
+                Request::Resolve(project(), resolve::Order::ApplyStash(cart, stash("form"))),
+            ),
             (
                 Topic::DeleteOnRemote(target()),
                 "Delete on origin",

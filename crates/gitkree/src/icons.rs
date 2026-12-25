@@ -16,6 +16,8 @@ pub(crate) const CHANGES: &str = regular::PENCIL_SIMPLE;
 /// A list opens under the text before it.
 pub(crate) const CHOICES: &str = regular::CARET_DOWN;
 pub(crate) const CLOSE: &str = regular::X;
+/// A conflict to resolve.
+pub(crate) const CONFLICT: &str = regular::EXCLAMATION_MARK;
 pub(crate) const COPY: &str = regular::COPY;
 /// A worktree without a branch.
 pub(crate) const DETACHED: &str = regular::WARNING;
@@ -48,6 +50,7 @@ pub(crate) struct StageButton {
 pub(crate) const fn change_icon(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Added => return regular::PLUS,
+        ChangeKind::Conflicted { .. } => return CONFLICT,
         ChangeKind::Deleted => return regular::MINUS,
         ChangeKind::Modified => return regular::PENCIL_SIMPLE,
         ChangeKind::Renamed => return regular::ARROW_RIGHT,

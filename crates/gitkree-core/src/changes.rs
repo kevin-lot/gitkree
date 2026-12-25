@@ -2,6 +2,8 @@
 //! it runs in the worker thread.
 
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
 
 use git2::{
     Commit,
@@ -32,13 +34,27 @@ use crate::paths::{
 /// The most pairs of an added and a deleted file to compare, as the default of git
 /// (`diff.renameLimit` is 1000 files on each side).
 const MAX_COMPARED_PAIRS: usize = 1_000_000;
+/// The largest file where the marks of a conflict are searched: the worker reads it at a regular interval.
+const MAX_MARKED_SIZE: u64 = 10_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeKind {
     Added,
+    /// A file in conflict.
+    Conflicted {
+        /// The file still has the marks of `git` around the two versions.
+        has_marks: bool,
+    },
     Deleted,
     Modified,
     Renamed,
+}
+
+impl ChangeKind {
+    #[must_use]
+    pub const fn is_conflict(self) -> bool {
+        return matches!(self, Self::Conflicted { .. });
+    }
 }
 
 /// Where the changes of a file come from.
@@ -131,11 +147,20 @@ pub struct WorktreeStatus {
     /// The files whose index is different from the last commit.
     pub staged: Vec<ChangedFile>,
     /// The files whose text on the disk is different from the index, the new files, and the files
-    /// in conflict.
+    /// in conflict: they are the first ones.
     pub unstaged: Vec<ChangedFile>,
 }
 
 impl WorktreeStatus {
+    /// The files in conflict: they are the first ones of the unstaged files.
+    #[must_use]
+    pub fn conflicts(&self) -> &[ChangedFile] {
+        return self
+            .unstaged
+            .get(..self.first_unstaged())
+            .unwrap_or_default();
+    }
+
     /// The number of files with a change: a file in the two lists counts one time.
     #[must_use]
     pub fn count(&self) -> usize {
@@ -155,6 +180,15 @@ impl WorktreeStatus {
         return self.staged.is_empty() && self.unstaged.is_empty();
     }
 
+    /// The unstaged files without the ones in conflict.
+    #[must_use]
+    pub fn not_staged(&self) -> &[ChangedFile] {
+        return self
+            .unstaged
+            .get(self.first_unstaged()..)
+            .unwrap_or_default();
+    }
+
     /// The list of the files of a change set: the staged or the unstaged files.
     #[must_use]
     pub fn of(&self, change_set: &ChangeSet) -> &[ChangedFile] {
@@ -163,6 +197,12 @@ impl WorktreeStatus {
             ChangeSet::Staged(_) => return &self.staged,
             ChangeSet::Unstaged(_) => return &self.unstaged,
         }
+    }
+
+    fn first_unstaged(&self) -> usize {
+        return self
+            .unstaged
+            .partition_point(|file| return file.kind.is_conflict());
     }
 }
 
@@ -272,18 +312,21 @@ pub fn uncommitted_files(worktree: &WorktreePath) -> Result<WorktreeStatus, File
         .or_error()?;
     let unstaged = unstaged_diff(&repo, &mut DiffOptions::new()).or_error()?;
     let index = repo.index().map_err(FilesError::ReadIndex).or_error()?;
+    let mut unstaged_files: Vec<ChangedFile> = files_of(&unstaged)
+        .into_iter()
+        .filter(|file| {
+            return file.kind != ChangeKind::Deleted || !is_skipped(&index, &file.path);
+        })
+        .map(|file| return with_marks(worktree, file))
+        .collect();
+    unstaged_files.sort_by_key(|file| return !file.kind.is_conflict());
     return Ok(WorktreeStatus {
         // A file in conflict is not staged yet
         staged: files_of(&staged)
             .into_iter()
             .filter(|file| return !is_in_conflict(&unstaged, &file.path))
             .collect(),
-        unstaged: files_of(&unstaged)
-            .into_iter()
-            .filter(|file| {
-                return file.kind != ChangeKind::Deleted || !is_skipped(&index, &file.path);
-            })
-            .collect(),
+        unstaged: unstaged_files,
     });
 }
 
@@ -313,18 +356,18 @@ pub(crate) fn worktree_diff<'repo>(
         .map_err(FilesError::CompareWorktree);
 }
 
-/// The kind of a change. A change of type (a file that becomes a link) and a conflict are
-/// modifications. A new file that git does not know yet is an added file.
+/// The kind of a change. A change of type (a file that becomes a link) is a modification. A new file that git does not
+/// know yet is an added file.
 const fn change_kind(status: Delta) -> ChangeKind {
     match status {
         Delta::Added | Delta::Copied | Delta::Untracked => return ChangeKind::Added,
-        Delta::Conflicted
-        | Delta::Ignored
+        Delta::Conflicted => return ChangeKind::Conflicted { has_marks: false },
+        Delta::Deleted => return ChangeKind::Deleted,
+        Delta::Ignored
         | Delta::Modified
         | Delta::Typechange
         | Delta::Unmodified
         | Delta::Unreadable => return ChangeKind::Modified,
-        Delta::Deleted => return ChangeKind::Deleted,
         Delta::Renamed => return ChangeKind::Renamed,
     }
 }
@@ -338,7 +381,10 @@ fn files_of(diff: &Diff<'_>) -> Vec<ChangedFile> {
         .filter_map(|delta| {
             let kind = change_kind(delta.status());
             let old_path = match kind {
-                ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Modified => None,
+                ChangeKind::Added
+                | ChangeKind::Conflicted { .. }
+                | ChangeKind::Deleted
+                | ChangeKind::Modified => None,
                 ChangeKind::Renamed => delta.old_file().path().map(RepoFilePath::new),
             };
             return delta.new_file().path().map(|new_path| {
@@ -398,6 +444,19 @@ fn is_skipped(index: &Index, path: &RepoFilePath) -> bool {
     });
 }
 
+/// Tells if a line of the file starts a conflict. A missing file, a link or a very large file has none.
+fn marks_a_conflict(path: &Path) -> bool {
+    let is_text = path
+        .symlink_metadata()
+        .is_ok_and(|data| return data.is_file() && data.len() <= MAX_MARKED_SIZE);
+    return is_text
+        && fs::read(path).is_ok_and(|bytes| {
+            return bytes
+                .split(|byte| return *byte == b'\n')
+                .any(|line| return line.starts_with(b"<<<<<<< "));
+        });
+}
+
 fn set_worktree_options(options: &mut DiffOptions) {
     options
         .ignore_submodules(true)
@@ -411,6 +470,17 @@ fn set_worktree_options(options: &mut DiffOptions) {
 fn tree_of(repo: &Repository, oid: Oid) -> Result<Tree<'_>, git2::Error> {
     let commit = repo.find_commit(oid).or_error()?;
     return commit.tree();
+}
+
+/// Tells if a file in conflict still has the marks of `git`. The other files stay the same.
+fn with_marks(worktree: &WorktreePath, mut file: ChangedFile) -> ChangedFile {
+    match &mut file.kind {
+        ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Modified | ChangeKind::Renamed => {}
+        ChangeKind::Conflicted { has_marks } => {
+            *has_marks = marks_a_conflict(&worktree.as_path().join(file.path.as_path()));
+        }
+    }
+    return file;
 }
 
 #[cfg(test)]

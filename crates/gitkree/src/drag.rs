@@ -446,6 +446,7 @@ mod tests {
                 name: WorktreeName::new("cart".to_owned()),
                 path: WorktreePath::new("/wt/cart"),
                 prunable: false,
+                rebasing: None,
                 versus_main: None,
             }],
         };

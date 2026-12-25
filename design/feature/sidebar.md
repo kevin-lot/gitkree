@@ -43,6 +43,7 @@ A row has a dot in the [color of the branch](graph.md#colors), its name, then it
 | Count | Meaning |
 |---|---|
 | Pencil | The files that are not committed in the worktree. |
+| Warning | The [conflicts](conflicts.md#sidebar-and-graph) to resolve. It takes the place of the pencil. |
 | `↑ 2` | The commits to push. A click [pushes](remotes.md#push). |
 | `↓ 5` | The commits to pull. A click [pulls](remotes.md#pull). |
 

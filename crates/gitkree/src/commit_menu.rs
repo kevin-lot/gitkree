@@ -484,6 +484,7 @@ pub(crate) mod tests {
                 name: WorktreeName::new(name.to_owned()),
                 path: WorktreePath::new(format!("/wt/{name}")),
                 prunable: false,
+                rebasing: None,
                 versus_main: None,
             };
         };

@@ -6,6 +6,7 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
+use gitkree_core::resolve;
 use gitkree_core::rewrite;
 use gitkree_core::stash;
 
@@ -30,6 +31,8 @@ pub(crate) enum ProjectAction {
     Push(BranchName),
     /// Remove the project from the list. Its folder stays.
     Remove,
+    /// Do a step of a rebase or of a stash that has a conflict.
+    Resolve(resolve::Order),
     /// Load the project again after an error.
     Retry,
     /// Change the history of a branch without a dialog.

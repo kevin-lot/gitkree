@@ -372,7 +372,7 @@ fn number_text(number: Option<u32>) -> String {
 const fn same_text_reason(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Added | ChangeKind::Deleted => return "The file is empty.",
-        ChangeKind::Modified => {
+        ChangeKind::Conflicted { .. } | ChangeKind::Modified => {
             return "The file has the same text. Its mode or its staged version is different.";
         }
         ChangeKind::Renamed => return "The file has a new name, and the same text.",

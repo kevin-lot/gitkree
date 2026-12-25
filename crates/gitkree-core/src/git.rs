@@ -54,6 +54,10 @@ use crate::positions::{
     WorktreeIndex,
 };
 use crate::push;
+use crate::resolve::{
+    self,
+    Rebasing,
+};
 use crate::settings::{
     self,
     Settings,
@@ -213,7 +217,7 @@ pub struct RepoSnapshot {
     pub stashes: Vec<Stash>,
     /// true if the history stops at `max_commits`.
     pub truncated: bool,
-    /// The worktrees with changes that are not committed.
+    /// The worktrees with changes that are not committed, or with a rebase in progress.
     pub uncommitted: Vec<Uncommitted>,
     /// Index 0 = main worktree.
     pub worktrees: Vec<WorktreeInfo>,
@@ -350,6 +354,8 @@ pub struct WorktreeInfo {
     pub name: WorktreeName,
     pub path: WorktreePath,
     pub prunable: bool,
+    /// The rebase that is in progress. The HEAD has no branch then.
+    pub rebasing: Option<Rebasing>,
     /// The distance of the HEAD of this worktree to the HEAD of the main worktree. None for the main
     /// worktree, and when a HEAD is missing.
     pub versus_main: Option<Divergence>,
@@ -364,6 +370,16 @@ impl WorktreeInfo {
             .as_ref()
             .map(BranchName::as_str)
             .or_else(|| return self.head.map(|_| return "detached HEAD"));
+    }
+
+    /// The branch that the worktree keeps: the one of its HEAD, or the one of its rebase.
+    #[must_use]
+    pub fn held_branch(&self) -> Option<&BranchName> {
+        let rebased = self
+            .rebasing
+            .as_ref()
+            .and_then(|found| return found.branch.as_ref());
+        return self.branch.as_ref().or(rebased);
     }
 }
 
@@ -583,13 +599,16 @@ pub fn short_id(oid: Oid) -> String {
     return oid.to_string().chars().take(8).collect();
 }
 
-/// The worktrees that have changes, with their last commit. The changes before the first commit of a
-/// repository have no row: the graph has no commit to link them to.
+/// The worktrees that have changes or a rebase in progress, with their last commit. The changes before the first commit
+/// of a repository have no row: the graph has no commit to link them to.
 fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
     return worktrees
         .iter()
         .enumerate()
-        .filter(|(_, worktree)| return !worktree.changes.is_empty())
+        // A rebase has a row also without a change: the user must continue it
+        .filter(|(_, worktree)| {
+            return !worktree.changes.is_empty() || worktree.rebasing.is_some();
+        })
         .filter_map(|(position, worktree)| {
             return worktree.head.map(|head| {
                 return ChangedWorktree {
@@ -612,7 +631,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
                     .iter()
                     .position(|worktree| {
                         return worktree.head.is_some()
-                            && worktree.branch.as_ref().map(BranchName::as_str)
+                            && worktree.held_branch().map(BranchName::as_str)
                                 == Some(branch.full.short());
                     })
                     .map(WorktreeIndex::new),
@@ -709,6 +728,7 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
         head: main_head.oid,
         locked: false,
         prunable: false,
+        rebasing: resolve::rebasing(main),
         versus_main: None,
     }];
 
@@ -977,6 +997,7 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
         head: None,
         locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
         prunable,
+        rebasing: None,
         versus_main: None,
     };
     if !prunable {
@@ -987,6 +1008,7 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree) -> WorktreeInfo {
                 info.head = head.oid;
                 info.branch = head.branch;
                 info.changes = changes::uncommitted_files(&info.path).unwrap_or_default();
+                info.rebasing = resolve::rebasing(&repo);
             }
         }
     }
@@ -1515,6 +1537,7 @@ mod tests {
             head: head.map(oid),
             locked: false,
             prunable: false,
+            rebasing: None,
             versus_main: None,
         };
     }

@@ -23,6 +23,7 @@ pub mod pull;
 pub mod push;
 pub mod rebase;
 pub mod reset;
+pub mod resolve;
 pub mod rewrite;
 pub mod settings;
 pub mod squash;

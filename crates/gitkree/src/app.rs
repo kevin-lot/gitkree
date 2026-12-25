@@ -56,6 +56,7 @@ use crate::commit_form::{
     Place,
 };
 use crate::commit_menu;
+use crate::conflict_dialog::Conflict;
 use crate::console;
 use crate::dialog::{
     Dialog,
@@ -98,6 +99,11 @@ use crate::report::{
     self,
     Report,
 };
+use crate::resolve_panel::{
+    Cause,
+    ResolvePanel,
+    Step as ResolveStep,
+};
 use crate::settings_dialog::Field;
 use crate::side_panel::SidePanel;
 use crate::sidebar;
@@ -139,6 +145,7 @@ use gitkree_core::git::{
     Item,
     LoadError,
     RepoSnapshot,
+    WorktreeInfo,
 };
 use gitkree_core::git_command::GitCommand;
 use gitkree_core::names::{
@@ -155,7 +162,15 @@ use gitkree_core::push::{
     self,
     ForcePlan,
 };
-use gitkree_core::rebase::Plan;
+use gitkree_core::rebase::{
+    self,
+    Plan,
+    Rebased,
+};
+use gitkree_core::resolve::{
+    self,
+    Outcome,
+};
 use gitkree_core::rewrite::{
     self,
     Edit,
@@ -245,6 +260,8 @@ pub(crate) struct GitkreeApp {
     notifications: Notifications,
     picker: FolderPicker,
     projects: Projects,
+    /// The worktrees whose step of a rebase or of a stash is in progress.
+    resolving: BTreeSet<WorktreePath>,
     /// The row of the graph to bring into the view with the least scroll.
     reveal_row: Option<RowIndex>,
     /// The file list brings the selected file into the view: the keyboard selected it.
@@ -254,6 +271,8 @@ pub(crate) struct GitkreeApp {
     /// The row of the graph to show.
     scroll_to: Option<RowIndex>,
     selected: Option<ChangeSet>,
+    /// worktree -> the stash whose conflicts the user resolves. `git` does not keep it.
+    stashing: BTreeMap<WorktreePath, Stash>,
     system_theme: SystemTheme,
     /// The branches that can get a new message for the last commit that the details showed.
     targets: Option<Targets>,
@@ -300,6 +319,8 @@ impl GitkreeApp {
             files: None,
             follow: None,
             followed: None,
+            resolving: BTreeSet::new(),
+            stashing: BTreeMap::new(),
             notifications: Notifications::default(),
             system_theme,
             targets: None,
@@ -699,6 +720,12 @@ impl GitkreeApp {
     }
 
     /// Finds the branches that can get a new message for a commit, one time for each load.
+    /// A commit, a stash or a step of a rebase is in progress in the worktree.
+    fn is_busy(&self, worktree: &WorktreePath) -> bool {
+        return self.resolving.contains(worktree)
+            || self.drafts.get(worktree).is_some_and(Draft::is_running);
+    }
+
     fn load_targets(&mut self, snap: &RepoSnapshot, commit: Oid) {
         let is_known = self
             .targets
@@ -903,12 +930,8 @@ impl GitkreeApp {
                 self.report(&project, report::picked(&commits, &branch, &result));
             }
             Response::Planned(project, branch, onto, plan) => {
-                self.receive_plan(
-                    &project,
-                    &branch,
-                    &onto,
-                    plan.map_err(pull::Refusal::Rebase),
-                );
+                let found = plan.map_err(pull::Refusal::Rebase);
+                self.receive_plan(&project, &branch, &onto, found);
             }
             Response::Pruned(project, result) => self.report(&project, report::pruned(&result)),
             Response::PullPlanned(project, branch, onto, plan) => {
@@ -927,13 +950,16 @@ impl GitkreeApp {
                 }
             }
             Response::Rebased(project, plan, result) => {
-                self.report(&project, report::rebased(&plan, &result));
+                self.receive_rebased(&project, plan, &result);
             }
             Response::Removed(project, folder, result) => {
                 self.report(&project, report::removed(&folder, &result));
             }
             Response::Reset(project, order, result) => {
                 self.report(&project, report::reset(&order, &result));
+            }
+            Response::Resolved(project, order, result) => {
+                self.receive_resolved(&project, &order, &result);
             }
             Response::Rewritten(project, order, result) => {
                 self.receive_rewritten(&project, &order, &result);
@@ -976,7 +1002,9 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::DeleteOnRemote(_)
+                Dialog::Abort(_)
+                | Dialog::Conflict(_)
+                | Dialog::DeleteOnRemote(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
@@ -1039,7 +1067,9 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::Delete(_)
+                Dialog::Abort(_)
+                | Dialog::Conflict(_)
+                | Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
@@ -1066,7 +1096,9 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::Delete(_)
+                Dialog::Abort(_)
+                | Dialog::Conflict(_)
+                | Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
@@ -1082,6 +1114,37 @@ impl GitkreeApp {
         }
     }
 
+    /// Tells what the rebase did, or lets the user start it with its conflicts.
+    fn receive_rebased(
+        &mut self,
+        project: &ProjectPath,
+        plan: Plan,
+        result: &Result<Rebased, rebase::Refusal>,
+    ) {
+        let mut report = report::rebased(&plan, result);
+        let stop = match result {
+            Err(rebase::Refusal::Stopped(stop)) => stop,
+            Err(_) | Ok(_) => {
+                self.report(project, report);
+                return;
+            }
+        };
+        match self.worktree_with(project, &plan.branch) {
+            None => {
+                let advice = ". To resolve it, put the branch in a worktree";
+                report.text.push_str(advice);
+            }
+            // The user can open a different dialog during the check
+            Some(folder) if self.dialog.is_none() => {
+                let conflict = Conflict::of_rebase(folder, plan, stop);
+                self.open_dialog(project, Topic::Conflict(conflict));
+                return;
+            }
+            Some(_) => {}
+        }
+        self.report(project, report);
+    }
+
     /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
     fn receive_remote_plan(
         &mut self,
@@ -1092,7 +1155,9 @@ impl GitkreeApp {
         match &mut self.dialog {
             None
             | Some(
-                Dialog::Delete(_)
+                Dialog::Abort(_)
+                | Dialog::Conflict(_)
+                | Dialog::Delete(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
@@ -1108,6 +1173,25 @@ impl GitkreeApp {
                 shown.content_mut().receive(project, target, plan);
             }
         }
+    }
+
+    fn receive_resolved(
+        &mut self,
+        project: &ProjectPath,
+        order: &resolve::Order,
+        result: &Result<Outcome, resolve::Refusal>,
+    ) {
+        let worktree = order.worktree();
+        self.resolving.remove(worktree);
+        match (result, order) {
+            (Ok(Outcome::Stopped(_)), resolve::Order::ApplyStash(_, stash)) => {
+                self.stashing.insert(worktree.clone(), stash.clone());
+                self.show_changes(project, worktree);
+            }
+            (Ok(Outcome::Stopped(_)), _) => self.show_changes(project, worktree),
+            (Err(_) | Ok(_), _) => {}
+        }
+        self.report(project, report::resolved(order, result));
     }
 
     fn receive_rewritten(
@@ -1138,6 +1222,11 @@ impl GitkreeApp {
             }
             self.worker.send(Request::Load(root.clone()));
         }
+        for worktree in &snap.worktrees {
+            if worktree.changes.conflicts().is_empty() {
+                self.stashing.remove(&worktree.path);
+            }
+        }
         self.calculated.remove(&root);
         self.targets = None;
         // The change can correct an error: the details then ask for the files again
@@ -1164,7 +1253,25 @@ impl GitkreeApp {
         order: stash::Order,
         result: &Result<(), stash::Refusal>,
     ) {
-        self.report(project, report::stashed(&order, result));
+        let mut report = report::stashed(&order, result);
+        match (&order, result) {
+            (stash::Order::Apply(worktree, stash), Err(stash::Refusal::Conflict(files))) => {
+                let is_clean = self.projects.snapshot(project).is_some_and(|snap| {
+                    return worktree_changes(snap, worktree).is_some_and(WorktreeStatus::is_empty);
+                });
+                if is_clean && self.dialog.is_none() {
+                    let conflict = Conflict::of_stash(worktree.clone(), stash.clone(), files);
+                    self.open_dialog(project, Topic::Conflict(conflict));
+                    return;
+                }
+                if !is_clean {
+                    let advice = ". To resolve it, commit or stash the other changes first";
+                    report.text.push_str(advice);
+                }
+            }
+            (_, Err(_) | Ok(())) => {}
+        }
+        self.report(project, report);
         match order {
             stash::Order::Apply(..) | stash::Order::Drop(_) => {}
             stash::Order::Create(worktree, _) => {
@@ -1291,6 +1398,60 @@ impl GitkreeApp {
     }
 
     /// Nothing watches a folder that is not a repository: only the user can load it again.
+    /// Starts a step of a rebase or of a stash. False when the worktree must wait.
+    fn resolve(&mut self, project: ProjectPath, order: resolve::Order) -> bool {
+        let worktree = order.worktree().clone();
+        if self.is_busy(&worktree) {
+            let folder = sidebar::folder_name(&worktree);
+            let text = format!("Wait for the end of the action in {folder}");
+            self.report(&project, Report::failed(text));
+            return false;
+        }
+        self.resolving.insert(worktree);
+        self.worker.send(Request::Resolve(project, order));
+        return true;
+    }
+
+    /// The panel of a rebase or of a stash that has a conflict. False when the worktree has none.
+    fn resolve_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        folder: &WorktreePath,
+    ) -> bool {
+        let is_busy = self.is_busy(folder);
+        let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
+        let cause = match conflict_cause(ui.visuals(), snap, &self.stashing, folder) {
+            None => return false,
+            Some(found) => found,
+        };
+        let step = ResolvePanel {
+            cause,
+            conflicts: changes.conflicts().len(),
+            has_unstaged: changes
+                .not_staged()
+                .iter()
+                .any(|file| return file.kind != ChangeKind::Added),
+            is_busy,
+        }
+        .show(ui);
+        let worktree = folder.clone();
+        let action = match (step, cause) {
+            (None, _) | (Some(_), Cause::Unknown) => return true,
+            (Some(ResolveStep::Abort), Cause::Rebase(..)) => {
+                ProjectAction::Open(Topic::Abort(resolve::Order::AbortRebase(worktree)))
+            }
+            (Some(ResolveStep::Abort), Cause::Stash(_)) => {
+                ProjectAction::Open(Topic::Abort(resolve::Order::AbortStash(worktree)))
+            }
+            (Some(ResolveStep::Continue), Cause::Rebase(..) | Cause::Stash(_)) => {
+                ProjectAction::Resolve(resolve::Order::ContinueRebase(worktree))
+            }
+        };
+        self.run(&snap.path, action);
+        return true;
+    }
+
     fn retry(&mut self, path: ProjectPath) {
         self.projects.remove(&path);
         self.request_load(path);
@@ -1328,16 +1489,19 @@ impl GitkreeApp {
             ProjectAction::Pull(order) => self.pull(path, order),
             ProjectAction::Push(branch) => self.push(path, branch),
             ProjectAction::Remove => self.remove_project(project),
+            ProjectAction::Resolve(order) => {
+                self.resolve(path, order);
+            }
             ProjectAction::Retry => self.retry(path),
             ProjectAction::Rewrite(order) => self.worker.send(Request::Rewrite(path, order)),
             ProjectAction::Show(tip) => self.show_tip(path, tip),
             // The new files of the stash would go in the commit
             ProjectAction::Stash(stash::Order::Apply(worktree, stash))
-                if self.drafts.get(&worktree).is_some_and(Draft::is_running) =>
+                if self.is_busy(&worktree) =>
             {
                 let folder = sidebar::folder_name(&worktree);
                 let text = format!(
-                    "\"{}\" not applied in {folder}: wait for the end of the commit or of the stash",
+                    "\"{}\" not applied in {folder}: wait for the end of the action in progress",
                     stash.name
                 );
                 self.report(project, Report::failed(text));
@@ -1433,6 +1597,7 @@ impl GitkreeApp {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::ForcePush(project, plan));
             }
+            Request::Resolve(project, order) => return self.resolve(project, order),
             // One fetch or push of a project at a time
             Request::Tag(project, order)
                 if order.remote.is_some() && !self.fetching.insert(project.clone()) =>
@@ -1447,6 +1612,17 @@ impl GitkreeApp {
             other => self.worker.send(other),
         }
         return true;
+    }
+
+    /// Selects the uncommitted changes of a worktree of the project on the screen. The next load has their row.
+    fn show_changes(&mut self, project: &ProjectPath, worktree: &WorktreePath) {
+        if self.saved.active.as_ref() != Some(project) {
+            return;
+        }
+        self.diff = None;
+        self.marked = Vec::new();
+        self.selected = Some(ChangeSet::Worktree(worktree.clone()));
+        self.scroll_to = Some(RowIndex::new(0));
     }
 
     /// Shows the open dialog, and sends its request to the worker.
@@ -1709,6 +1885,16 @@ impl GitkreeApp {
 
     /// The details of the changes of a worktree that are not committed.
     fn worktree_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
+        // Before the lists: their length does not move it
+        if !self.resolve_panel(ui, snap, folder) {
+            self.worktree_form(ui, snap, folder);
+        }
+        theme::separator(ui);
+        self.worktree_lists(ui, snap, folder);
+    }
+
+    /// The form of the commit and of the stash of a worktree.
+    fn worktree_form(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
         theme::title(ui, "Uncommitted changes");
         ui.horizontal_wrapped(|line| {
             line.label(RichText::new("Worktree").weak());
@@ -1724,7 +1910,7 @@ impl GitkreeApp {
             }
         });
         theme::separator(ui);
-        let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
+        let is_resolving = self.resolving.contains(folder);
         let draft = self.drafts.entry(folder.clone()).or_default();
         let known = calculated(&mut self.calculated, snap);
         // Only an amend needs to know it
@@ -1732,43 +1918,11 @@ impl GitkreeApp {
         let place = commit_place(snap, folder, |oid| {
             return is_amend && known.is_pushed(snap, oid);
         });
-        // A change of the index during the hooks would go in the commit
-        let can_stage = !draft.is_running();
-        let lists = [
-            (
-                ChangeSet::Unstaged(folder.clone()),
-                "Not staged",
-                Action::Stage,
-            ),
-            (ChangeSet::Staged(folder.clone()), "Staged", Action::Unstage),
-        ];
-        // Before the lists: their length does not move it
-        let asked = draft.show(ui, folder, &place);
-        theme::separator(ui);
-        let mut clicked = None;
-        for (change_set, title, action) in lists {
-            let files = changes.of(&change_set);
-            if files.is_empty() {
-                continue;
-            }
-            let open = self
-                .diff
-                .as_ref()
-                .filter(|diff| return diff.change_set == change_set)
-                .map(|diff| return &diff.file);
-            let list = FileList {
-                action: can_stage.then_some(action),
-                change_set: &change_set,
-                files,
-                max_height: list_height(ui, &changes, action),
-                reveals_open: self.reveals_file,
-                title,
-            };
-            let found = file_list(ui, &list, open);
-            clicked = clicked.or_else(|| {
-                return found.map(|click| return (change_set.clone(), action, click));
-            });
-        }
+        let asked = ui
+            .add_enabled_ui(!is_resolving, |form| {
+                return draft.show(form, folder, &place);
+            })
+            .inner;
         let (project, worktree) = (snap.path.clone(), folder.clone());
         match asked {
             None => {}
@@ -1779,6 +1933,55 @@ impl GitkreeApp {
                 let order = stash::Order::Create(worktree, message);
                 self.worker.send(Request::Stash(project, order));
             }
+        }
+    }
+
+    /// The files of a worktree that are not committed: the conflicts, then the other lists.
+    fn worktree_lists(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
+        let worktree = match worktree_of(snap, folder) {
+            None => return,
+            Some(found) => found,
+        };
+        let changes = &worktree.changes;
+        if worktree.rebasing.is_some() && changes.conflicts().is_empty() {
+            all_resolved(ui);
+        }
+        // A change of the index during the hooks would go in the commit
+        let can_stage = !self.is_busy(folder);
+        let lists = [
+            ("Conflicts", Action::Stage, changes.conflicts()),
+            ("Not staged", Action::Stage, changes.not_staged()),
+            ("Staged", Action::Unstage, changes.staged.as_slice()),
+        ];
+        let mut shown = lists
+            .into_iter()
+            .filter(|(_, _, files)| return !files.is_empty())
+            .peekable();
+        let mut clicked = None;
+        while let Some((title, action, files)) = shown.next() {
+            let change_set = match action {
+                Action::Stage => ChangeSet::Unstaged(folder.clone()),
+                Action::Unstage => ChangeSet::Staged(folder.clone()),
+            };
+            let open = self
+                .diff
+                .as_ref()
+                .filter(|diff| return diff.change_set == change_set)
+                .map(|diff| return &diff.file);
+            let list = FileList {
+                action: can_stage.then_some(action),
+                change_set: &change_set,
+                files,
+                // The user resolves the files in conflict one by one
+                has_all: files.iter().all(|file| return !file.kind.is_conflict()),
+                max_height: list_height(ui, files.len(), shown.peek().is_none()),
+                reveals_open: self.reveals_file,
+                title,
+            };
+            let found = file_list(ui, &list, open);
+            clicked = clicked.or_else(|| {
+                return found.map(|click| return (change_set.clone(), action, click));
+            });
         }
         match clicked {
             None => {}
@@ -1794,6 +1997,18 @@ impl GitkreeApp {
                 self.worker.send(Request::Stage(snap.path.clone(), order));
             }
         }
+    }
+
+    /// The worktree that has this branch in the project.
+    fn worktree_with(&self, project: &ProjectPath, branch: &BranchName) -> Option<WorktreePath> {
+        return self
+            .projects
+            .snapshot(project)
+            .or_none()?
+            .worktrees
+            .iter()
+            .find(|worktree| return worktree.branch.as_ref() == Some(branch))
+            .map(|worktree| return worktree.path.clone());
     }
 }
 
@@ -1949,10 +2164,12 @@ struct CommitFiles {
 
 /// A list of files of a change set, with its title and the most height that it takes.
 struct FileList<'files> {
-    /// The button of each row and of the title: none for the files of a commit.
+    /// The button of each row: none for the files of a commit.
     action: Option<Action>,
     change_set: &'files ChangeSet,
     files: &'files [ChangedFile],
+    /// The title has the button that acts on all the files.
+    has_all: bool,
     max_height: f32,
     /// The list brings the open file into the view.
     reveals_open: bool,
@@ -2086,6 +2303,14 @@ fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
     return found;
 }
 
+/// The list of the conflicts of a rebase when it is empty.
+fn all_resolved(ui: &mut egui::Ui) {
+    ui.label(RichText::new("Conflicts (0)").strong());
+    let green = theme::ink(ui.visuals(), theme::GREEN);
+    ui.label(RichText::new("All resolved").color(green));
+    ui.add_space(theme::MEDIUM);
+}
+
 /// What the graph of a project calculated for the last load.
 fn calculated<'app>(
     known: &'app mut HashMap<ProjectPath, Calculated>,
@@ -2099,6 +2324,10 @@ fn calculated<'app>(
 fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
     let (name, color) = match kind {
         ChangeKind::Added => ("Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
+        ChangeKind::Conflicted { has_marks: false } => ("In conflict", theme::AMBER),
+        ChangeKind::Conflicted { has_marks: true } => {
+            ("In conflict, with the marks of git", theme::AMBER)
+        }
         ChangeKind::Deleted => ("Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
         ChangeKind::Modified => ("Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
         ChangeKind::Renamed => ("Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
@@ -2164,6 +2393,7 @@ fn commit_files(
                 action: None,
                 change_set: &commit.range.change_set(),
                 files,
+                has_all: false,
                 max_height: f32::INFINITY,
                 reveals_open,
                 title: "Files",
@@ -2217,6 +2447,27 @@ fn commit_place<'snap>(
         has_staged: !worktree.changes.staged.is_empty(),
         last,
     };
+}
+
+/// What put the conflicts in the files of a worktree. None without a rebase and without a conflict.
+fn conflict_cause<'app>(
+    visuals: &egui::Visuals,
+    snap: &'app RepoSnapshot,
+    stashing: &'app BTreeMap<WorktreePath, Stash>,
+    folder: &WorktreePath,
+) -> Option<Cause<'app>> {
+    let worktree = worktree_of(snap, folder).or_none()?;
+    match &worktree.rebasing {
+        None if worktree.changes.conflicts().is_empty() => return None,
+        None => return Some(stashing.get(folder).map_or(Cause::Unknown, Cause::Stash)),
+        Some(rebase) => {
+            let color = worktree_item(snap, folder).map_or_else(
+                || return visuals.weak_text_color(),
+                |found| return sidebar::dot_color(visuals, snap, found.item.tip),
+            );
+            return Some(Cause::Rebase(rebase, color));
+        }
+    }
 }
 
 /// What the diffs show around the changes.
@@ -2467,7 +2718,7 @@ fn file_list(
     let mut clicked = None;
     ui.horizontal(|line| {
         line.label(RichText::new(format!("{} ({})", list.title, files.len())).strong());
-        let all = list.action.map(|action| {
+        let all = list.action.filter(|_| return list.has_all).map(|action| {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             return line
                 .with_layout(right, |end| {
@@ -2480,7 +2731,7 @@ fn file_list(
         }
     });
     // A file can be in the two lists of a worktree: its rows need their own id in each one
-    ui.push_id(list.change_set, |block| {
+    ui.push_id((list.change_set, list.title), |block| {
         block.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
             .id_salt("files")
@@ -2536,6 +2787,14 @@ fn file_row(
         })
         .response;
     let right = row.rect.right().max(ui.clip_rect().right());
+    match file.kind {
+        ChangeKind::Added
+        | ChangeKind::Conflicted { has_marks: false }
+        | ChangeKind::Deleted
+        | ChangeKind::Modified
+        | ChangeKind::Renamed => {}
+        ChangeKind::Conflicted { has_marks: true } => marks_left(ui, row.rect, color),
+    }
     // The row starts after the button: the later widget takes the click
     let left = button
         .as_ref()
@@ -2624,10 +2883,12 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
                 .all(|oid| return snap.index.contains_key(oid));
         }
         ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
-            return worktree_changes(snap, folder).is_some_and(|changes| {
+            let worktree = worktree_of(snap, folder);
+            return worktree.is_some_and(|found| {
+                let changes = &found.changes;
                 return match change_set {
                     ChangeSet::Commit(_) | ChangeSet::Commits(_) | ChangeSet::Worktree(_) => {
-                        !changes.is_empty()
+                        !changes.is_empty() || found.rebasing.is_some()
                     }
                     ChangeSet::Staged(_) | ChangeSet::Unstaged(_) => {
                         !changes.of(change_set).is_empty()
@@ -2666,22 +2927,30 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
     return button::copy(ui, &text, || return copied_commands(commands)).clicked();
 }
 
-/// The most height of a list of a worktree, from the space that is left. The staged files are under the ones that are
-/// not staged, which take half of the space at most.
-fn list_height(ui: &egui::Ui, changes: &WorktreeStatus, action: Action) -> f32 {
+/// The most height of a list of a worktree, from the space that is left: a list with another one under it takes half of
+/// the space at most.
+fn list_height(ui: &egui::Ui, files: usize, is_last: bool) -> f32 {
     let space = ui.available_height().max(0.0);
     let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
-    if action == Action::Unstage {
+    if is_last {
         return (space - title_h).max(theme::ROW_H);
     }
-    if changes.staged.is_empty() {
-        return f32::INFINITY;
-    }
-    let rows_h =
-        f32::from(u16::try_from(changes.unstaged.len()).unwrap_or(u16::MAX)) * theme::ROW_H;
+    let rows_h = f32::from(u16::try_from(files).unwrap_or(u16::MAX)) * theme::ROW_H;
     // A long path adds a horizontal bar, which takes its own height
     let bar_h = ui.spacing().scroll.allocated_width();
     return (rows_h + bar_h).min((space / 2.0 - title_h).max(theme::ROW_H));
+}
+
+/// Tells, on the right of the row, that the file still has the marks of a conflict. A long path moves it.
+fn marks_left(ui: &egui::Ui, row: egui::Rect, color: Color32) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap("marks left".to_owned(), font, color);
+    let end = ui.clip_rect().right() - theme::SMALL - text.size().x;
+    let left = end.max(row.right() + theme::MEDIUM);
+    let top = row.center().y - text.size().y / 2.0;
+    ui.painter().galley(egui::pos2(left, top), text, color);
 }
 
 /// The ids and the summaries of the marked commits, on some lines at most: a longer list scrolls.
@@ -3089,6 +3358,7 @@ fn uncommitted_rows<'snap>(
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
                 name: &item.name,
+                rebasing: worktree.rebasing.as_ref(),
             });
         })
         .collect();
@@ -3123,11 +3393,7 @@ fn worktree_changes<'snap>(
     snap: &'snap RepoSnapshot,
     folder: &WorktreePath,
 ) -> Option<&'snap WorktreeStatus> {
-    return snap
-        .worktrees
-        .iter()
-        .find(|worktree| return worktree.path == *folder)
-        .map(|worktree| return &worktree.changes);
+    return worktree_of(snap, folder).map(|worktree| return &worktree.changes);
 }
 
 fn worktree_item<'snap>(
@@ -3165,6 +3431,16 @@ fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
                 .on_hover_text(worktree.path.to_string());
         }
     }
+}
+
+fn worktree_of<'snap>(
+    snap: &'snap RepoSnapshot,
+    folder: &WorktreePath,
+) -> Option<&'snap WorktreeInfo> {
+    return snap
+        .worktrees
+        .iter()
+        .find(|worktree| return worktree.path == *folder);
 }
 
 #[cfg(test)]
@@ -3212,6 +3488,8 @@ mod tests {
     use gitkree_core::undo;
 
     use std::slice;
+
+    use gitkree_core::resolve::Rebasing;
 
     use super::*;
     use crate::commit_menu::tests::{
@@ -3634,6 +3912,78 @@ mod tests {
     }
 
     #[test]
+    fn a_rebase_with_a_conflict_goes_from_the_dialog_to_its_end() {
+        let project = ProjectPath::new(SHOP);
+        let cart = WorktreePath::new("/wt/shop-cart");
+        let mut window = window(shop_app(|_| {}));
+        let plan = rebase_plan();
+        let stop = rebase::Stop {
+            commit: "Count the items".to_owned(),
+            files: vec![RepoFilePath::new("cart.rs")],
+            number: 2,
+            total: 3,
+        };
+        let refused = Err(rebase::Refusal::Stopped(stop));
+        receive(
+            &mut window,
+            Response::Rebased(project.clone(), plan.clone(), refused),
+        );
+        assert!(window.has_text("Commit 2 of 3: Count the items"));
+        window.click_text("Rebase anyway");
+        assert!(window.state().data.is_busy(&cart) && !window.has_text("Rebase anyway"));
+        let start = resolve::Order::StartRebase(cart.clone(), plan);
+        let stopped = Ok(Outcome::Stopped(Some(rebasing())));
+        receive(
+            &mut window,
+            Response::Resolved(project.clone(), start, stopped),
+        );
+        receive(
+            &mut window,
+            Response::Loaded(project.clone(), rebase_snapshot(true)),
+        );
+        for text in ["Rebase in progress", "Conflicts (1)", "marks left"] {
+            assert!(window.has_text(text), "{text}: {:#?}", window.painted());
+        }
+        assert!(window.has_text("Rebase in progress (2 / 3)"), "the graph");
+        assert!(!window.has_text("stage all"));
+        window.click_text("Abort");
+        assert!(window.has_text("The branch goes back to its last commit before the rebase."));
+        window.press(egui::Key::Escape);
+        receive(
+            &mut window,
+            Response::Loaded(project.clone(), rebase_snapshot(false)),
+        );
+        assert!(window.has_text("All resolved"), "no file has a change");
+        window.click_text("Continue");
+        assert!(window.state().data.is_busy(&cart));
+        let end = resolve::Order::ContinueRebase(cart.clone());
+        receive(
+            &mut window,
+            Response::Resolved(project, end, Ok(Outcome::Rebased(None))),
+        );
+        assert!(!window.state().data.is_busy(&cart));
+    }
+
+    #[test]
+    fn a_rebase_without_a_worktree_only_tells_the_conflict() {
+        let mut app = shop_app(|snap| snap.worktrees[1].branch = None);
+        let stop = rebase::Stop {
+            commit: "Count".to_owned(),
+            files: vec![RepoFilePath::new("cart.rs")],
+            number: 1,
+            total: 1,
+        };
+        let refused = Err(rebase::Refusal::Stopped(stop));
+        let project = ProjectPath::new(SHOP);
+        app.receive(Response::Rebased(project, rebase_plan(), refused));
+        assert!(app.dialog.is_none());
+        let text = "No rebase of shop-cart: Count has a conflict in: cart.rs. To resolve it, put the branch in a worktree";
+        let mut shown = window(app);
+        shown.run_ok();
+        assert!(shown.has_text(text), "{:#?}", shown.painted());
+    }
+
+    #[test]
     fn a_selected_commit_shows_the_load_the_error_and_the_text_of_its_files() {
         let project = ProjectPath::new("/wt/shop");
         let snap = named_snapshot(&project);
@@ -3730,8 +4080,49 @@ mod tests {
         app.run(&project, ProjectAction::Stash(order));
         let mut shown = window(app);
         shown.run_ok();
-        let text = "\"form\" not applied in repo: wait for the end of the commit or of the stash";
+        let text = "\"form\" not applied in repo: wait for the end of the action in progress";
         assert!(shown.has_text(text));
+    }
+
+    #[test]
+    fn a_stash_with_a_conflict_is_kept_until_the_files_are_resolved() {
+        let project = ProjectPath::new(SHOP);
+        let cart = WorktreePath::new("/wt/shop-cart");
+        let refuse = |app: &mut GitkreeApp| {
+            let order = stash::Order::Apply(cart.clone(), stash("form"));
+            let files = vec![RepoFilePath::new("cart.rs")];
+            let refused = Err(stash::Refusal::Conflict(files));
+            app.receive(Response::Stashed(project.clone(), order, refused));
+        };
+        let mut dirty = shop_app(|snap| {
+            snap.worktrees[1].changes.unstaged = vec![changed_file("other")];
+        });
+        refuse(&mut dirty);
+        assert!(dirty.dialog.is_none(), "an abort would lose the other file");
+        let mut app = shop_app(|_| {});
+        refuse(&mut app);
+        let mut window = window(app);
+        window.run_ok();
+        window.click_text("Apply anyway");
+        let order = resolve::Order::ApplyStash(cart.clone(), stash("form"));
+        let stopped = Ok(Outcome::Stopped(None));
+        receive(
+            &mut window,
+            Response::Resolved(project.clone(), order, stopped),
+        );
+        let mut snap = rebase_snapshot(true);
+        snap.worktrees[1].rebasing = None;
+        receive(&mut window, Response::Loaded(project.clone(), snap));
+        assert!(window.has_text("Stash in progress") && !window.has_text("Continue"));
+        window.click_text("Abort");
+        assert!(window.has_text("The files go back to the last commit. The stash stays."));
+        window.press(egui::Key::Escape);
+        let mut resolved = rebase_snapshot(false);
+        resolved.worktrees[1].rebasing = None;
+        resolved.worktrees[1].changes.staged = vec![changed_file("cart.rs")];
+        receive(&mut window, Response::Loaded(project, resolved));
+        assert!(window.has_text("Uncommitted changes") && window.has_text("Commit"));
+        assert_eq!(window.state().data.stashing, BTreeMap::new());
     }
 
     #[test]
@@ -3802,6 +4193,7 @@ mod tests {
             name: WorktreeName::new("main".to_owned()),
             path: path.main_worktree(),
             prunable: false,
+            rebasing: None,
             versus_main: None,
         }];
         return snap;
@@ -3943,6 +4335,8 @@ mod tests {
             files: None,
             follow: None,
             followed: None,
+            resolving: BTreeSet::new(),
+            stashing: BTreeMap::new(),
             is_typing: false,
             marked: Vec::new(),
             marked_shown: None,
@@ -4178,6 +4572,7 @@ mod tests {
             name: WorktreeName::new("main".to_owned()),
             path: project.main_worktree(),
             prunable: false,
+            rebasing: None,
             versus_main: None,
         };
         snap.worktrees = vec![main];
@@ -4280,26 +4675,17 @@ mod tests {
 
     #[test]
     fn list_height_leaves_space_for_the_staged_files() {
-        let changes = |unstaged: usize, staged: usize| {
-            return WorktreeStatus {
-                staged: vec![changed_file("a"); staged],
-                unstaged: vec![changed_file("a"); unstaged],
-            };
-        };
         paint(WINDOW, (), |ui, ()| {
             let bar_h = ui.spacing().scroll.allocated_width();
-            let height = |status: &WorktreeStatus, action: Action| {
-                return list_height(ui, status, action);
-            };
             let space = ui.available_height();
             let title_h = theme::ROW_H + ui.spacing().item_spacing.y * 2.0;
-            assert!(height(&changes(2, 0), Action::Stage).is_infinite());
-            assert!(height(&changes(2, 1), Action::Unstage) < space);
+            let last = list_height(ui, 2, true);
+            assert!((last - (space - title_h)).abs() < 0.01, "{last}");
             for (unstaged, expected) in [
                 (2, 2.0 * theme::ROW_H + bar_h),
                 (1000, space / 2.0 - title_h),
             ] {
-                let found = height(&changes(unstaged, 1), Action::Stage);
+                let found = list_height(ui, unstaged, false);
                 assert!((found - expected).abs() < 0.01, "{found} {expected}");
             }
         });
@@ -4312,6 +4698,55 @@ mod tests {
         snap.path = path.clone();
         snap.graph.rows = vec![graph::Row::default(); snap.commits.len()];
         return snap;
+    }
+
+    fn rebase_plan() -> Plan {
+        return Plan {
+            branch: branch_name("shop-cart"),
+            onto: ref_name("refs/heads/shop"),
+            onto_tip: Oid::from_bytes(&[6; 20]).unwrap(),
+            pushed: 0,
+            skipped: Vec::new(),
+            tip: Oid::from_bytes(&[4; 20]).unwrap(),
+            written: vec!["Count the items".to_owned()],
+        };
+    }
+
+    /// The project `shop` during a rebase of `shop-cart`.
+    fn rebase_snapshot(has_conflict: bool) -> Box<RepoSnapshot> {
+        let app = shop_app(|snap| {
+            let cart = &mut snap.worktrees[1];
+            cart.branch = None;
+            cart.rebasing = Some(rebasing());
+            if has_conflict {
+                let mut file = changed_file("cart.rs");
+                file.kind = ChangeKind::Conflicted { has_marks: true };
+                cart.changes.unstaged = vec![file];
+            }
+            snap.graph.rows.push(graph::Row::default());
+            snap.uncommitted = vec![Uncommitted {
+                line_end: RowIndex::new(1),
+                worktree: WorktreeIndex::new(1),
+            }];
+        });
+        let snap = app.projects.snapshot(&ProjectPath::new(SHOP)).cloned();
+        drop(app);
+        return Box::new(Rc::into_inner(snap.unwrap()).unwrap());
+    }
+
+    fn rebasing() -> Rebasing {
+        return Rebasing {
+            branch: Some(branch_name("shop-cart")),
+            commit: Some("Count the items".to_owned()),
+            number: 2,
+            onto: "shop".to_owned(),
+            total: 3,
+        };
+    }
+
+    fn receive(window: &mut Harness<'_, Tested<GitkreeApp, ()>>, response: Response) {
+        window.state_mut().data.receive(response);
+        window.run_ok();
     }
 
     #[test]
@@ -4512,6 +4947,7 @@ mod tests {
                     name: WorktreeName::new(folder.to_owned()),
                     path: WorktreePath::new(folder),
                     prunable: false,
+                    rebasing: None,
                     versus_main: None,
                 };
             })

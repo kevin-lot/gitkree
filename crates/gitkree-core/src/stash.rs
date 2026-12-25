@@ -111,6 +111,8 @@ pub enum Refusal {
     /// The list of the staged files does not have it.
     #[error("the submodule {0} is staged, and gitkree does not show it: stash with git")]
     Submodule(RepoFilePath),
+    #[error("the worktree has changes that are not committed")]
+    Uncommitted,
 }
 
 /// A stash, in the words of `git stash list`.
@@ -143,6 +145,27 @@ struct Contents {
 struct Title {
     branch: Option<BranchName>,
     name: String,
+}
+
+/// Applies a stash that has a conflict: `git` puts its marks in the files. The worktree must have no change, so that the
+/// user can put it back.
+pub(crate) fn apply_anyway(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+    let repo = git::open(worktree).or_error()?;
+    refuse_operation(&repo).or_error()?;
+    if !changes::uncommitted_files(worktree).or_error()?.is_empty() {
+        return Err(Refusal::Uncommitted);
+    }
+    let commit = repo.find_commit(stash).map_err(Refusal::Git).or_error()?;
+    let mut index = repo.index().map_err(Refusal::Git).or_error()?;
+    let contents = contents(&repo, &commit).map_err(Refusal::Git).or_error()?;
+    refuse_overwrite(worktree, &contents, &index).or_error()?;
+    let result = run_apply(&repo, stash);
+    index.read(true).map_err(Refusal::Git).or_error()?;
+    // `git` ends with an error at a conflict
+    if index.has_conflicts() {
+        return Ok(());
+    }
+    return result;
 }
 
 /// The stashes of the repository, the last one first.
@@ -191,12 +214,7 @@ fn apply(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
     refuse_conflict(&repo, &commit, &mut index).or_error()?;
     let contents = contents(&repo, &commit).map_err(Refusal::Git).or_error()?;
     refuse_overwrite(worktree, &contents, &index).or_error()?;
-    let id = stash.to_string();
-    let mut command = command(&repo);
-    command
-        .args(APPLY_CONFIG)
-        .args(["stash", "apply", "--quiet", &id]);
-    return run_git(&mut command, "git stash apply failed, without a message");
+    return run_apply(&repo, stash);
 }
 
 /// The app has no terminal: a filter such as Git LFS must fail and not ask.
@@ -437,6 +455,15 @@ fn refuse_overwrite(
         return Ok(());
     }
     return Err(Refusal::Exists(in_the_way));
+}
+
+fn run_apply(repo: &Repository, stash: Oid) -> Result<(), Refusal> {
+    let id = stash.to_string();
+    let mut command = command(repo);
+    command
+        .args(APPLY_CONFIG)
+        .args(["stash", "apply", "--quiet", &id]);
+    return run_git(&mut command, "git stash apply failed, without a message");
 }
 
 /// Runs a command. `default` is the reason when `git` writes nothing.

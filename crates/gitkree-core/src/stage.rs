@@ -36,7 +36,7 @@ pub enum Action {
 /// The files of an order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Files {
-    /// All the files of the list: the unstaged files to stage, or the staged files to unstage.
+    /// All the files of the list: the unstaged files to stage, without the conflicts, or the staged files to unstage.
     All,
     One(ChangedFile),
 }
@@ -106,7 +106,14 @@ fn files_of(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
 fn listed(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
     let status = changes::uncommitted_files(&order.worktree).or_error()?;
     match order.action {
-        Action::Stage => return Ok(status.unstaged),
+        // The user resolves the files in conflict one by one
+        Action::Stage => {
+            return Ok(status
+                .unstaged
+                .into_iter()
+                .filter(|file| return !file.kind.is_conflict())
+                .collect());
+        }
         Action::Unstage => return Ok(status.staged),
     }
 }
