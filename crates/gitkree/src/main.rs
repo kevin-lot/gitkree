@@ -5,6 +5,7 @@ mod action;
 mod app;
 mod blame_column;
 mod button;
+mod change_marks;
 mod commit_form;
 mod commit_line;
 mod commit_menu;
