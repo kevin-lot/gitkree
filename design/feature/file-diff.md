@@ -16,6 +16,7 @@ or a second click hides the diff: the file stays selected, and the graph comes b
 - When there is no text to show, a message tells why: a binary file, an empty file, a new type, a file that is too
   large…
 - There are no syntax colors.
+- The scroll bar has a soft [mark](#marks-of-the-scroll-bar) at the place of each change.
 
 ### Buttons
 The app keeps each choice for the other files, and after a restart.
@@ -31,6 +32,16 @@ The person shows the [commit of each line](#commit-of-each-line): the app also k
 [history of the file](#history-of-the-file), which does not stay open after a restart.
 
 In a narrow window, the buttons go under the name of the file.
+
+### Marks of the scroll bar
+The marks tell where the changes are in a long diff, above all with "All the file".
+
+- The deleted lines are on the left of the bar in red, and the added ones on the right in green. A moved line is gray
+  when the diff shows it in gray.
+- A click on a mark goes to its change.
+- A short change has a mark of 3 px at least. Changes that are very near are one mark.
+- The marks are on the two sides of the bar: the handle stays visible between them.
+- A new or a deleted file has no mark: all its lines change. A diff that fits on the screen has no bar.
 
 ### History of the file
 The clock shows the commits that change the file, above its diff: title, author and age, the last one first.

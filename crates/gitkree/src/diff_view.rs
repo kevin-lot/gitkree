@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use eframe::egui::scroll_area::ScrollAreaOutput;
 use eframe::egui::text::{
     LayoutJob,
     TextFormat,
@@ -37,12 +38,17 @@ use crate::blame_column::{
     Column,
     FileBlame,
 };
+use crate::change_marks::{
+    self,
+    ChangeMarks,
+};
 use crate::theme;
 
-const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
+pub(crate) const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
+pub(crate) const DELETED: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
+
 /// The mark of a line that ends with CRLF, as in git.
 const CRLF_MARK: &str = "^M";
-const DELETED: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
 /// The characters after the text, for the CRLF mark and a space.
 const END_CHARS: f32 = 3.0;
 const FONT: FontId = FontId::monospace(13.0);
@@ -86,8 +92,12 @@ pub(crate) struct DiffText {
     diff: FileDiff,
     /// The rows of the split mode.
     split: Vec<SplitRow>,
+    /// The marks of the scroll bar in the split mode.
+    split_marks: ChangeMarks,
     /// The characters of the longest title of a hunk.
     title_columns: usize,
+    /// The marks of the scroll bar in the unified mode.
+    unified_marks: ChangeMarks,
 }
 
 impl DiffText {
@@ -111,11 +121,19 @@ impl DiffText {
             .partition::<Vec<_>, _>(|line| return line.kind == LineKind::Hunk);
         let (columns, title_columns) = (longest(&texts), longest(&titles));
         let split = split_rows(lines);
+        let at = |index: Option<usize>| return lines.get(index.or_none()?);
+        let split_marks = ChangeMarks::new(
+            split.iter().map(|row| return at(row.old)),
+            split.iter().map(|row| return at(row.new)),
+        );
+        let unified_marks = ChangeMarks::new(lines.iter().map(Some), lines.iter().map(Some));
         return Self {
             columns,
             diff,
             split,
+            split_marks,
             title_columns,
+            unified_marks,
         };
     }
 
@@ -168,8 +186,10 @@ impl DiffText {
         let column_w = column.as_ref().map_or(0.0, |_| return blame_column::WIDTH);
         let mut clicked = None;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let area = egui::ScrollArea::both().auto_shrink([false, false]);
-        match look.mode {
+        ui.spacing_mut().scroll.bar_width = change_marks::BAR_W;
+        let area =
+            change_marks::follow_click(ui, egui::ScrollArea::both().auto_shrink([false, false]));
+        let shown = match look.mode {
             DiffMode::Split => {
                 let left = ui.cursor().left() + column_w;
                 area.show_rows(ui, ROW_H, self.split.len(), |list, range| {
@@ -183,34 +203,45 @@ impl DiffText {
                     };
                     let width = column_w + view.row_width(text_width, title_width);
                     clicked = view.show(list, &self.split, range, width);
-                });
+                })
             }
-            DiffMode::Unified => {
-                area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
-                    let texts_w = MARGIN_CHARS * char_width + text_width.max(title_width);
-                    let width = (column_w + texts_w).max(list.available_width());
-                    for (at, line) in text
-                        .lines
-                        .iter()
-                        .enumerate()
-                        .take(range.end)
-                        .skip(range.start)
-                    {
-                        let size = Vec2::new(width, ROW_H);
-                        let (rect, _) = list.allocate_exact_size(size, Sense::hover());
-                        let middle = rect.left() + column_w;
-                        let author = rect.with_max_x(middle);
-                        let chosen = column
-                            .as_ref()
-                            .and_then(|shown| return shown.show(list, author, at, range.start));
-                        clicked = clicked.take().or(chosen);
-                        let colors = LineLook::new(list.visuals(), line, look.dims_moved);
-                        line_row(list, rect.with_min_x(middle), line, &colors, char_width);
-                    }
-                });
-            }
-        }
+            DiffMode::Unified => area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
+                let texts_w = MARGIN_CHARS * char_width + text_width.max(title_width);
+                let width = (column_w + texts_w).max(list.available_width());
+                for (at, line) in text
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .take(range.end)
+                    .skip(range.start)
+                {
+                    let size = Vec2::new(width, ROW_H);
+                    let (rect, _) = list.allocate_exact_size(size, Sense::hover());
+                    let middle = rect.left() + column_w;
+                    let author = rect.with_max_x(middle);
+                    let chosen = column
+                        .as_ref()
+                        .and_then(|shown| return shown.show(list, author, at, range.start));
+                    clicked = clicked.take().or(chosen);
+                    let colors = LineLook::new(list.visuals(), line, look.dims_moved);
+                    line_row(list, rect.with_min_x(middle), line, &colors, char_width);
+                }
+            }),
+        };
+        self.show_marks(ui, look, &shown);
         return clicked;
+    }
+
+    /// Marks the changes in the scroll bar. A new or a deleted file has no mark: all its lines change.
+    fn show_marks(&self, ui: &egui::Ui, look: &DiffLook<'_>, area: &ScrollAreaOutput<()>) {
+        if matches!(look.kind, ChangeKind::Added | ChangeKind::Deleted) {
+            return;
+        }
+        let marks = match look.mode {
+            DiffMode::Split => &self.split_marks,
+            DiffMode::Unified => &self.unified_marks,
+        };
+        marks.show(ui, area, look.dims_moved);
     }
 }
 
@@ -512,11 +543,76 @@ fn split_rows(lines: &[Line]) -> Vec<SplitRow> {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::file_diff::TextDiff;
+
     use super::*;
+    use crate::commit_menu;
     use crate::screen::{
+        Screen as _,
         WINDOW,
         paint,
     };
+
+    #[test]
+    fn a_click_on_a_mark_shows_its_change_and_a_new_file_has_no_mark() {
+        let line = |text: String, kind: LineKind| {
+            return Line {
+                changed: Vec::new(),
+                has_crlf_mark: false,
+                is_moved: false,
+                kind,
+                new_number: None,
+                old_number: None,
+                text,
+            };
+        };
+        let long = |count: u16, changed: usize| {
+            let mut lines: Vec<Line> = (0..count)
+                .map(|at| return line(format!("line {at}"), LineKind::Context))
+                .collect();
+            lines[changed] = line("changed".to_owned(), LineKind::Added);
+            let is_cut = false;
+            return DiffText::new(FileDiff::Text(TextDiff { is_cut, lines }));
+        };
+        let snap = commit_menu::tests::snapshot();
+        for diff in [long(400, 300), long(20_000, 17_000), long(20_000, 19_999)] {
+            for mode in [DiffMode::Split, DiffMode::Unified] {
+                for kind in [ChangeKind::Modified, ChangeKind::Added] {
+                    let mut window = paint(WINDOW, (), |ui, ()| {
+                        let look = DiffLook {
+                            blame: None,
+                            dims_moved: false,
+                            kind,
+                            mode,
+                            snap: &snap,
+                        };
+                        diff.show(ui, &look);
+                    });
+                    let bar_left = WINDOW.x - change_marks::BAR_W;
+                    let mark = window.output().shapes.iter().find_map(|clipped| {
+                        #[expect(clippy::wildcard_enum_match_arm, reason = "only a mark is a rect")]
+                        match &clipped.shape {
+                            egui::Shape::Rect(back)
+                                if back.rect.left() >= bar_left && back.rect.height() < 10.0 =>
+                            {
+                                return Some(back.rect.center());
+                            }
+                            _ => return None,
+                        }
+                    });
+                    assert_eq!(mark.is_some(), kind == ChangeKind::Modified, "{mode:?}");
+                    assert!(!window.has_text("changed"));
+                    match mark {
+                        None => {}
+                        Some(place) => {
+                            window.click_at(place);
+                            assert!(window.has_text("changed"), "{mode:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn column_count_gives_the_width_of_a_tab_and_of_an_emoji() {
