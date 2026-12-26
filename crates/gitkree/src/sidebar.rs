@@ -232,7 +232,7 @@ struct Slot<'snap> {
 
 /// The place of the title of a section, from one side of the sidebar to the other.
 struct Title {
-    /// Between the background and the name: the background of a drop.
+    /// Under the name: the background of a drop.
     back: ShapeIdx,
     rect: egui::Rect,
 }
@@ -910,7 +910,7 @@ fn rows_frame() -> egui::Frame {
 
 /// The title of a section of branches. Gives its place.
 fn section_title(ui: &mut egui::Ui, name: &str) -> Title {
-    let title = title_band(ui);
+    let title = title_place(ui);
     let color = ui.visuals().weak_text_color();
     title_name(ui, &title, name, color, TITLE_GAP);
     return title;
@@ -973,7 +973,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
     let is_moved = kind
         .as_ref()
         .is_some_and(|kind| return is_dragged(ui, snap, kind));
-    let title = title_band(ui);
+    let title = title_place(ui);
     let button = title_button(ui, &folder, prune_badge(worktree), title.rect);
     let label = offer.as_ref().map(|found| return found.label);
     let end = title_end(
@@ -1164,17 +1164,6 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
     return galley.size().x;
 }
 
-/// Draws the background of a title, and keeps the place of its name.
-fn title_band(ui: &mut egui::Ui) -> Title {
-    let size = egui::vec2(ui.available_width(), theme::ROW_H);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0, theme::band(ui.visuals()));
-    return Title {
-        back: ui.painter().add(egui::Shape::Noop),
-        rect,
-    };
-}
-
 /// Draws a badge at the end of a title.
 fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect) -> TitleButton {
     let badge = match badge {
@@ -1285,6 +1274,16 @@ fn title_name(
     let mut line = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(layout));
     let text = RichText::new(name).size(BADGE_FONT).color(color);
     return line.add(egui::Label::new(text).selectable(false).truncate());
+}
+
+/// Keeps the place of a title. It has no background: only the titles of the projects have one.
+fn title_place(ui: &mut egui::Ui) -> Title {
+    let size = egui::vec2(ui.available_width(), theme::ROW_H);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    return Title {
+        back: ui.painter().add(egui::Shape::Noop),
+        rect,
+    };
 }
 
 /// The width that the title of a section needs, without the margins of the rows.
@@ -1976,7 +1975,7 @@ mod tests {
                 })
                 .count();
         };
-        assert_eq!(fills(&window), 1, "a click does nothing");
+        assert_eq!(fills(&window), 0, "a click does nothing");
         window.drag_at(origin);
         window.run();
         let pressed = drag::current(&window.ctx, &snap);
@@ -1985,7 +1984,7 @@ mod tests {
         let kind = drag::current(&window.ctx, &snap).map(|thing| return thing.kind.clone());
         assert_eq!(kind, Some(DragKind::Origin));
         assert!(window.has_text(DRAGGED));
-        assert_eq!(fills(&window), 1, "only the background of the title");
+        assert_eq!(fills(&window), 0, "only the pointer shows the drag");
     }
 
     fn window(snap: RepoSnapshot) -> Harness<'static, Tested<RepoSnapshot, ProjectAction>> {

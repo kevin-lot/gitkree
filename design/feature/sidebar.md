@@ -11,8 +11,10 @@ become visible.
 
 ### Projects
 - The sidebar is an accordion: a click on the title of a project opens it, and closes the others.
-- The title of the open project has a soft blue background, and the button ["fetch"](remotes.md#fetch) on its right. A
-  project with an error has a title in the error color.
+- The title of a project has a background: blue for the open project, gray for the others. The titles of the sections
+  have none, so that a project stands out more than a worktree.
+- The open project has the button ["fetch"](remotes.md#fetch) on the right of its title. A project with an error has a
+  title in the error color.
 - "Add repository…" and the gear are at the top, and stay there when the list scrolls.
 - A drag of the title of a project changes the order of the projects.
 - The word "remove" shows on the title of the open project under the pointer: the project leaves the list, and its

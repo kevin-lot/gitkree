@@ -131,7 +131,7 @@ impl<'text> EndButtons<'text> {
                 choice = Some(EndChoice::Cancel);
             }
             if self.is_busy {
-                line.spinner();
+                spinner(line);
             }
             line.with_layout(egui::Layout::left_to_right(egui::Align::Center), left);
         });
@@ -220,6 +220,57 @@ pub(crate) struct OtherButton<'text> {
     pub text: &'text str,
 }
 
+/// A button without a frame that starts a long work. Its icon becomes a spinner during the work: the text does not move.
+pub(crate) struct WorkButton<'text> {
+    pub color: Color32,
+    pub height: f32,
+    pub icon: &'static str,
+    /// The work is in progress: a click does nothing.
+    pub is_busy: bool,
+    pub text: &'text str,
+}
+
+impl WorkButton<'_> {
+    pub(crate) fn show(self, ui: &mut egui::Ui) -> egui::Response {
+        let Self {
+            color,
+            height,
+            icon,
+            is_busy,
+            text,
+        } = self;
+        let place = egui::IdSalt::new("icon of the work");
+        let icon_size = egui::Vec2::splat(ICON_FONT);
+        let words = RichText::new(text).size(FONT).color(color);
+        let button = egui::Button::new((egui::Atom::custom(place, icon_size), words))
+            .frame_when_inactive(false)
+            .min_size(egui::vec2(0.0, height));
+        if !is_busy {
+            let shown = button.atom_ui(ui);
+            let rect = shown.rect(place).unwrap_or(shown.response.rect);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                icon,
+                egui::FontId::proportional(LINK_ICON_FONT),
+                color,
+            );
+            return shown.response;
+        }
+        // Without a click, egui gives it the frame of a text: hidden, with its width, so that the text does not move
+        let line_w = ui.visuals().widgets.noninteractive.bg_stroke.width;
+        let shown = button
+            .fill(Color32::TRANSPARENT)
+            .sense(egui::Sense::hover())
+            .stroke(egui::Stroke::new(line_w, Color32::TRANSPARENT))
+            .atom_ui(ui);
+        let rect = shown.rect(place).unwrap_or(shown.response.rect);
+        ui.new_child(egui::UiBuilder::new().max_rect(rect))
+            .add(egui::Spinner::new().size(ICON_FONT).color(color));
+        return shown.response;
+    }
+}
+
 /// The background and the text of a drop button.
 struct DropColors {
     fill: Color32,
@@ -287,6 +338,11 @@ pub(crate) fn normal(text: impl Into<RichText>) -> egui::Button<'static> {
 pub(crate) fn quiet(text: &str, color: Color32) -> egui::Button<'static> {
     return egui::Button::new(RichText::new(text).size(FONT).color(color))
         .frame_when_inactive(false);
+}
+
+/// Shows that a work is in progress, with the size of an icon.
+pub(crate) fn spinner(ui: &mut egui::Ui) -> egui::Response {
+    return ui.add(egui::Spinner::new().size(ICON_FONT));
 }
 
 /// The width of a drop button that is as wide as its text.
@@ -374,6 +430,7 @@ fn link_icon_width(icon: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable as _;
 
     use super::*;
     use crate::screen::{
@@ -475,6 +532,15 @@ mod tests {
             window.press(egui::Key::Tab);
             assert_eq!(lines(&window), rows, "the focus");
         }
+    }
+
+    #[test]
+    fn spinner_has_the_size_of_an_icon() {
+        let window = paint(WINDOW, (), |ui, ()| {
+            spinner(ui);
+        });
+        let shown = window.get_by_role(egui::Role::ProgressIndicator);
+        assert_eq!(shown.rect().size(), egui::Vec2::splat(ICON_FONT));
     }
 
     #[test]
