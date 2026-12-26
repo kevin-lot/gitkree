@@ -9,6 +9,7 @@ use eframe::egui::{
     Color32,
     Rangef,
     Rect,
+    ScrollArea,
 };
 use gitkree_core::file_diff::{
     Line,
@@ -58,7 +59,8 @@ impl ChangeMarks {
         return Self { count, marks };
     }
 
-    /// Draws the marks over the vertical bar of `area`. A diff that is not longer than the screen has no bar.
+    /// Draws the marks over the vertical bar of `area`, and goes to the change of a clicked mark. A diff that is not
+    /// longer than the screen has no bar.
     pub(crate) fn show<R>(&self, ui: &egui::Ui, area: &ScrollAreaOutput<R>, dims_moved: bool) {
         let inside = area.inner_rect;
         if area.content_size.y <= inside.height() {
@@ -76,6 +78,23 @@ impl ChangeMarks {
                 .with_max_y(bar.top() + place.y.max);
             let color = mark_color(ui.visuals(), &place).gamma_multiply(STRENGTH);
             ui.painter().rect_filled(shown, 0, color);
+        }
+        // In a long diff, a pixel of the bar is a lot of rows: the bar alone misses the change
+        let is_clicked = ui.rect_contains_pointer(bar)
+            && ui.input(|input| return input.pointer.primary_clicked());
+        let pointer = ui.input(|input| return input.pointer.interact_pos());
+        let row = pointer.filter(|_| return is_clicked).and_then(|place| {
+            return self.row_at(place.y - bar.top(), bar.height(), dims_moved);
+        });
+        match row {
+            None => {}
+            Some(row) => {
+                let row_h = area.content_size.y / rows_f32(self.count).max(1.0);
+                let highest = area.content_size.y - inside.height();
+                let offset = ((row + 0.5) * row_h - inside.height() / 2.0).clamp(0.0, highest);
+                ui.data_mut(|data| return data.insert_temp(clicked_id(ui), offset));
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -104,6 +123,24 @@ impl ChangeMarks {
         }
         return places;
     }
+
+    /// The changed row that is the nearest to a place in the bar. A place without a mark gives none.
+    fn row_at(&self, y: f32, height: f32, dims_moved: bool) -> Option<f32> {
+        let is_mark = self
+            .places(height, dims_moved)
+            .iter()
+            .any(|place| return place.y.contains(y));
+        let row = y / height * rows_f32(self.count);
+        return self
+            .marks
+            .iter()
+            .filter(|_| return is_mark)
+            .map(|mark| {
+                let last = rows_f32(mark.rows.end) - 1.0;
+                return row.clamp(rows_f32(mark.rows.start), last);
+            })
+            .min_by(|one, other| return (one - row).abs().total_cmp(&(other - row).abs()));
+    }
 }
 
 /// The side of a mark in the bar.
@@ -121,6 +158,19 @@ struct Place {
     side: Side,
     /// From the top of the bar.
     y: Rangef,
+}
+
+/// The area of a diff, at the change of the mark that the user clicked in the frame before.
+pub(crate) fn follow_click(ui: &egui::Ui, area: ScrollArea) -> ScrollArea {
+    match ui.data_mut(|data| return data.remove_temp::<f32>(clicked_id(ui))) {
+        None => return area,
+        Some(offset) => return area.vertical_scroll_offset(offset),
+    }
+}
+
+/// The offset that a click on a mark asks for the next frame.
+fn clicked_id(ui: &egui::Ui) -> egui::Id {
+    return ui.scope_id().with("clicked mark");
 }
 
 fn mark_color(visuals: &egui::Visuals, place: &Place) -> Color32 {
@@ -230,6 +280,17 @@ mod tests {
             ],
             "a short mark has the lowest height"
         );
+    }
+
+    #[test]
+    fn row_at_gives_the_nearest_change_of_a_mark() {
+        let mut lines = vec![line(LineKind::Context, false); 10_000];
+        for row in [5_000, 5_020] {
+            lines[row].kind = LineKind::Added;
+        }
+        let marks = unified(&lines);
+        let rows = [50.0, 50.2, 10.0].map(|y| return marks.row_at(y, 100.0, false));
+        assert_eq!(rows, [Some(5_000.0), Some(5_020.0), None]);
     }
 
     fn unified(lines: &[Line]) -> ChangeMarks {

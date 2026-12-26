@@ -187,7 +187,8 @@ impl DiffText {
         let mut clicked = None;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.spacing_mut().scroll.bar_width = change_marks::BAR_W;
-        let area = egui::ScrollArea::both().auto_shrink([false, false]);
+        let area =
+            change_marks::follow_click(ui, egui::ScrollArea::both().auto_shrink([false, false]));
         let shown = match look.mode {
             DiffMode::Split => {
                 let left = ui.cursor().left() + column_w;
@@ -565,46 +566,48 @@ mod tests {
                 text,
             };
         };
-        let mut lines: Vec<Line> = (0..400_u16)
-            .map(|at| return line(format!("line {at}"), LineKind::Context))
-            .collect();
-        lines[300] = line("changed".to_owned(), LineKind::Added);
-        let diff = DiffText::new(FileDiff::Text(TextDiff {
-            is_cut: false,
-            lines,
-        }));
+        let long = |count: u16, changed: usize| {
+            let mut lines: Vec<Line> = (0..count)
+                .map(|at| return line(format!("line {at}"), LineKind::Context))
+                .collect();
+            lines[changed] = line("changed".to_owned(), LineKind::Added);
+            let is_cut = false;
+            return DiffText::new(FileDiff::Text(TextDiff { is_cut, lines }));
+        };
         let snap = commit_menu::tests::snapshot();
-        for mode in [DiffMode::Split, DiffMode::Unified] {
-            for kind in [ChangeKind::Modified, ChangeKind::Added] {
-                let mut window = paint(WINDOW, (), |ui, ()| {
-                    let look = DiffLook {
-                        blame: None,
-                        dims_moved: false,
-                        kind,
-                        mode,
-                        snap: &snap,
-                    };
-                    diff.show(ui, &look);
-                });
-                let bar_left = WINDOW.x - change_marks::BAR_W;
-                let mark = window.output().shapes.iter().find_map(|clipped| {
-                    #[expect(clippy::wildcard_enum_match_arm, reason = "only a mark is a rect")]
-                    match &clipped.shape {
-                        egui::Shape::Rect(back)
-                            if back.rect.left() >= bar_left && back.rect.height() < 10.0 =>
-                        {
-                            return Some(back.rect.center());
+        for diff in [long(400, 300), long(20_000, 17_000), long(20_000, 19_999)] {
+            for mode in [DiffMode::Split, DiffMode::Unified] {
+                for kind in [ChangeKind::Modified, ChangeKind::Added] {
+                    let mut window = paint(WINDOW, (), |ui, ()| {
+                        let look = DiffLook {
+                            blame: None,
+                            dims_moved: false,
+                            kind,
+                            mode,
+                            snap: &snap,
+                        };
+                        diff.show(ui, &look);
+                    });
+                    let bar_left = WINDOW.x - change_marks::BAR_W;
+                    let mark = window.output().shapes.iter().find_map(|clipped| {
+                        #[expect(clippy::wildcard_enum_match_arm, reason = "only a mark is a rect")]
+                        match &clipped.shape {
+                            egui::Shape::Rect(back)
+                                if back.rect.left() >= bar_left && back.rect.height() < 10.0 =>
+                            {
+                                return Some(back.rect.center());
+                            }
+                            _ => return None,
                         }
-                        _ => return None,
-                    }
-                });
-                assert_eq!(mark.is_some(), kind == ChangeKind::Modified, "{mode:?}");
-                assert!(!window.has_text("changed"));
-                match mark {
-                    None => {}
-                    Some(place) => {
-                        window.click_at(place);
-                        assert!(window.has_text("changed"), "{mode:?}");
+                    });
+                    assert_eq!(mark.is_some(), kind == ChangeKind::Modified, "{mode:?}");
+                    assert!(!window.has_text("changed"));
+                    match mark {
+                        None => {}
+                        Some(place) => {
+                            window.click_at(place);
+                            assert!(window.has_text("changed"), "{mode:?}");
+                        }
                     }
                 }
             }
