@@ -52,6 +52,7 @@ use crate::button::{
     CopyText,
     Hint,
     Link,
+    WorkButton,
 };
 use crate::commit_form::{
     Asked,
@@ -94,7 +95,6 @@ use crate::notifications::{
     Notifications,
 };
 use crate::options_dialog::{
-    Example,
     Options,
     OptionsDialog,
 };
@@ -243,8 +243,6 @@ const DETAIL_W: f32 = 80.0;
 const DIFF_TITLE_MIN_W: f32 = 80.0;
 /// The width of the buttons of the diff on one line.
 const DIFF_TOOLS_W: f32 = 336.0;
-/// The width of the button that fetches a project.
-const FETCH_W: f32 = 80.0;
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
@@ -604,13 +602,6 @@ impl GitkreeApp {
             None => {}
             Some(action) => self.run(&project, action),
         }
-    }
-
-    /// The branch and the project of the example in the options.
-    fn example(&self) -> Example {
-        return self
-            .active_snapshot()
-            .map_or_default(|snap| return Example::of(&snap));
     }
 
     /// Ends the change of a message. A refused change keeps the text of the user.
@@ -2068,7 +2059,7 @@ impl GitkreeApp {
                 end.add_space(theme::SMALL);
                 let gear = button::icon(end, icons::OPTIONS, false);
                 if gear.on_hover_text("Options").clicked() {
-                    let dialog = OptionsDialog::new(&self.saved.options, self.example());
+                    let dialog = OptionsDialog::new(&self.saved.options);
                     self.dialog = Some(Dialog::Options(Window::new(dialog)));
                 }
             });
@@ -3167,24 +3158,27 @@ fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadErr
     });
 }
 
-/// Shows the button that fetches the remotes, and tells if the user clicks it. A spinner replaces it during
-/// a fetch, with the same width.
+/// Shows the button that fetches the remotes, and tells if the user clicks it.
 fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
-    let size = [FETCH_W, theme::TITLE_H];
-    if is_fetching {
-        ui.add_sized(size, egui::Spinner::new())
-            .on_hover_text("git fetch is in progress");
-        return false;
-    }
-    // The color of the name, on the same background
-    let color = ui.visuals().selection.stroke.color;
-    return ui
-        .add_sized(
-            size,
-            button::quiet(&format!("{} fetch", icons::FETCH), color),
-        )
-        .on_hover_text("git fetch --all --prune")
+    let fetch = WorkButton {
+        // The color of the name, on the same background
+        color: ui.visuals().selection.stroke.color,
+        height: theme::TITLE_H,
+        icon: icons::FETCH,
+        is_busy: is_fetching,
+        text: "fetch",
+    };
+    return fetch
+        .show(ui)
+        .on_hover_text(fetch_hint(is_fetching))
         .clicked();
+}
+
+const fn fetch_hint(is_fetching: bool) -> &'static str {
+    if is_fetching {
+        return "git fetch is in progress";
+    }
+    return "git fetch --all --prune";
 }
 
 /// Shows the files of a change set, and gives the one that the user clicks. Only the visible rows are
@@ -3676,7 +3670,7 @@ fn project_body(
         None | Some(Loaded::Loading) => {
             sidebar::section(ui, |part| {
                 part.horizontal(|line| {
-                    line.spinner();
+                    button::spinner(line);
                     line.label("Loading…");
                 });
             });
@@ -3704,16 +3698,13 @@ fn project_card(
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_fetching: bool,
 ) -> ProjectCard {
-    let band = Frame::new().fill(ui.visuals().selection.bg_fill);
     let shown = Frame::new()
         .fill(ui.visuals().window_fill)
         .show(ui, |card| {
             card.spacing_mut().item_spacing.y = 0.0;
-            let title = band.show(card, |line| {
-                return project_title(line, project, state, true, is_fetching);
-            });
+            let title = project_title(card, project, state, true, is_fetching);
             return ProjectCard {
-                action: project_body(card, state).or(title.inner),
+                action: project_body(card, state).or(title),
                 drop_place: drop_place(card, state),
             };
         });
@@ -3783,9 +3774,12 @@ fn project_title(
         .filter(|_| return is_active)
         .map(|snap| return &snap.settings.remotes);
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
+    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
+    ui.painter()
+        .rect_filled(rect, 0, title_fill(ui.visuals(), is_active));
     // From the right: the name takes the width that the buttons leave
     let layout = egui::Layout::right_to_left(egui::Align::Center);
-    return ui
+    let action = ui
         .allocate_ui_with_layout(size, layout, |line| {
             let is_pointed = line.rect_contains_pointer(line.max_rect());
             let has_remote = remotes.is_some_and(|names| return !names.is_empty());
@@ -3808,6 +3802,10 @@ fn project_title(
                 .or(remove);
         })
         .inner;
+    // Two closed projects have the same background
+    let gap = Stroke::new(1.0, ui.visuals().panel_fill);
+    ui.painter().hline(rect.x_range(), rect.top() + 0.5, gap);
+    return action;
 }
 
 /// For each row, the mask of the color of its branch, and the mark of a branch that a worktree has. The
@@ -3863,6 +3861,14 @@ fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
 /// The stash that a commit id is. The graph does not show the stashes.
 fn stash_of(snap: &RepoSnapshot, oid: Oid) -> Option<&Stash> {
     return snap.stashes.iter().find(|stash| return stash.oid == oid);
+}
+
+/// The background of the title of a project.
+const fn title_fill(visuals: &egui::Visuals, is_active: bool) -> Color32 {
+    if is_active {
+        return visuals.selection.bg_fill;
+    }
+    return theme::band(visuals);
 }
 
 /// A word on the line of a project: only the pointer shows its background.
@@ -5513,14 +5519,31 @@ mod tests {
     }
 
     #[test]
+    fn project_title_has_a_background_open_or_closed() {
+        let project = ProjectPath::new("/project");
+        for is_active in [false, true] {
+            let window = title(&project, None, is_active, false);
+            let wanted = title_fill(&window.ctx.global_style().visuals, is_active);
+            let has_fill = window.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back)
+                    if back.fill == wanted && back.rect.width() >= WINDOW.x);
+            });
+            assert!(has_fill, "{is_active}");
+        }
+    }
+
+    #[test]
     fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
         let project = ProjectPath::new("/project");
         let local = title(&project, None, true, false);
         assert!(find_fetch(&local).is_none(), "no remote");
-        let fetching = title(&project, Some("fork"), true, true);
-        assert!(find_fetch(&fetching).is_none(), "in progress");
+        let mut fetching = title(&project, Some("fork"), true, true);
+        let place = find_fetch(&fetching).unwrap();
+        fetching.click_at(place);
+        assert!(fetching.state_mut().answers().is_empty(), "in progress");
         let mut window = title(&project, Some("fork"), true, false);
-        window.click_at(find_fetch(&window).unwrap());
+        assert_eq!(find_fetch(&window), Some(place), "the word does not move");
+        window.click_at(place);
         let actions = window.state_mut().answers();
         assert!(
             matches!(actions.as_slice(), [ProjectAction::Fetch]),

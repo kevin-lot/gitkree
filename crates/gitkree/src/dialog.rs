@@ -243,7 +243,6 @@ mod tests {
         stash,
         tag_name,
     };
-    use crate::options_dialog::Example;
     use crate::screen::{
         Screen as _,
         Tested,
@@ -442,7 +441,7 @@ mod tests {
             Topic::Tag(oid(4)),
         ];
         let dialogs = || {
-            let options = OptionsDialog::new(&Options::default(), Example::default());
+            let options = OptionsDialog::new(&Options::default());
             return topics
                 .iter()
                 .map(|topic| return (ask(topic), open(topic.clone())))
@@ -470,7 +469,7 @@ mod tests {
 
     #[test]
     fn options_are_saved_with_enter() {
-        let dialog = OptionsDialog::new(&Options::default(), Example::default());
+        let dialog = OptionsDialog::new(&Options::default());
         let opened = Dialog::Options(Window::new(dialog));
         let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
         window.press(Key::Enter);

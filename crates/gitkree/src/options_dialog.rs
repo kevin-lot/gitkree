@@ -13,8 +13,6 @@ use eframe::egui::{
     RichText,
     ThemePreference,
 };
-use gitkree_core::git::RepoSnapshot;
-use gitkree_exit::OrNone as _;
 use serde::{
     Deserialize,
     Serialize,
@@ -36,14 +34,8 @@ use crate::window::{
 };
 use crate::worktree_pattern::{
     self,
-    PatternError,
     WorktreePattern,
 };
-use gitkree_core::paths::{
-    ProjectPath,
-    WorktreePath,
-};
-use gitkree_exit::OrError as _;
 
 /// The contrasts of the themes: true for the ones with more contrast.
 const CONTRASTS: [ListChoice<bool>; 2] = [
@@ -90,44 +82,6 @@ const MODES: [ListChoice<ThemePreference>; 3] = [
 ];
 const PATTERN_FONT: f32 = 11.0;
 
-/// The branch that shows where a new worktree goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Example {
-    pub branch: String,
-    pub project: ProjectPath,
-}
-
-impl Example {
-    /// A local branch of the project, one without a worktree if possible.
-    pub(crate) fn of(snap: &RepoSnapshot) -> Self {
-        let branch = snap
-            .items
-            .iter()
-            .filter_map(|item| {
-                let branch = item.local_branch().or_none()?;
-                return Some((item.worktree.is_some(), branch));
-            })
-            .min_by_key(|(has_worktree, _)| return *has_worktree)
-            .map_or_else(
-                || return Self::default().branch,
-                |(_, branch)| return branch.to_string(),
-            );
-        return Self {
-            branch,
-            project: snap.path.clone(),
-        };
-    }
-}
-
-impl Default for Example {
-    fn default() -> Self {
-        return Self {
-            branch: "feat/cart".to_owned(),
-            project: ProjectPath::new("/dev/shop"),
-        };
-    }
-}
-
 /// The choices of the user for all the projects. eframe saves them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,23 +95,15 @@ pub(crate) struct Options {
 impl Options {
     /// The pattern of the folder of the new worktrees. A saved one that is not correct is not used.
     pub(crate) fn worktrees_pattern(&self) -> WorktreePattern {
-        // A computer without a home folder cannot use `~/`
-        let gives_a_folder = |pattern: &WorktreePattern| {
-            return pattern
-                .folder(&ProjectPath::new("/project"), "branch")
-                .is_ok();
-        };
         return self
             .worktrees
             .as_deref()
-            .and_then(|text| return WorktreePattern::new(text).ok())
-            .filter(gives_a_folder)
+            .and_then(|text| return WorktreePattern::usable(text).ok())
             .unwrap_or_default();
     }
 }
 
 pub(crate) struct OptionsDialog {
-    example: Example,
     history: HistoryLimit,
     theme: Choice,
     /// The pattern of the folder of the new worktrees. Empty: the one by default.
@@ -165,9 +111,8 @@ pub(crate) struct OptionsDialog {
 }
 
 impl OptionsDialog {
-    pub(crate) fn new(options: &Options, example: Example) -> Self {
+    pub(crate) fn new(options: &Options) -> Self {
         return Self {
-            example,
             history: options.history,
             theme: options.theme,
             worktrees: NameField::new(options.worktrees.clone().unwrap_or_else(|| {
@@ -179,14 +124,6 @@ impl OptionsDialog {
     /// The theme that the user tries.
     pub(crate) const fn theme(&self) -> Choice {
         return self.theme;
-    }
-
-    /// The folder of the example, or why the pattern gives none.
-    fn folder(&self) -> Result<WorktreePath, PatternError> {
-        let name = worktree_pattern::directory(&self.example.branch);
-        return WorktreePattern::new(self.pattern())
-            .or_error()?
-            .folder(&self.example.project, &name);
     }
 
     fn options(&self) -> Options {
@@ -238,10 +175,15 @@ impl Content for OptionsDialog {
                 .hint_text(worktree_pattern::DEFAULT)
                 .id(id);
         });
-        let folder = self.folder();
-        example_lines(ui, &self.example, folder.as_ref());
+        let error = WorktreePattern::usable(self.pattern()).err();
+        let reason = error
+            .as_ref()
+            .map_or_default(|found| return found.to_string());
+        // Also without an error: the dialog keeps its height
+        let color = ui.visuals().error_fg_color;
+        ui.add(egui::Label::new(RichText::new(reason).color(color)).truncate());
         return Body {
-            answer: folder.is_ok().then(|| return Answer::Save(self.options())),
+            answer: error.is_none().then(|| return Answer::Save(self.options())),
             enter: Enter::Field(field),
         };
     }
@@ -282,37 +224,6 @@ where
         });
     });
     return is_clicked;
-}
-
-/// Where the worktree of the example goes, or why the pattern is not correct. Always two lines: the dialog keeps
-/// its height.
-fn example_lines(
-    ui: &mut egui::Ui,
-    example: &Example,
-    folder: Result<&WorktreePath, &PatternError>,
-) {
-    let (first, second) = match folder {
-        Err(error) => {
-            let color = ui.visuals().error_fg_color;
-            (
-                RichText::new(error.to_string()).color(color),
-                RichText::new(""),
-            )
-        }
-        Ok(path) => {
-            let project = example.project.as_path().file_name().unwrap_or_default();
-            let text = format!("{} of {} goes in", example.branch, project.display());
-            (
-                RichText::new(text).weak(),
-                RichText::new(worktree_pattern::short_path(path)),
-            )
-        }
-    };
-    ui.scope(|lines| {
-        lines.spacing_mut().item_spacing.y = theme::TINY;
-        lines.add(egui::Label::new(first).truncate());
-        lines.add(egui::Label::new(second).truncate());
-    });
 }
 
 /// Puts a word at the cursor of a text field, in place of the selected text.
@@ -359,7 +270,6 @@ mod tests {
     use eframe::egui::Key;
 
     use super::*;
-    use crate::commit_menu;
     use crate::screen::{
         Screen as _,
         WINDOW,
@@ -369,7 +279,7 @@ mod tests {
 
     #[test]
     fn enter_saves_after_a_click_on_a_theme_and_on_a_contrast() {
-        let opened = Window::new(OptionsDialog::new(&Options::default(), Example::default()));
+        let opened = Window::new(OptionsDialog::new(&Options::default()));
         let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
         window.click_text("Auto");
         window.click_text("Light");
@@ -388,7 +298,7 @@ mod tests {
 
     #[test]
     fn enter_saves_the_number_of_commits_that_the_user_chose() {
-        let opened = Window::new(OptionsDialog::new(&Options::default(), Example::default()));
+        let opened = Window::new(OptionsDialog::new(&Options::default()));
         let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
         window.click_text(HistoryLimit::Commits100000.text());
         window.click_text(HistoryLimit::Commits1000000.text());
@@ -419,14 +329,11 @@ mod tests {
 
     #[test]
     fn options_have_the_theme_that_the_dialog_shows() {
-        let mut shown = OptionsDialog::new(
-            &Options {
-                history: HistoryLimit::default(),
-                theme: Choice::Dark,
-                worktrees: None,
-            },
-            Example::default(),
-        );
+        let mut shown = OptionsDialog::new(&Options {
+            history: HistoryLimit::default(),
+            theme: Choice::Dark,
+            worktrees: None,
+        });
         assert_eq!(shown.theme(), Choice::Dark);
         shown.theme = Choice::Light;
         assert_eq!(shown.options().theme, Choice::Light);
@@ -434,26 +341,28 @@ mod tests {
 
     #[test]
     fn options_keep_a_pattern_that_is_not_the_one_by_default() {
-        let mut shown = OptionsDialog::new(&Options::default(), Example::default());
+        let mut shown = OptionsDialog::new(&Options::default());
         assert_eq!(shown.options(), Options::default());
         shown.worktrees.text_mut().clear();
         assert_eq!(shown.options(), Options::default(), "empty");
         " /trees/{branch} ".clone_into(shown.worktrees.text_mut());
-        assert_eq!(shown.folder(), Ok(WorktreePath::new("/trees/feat-cart")));
         assert_eq!(
             shown.options().worktrees_pattern().as_str(),
             "/trees/{branch}"
         );
-        "/trees".clone_into(shown.worktrees.text_mut());
-        assert_eq!(shown.folder(), Err(PatternError::NoBranch));
     }
 
     #[test]
-    fn the_example_is_a_branch_without_a_worktree() {
-        let snap = commit_menu::tests::snapshot();
-        let example = Example::of(&snap);
-        assert_eq!(example.project, snap.path);
-        assert_eq!(example.branch, "fix/typo");
+    fn the_reason_of_a_wrong_pattern_shows_and_the_dialog_keeps_its_height() {
+        let opened = Window::new(OptionsDialog::new(&Options::default()));
+        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        let save = window.center("Save");
+        window.event(egui::Event::Text("{".to_owned()));
+        window.run();
+        assert!(window.has_text("Unknown pattern {"));
+        assert_eq!(window.center("Save"), save);
+        window.press(Key::Enter);
+        assert_eq!(window.state_mut().answers(), []);
     }
 
     #[test]

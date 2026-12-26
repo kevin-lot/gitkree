@@ -72,6 +72,15 @@ impl WorktreePattern {
         return Err(PatternError::NoBranch);
     }
 
+    /// A pattern that gives a folder on this computer: one without a home folder cannot use `~/`.
+    pub(crate) fn usable(text: &str) -> Result<Self, PatternError> {
+        let pattern = Self::new(text).or_error()?;
+        pattern
+            .folder(&ProjectPath::new("/project"), "branch")
+            .or_error()?;
+        return Ok(pattern);
+    }
+
     fn resolve(
         &self,
         project: &ProjectPath,
@@ -110,11 +119,6 @@ pub(crate) fn directory(branch: &str) -> String {
     return branch.replace('/', "-");
 }
 
-/// The path with `~` in place of the home folder.
-pub(crate) fn short_path(folder: &WorktreePath) -> String {
-    return shorten(folder.as_path(), env::home_dir().as_deref());
-}
-
 /// The path without `.` and `..`. The folder does not exist yet: the disk cannot give it.
 fn normal(path: &Path) -> PathBuf {
     let mut found = PathBuf::new();
@@ -130,15 +134,6 @@ fn normal(path: &Path) -> PathBuf {
         }
     }
     return found;
-}
-
-fn shorten(path: &Path, home: Option<&Path>) -> String {
-    return home
-        .and_then(|folder| return path.strip_prefix(folder).ok())
-        .map_or_else(
-            || return path.display().to_string(),
-            |rest| return format!("~/{}", rest.display()),
-        );
 }
 
 #[cfg(test)]
@@ -198,16 +193,5 @@ mod tests {
             "feat-cart",
             home,
         );
-    }
-
-    #[test]
-    fn shorten_hides_the_home_folder() {
-        let home = Some(Path::new("/home/ann"));
-        assert_eq!(shorten(Path::new("/home/ann/dev/shop"), home), "~/dev/shop");
-        assert_eq!(
-            shorten(Path::new("/home/anna/shop"), home),
-            "/home/anna/shop"
-        );
-        assert_eq!(shorten(Path::new("/dev/shop"), None), "/dev/shop");
     }
 }

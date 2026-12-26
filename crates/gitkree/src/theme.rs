@@ -189,11 +189,9 @@ struct Grays {
     weak: Color32,
 }
 
-/// The background of a title in a list: a little nearer to the color of the texts than a card.
-pub(crate) fn band(visuals: &egui::Visuals) -> Color32 {
-    return visuals
-        .window_fill
-        .lerp_to_gamma(visuals.text_color(), 0.05);
+/// The background of the title of a project that is not open.
+pub(crate) const fn band(visuals: &egui::Visuals) -> Color32 {
+    return visuals.widgets.inactive.weak_bg_fill;
 }
 
 /// Changes the theme. The next frame shows it.

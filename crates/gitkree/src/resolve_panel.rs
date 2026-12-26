@@ -102,7 +102,7 @@ impl ResolvePanel<'_> {
                 step = Some(Step::Abort);
             }
             if self.is_busy {
-                line.spinner();
+                button::spinner(line);
             }
         });
         return step;
