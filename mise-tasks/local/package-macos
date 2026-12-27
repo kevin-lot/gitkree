@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+#MISE description="Build Gitkree.app and its zip, for Apple Silicon (only on a Mac)"
+# Makes the app with the tools of macOS only.
+set -o errexit -o nounset -o pipefail
+
+cd "$(dirname "$0")/../.."
+
+app_path=target/macos/Gitkree.app
+contents_path="$app_path/Contents"
+icons_path=crates/gitkree/icons
+iconset_path=target/macos/gitkree.iconset
+# The oldest macOS for Apple Silicon. The C libraries and the linker read it too.
+export MACOSX_DEPLOYMENT_TARGET=11.0
+# The files of the release.
+out_path=dist
+
+# Builds the program with the version <build>.
+build_program() {
+  local build=$1
+  GITKREE_BUILD="$build" cargo build --locked --package gitkree --release
+}
+
+# Writes the icon of the app from the PNG files.
+make_icon() {
+  local size
+  mkdir -p "$iconset_path"
+  for size in 32 128 256 512; do
+    cp "$icons_path/gitkree-$size.png" "$iconset_path/icon_${size}x$size.png"
+  done
+  # A retina screen uses the file with the double size.
+  for size in 16 128 256; do
+    cp "$icons_path/gitkree-$((size * 2)).png" "$iconset_path/icon_${size}x$size@2x.png"
+  done
+  iconutil --convert icns --output "$contents_path/Resources/gitkree.icns" "$iconset_path"
+}
+
+# Puts the files of the app together, with the version <version>.
+make_app() {
+  local version=$1
+  rm -rf target/macos
+  mkdir -p "$contents_path/MacOS" "$contents_path/Resources"
+  cp target/release/gitkree "$contents_path/MacOS/"
+  cp LICENSE crates/gitkree/fonts/Inter-LICENSE.txt "$contents_path/Resources/"
+  cp crates/gitkree/grammars/LICENSES.md "$contents_path/Resources/grammars-LICENSES.md"
+  make_icon
+  cp packaging/macos/Info.plist "$contents_path/"
+  set_info CFBundleShortVersionString "$version"
+  set_info CFBundleVersion "$version"
+  set_info LSMinimumSystemVersion "$MACOSX_DEPLOYMENT_TARGET"
+}
+
+# Stops on another system.
+require_apple_silicon() {
+  # `uname` has no long options.
+  # options-check: keep
+  if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
+    return
+  fi
+  echo "This task needs a Mac with Apple Silicon" >&2
+  exit 1
+}
+
+# Writes the text <value> for <key> in the Info.plist of the app.
+set_info() {
+  local key=$1 value=$2
+  # `plutil` has no long options.
+  # options-check: keep
+  plutil -replace "$key" -string "$value" "$contents_path/Info.plist"
+}
+
+# Signs the app without an Apple account: Apple Silicon starts no program without a signature.
+sign_app() {
+  codesign --force --sign - "$app_path"
+}
+
+# Writes the zip of the release, with the version <version>.
+zip_app() {
+  local version=$1
+  mkdir -p "$out_path"
+  rm -f "$out_path"/*-macos-arm64.zip
+  # `ditto` has no long options.
+  # options-check: keep
+  ditto -c -k --keepParent "$app_path" "$out_path/gitkree-$version-macos-arm64.zip"
+}
+
+main() {
+  local build version
+  require_apple_silicon
+  build=$(mise-tasks/local/version)
+  version=${build%%-*}
+  build_program "$build"
+  make_app "$version"
+  sign_app
+  zip_app "$version"
+}
+
+main "$@"

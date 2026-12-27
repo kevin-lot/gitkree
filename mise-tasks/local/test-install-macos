@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+#MISE description="Install Gitkree.app from its zip and start it (only in the CI, on a Mac)"
+# It replaces the installed app: it runs only in the CI, never on a workstation.
+set -o errexit -o nounset -o pipefail
+
+cd "$(dirname "$0")/../.."
+
+app_path=/Applications/Gitkree.app
+program_path="$app_path/Contents/MacOS/gitkree"
+# The lines of `otool` that are not a library of another source.
+system_lines='^[^[:space:]]|^[[:space:]]+(/System/|/usr/lib/)'
+# The seconds that the app must live. An error of the window stops it at once.
+start_seconds=15
+
+# Stops when the program needs a library that a Mac does not have, for example one of Homebrew.
+check_libraries() {
+  local others
+  # The first line is the name of the program: it does not start with a space.
+  # `otool` has no long options.
+  # options-check: keep
+  others=$(otool -L "$program_path" | grep --extended-regexp --invert-match "$system_lines" || true)
+  if [[ -n $others ]]; then
+    fail "the program needs libraries that are not in macOS: $others"
+  fi
+}
+
+# Stops when the app does not stay open. It opens this repository.
+check_start() {
+  open "$app_path" --args "$PWD"
+  sleep "$start_seconds"
+  # `pgrep` has no long options.
+  # options-check: keep
+  if ! pgrep -x gitkree; then
+    fail "the app stopped"
+  fi
+  # `pkill` has no long options.
+  # options-check: keep
+  pkill -x gitkree
+}
+
+# Stops when the program and the app do not have the same version.
+check_version() {
+  local app program
+  # `plutil` has no long options.
+  # options-check: keep
+  app=$(plutil -extract CFBundleShortVersionString raw "$app_path/Contents/Info.plist")
+  program=$("$program_path" --version)
+  echo "$program, in the app $app"
+  if [[ $program != "gitkree $app-"* ]]; then
+    fail "the program and the app have different versions"
+  fi
+}
+
+fail() {
+  echo "FAILED: $1" >&2
+  exit 1
+}
+
+# Unpacks the only zip of dist in the folder of the apps.
+install_app() {
+  local zips=(dist/*-macos-arm64.zip)
+  if ((${#zips[@]} != 1)) || [[ ! -f ${zips[0]} ]]; then
+    fail "expected 1 zip in dist: mise run local:package-macos"
+  fi
+  rm -rf "$app_path"
+  # `ditto` has no long options.
+  # options-check: keep
+  ditto -x -k "${zips[0]}" /Applications
+}
+
+require_ci() {
+  if [[ -n ${CI:-} ]]; then
+    return
+  fi
+  fail "this task runs only in the CI"
+}
+
+main() {
+  require_ci
+  install_app
+  codesign --strict --verify "$app_path"
+  check_version
+  check_libraries
+  check_start
+}
+
+main "$@"

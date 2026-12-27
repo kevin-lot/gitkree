@@ -51,15 +51,13 @@ cargo install --locked --path crates/gitkree
 
 This installs only the program: the app menu has no entry. `gitkree --version` gives `0.0.0`.
 
-On macOS, to make a `.app` and a `.dmg`:
+On a Mac with Apple Silicon, to make `Gitkree.app` in `target/macos`:
 
 ```bash
-cargo install cargo-packager --locked
-cd crates/gitkree
-cargo packager --release
+mise run local:package-macos
 ```
 
-The app is not signed: on another Mac, Gatekeeper shows a warning.
+The app has no signature from Apple: on another Mac, Gatekeeper stops it.
 
 ## Graphics
 

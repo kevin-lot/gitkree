@@ -139,6 +139,56 @@ jobs:
     # A release builds without a cache.
     timeout-minutes: 30
 
+  # The app for macOS, installed and started on the same runner. create-release takes its zip with
+  # the other `dist-*` artifacts.
+  package-macos:
+    # Apple Silicon.
+    runs-on: macos-latest
+    steps:
+      # A release without the version of create-tag would publish files of version 0.0.0.
+      - if: github.event_name != 'pull_request' && inputs.version == ''
+        name: Stop a release without its version
+        run: |
+          echo "::error::No version: see the outputs of the job create-tag in release.yml."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          # mise.lock has the other tools for Linux only.
+          MISE_ENABLE_TOOLS: rust
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: ${{ !inputs.release }}
+      # A release has no cache: its packages come only from its commit.
+      - if: ${{ !inputs.release }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: package-macos-${{ hashFiles('Cargo.lock', 'mise.toml') }}
+          path: |
+            ~/.cargo/git/db
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          restore-keys: package-macos-
+      - env:
+          MISE_ENABLE_TOOLS: rust
+          # Only create-tag chooses the version. Empty in a pull request: the version is 0.0.0.
+          RELEASE_VERSION: ${{ inputs.version }}
+        name: Package
+        run: mise run local:package-macos
+      - env:
+          MISE_ENABLE_TOOLS: rust
+        name: Install and start
+        run: mise run local:test-install-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: dist-macos
+          path: dist/*
+    # A release builds without a cache.
+    timeout-minutes: 30
+
   # Makes the dnf and apt repositories of the packages. A temporary key signs them in a pull
   # request. Then test-install tests the repositories that the release publishes.
   sign-package-repos:
@@ -227,7 +277,7 @@ jobs:
   # It always runs and fails if a job did not pass: a skipped required check counts as a pass.
   check-all-jobs:
     if: always()
-    needs: [audit, check, package, sign-package-repos, test-install]
+    needs: [audit, check, package, package-macos, sign-package-repos, test-install]
     runs-on: ubuntu-latest
     steps:
       - env:

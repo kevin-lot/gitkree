@@ -1,6 +1,6 @@
 # Packages and release
 
-Each commit of `main` becomes a release: see [0002](decision/0002-release-for-each-commit.md). The workflows are in
+Each commit of `main` becomes a release: see [0069](decision/0069-release-for-each-commit.md). The workflows are in
 `.github/workflows`, and the tasks in `mise-tasks/local`.
 
 - GitHub writes the release notes from the titles of the pull requests: each title is a Conventional Commit that the
@@ -20,6 +20,15 @@ A local package has the version `0.0.0`: `local:install` downgrades an installed
 
 winit and wgpu load Wayland, X11, xkbcommon and EGL when the app starts. The binary does not name these libraries, so
 the packages recommend them.
+
+## Build the app for macOS
+
+```bash
+mise run local:package-macos  # on a Mac with Apple Silicon: the zip of Gitkree.app
+```
+
+`local:test-install-macos` installs this zip and starts the app. It runs only in the CI, because it replaces the
+installed app.
 
 ## Add a Fedora release
 

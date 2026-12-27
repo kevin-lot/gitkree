@@ -1,5 +1,5 @@
-# 0002. Each commit of `main` is a release
-- Date: 2026-12-13
+# 0069. Each commit of `main` is a release
+- Date: 2026-12-27
 - Status: accepted
 
 ## Context
@@ -7,6 +7,7 @@ gitkree had no version and no release. `mise run install` compiled the app on th
 wrote its menu entry in the home folder.
 
 - A new version needed the sources, Rust and a build.
+- The user also has a Mac, and wants the same upgrades there.
 - The other projects of the user release each commit of `main`, with the same tasks of Hardening.
 
 ## Decision
@@ -32,6 +33,15 @@ One signed RPM for each supported Fedora release, and one deb. They come from dn
 repositories, so the system upgrades gitkree with the other programs. The packages replace
 `mise run install`.
 
+### The app for macOS
+The release has a zip of `Gitkree.app`, for Apple Silicon only. A Homebrew cask will install it, from the repository
+`kevin-lot/homebrew-tap`: `brew upgrade` then upgrades gitkree with the other programs.
+
+- There is no Apple account: the app has a local signature, which Apple Silicon needs to start a program, and Apple does
+  not examine it. The cask removes the quarantine, or Gatekeeper stops the app.
+- `local:package-macos` uses only the tools of macOS: `iconutil`, `plutil`, `codesign` and `ditto`.
+- The CI installs the zip on a Mac, and starts the app.
+
 ### The version
 Only `create-tag` chooses the version. The CI gives it to the tasks in `RELEASE_VERSION`: no task
 looks for the tag again, and no file holds the version. `gitkree --version` shows it.
@@ -45,7 +55,11 @@ installs the package from them. Only the real key and the publication come after
 - One RPM for all the Fedora releases: it needs the oldest glibc of them, and dnf has one repository
   for each release.
 - An AppImage: no signature that the system checks, and no automatic upgrade.
-- Packages for macOS: they need an Apple certificate.
+- An Apple account: 99 $ each year, for one user.
+- `cargo-packager` for the app: its last version is one year old, and the CI must compile it.
+- The cask in this repository: each update of its version is a commit on `main`, thus a new release.
+- A cask with `version :latest`: `brew upgrade` skips it.
+- An app for Intel too: the Mac of the user has Apple Silicon.
 - A release only for `feat` and `fix`. The user wants one rule with no exception.
 
 ## Consequences
@@ -54,7 +68,8 @@ installs the package from them. Only the real key and the publication come after
   use the type that the change has.
 - A tag can have no release, when a check fails. Run the failed jobs again, or merge a fix: the next
   commit gets a new tag.
-- The CI gives `RELEASE_VERSION` to `local:package`, through `local:version`, and to
+- The local signature changes with each version: macOS can ask again for the access to a folder such as Documents.
+- The CI gives `RELEASE_VERSION` to `local:package` and `local:package-macos`, through `local:version`, and to
   `local:sign-package-repos`, for the docs ref of the website. A package without it has the
   version `0.0.0`: a pull request, and a package built on a computer. A build from the sources
   with Cargo always gives `0.0.0`.
