@@ -91,6 +91,12 @@ use gitkree_core::pick::{
     Picked,
 };
 use gitkree_core::pull;
+use gitkree_core::pull_request::{
+    self,
+    After,
+    PullRequests,
+    ReadError,
+};
 use gitkree_core::push::{
     self,
     ForcePlan,
@@ -313,6 +319,8 @@ pub(crate) enum Response {
         RefName,
         Result<Plan, pull::Refusal>,
     ),
+    /// The pull requests of this repository, or the error. None when its `origin` is not on GitHub.
+    PullRequests(ProjectPath, After, Result<Option<PullRequests>, ReadError>),
     /// The pull of a local branch of this repository: its short name, and what it did or the refusal.
     Pulled(ProjectPath, BranchName, Result<pull::Pulled, pull::Refusal>),
     /// The push of a local branch of this repository: its short name, and the number of the pushed commits
@@ -482,6 +490,8 @@ enum Msg {
         RefName,
         Result<Plan, pull::Refusal>,
     ),
+    /// The pull requests of the project are read, after a fetch or a push.
+    PullRequests(ProjectPath, After, Result<Option<PullRequests>, ReadError>),
     /// A push is at its end: the project, the branch and the result.
     Pushed(ProjectPath, BranchName, Result<usize, push::Refusal>),
     /// The `git` commands that a thread ran for this project.
@@ -877,6 +887,7 @@ impl State {
             Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
             Msg::Fetched(project, result) => {
                 self.request_known_load(&project);
+                self.read_pull_requests(&project, After::Fetch, has_fetched_origin(&result));
                 self.reply(Response::Fetched(project, result));
             }
             // The commits of a stopped read are not complete
@@ -887,6 +898,7 @@ impl State {
             }
             Msg::Forced(project, plan, result) => {
                 self.request_known_load(&project);
+                self.read_pull_requests(&project, After::Push, result.is_ok());
                 self.reply(Response::Forced(project, plan, result));
             }
             Msg::FsChanged(path) => {
@@ -905,6 +917,7 @@ impl State {
                 }
             }
             Msg::PullFetched(project, branch, mut commands, fetched) => {
+                self.read_pull_requests(&project, After::Fetch, fetched.is_ok());
                 let forward = git_command::forward(&project, &branch);
                 let result = fetched.and_then(|()| return pull::forward(&project, &branch));
                 if result
@@ -918,11 +931,16 @@ impl State {
                 self.show_commands(project, commands);
             }
             Msg::PullPlanned(project, branch, onto, plan) => {
+                self.read_pull_requests(&project, After::Fetch, plan.is_ok());
                 self.request_known_load(&project);
                 self.reply(Response::PullPlanned(project, branch, onto, plan));
             }
+            Msg::PullRequests(project, after, result) => {
+                self.reply(Response::PullRequests(project, after, result));
+            }
             Msg::Pushed(project, branch, result) => {
                 self.request_known_load(&project);
+                self.read_pull_requests(&project, After::Push, result.is_ok());
                 self.reply(Response::Pushed(project, branch, result));
             }
             Msg::Ran(project, commands) => self.show_commands(project, commands),
@@ -1011,6 +1029,26 @@ impl State {
             },
             |error| {
                 return Response::Pushed(project, branch, Err(error.into()));
+            },
+        );
+    }
+
+    /// Reads the pull requests in a thread of its own: the network can take minutes. An action that failed
+    /// changes none of them.
+    fn read_pull_requests(&self, project: &ProjectPath, after: After, is_done: bool) {
+        if !is_done {
+            return;
+        }
+        let (folder, refused) = (project.clone(), project.clone());
+        self.start(
+            project.clone(),
+            "gitkree-pull-requests",
+            move || {
+                let result = pull_request::read(&folder);
+                return Msg::PullRequests(folder, after, result);
+            },
+            |error| {
+                return Response::PullRequests(refused, after, Err(error.into()));
             },
         );
     }
@@ -1237,6 +1275,19 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
 }
 
 /// Waits for a message. With no time left, a message that is ready must not delay the load.
+/// True when the branches of `origin` are up to date. The error of a different remote does not count.
+fn has_fetched_origin(result: &Result<usize, fetch::Refusal>) -> bool {
+    match result {
+        Err(fetch::Refusal::Remotes(failures)) => {
+            return failures
+                .iter()
+                .all(|failure| return failure.name != "origin");
+        }
+        Err(_) => return false,
+        Ok(_) => return true,
+    }
+}
+
 fn next_message(messages: &Receiver<Msg>, delay: Duration) -> Result<Msg, RecvTimeoutError> {
     if delay.is_zero() {
         return Err(RecvTimeoutError::Timeout);
@@ -1435,6 +1486,7 @@ mod tests {
                     | Response::Planned(..)
                     | Response::Pruned(..)
                     | Response::PullPlanned(..)
+                    | Response::PullRequests(..)
                     | Response::Pulled(..)
                     | Response::Pushed(..)
                     | Response::Rebased(..)
@@ -1492,6 +1544,7 @@ mod tests {
                         | Response::Planned(..)
                         | Response::Pruned(..)
                         | Response::PullPlanned(..)
+                        | Response::PullRequests(..)
                         | Response::Pulled(..)
                         | Response::Pushed(..)
                         | Response::Ran(..)
@@ -1637,6 +1690,7 @@ mod tests {
                 | Response::Planned(..)
                 | Response::Pruned(..)
                 | Response::PullPlanned(..)
+                | Response::PullRequests(..)
                 | Response::Pulled(..)
                 | Response::Pushed(..)
                 | Response::Ran(..)
@@ -1736,6 +1790,15 @@ mod tests {
         })
         .find(|response| return matches!(response, Response::Fetched(..)));
         assert!(matches!(fetched, Some(Response::Fetched(_, Ok(1)))));
+        let read = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::PullRequests(..)));
+        // The origin is a folder
+        assert!(matches!(
+            read,
+            Some(Response::PullRequests(_, After::Fetch, Ok(None)))
+        ));
         project.wait_for(|snap| {
             return snap
                 .items
@@ -2039,6 +2102,7 @@ mod tests {
             | Response::Planned(..)
             | Response::Pruned(..)
             | Response::PullPlanned(..)
+            | Response::PullRequests(..)
             | Response::Pulled(..)
             | Response::Pushed(..)
             | Response::Ran(..)
@@ -2324,6 +2388,7 @@ mod tests {
                     | Response::Planned(..)
                     | Response::Pruned(..)
                     | Response::PullPlanned(..)
+                    | Response::PullRequests(..)
                     | Response::Pulled(..)
                     | Response::Pushed(..)
                     | Response::Ran(..)

@@ -132,7 +132,7 @@ pub fn force(project: &ProjectPath, confirmed: &ForcePlan) -> Result<(), Refusal
 
 /// True for the default branch of any remote, and for the usual names of a main branch.
 pub(crate) fn is_main(repo: &Repository, branch: &BranchName) -> bool {
-    return git::MAIN_NAMES.contains(&branch.as_str()) || is_default(repo, branch);
+    return main_branches(repo).contains(branch);
 }
 
 /// True when the branch had the last commit of its upstream, and lost it: a rebase or a reset wrote its
@@ -146,6 +146,20 @@ pub(crate) fn is_rewritten(repo: &Repository, branch: &BranchName) -> bool {
 /// The option that makes the server refuse the push when its branch is not at the commit `old` any more.
 pub(crate) fn lease(branch: &BranchName, old: Oid) -> String {
     return format!("--force-with-lease={}:{old}", branch.full());
+}
+
+/// The default branch of each remote, and the usual names of a main branch. A remote that was added later does
+/// not tell its default branch: the one of `origin` also protects the branch of a fork.
+pub(crate) fn main_branches(repo: &Repository) -> Vec<BranchName> {
+    let names = repo.remotes();
+    let defaults = names.iter().flatten().flatten().filter_map(|text| {
+        let remote = RemoteName::new(text).ok().or_none()?;
+        return remote_default(repo, &remote);
+    });
+    let usual = git::MAIN_NAMES
+        .iter()
+        .filter_map(|name| return BranchName::new(name).ok());
+    return defaults.chain(usual).collect();
 }
 
 /// Tells what the force push of a local branch replaces.
@@ -204,19 +218,6 @@ fn had_commit(repo: &Repository, branch: &BranchName, commit: Oid) -> bool {
         return log
             .iter()
             .any(|entry| return entry.id_new() == commit || entry.id_old() == commit);
-    });
-}
-
-/// True for the default branch of a remote. A remote that was added later does not tell its default branch: the
-/// one of `origin` also protects the branch of a fork.
-fn is_default(repo: &Repository, branch: &BranchName) -> bool {
-    return repo.remotes().is_ok_and(|names| {
-        return names.iter().flatten().any(|text| {
-            return RemoteName::new(text)
-                .ok()
-                .and_then(|remote| return remote_default(repo, &remote))
-                .is_some_and(|name| return name == *branch);
-        });
     });
 }
 

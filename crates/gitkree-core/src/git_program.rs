@@ -1,6 +1,7 @@
 //! Runs the `git` program, for what libgit2 does not do: the network, the hooks and the signature.
 
 use std::env;
+use std::fs::File;
 use std::io::{
     self,
     BufReader,
@@ -39,6 +40,14 @@ pub(crate) struct Ended {
     pub is_success: bool,
     /// What the command wrote, its errors too.
     pub messages: String,
+}
+
+/// The end of a command that only reads.
+pub(crate) struct Read {
+    pub is_success: bool,
+    /// The errors, and the warnings of ssh.
+    pub messages: String,
+    pub output: String,
 }
 
 /// A `git` command in the worktree of the repository. The folder gives the repository, not the shell
@@ -97,6 +106,24 @@ pub(crate) fn network_command(repo: &Repository) -> Command {
     return network;
 }
 
+/// Runs a command that only reads. The user does not see it as the last command.
+pub(crate) fn read(command: &mut Command) -> Result<Read, RunError> {
+    // Not a pipe, as in `run_as`
+    let output = tempfile::tempfile().map_err(RunError::Output).or_error()?;
+    let messages = tempfile::tempfile().map_err(RunError::Output).or_error()?;
+    let status = command
+        .stdout(output.try_clone().map_err(RunError::Output).or_error()?)
+        .stderr(messages.try_clone().map_err(RunError::Output).or_error()?)
+        .status()
+        .map_err(RunError::Start)
+        .or_error()?;
+    return Ok(Read {
+        is_success: status.success(),
+        messages: written(messages).or_error()?,
+        output: written(output).or_error()?,
+    });
+}
+
 /// Runs the command and waits for its end.
 pub(crate) fn run(command: &mut Command) -> Result<Ended, RunError> {
     return run_as(command, None);
@@ -105,7 +132,7 @@ pub(crate) fn run(command: &mut Command) -> Result<Ended, RunError> {
 /// Runs the command as [`run`]. The user sees `words` in place of its words after the folder.
 pub(crate) fn run_as(command: &mut Command, words: Option<Vec<String>>) -> Result<Ended, RunError> {
     // Not a pipe: a program that stays in the background would keep it open
-    let mut messages = tempfile::tempfile().map_err(RunError::Output).or_error()?;
+    let messages = tempfile::tempfile().map_err(RunError::Output).or_error()?;
     let stdout = messages.try_clone().map_err(RunError::Output).or_error()?;
     let stderr = messages.try_clone().map_err(RunError::Output).or_error()?;
     let status = command
@@ -115,15 +142,9 @@ pub(crate) fn run_as(command: &mut Command, words: Option<Vec<String>>) -> Resul
         .map_err(RunError::Start)
         .or_error()?;
     git_command::record(command, words);
-    let mut bytes = Vec::new();
-    messages.rewind().map_err(RunError::Output).or_error()?;
-    BufReader::new(messages)
-        .read_to_end(&mut bytes)
-        .map_err(RunError::Output)
-        .or_error()?;
     return Ok(Ended {
         is_success: status.success(),
-        messages: String::from_utf8_lossy(&bytes).into_owned(),
+        messages: written(messages).or_error()?,
     });
 }
 
@@ -163,6 +184,17 @@ fn is_end(line: &str) -> bool {
 /// The SSH command of the user, with the options that stop the questions.
 fn ssh_command(configured: Option<&str>) -> String {
     return format!("{} {SSH_OPTIONS}", configured.unwrap_or("ssh"));
+}
+
+/// The text that a command wrote in a file.
+fn written(mut file: File) -> Result<String, RunError> {
+    let mut bytes = Vec::new();
+    file.rewind().map_err(RunError::Output).or_error()?;
+    BufReader::new(file)
+        .read_to_end(&mut bytes)
+        .map_err(RunError::Output)
+        .or_error()?;
+    return Ok(String::from_utf8_lossy(&bytes).into_owned());
 }
 
 #[cfg(test)]

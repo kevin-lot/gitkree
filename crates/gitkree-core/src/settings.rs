@@ -37,6 +37,11 @@ use crate::paths::{
     GitFolder,
     ProjectPath,
 };
+use crate::pull_request::{
+    self,
+    GitHubRepository,
+};
+use crate::push;
 
 /// The name that git gives to the remote of an upstream that is a local branch.
 const LOCAL_REMOTE: &str = ".";
@@ -89,6 +94,10 @@ pub enum WriteError {
 /// The settings that the UI shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
+    /// The repository of `origin`, when it is on GitHub.
+    pub github: Option<GitHubRepository>,
+    /// The default branch of each remote, and the usual names of a main branch.
+    pub main_branches: Vec<BranchName>,
     /// The text that the config has for the URL of `origin`. It can be a wrong URL.
     pub origin: Option<String>,
     /// The names of the remotes, such as `origin`. A name can have a `/`.
@@ -334,6 +343,8 @@ fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
         })
         .collect();
     return Ok(Settings {
+        github: pull_request::github(repo),
+        main_branches: push::main_branches(repo),
         origin: config.get_string(ORIGIN_URL).ok(),
         remotes: names
             .iter()

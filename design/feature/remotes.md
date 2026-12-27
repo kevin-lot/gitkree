@@ -36,6 +36,24 @@ The user can continue to work, but a second one of these actions is not possible
 - A branch whose upstream has a different name is refused.
 - The hook `pre-push` runs in the worktree of the branch, or in the main worktree when none has it.
 
+### Pull requests
+With an `origin` on GitHub, the row of a pushed branch has a link. It shows in gray when the pointer is on the row. With
+the pointer on the link, a word tells what the click does. The page opens in the browser.
+
+| Branch | Link | Under the pointer |
+|---|---|---|
+| With a pull request | `#42` | `open #42` |
+| Without a pull request | `PR` | `create PR` |
+| The main branch, or a branch that is not on `origin` | None | |
+
+- The app reads the numbers with git, after each fetch, pull and push. They stay after a restart. A project has no link
+  before the first read.
+- The access is the one of the fetch: a private project needs no token.
+- The pull request of a branch is the last one with the same last commit. git does not tell if it is closed: its number
+  stays until the branch gets a new commit, or is deleted on GitHub.
+- An error of this read does not make the fetch or the push fail. The last numbers stay.
+- The pull requests of a fork are not found: their numbers are in the other repository.
+
 ### Delete a branch
 - The dialog fetches the remote, then gives the number of the commits that are lost, and the local branch that keeps
   them.

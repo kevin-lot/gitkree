@@ -6,6 +6,7 @@ use gitkree_core::names::{
     BranchName,
     RefName,
 };
+use gitkree_core::pull_request::PageUrl;
 use gitkree_core::resolve;
 use gitkree_core::rewrite;
 use gitkree_core::stash;
@@ -17,6 +18,8 @@ use gitkree_core::paths::WorktreePath;
 pub(crate) enum ProjectAction {
     /// Show this project, and close the others.
     Activate,
+    /// Open a page of GitHub in the browser.
+    Browse(PageUrl),
     /// Fetch the remotes.
     Fetch,
     /// Open a dialog.
