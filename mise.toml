@@ -1,8 +1,7 @@
 # Tool versions for this project and the CI. Tasks: `mise tasks` (scripts in mise-tasks/).
 [env]
-# The supported Fedora releases. Change them at each Fedora release, with the matrices of
-# package-rpm and of test-install in .github/workflows/ci.yml.
-FEDORA_RELEASES = "44 45"
+# The Fedora releases that get an RPM. A new release comes with its images: see design/release.md.
+FEDORA_RELEASES = "45"
 
 [tools]
 rust = { components = "clippy,rustfmt", profile = "minimal", version = "1.100.1" }

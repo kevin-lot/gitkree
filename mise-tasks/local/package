@@ -12,8 +12,6 @@ source packaging/container/build-image.sh
 
 # The version of this build: <version>-<release>. RELEASE_VERSION gives the version of a release.
 build=$(mise-tasks/local/version)
-# FEDORA=<release>: build the RPM of this Fedora release only.
-fedora=${FEDORA:-}
 # The Fedora releases that get an RPM, from mise.toml.
 fedora_releases=${FEDORA_RELEASES:?}
 # The <format> argument, from mise (#USAGE).
@@ -63,10 +61,9 @@ build_packages() {
 
 # Builds one RPM for each Fedora release: each links to the libraries of its release.
 build_rpm() {
-  local base image release releases
-  releases=$(releases_to_build)
+  local base image release
   rm --force "$out_path"/*.rpm
-  for release in $releases; do
+  for release in $fedora_releases; do
     base=${fedora_image[$release]:-}
     if [[ -z "$base" ]]; then
       echo "No pinned image for Fedora $release: add it to packaging/container/build-image.sh" >&2
@@ -89,18 +86,6 @@ cargo_cache() {
   realpath "$cache_path"
 }
 
-# Whether <word> is one of the words that follow.
-in_list() {
-  local item word=$1
-  shift
-  for item in "$@"; do
-    if [[ $item == "$word" ]]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
 # Lists the files of dist.
 list_packages() {
   ls --format=single-column "$out_path"
@@ -117,20 +102,6 @@ pack_sources() {
     --exclude="./$sources_path" --exclude=./target --exclude=.git \
     --file "$sources_path/gitkree-$version.tar.gz" --gzip \
     --transform "s,^\.,gitkree-$version," .
-}
-
-# Prints the Fedora releases to build: FEDORA when it is set, else FEDORA_RELEASES.
-releases_to_build() {
-  if [[ -z $fedora ]]; then
-    echo "$fedora_releases"
-    return
-  fi
-  # shellcheck disable=SC2086 # the releases are separate words
-  if ! in_list "$fedora" $fedora_releases; then
-    echo "Fedora $fedora is not in FEDORA_RELEASES ($fedora_releases)" >&2
-    exit 1
-  fi
-  echo "$fedora"
 }
 
 main() {

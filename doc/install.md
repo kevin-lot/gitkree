@@ -4,7 +4,7 @@ How to install gitkree from its packages (Linux) or from its sources (Linux and 
 
 ## Fedora
 
-For the Fedora releases that Fedora supports:
+For Fedora 45:
 
 ```bash
 sudo dnf config-manager addrepo --from-repofile=https://kevin-lot.github.io/gitkree/gitkree.repo

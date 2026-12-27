@@ -29,7 +29,7 @@ The workflow has a queue (`queue: max`): two close merges give two releases, in 
 the key, the release stops at `sign-package-repos`, and nothing is public.
 
 ### The packages
-One signed RPM for each supported Fedora release, and one deb. They come from dnf and apt
+One signed RPM for Fedora 45, the release of the user, and one deb. They come from dnf and apt
 repositories, so the system upgrades gitkree with the other programs. The packages replace
 `mise run install`.
 
@@ -41,8 +41,14 @@ The release has a zip of `Gitkree.app`, for Apple Silicon only. A Homebrew cask 
   not examine it. The cask removes the quarantine, or Gatekeeper stops the app.
 - `local:package-macos` uses only the tools of macOS: `iconutil`, `plutil`, `codesign` and `ditto`.
 - The CI installs the zip on a Mac, and starts the app.
-- Each format has its own job: `package-deb`, `package-rpm` and `package-macos`. A release needs all of them, so Linux
-  and macOS always have the same version.
+
+### The order of the CI
+1. `audit` and `check`. Only `check` runs the tests: no package starts before them.
+2. `package-deb`, `package-rpm` and `package-macos`.
+3. `sign-package-repos`, for the deb and the RPM.
+4. `test-install-deb`, `test-install-rpm` and `test-install-macos`.
+
+A release needs all of them, so Linux and macOS always have the same version.
 
 ### The version
 Only `create-tag` chooses the version. The CI gives it to the tasks in `RELEASE_VERSION`: no task
@@ -56,6 +62,8 @@ installs the package from them. Only the real key and the publication come after
 - The packages of `cargo-packager` on Linux: it makes no RPM.
 - One RPM for all the Fedora releases: it needs the oldest glibc of them, and dnf has one repository
   for each release.
+- An RPM for each release that Fedora supports: the only user has one release.
+- The packages at the same time as the tests: the CI is faster, but it makes packages of an app that fails its tests.
 - An AppImage: no signature that the system checks, and no automatic upgrade.
 - An Apple account: 99 $ each year, for one user.
 - `cargo-packager` for the app: its last version is one year old, and the CI must compile it.

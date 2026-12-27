@@ -3,10 +3,6 @@
 description: Build the packages of one Linux format in a container, and upload them
 
 inputs:
-  fedora:
-    default: ""
-    description: The Fedora release of the RPM. Empty for a deb.
-    required: false
   format:
     description: deb or rpm, as in the task local:package.
     required: true
@@ -48,7 +44,6 @@ runs:
         restore-keys: package-${{ inputs.name }}-
     # Packages only: the check jobs run the tests.
     - env:
-        FEDORA: ${{ inputs.fedora }}
         FORMAT: ${{ inputs.format }}
         MISE_TASK_RUN_AUTO_INSTALL: false
         # If empty, the cache is in a volume of this runner only.

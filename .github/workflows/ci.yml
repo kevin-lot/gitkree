@@ -80,9 +80,10 @@ jobs:
         run: mise run local:check
     timeout-minutes: 45
 
-  # The installable packages, one job for each format. They start with the checks, not after them:
-  # check-all-jobs waits for all.
+  # The installable packages, one job for each format. They start after the checks: only
+  # local:check runs the tests.
   package-deb:
+    needs: [audit, check]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,9 +99,9 @@ jobs:
     # A release builds without a cache.
     timeout-minutes: 30
 
-  # The app for macOS, installed and started on the same runner. create-release takes its zip with
-  # the other `dist-*` artifacts.
+  # The app for macOS. create-release takes its zip with the other `dist-*` artifacts.
   package-macos:
+    needs: [audit, check]
     # Apple Silicon.
     runs-on: macos-latest
     steps:
@@ -136,10 +137,6 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         name: Package
         run: mise run local:package-macos
-      - env:
-          MISE_ENABLE_TOOLS: rust
-        name: Install and start
-        run: mise run local:test-install-macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           if-no-files-found: error
@@ -149,7 +146,7 @@ jobs:
     timeout-minutes: 30
 
   package-rpm:
-    name: package-rpm (${{ matrix.fedora }})
+    needs: [audit, check]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,16 +155,10 @@ jobs:
       # actionlint does not know the form `$/` yet.
       - uses: ./.github/actions/package-linux # zizmor: ignore[self-repository]
         with:
-          fedora: ${{ matrix.fedora }}
           format: rpm
-          name: rpm-${{ matrix.fedora }}
+          name: rpm
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # As FEDORA_RELEASES in mise.toml.
-        fedora: [44, 45]
     # A release builds without a cache.
     timeout-minutes: 30
 
@@ -211,55 +202,76 @@ jobs:
           path: packaging/repo
     timeout-minutes: 10
 
-  # The packages installed in a clean official image of their distribution, as a user gets them:
-  # from the signed repositories, with dnf or apt checking the signatures.
-  test-install:
-    container: ${{ matrix.image }}
-    name: test-install (${{ matrix.distro }})
-    needs: [sign-package-repos]
-    runs-on: ubuntu-latest
+  # The app installed from its zip, and started.
+  test-install-macos:
+    needs: [package-macos]
+    # Apple Silicon.
+    runs-on: macos-latest
     steps:
-      - name: System packages
-        run: ${{ matrix.setup }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: package-repos
-          path: packaging/repo
+          name: dist-macos
+          path: dist
       # Tasks only: nothing is compiled here.
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install: false
       - env:
-          FROM_REPO: 1
           MISE_TASK_RUN_AUTO_INSTALL: false
-        name: Install and check
-        run: mise run local:test-install
-    strategy:
-      fail-fast: false
-      matrix:
-        # The Fedora releases: as FEDORA_RELEASES in mise.toml.
-        include:
-          - distro: debian-stable
-            image: docker.io/library/debian:stable@sha256:a32b8984739287d78c4783b0825bdaaad187d157b16a98e0c0c5e5f2675d81fa # 2026-11-23
-            setup: |
-              apt-get --quiet=2 update
-              apt-get --quiet=2 install --yes ca-certificates curl
-          - distro: fedora-44
-            image: registry.fedoraproject.org/fedora:44@sha256:d317f1db22b7782036867979e7333f58c81d46a3d9a5ca8e07812118b3373709 # 2026-12-03
-            setup: dnf --assumeyes --quiet install curl
-          - distro: fedora-45
-            image: registry.fedoraproject.org/fedora:45@sha256:e61010c2e5b14f0805903f20f7f91d336c1a9fd9ecd064b9bc0821a4f2e968e3 # 2026-12-03
-            setup: dnf --assumeyes --quiet install curl
+        name: Install and start
+        run: mise run local:test-install-macos
+    timeout-minutes: 10
+
+  # The packages installed in a clean official image of their distribution, as a user gets them:
+  # from the signed repositories, with dnf or apt checking the signatures.
+  test-install-deb:
+    container: docker.io/library/debian:stable@sha256:a32b8984739287d78c4783b0825bdaaad187d157b16a98e0c0c5e5f2675d81fa # 2026-11-23
+    needs: [sign-package-repos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: System packages
+        run: |
+          apt-get --quiet=2 update
+          apt-get --quiet=2 install --yes ca-certificates curl
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/test-install-linux # zizmor: ignore[self-repository]
+    timeout-minutes: 10
+
+  # The newest release of FEDORA_RELEASES in mise.toml.
+  test-install-rpm:
+    container: registry.fedoraproject.org/fedora:45@sha256:e61010c2e5b14f0805903f20f7f91d336c1a9fd9ecd064b9bc0821a4f2e968e3 # 2026-12-03
+    needs: [sign-package-repos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: System packages
+        run: dnf --assumeyes --quiet install curl
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/test-install-linux # zizmor: ignore[self-repository]
     timeout-minutes: 10
 
   # The only check that the ruleset of main needs, so a new job needs no change of the ruleset.
   # It always runs and fails if a job did not pass: a skipped required check counts as a pass.
   check-all-jobs:
     if: always()
-    needs: [audit, check, package-deb, package-macos, package-rpm, sign-package-repos, test-install]
+    needs:
+      - audit
+      - check
+      - package-deb
+      - package-macos
+      - package-rpm
+      - sign-package-repos
+      - test-install-deb
+      - test-install-macos
+      - test-install-rpm
     runs-on: ubuntu-latest
     steps:
       - env:
