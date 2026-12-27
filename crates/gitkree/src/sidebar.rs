@@ -1,6 +1,5 @@
-//! The items of the open project in the sidebar: a section for each worktree with its branch, then one for the
-//! local branches that no worktree has, one for the stashes, then one for each remote. The background of its title divides
-//! it from the one before.
+//! The items of the open project in the sidebar: the worktrees with their branch, the other local branches, the stashes,
+//! then the remotes. The background of its title divides a section from the one before.
 
 use gitkree_core::positions::WorktreeIndex;
 use std::collections::BTreeMap;
