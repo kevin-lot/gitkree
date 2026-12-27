@@ -14,6 +14,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::iter;
 use std::mem;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -74,6 +75,7 @@ use crate::diff_view::{
     DiffLook,
     DiffMode,
     DiffText,
+    Seen,
 };
 use crate::drag;
 use crate::drop_zones;
@@ -85,6 +87,11 @@ use crate::graph_view::{
 };
 use crate::history_list::FileHistory;
 use crate::icons;
+use crate::ide::{
+    self,
+    Ide,
+    LineNumber,
+};
 use crate::line_counts::{
     self,
     ShownCounts,
@@ -258,7 +265,7 @@ const DETAIL_W: f32 = 80.0;
 /// The lowest width of the name of the file in the line of the buttons of the diff.
 const DIFF_TITLE_MIN_W: f32 = 80.0;
 /// The width of the buttons of the diff on one line.
-const DIFF_TOOLS_W: f32 = 336.0;
+const DIFF_TOOLS_W: f32 = 384.0;
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
@@ -299,6 +306,8 @@ pub(crate) struct GitkreeApp {
     followed: Option<ProjectPath>,
     /// The history of the file of the diff, when its list is open above the diff.
     history: Option<FileHistory>,
+    /// The IDE of this computer, when the app found it.
+    ide: Option<Ide>,
     /// A text field had the focus at the end of the last frame. The field of the search does not count.
     is_typing: bool,
     /// The commits that the user selected together, the last one first. Empty for one commit.
@@ -364,6 +373,7 @@ impl GitkreeApp {
             diff: None,
             dialog: None,
             history: None,
+            ide: Ide::find(),
             is_typing: false,
             marked: Vec::new(),
             marked_shown: None,
@@ -434,6 +444,7 @@ impl GitkreeApp {
             None => {}
             Some(DiffClick::Close) => self.hide_diff(),
             Some(DiffClick::History) => self.toggle_history(),
+            Some(DiffClick::OpenInIde(line)) => self.open_in_ide(snap, line),
             Some(DiffClick::Version(version)) => self.show_version(snap, version, false),
         }
     }
@@ -980,6 +991,23 @@ impl GitkreeApp {
             Some(snap) => {
                 self.dialog = Some(Dialog::open(project, snap, &self.saved.options, topic));
             }
+        }
+    }
+
+    /// Opens the file of the diff in the IDE.
+    fn open_in_ide(&mut self, snap: &RepoSnapshot, line: Option<LineNumber>) {
+        let file = self.diff.as_ref().and_then(OpenDiff::disk_file);
+        let result = match (&self.ide, file) {
+            (None, _) | (_, None) => return,
+            (Some(ide), Some(path)) => ide.open(&path, line),
+        };
+        match result {
+            Err(error) => {
+                let report = Report::failed(format!("Cannot open the file: {error}"));
+                self.notifications
+                    .push(Notification::new(snap.name.clone(), &snap.path, report));
+            }
+            Ok(()) => {}
         }
     }
 
@@ -2507,6 +2535,7 @@ impl eframe::App for GitkreeApp {
                         let shown = ShownDiff {
                             commits: self.marked.len(),
                             diff,
+                            has_ide: self.ide.is_some(),
                             history: self.history.as_ref(),
                             snap,
                         };
@@ -2550,6 +2579,8 @@ impl eframe::App for GitkreeApp {
 enum DiffClick {
     Close,
     History,
+    /// The line of the first change on the screen.
+    OpenInIde(Option<LineNumber>),
     Version(Version),
 }
 
@@ -2593,6 +2624,12 @@ struct CommitFiles {
     project: ProjectPath,
     range: CommitRange,
     state: Loaded<Vec<ChangedFile>, FilesError>,
+}
+
+/// The buttons of a diff: what the user clicks, and the button of the IDE, which waits for the line.
+struct DiffTools {
+    click: Option<DiffClick>,
+    ide: Option<egui::Response>,
 }
 
 /// A list of files of a change set, with its title and the most height that it takes.
@@ -2649,6 +2686,15 @@ struct OpenDiff {
 }
 
 impl OpenDiff {
+    /// The file on the disk. None for a commit, whose text can be different, and for a deleted file.
+    fn disk_file(&self) -> Option<PathBuf> {
+        return self
+            .change_set
+            .worktree()
+            .filter(|_| return self.file.kind != ChangeKind::Deleted)
+            .map(|folder| return folder.as_path().join(self.file.path.as_path()));
+    }
+
     fn listed(&self) -> ListedFile {
         return ListedFile {
             change_set: self.change_set.clone(),
@@ -2749,6 +2795,8 @@ struct ShownDiff<'app> {
     /// The number of the marked commits.
     commits: usize,
     diff: &'app OpenDiff,
+    /// The app can open a file in the IDE.
+    has_ide: bool,
     history: Option<&'app FileHistory>,
     snap: &'app RepoSnapshot,
 }
@@ -3118,26 +3166,43 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
 }
 
 /// The name of the file, and the buttons of the diff at the right. In a narrow center, the buttons have their own lines.
-fn diff_bar(ui: &mut egui::Ui, shown: &ShownDiff<'_>, saved: &mut Persisted) -> Option<DiffClick> {
+fn diff_bar(ui: &mut egui::Ui, shown: &ShownDiff<'_>, saved: &mut Persisted) -> DiffTools {
+    let from_left = egui::Layout::left_to_right(egui::Align::Center);
     let from_right = egui::Layout::right_to_left(egui::Align::Center);
     let size = egui::vec2(ui.available_width(), theme::ROW_H);
     let has_history = shown.history.is_some();
+    let has_ide = shown.has_ide && shown.diff.disk_file().is_some();
+    let ide_button = |bar: &mut egui::Ui| {
+        return has_ide.then(|| return button::icon(bar, icons::OPEN_IN_IDE, false));
+    };
     if size.x < DIFF_TOOLS_W + DIFF_TITLE_MIN_W {
-        ui.horizontal(|title| diff_title(title, shown));
+        // The line of the buttons is full: the one of the IDE goes with the name
+        let ide = ui
+            .allocate_ui_with_layout(size, from_right, |right| {
+                let ide = ide_button(right);
+                right.with_layout(from_left, |title| diff_title(title, shown));
+                return ide;
+            })
+            .inner;
         // A line that is too long moves the start of the diff under the left panel
-        return ui
+        let click = ui
             .allocate_ui_with_layout(size, from_right.with_main_wrap(true), |right| {
                 return diff_tools(right, saved, has_history);
             })
             .inner;
+        return DiffTools { click, ide };
     }
     return ui
         .allocate_ui_with_layout(size, from_right, |right| {
             let click = diff_tools(right, saved, has_history);
+            if has_ide {
+                tool_line(right);
+            }
+            let ide = ide_button(right);
+            right.add_space(theme::SMALL);
             // The path takes the space that is left
-            let left = egui::Layout::left_to_right(egui::Align::Center);
-            right.with_layout(left, |title| diff_title(title, shown));
-            return click;
+            right.with_layout(from_left, |title| diff_title(title, shown));
+            return DiffTools { click, ide };
         })
         .inner;
 }
@@ -3150,7 +3215,7 @@ fn diff_panel(
     saved: &mut Persisted,
 ) -> Option<DiffClick> {
     let diff = shown.diff;
-    let click = diff_bar(ui, shown, saved);
+    let tools = diff_bar(ui, shown, saved);
     theme::separator(ui);
     let version = history_panel(ui, shown);
     blame_error(ui, diff);
@@ -3163,15 +3228,25 @@ fn diff_panel(
         syntax: diff.syntax.as_ref(),
     };
     // Each file has its own scroll position
-    let author = diff.state.show(ui, |center, text| {
+    let seen = diff.state.show(ui, |center, text| {
         return center
             .push_id((&diff.change_set, &diff.file.path), |body| {
                 return text.show(body, &look);
             })
             .inner;
     });
-    let chosen = version.or_else(|| return author.flatten());
-    return click.or_else(|| return chosen.map(DiffClick::Version));
+    let Seen {
+        line,
+        version: author,
+    } = seen.unwrap_or_default();
+    // The tooltip comes after the diff: it has the line that the diff shows in this frame
+    let opened = tools
+        .ide
+        .is_some_and(|button| return button.on_hover_text(ide_hint(line)).clicked());
+    return tools
+        .click
+        .or_else(|| return opened.then_some(DiffClick::OpenInIde(line)))
+        .or_else(|| return version.or(author).map(DiffClick::Version));
 }
 
 /// The name of the file of the diff, with the kind of its change.
@@ -3230,7 +3305,6 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
     if blame.on_hover_text(blame_hint(has_blame)).clicked() {
         saved.blame = saved.blame.toggle();
     }
-    ui.add_space(theme::SMALL);
     return is_closed
         .then_some(DiffClick::Close)
         .or_else(|| return is_history.then_some(DiffClick::History));
@@ -3583,6 +3657,15 @@ fn history_start(snap: &RepoSnapshot, diff: &OpenDiff) -> Option<HistoryStart> {
             });
         }
     }
+}
+
+/// What the button of the IDE does.
+fn ide_hint(line: Option<LineNumber>) -> String {
+    let open = format!("Open in {}", ide::NAME);
+    return line.map_or_else(
+        || return open.clone(),
+        |number| return format!("{open}, line {number}"),
+    );
 }
 
 /// Tells if the user closes the diff or the search with the keyboard. Call it before the panels: with an open menu,
@@ -5211,6 +5294,7 @@ mod tests {
             diff: None,
             dialog: None,
             history: None,
+            ide: None,
             drafts: BTreeMap::new(),
             edit: None,
             fetching: BTreeSet::new(),
@@ -5753,6 +5837,51 @@ mod tests {
         return (0_u8..200)
             .map(|index| return changed_file(&format!("{name}{index}")))
             .collect();
+    }
+
+    /// A diff on the screen, before the worker reads it.
+    fn open_diff(project: &ProjectPath, change_set: ChangeSet, file: ChangedFile) -> OpenDiff {
+        return OpenDiff {
+            blame: None,
+            change_set,
+            file,
+            project: project.clone(),
+            shown: true,
+            state: Loaded::Loading,
+            syntax: None,
+            view: View::default(),
+        };
+    }
+
+    #[test]
+    fn open_in_ide_gives_the_file_of_the_worktree_of_the_diff() {
+        let folder = tempfile::tempdir().unwrap();
+        let [first, second] = ["first", "second"].map(|name| {
+            let path = folder.path().join(name);
+            fs::create_dir_all(&path).unwrap();
+            return path;
+        });
+        fs::write(second.join("cart"), "").unwrap();
+        let project = ProjectPath::new(first.clone());
+        let snap = named_snapshot(&project);
+        let mut app = empty_app();
+        app.ide = Some(ide::tests::fake(folder.path()));
+        let mut open = |place: &Path| {
+            let change_set = ChangeSet::Unstaged(WorktreePath::new(place));
+            app.diff = Some(open_diff(&project, change_set, changed_file("cart")));
+            app.open_in_ide(&snap, LineNumber::parse(42));
+        };
+        open(&second);
+        let file = second.join("cart");
+        assert_eq!(
+            ide::tests::opened(folder.path()),
+            format!("--line 42 {}\n", file.display())
+        );
+        open(&first);
+        assert_eq!(
+            app.notifications.texts(),
+            ["Cannot open the file: the file is not on the disk"]
+        );
     }
 
     #[test]
@@ -6665,6 +6794,70 @@ mod tests {
         window.run_ok();
         window.click_text(icons::HISTORY);
         assert!(window.state().data.history.is_none());
+    }
+
+    #[test]
+    fn the_ide_has_a_button_only_for_a_file_of_the_disk() {
+        let project = ProjectPath::new(SHOP);
+        let worktree = || return ChangeSet::Unstaged(project.main_worktree());
+        let commit = ChangeSet::Commit(oid(6));
+        let narrow = 340.0;
+        for (change_set, kind, has_ide, width, is_shown) in [
+            (worktree(), ChangeKind::Modified, true, WINDOW.x, true),
+            (worktree(), ChangeKind::Modified, true, narrow, true),
+            (worktree(), ChangeKind::Modified, false, WINDOW.x, false),
+            (worktree(), ChangeKind::Deleted, true, WINDOW.x, false),
+            (commit, ChangeKind::Modified, true, WINDOW.x, false),
+        ] {
+            let file = ChangedFile {
+                kind,
+                ..changed_file("cart")
+            };
+            let mut diff = open_diff(&project, change_set, file);
+            let lines = vec![Line {
+                changed: Vec::new(),
+                has_crlf_mark: false,
+                is_moved: false,
+                kind: LineKind::Added,
+                new_number: Some(42),
+                old_number: None,
+                text: "text".to_owned(),
+            }];
+            let text = FileDiff::Text(TextDiff {
+                is_cut: false,
+                lines,
+            });
+            diff.state = Loaded::of(Ok(DiffText::new(text)));
+            let snap = named_snapshot(&project);
+            // The two sizes have a different place for the button
+            let size = egui::vec2(width, WINDOW.y);
+            let mut window = show(size, Persisted::default(), move |ui, saved| {
+                let shown = ShownDiff {
+                    commits: 0,
+                    diff: &diff,
+                    has_ide,
+                    history: None,
+                    snap: &snap,
+                };
+                return diff_panel(ui, &shown, saved);
+            });
+            assert_eq!(window.has_text(icons::OPEN_IN_IDE), is_shown);
+            if !is_shown {
+                continue;
+            }
+            let button = window.rect(icons::OPEN_IN_IDE);
+            assert!(button.left() > width - DIFF_TOOLS_W, "{button}");
+            let is_with_name = button.y_range().contains(window.rect("cart").center().y);
+            assert!(is_with_name, "{button}");
+            window.move_to(button.center());
+            assert!(window.has_text("Open in IntelliJ IDEA, line 42"));
+            window.click_at(button.center());
+            let clicks = window.state_mut().answers();
+            assert!(matches!(
+                clicks.as_slice(),
+                [DiffClick::OpenInIde(Some(line))] if line.to_string() == "42"
+            ));
+        }
     }
 
     #[test]

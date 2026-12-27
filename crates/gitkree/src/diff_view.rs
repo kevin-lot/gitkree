@@ -46,6 +46,7 @@ use crate::change_marks::{
     self,
     ChangeMarks,
 };
+use crate::ide::LineNumber;
 use crate::{
     code_colors,
     theme,
@@ -146,35 +147,35 @@ impl DiffText {
         };
     }
 
-    /// Shows the diff, or why there is no text. Gives the commit that the user clicks in the column of the authors.
-    pub(crate) fn show(&self, ui: &mut egui::Ui, look: &DiffLook<'_>) -> Option<Version> {
+    /// Shows the diff, or why there is no text. Gives what the user sees and clicks.
+    pub(crate) fn show(&self, ui: &mut egui::Ui, look: &DiffLook<'_>) -> Seen {
         let text = match &self.diff {
             FileDiff::Binary => {
                 ui.label(RichText::new("Binary file: there is no text to show.").weak());
-                return None;
+                return Seen::default();
             }
             FileDiff::NewType => {
                 let reason = "The file has a new type: a link becomes a file, or a file a link.";
                 ui.label(RichText::new(reason).weak());
-                return None;
+                return Seen::default();
             }
             FileDiff::Repository => {
                 ui.label(RichText::new("This folder is a different git repository.").weak());
-                return None;
+                return Seen::default();
             }
             FileDiff::SameText => {
                 ui.label(RichText::new(same_text_reason(look.kind)).weak());
-                return None;
+                return Seen::default();
             }
             FileDiff::Text(text) => text,
             FileDiff::TooLarge => {
                 ui.label(RichText::new("The file is too large to show its diff.").weak());
-                return None;
+                return Seen::default();
             }
             FileDiff::Whitespace => {
                 let reason = "Only the whitespace changes. Show the whitespace to see the diff.";
                 ui.label(RichText::new(reason).weak());
-                return None;
+                return Seen::default();
             }
         };
         if text.is_cut {
@@ -194,6 +195,7 @@ impl DiffText {
         });
         let column_w = column.as_ref().map_or(0.0, |_| return blame_column::WIDTH);
         let mut clicked = None;
+        let mut visible = 0..0;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.spacing_mut().scroll.bar_width = change_marks::BAR_W;
         let area =
@@ -202,6 +204,7 @@ impl DiffText {
             DiffMode::Split => {
                 let left = ui.cursor().left() + column_w;
                 area.show_rows(ui, ROW_H, self.split.len(), |list, range| {
+                    visible = range.clone();
                     let view = SplitView {
                         char_width,
                         column: column.as_ref(),
@@ -216,6 +219,7 @@ impl DiffText {
                 })
             }
             DiffMode::Unified => area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
+                visible = range.clone();
                 let texts_w = MARGIN_CHARS * char_width + text_width.max(title_width);
                 let width = (column_w + texts_w).max(list.available_width());
                 for (at, line) in text
@@ -239,7 +243,46 @@ impl DiffText {
             }),
         };
         self.show_marks(ui, look, &shown);
-        return clicked;
+        return Seen {
+            line: self.first_change(&text.lines, visible, look.mode),
+            version: clicked,
+        };
+    }
+
+    /// The line of the file for the first change in the `visible` rows, or for their first line.
+    fn first_change(
+        &self,
+        lines: &[Line],
+        visible: Range<usize>,
+        mode: DiffMode,
+    ) -> Option<LineNumber> {
+        let positions: Vec<usize> = match mode {
+            DiffMode::Split => self
+                .split
+                .get(visible)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|row| return row.new.or(row.old))
+                .collect(),
+            DiffMode::Unified => visible.collect(),
+        };
+        let is_change = |at: &&usize| {
+            return lines.get(**at).is_some_and(|line| {
+                return matches!(line.kind, LineKind::Added | LineKind::Deleted);
+            });
+        };
+        let start = positions
+            .iter()
+            .find(is_change)
+            .or_else(|| return positions.first())
+            .or_none()?;
+        let (before, after) = lines.split_at_checked(*start).or_none()?;
+        // A deleted line is not in the file: the line after it has its place
+        return after
+            .iter()
+            .chain(before.iter().rev())
+            .find_map(|line| return line.new_number)
+            .and_then(LineNumber::parse);
     }
 
     /// Marks the changes in the scroll bar. A new or a deleted file has no mark: all its lines change.
@@ -253,6 +296,15 @@ impl DiffText {
         };
         marks.show(ui, area, look.dims_moved);
     }
+}
+
+/// What the user sees and clicks in a diff.
+#[derive(Default)]
+pub(crate) struct Seen {
+    /// The line of the first change on the screen. None when the diff has no text.
+    pub line: Option<LineNumber>,
+    /// The commit of the click in the column of the authors.
+    pub version: Option<Version>,
 }
 
 /// A side of the split mode.
@@ -665,6 +717,47 @@ mod tests {
     #[test]
     fn column_count_gives_the_width_of_a_tab_and_of_an_emoji() {
         assert_eq!(column_count("\tété🦀"), 9);
+    }
+
+    #[test]
+    fn first_change_gives_the_line_of_the_file_for_the_visible_rows() {
+        let line = |kind: LineKind, new_number: Option<u32>| {
+            return Line {
+                changed: Vec::new(),
+                has_crlf_mark: false,
+                is_moved: false,
+                kind,
+                new_number,
+                old_number: None,
+                text: String::new(),
+            };
+        };
+        let lines = vec![
+            line(LineKind::Hunk, None),
+            line(LineKind::Context, Some(10)),
+            line(LineKind::Deleted, None),
+            line(LineKind::Deleted, None),
+            line(LineKind::Added, Some(11)),
+            line(LineKind::Context, Some(12)),
+            line(LineKind::Deleted, None),
+        ];
+        let diff = DiffText::new(FileDiff::Text(TextDiff {
+            is_cut: false,
+            lines: lines.clone(),
+        }));
+        for (visible, mode, expected) in [
+            (0..7, DiffMode::Unified, Some(11)),
+            (0..2, DiffMode::Unified, Some(10)),
+            (5..6, DiffMode::Unified, Some(12)),
+            (6..7, DiffMode::Unified, Some(12)),
+            (0..0, DiffMode::Unified, None),
+            (0..6, DiffMode::Split, Some(11)),
+            (4..5, DiffMode::Split, Some(12)),
+        ] {
+            let found = diff.first_change(&lines, visible.clone(), mode);
+            let number = expected.and_then(LineNumber::parse);
+            assert_eq!(found, number, "{visible:?} {mode:?}");
+        }
     }
 
     #[test]
