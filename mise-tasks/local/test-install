@@ -50,7 +50,7 @@ check_install() {
     check "the RPM of this Fedora release" for_this_fedora "$package"
   fi
   check "libraries of gitkree" libraries_found /usr/bin/gitkree
-  check "menu entry" desktop-file-validate /usr/share/applications/gitkree.desktop
+  check "menu entry" desktop-file-validate /usr/share/applications/me.kevinlot.gitkree.desktop
   # `test` has no long options.
   # options-check: keep
   check "icon" test -s /usr/share/icons/hicolor/scalable/apps/gitkree.svg

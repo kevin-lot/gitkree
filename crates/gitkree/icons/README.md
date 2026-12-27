@@ -5,7 +5,7 @@
   The packages for Linux install it.
 - `gitkree-<size>.png`: the window icon (256), and the icons of the
   [app for macOS](../../../doc/install.md#from-the-sources).
-- `gitkree.desktop`: the entry of the app menu on Linux. `StartupWMClass` is the app id of the
+- `me.kevinlot.gitkree.desktop`: the entry of the app menu on Linux. `StartupWMClass` is the app id of the
   window (`APP_ID` in `src/main.rs`): a test compares them, because GNOME needs it for the icon.
 
 The glyph is made of small K of different sizes. The SVG has one K (`id="k"`); each `<use>` line

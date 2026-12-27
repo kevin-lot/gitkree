@@ -80,7 +80,7 @@ use gitkree_exit::OrError as _;
 use crate::app::GitkreeApp;
 
 /// The id of the window. The desktop uses it to find the menu entry, and eframe to find its data.
-const APP_ID: AppId = AppId("dev.kevin.gitkree");
+const APP_ID: AppId = AppId("me.kevinlot.gitkree");
 
 /// The number of commits of a dump.
 const DUMP_COMMITS: usize = 50;
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn menu_entry_has_the_id_of_the_window() {
-        let entry = include_str!("../icons/gitkree.desktop");
+        let entry = include_str!("../icons/me.kevinlot.gitkree.desktop");
         let expected = format!("StartupWMClass={}", APP_ID.0);
         assert!(entry.lines().any(|line| return line == expected));
     }

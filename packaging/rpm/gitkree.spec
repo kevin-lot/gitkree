@@ -29,8 +29,8 @@ Recommends:     xdg-utils
 
 %description
 Gitkree shows the git history of more than one project in one window, with their
-worktrees. The graph has a color for each selected branch or worktree. It only
-reads the local repositories: it does not fetch or push.
+worktrees. The graph has a color for each selected branch or worktree. It stages
+and commits files, moves branches with a drag, and works with the remotes.
 
 %prep
 %autosetup
@@ -43,7 +43,8 @@ cargo build --locked --package gitkree --release
 install -D --mode=0755 --preserve-timestamps --target-directory=%{buildroot}%{_bindir} \
   ${CARGO_TARGET_DIR:-target}/release/gitkree
 install -D --mode=0644 --preserve-timestamps \
-  --target-directory=%{buildroot}%{_datadir}/applications crates/gitkree/icons/gitkree.desktop
+  --target-directory=%{buildroot}%{_datadir}/applications \
+  crates/gitkree/icons/me.kevinlot.gitkree.desktop
 install -D --mode=0644 --preserve-timestamps \
   --target-directory=%{buildroot}%{_datadir}/icons/hicolor/scalable/apps \
   crates/gitkree/icons/gitkree.svg
@@ -51,7 +52,7 @@ install -D --mode=0644 --preserve-timestamps \
 %files
 %license LICENSE crates/gitkree/fonts/Inter-LICENSE.txt crates/gitkree/grammars/LICENSES.md
 %{_bindir}/gitkree
-%{_datadir}/applications/gitkree.desktop
+%{_datadir}/applications/me.kevinlot.gitkree.desktop
 %{_datadir}/icons/hicolor/scalable/apps/gitkree.svg
 
 %changelog
