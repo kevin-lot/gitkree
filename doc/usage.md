@@ -42,7 +42,7 @@ drag.
 | The title of a linked worktree | "remove worktree" | The worktree goes away, and its branch stays. |
 | A stash | The title of a worktree | The worktree gets the changes, and the stash stays. |
 | A stash | "drop stash" | The deletion of the stash. |
-| The title "origin branches" | "edit url" | A new URL for `origin`. |
+| The title "branches" | "edit url" | A new URL for `origin`. |
 | The title of a project | A different place | A new order of the projects. |
 
 To move `main` forward to a branch that is done, drag `main` onto this branch. gitkree never makes a merge commit.

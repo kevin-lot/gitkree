@@ -1,8 +1,7 @@
-//! The items of the open project in the sidebar: the worktrees with their branch, the other local branches, the stashes,
-//! then the remotes. The background of its title divides a section from the one before.
+//! The items of the open project in the sidebar: the worktrees with their branch, the stashes, then the
+//! other branches. The background of its title divides a section from the one before.
 
 use gitkree_core::positions::WorktreeIndex;
-use std::collections::BTreeMap;
 
 use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
@@ -45,10 +44,10 @@ use gitkree_core::paths::{
     WorktreePath,
 };
 
+/// The title of the branches that no worktree has, also the ones of the remotes.
+pub(crate) const BRANCHES_TITLE: &str = "branches";
 /// The size of the dot of a branch.
 pub(crate) const DOT_R: f32 = 4.0;
-/// The remote whose section comes first.
-pub(crate) const ORIGIN: &str = "origin";
 
 /// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
@@ -76,8 +75,8 @@ const MISSING: &str = "folder is missing";
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row.
 const NAME_LEFT: f32 = theme::SMALL;
-/// The title of the local branches that no worktree has. The other ones are in their worktree.
-const SHELF_TITLE: &str = "local branches";
+/// The remote whose branches show without its name.
+const ORIGIN: &str = "origin";
 /// The title of the stashes.
 const STASHES_TITLE: &str = "stashes";
 /// The most characters of the branch of a stash: its message needs the space.
@@ -92,6 +91,17 @@ pub(crate) struct RemoteParts<'name> {
     /// The name of the branch on the remote.
     pub branch: &'name str,
     pub remote: &'name str,
+}
+
+/// What is on the left of the name of a row.
+enum Mark {
+    /// A branch of a section of branches: its icon has the color of the branch in the graph.
+    Branch(&'static str, Color32),
+    /// The branch of a worktree, with its color in the graph.
+    Dot(Color32),
+    Empty,
+    /// It has the color of the name.
+    Icon(&'static str),
 }
 
 /// What a row does during a drag.
@@ -181,19 +191,10 @@ struct BadgeLook {
 
 /// The items of a project, in the order of the screen.
 struct Parts<'snap> {
-    /// The remotes that have a branch, `origin` first.
-    remotes: Vec<Remote<'snap>>,
-    /// The local branches that no worktree has.
-    shelf: Vec<&'snap Item>,
+    /// The local branches that no worktree has, and the ones of the remotes.
+    branches: Vec<&'snap Item>,
     /// The worktrees, the main one first.
     slots: Vec<Slot<'snap>>,
-}
-
-/// A remote and its branches.
-struct Remote<'snap> {
-    branches: Vec<&'snap Item>,
-    /// Such as `origin`.
-    name: &'snap str,
 }
 
 /// The badges that a row shows, and the color of their texts.
@@ -206,12 +207,9 @@ struct RowBadges {
 struct RowLook {
     /// On the right, such as "↑ 2" and "↓ 5".
     badges: Vec<Badge>,
-    /// The color of the branch in the graph. None for a row without a branch.
-    dot: Option<Color32>,
-    /// In place of the dot, for a row without a branch.
-    icon: Option<&'static str>,
     /// A worktree without a branch: its icon and its name have the warning color.
     is_warning: bool,
+    mark: Mark,
     name: String,
 }
 
@@ -251,18 +249,10 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
         .slots
         .iter()
         .map(|slot| return slot_width(ui, snap, slot));
-    let shelf = parts.shelf.iter().map(|item| {
-        let row = row_width(ui, &shelf_look(ui.visuals(), snap, item));
-        return row.max(title_width(ui, SHELF_TITLE));
+    let branches = parts.branches.iter().map(|item| {
+        return row_width(ui, &free_look(ui.visuals(), snap, item));
     });
-    let remotes = parts.remotes.iter().map(|remote| {
-        return remote
-            .branches
-            .iter()
-            .map(|item| return row_width(ui, &remote_look(ui.visuals(), snap, item)))
-            .fold(title_width(ui, &remote_title(remote.name)), f32::max);
-    });
-    let widest = slots.chain(shelf).chain(remotes).fold(0.0, f32::max);
+    let widest = slots.chain(branches).fold(0.0, f32::max);
     return widest + rows_frame().total_margin().sum().x;
 }
 
@@ -279,7 +269,7 @@ pub(crate) fn folder_name(folder: &WorktreePath) -> String {
     );
 }
 
-/// Shows the worktrees, the local branches and the remote branches of a project.
+/// Shows the worktrees, the stashes and the other branches of a project.
 /// A double-click asks for a switch, except on the branch of the main worktree.
 pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectAction> {
     let parts = parts(snap);
@@ -289,14 +279,11 @@ pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<Pr
     for slot in &parts.slots {
         action = slot_content(ui, snap, slot).or(action);
     }
-    if !parts.shelf.is_empty() {
-        action = shelf_content(ui, snap, &parts.shelf).or(action);
-    }
     if !snap.stashes.is_empty() {
         action = stashes_content(ui, snap).or(action);
     }
-    for remote in &parts.remotes {
-        action = remote_content(ui, snap, remote).or(action);
+    if !parts.branches.is_empty() || has_origin(snap) {
+        action = branches_content(ui, snap, &parts.branches).or(action);
     }
     return action;
 }
@@ -417,6 +404,26 @@ fn branch_row(
         .or_else(|| return item_action(&response, item));
 }
 
+/// The section of the branches that no worktree has. The user can drag its title, to change the URL of `origin`.
+fn branches_content(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    branches: &[&Item],
+) -> Option<ProjectAction> {
+    let title = section_title(ui, BRANCHES_TITLE);
+    if has_origin(snap) {
+        let hint = "Drag it to change the URL of origin".to_owned();
+        title_drag(ui, snap, DragKind::Origin, hint, title.rect);
+    }
+    return rows(ui, |list| {
+        let mut action = None;
+        for item in branches {
+            action = free_row(list, snap, item).or_else(|| return action.take());
+        }
+        return action;
+    });
+}
+
 /// The badge of the files of a worktree that are not committed. No file gives no badge.
 fn changes_badge(worktree: &WorktreeInfo) -> Option<Badge> {
     let conflicts = worktree.changes.conflicts().len();
@@ -500,6 +507,52 @@ fn divergence_hint(divergence: Divergence) -> String {
 }
 
 /// Tells if the user drags this thing of the project now.
+/// How a branch that no worktree has looks: a folder for a local one, a cloud for the one of a remote.
+fn free_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
+    let icon = match item.kind {
+        ItemKind::LocalBranch | ItemKind::Worktree => icons::LOCAL_BRANCH,
+        ItemKind::RemoteBranch => icons::REMOTE_BRANCH,
+    };
+    return RowLook {
+        badges: divergence_badges(snap, item),
+        is_warning: false,
+        mark: Mark::Branch(icon, dot_color(visuals, snap, item.tip)),
+        name: free_name(snap, item).to_owned(),
+    };
+}
+
+/// The name of a branch that no worktree has. The branches of `origin` do not have its name: they have the cloud.
+fn free_name<'snap>(snap: &'snap RepoSnapshot, item: &'snap Item) -> &'snap str {
+    match item.kind {
+        ItemKind::LocalBranch | ItemKind::Worktree => return &item.name,
+        ItemKind::RemoteBranch => {
+            let parts = remote_parts(snap, &item.name);
+            if parts.remote == ORIGIN {
+                return parts.branch;
+            }
+            return &item.name;
+        }
+    }
+}
+
+/// Draws a branch that no worktree has.
+fn free_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ProjectAction> {
+    let kind = format!("{}: {}", icons::item_hint(item.kind), item.name);
+    let hint = item.divergence.map_or_else(
+        || return kind.clone(),
+        |divergence| return format!("{kind}\n{}", divergence_hint(divergence)),
+    );
+    return branch_row(ui, snap, item, &free_look(ui.visuals(), snap, item), &hint);
+}
+
+fn has_origin(snap: &RepoSnapshot) -> bool {
+    return snap
+        .settings
+        .remotes
+        .iter()
+        .any(|remote| return remote.as_str() == ORIGIN);
+}
+
 fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
     return drag::current(ui.ctx(), snap).is_some_and(|thing| return thing.kind == *kind);
 }
@@ -535,18 +588,17 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     let text_color = row_color(visuals, look, is_marked);
     let middle = rect.center().y;
     let mark = egui::pos2(rect.left() + NAME_LEFT + DOT_R, middle);
-    painter.text(
-        mark,
-        egui::Align2::CENTER_CENTER,
-        look.icon.unwrap_or_default(),
-        egui::FontId::proportional(ICON_FONT),
-        text_color,
-    );
-    match look.dot {
-        None => {}
-        Some(color) => {
+    let icon = |text: &str, color: Color32| {
+        let font = egui::FontId::proportional(ICON_FONT);
+        painter.text(mark, egui::Align2::CENTER_CENTER, text, font, color);
+    };
+    match look.mark {
+        Mark::Branch(text, color) => icon(text, color),
+        Mark::Dot(color) => {
             painter.circle_filled(mark, DOT_R, color);
         }
+        Mark::Empty => {}
+        Mark::Icon(text) => icon(text, text_color),
     }
     let mut right = rect.right() - END_GAP;
     // The buttons keep their place when a word shows: the pointer can go from one to the other
@@ -615,13 +667,6 @@ fn missing_row(ui: &mut egui::Ui) {
     );
 }
 
-/// Draws the title of `origin`. The user can drag it, to change its URL.
-fn origin_title(ui: &mut egui::Ui, snap: &RepoSnapshot) {
-    let title = section_title(ui, &remote_title(ORIGIN));
-    let hint = "Drag it to change its URL".to_owned();
-    title_drag(ui, snap, DragKind::Origin, hint, title.rect);
-}
-
 /// Puts the items of a project in their parts.
 fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     let slots = snap
@@ -640,12 +685,18 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
             };
         })
         .collect();
-    let is_free = |item: &&Item| return item.worktree.is_none() && item.local_branch().is_some();
-    return Parts {
-        remotes: remotes(snap),
-        shelf: snap.items.iter().filter(is_free).collect(),
-        slots,
-    };
+    let mut branches: Vec<&Item> = snap
+        .items
+        .iter()
+        .filter(|item| return item.worktree.is_none())
+        .filter(|item| return item.full_name().is_some())
+        .collect();
+    // A local branch is just above the one of the remote
+    branches.sort_by_key(|item| {
+        let is_remote = item.kind == ItemKind::RemoteBranch;
+        return (free_name(snap, item).to_lowercase(), is_remote);
+    });
+    return Parts { branches, slots };
 }
 
 fn progress_hint(progress: &Progress) -> String {
@@ -748,82 +799,6 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     });
 }
 
-/// The section of a remote: its title, then its branches.
-fn remote_content(
-    ui: &mut egui::Ui,
-    snap: &RepoSnapshot,
-    remote: &Remote<'_>,
-) -> Option<ProjectAction> {
-    match remote.name {
-        ORIGIN => origin_title(ui, snap),
-        name => {
-            section_title(ui, &remote_title(name));
-        }
-    }
-    return rows(ui, |list| {
-        let mut action = None;
-        for branch in &remote.branches {
-            action = remote_row(list, snap, branch).or_else(|| return action.take());
-        }
-        return action;
-    });
-}
-
-/// How a remote branch looks. Its name does not have the remote: the title of the section gives it.
-fn remote_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
-    let name = remote_parts(snap, &item.name).branch;
-    return RowLook {
-        badges: Vec::new(),
-        dot: Some(dot_color(visuals, snap, item.tip)),
-        icon: None,
-        is_warning: false,
-        name: name.to_owned(),
-    };
-}
-
-/// Draws a remote branch.
-fn remote_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ProjectAction> {
-    let hint = format!("{}: {}", icons::item_hint(item.kind), item.name);
-    return branch_row(
-        ui,
-        snap,
-        item,
-        &remote_look(ui.visuals(), snap, item),
-        &hint,
-    );
-}
-
-/// The title of the section of a remote, such as "origin branches".
-fn remote_title(name: &str) -> String {
-    return format!("{name} branches");
-}
-
-/// The remotes that have a branch: `origin`, then the others by name. `origin` is there also without a branch:
-/// the drag of its title changes its URL.
-fn remotes(snap: &RepoSnapshot) -> Vec<Remote<'_>> {
-    let mut found: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
-    if snap
-        .settings
-        .remotes
-        .iter()
-        .any(|remote| return remote.as_str() == ORIGIN)
-    {
-        found.insert(ORIGIN, Vec::new());
-    }
-    for item in &snap.items {
-        if item.kind == ItemKind::RemoteBranch {
-            let name = remote_parts(snap, &item.name).remote;
-            found.entry(name).or_default().push(item);
-        }
-    }
-    let origin = found.remove_entry(ORIGIN);
-    return origin
-        .into_iter()
-        .chain(found)
-        .map(|(name, branches)| return Remote { branches, name })
-        .collect();
-}
-
 fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> RowBadges {
     match state {
         RowDrag::Idle => {
@@ -913,39 +888,6 @@ fn section_title(ui: &mut egui::Ui, name: &str) -> Title {
     let color = ui.visuals().weak_text_color();
     title_name(ui, &title, name, color, TITLE_GAP);
     return title;
-}
-
-/// The section of the local branches that no worktree has.
-fn shelf_content(ui: &mut egui::Ui, snap: &RepoSnapshot, items: &[&Item]) -> Option<ProjectAction> {
-    section_title(ui, SHELF_TITLE);
-    return rows(ui, |list| {
-        let mut action = None;
-        for item in items {
-            action = shelf_row(list, snap, item).or_else(|| return action.take());
-        }
-        return action;
-    });
-}
-
-/// How a local branch that no worktree has looks.
-fn shelf_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
-    return RowLook {
-        badges: divergence_badges(snap, item),
-        dot: Some(dot_color(visuals, snap, item.tip)),
-        icon: None,
-        is_warning: false,
-        name: item.name.clone(),
-    };
-}
-
-/// Draws a local branch that no worktree has.
-fn shelf_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ProjectAction> {
-    let kind = icons::item_hint(ItemKind::LocalBranch);
-    let hint = item.divergence.map_or_else(
-        || return kind.to_owned(),
-        |divergence| return format!("{kind}\n{}", divergence_hint(divergence)),
-    );
-    return branch_row(ui, snap, item, &shelf_look(ui.visuals(), snap, item), &hint);
 }
 
 /// The color of the title of a worktree.
@@ -1047,27 +989,24 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
         None => {
             return RowLook {
                 badges,
-                dot: None,
-                icon: None,
                 is_warning: false,
+                mark: Mark::Empty,
                 name: "no commit".to_owned(),
             };
         }
         Some(item) if item.local_branch().is_some() => {
             return RowLook {
                 badges,
-                dot: Some(dot_color(visuals, snap, item.tip)),
-                icon: None,
                 is_warning: false,
+                mark: Mark::Dot(dot_color(visuals, snap, item.tip)),
                 name: item.name.clone(),
             };
         }
         Some(item) => {
             return RowLook {
                 badges,
-                dot: None,
-                icon: Some(icons::DETACHED),
                 is_warning: true,
+                mark: Mark::Icon(icons::DETACHED),
                 name: format!("detached at {}", git::short_id(item.tip)),
             };
         }
@@ -1119,9 +1058,8 @@ fn stash_look(stash: &Stash, now: i64) -> RowLook {
             .chain([time_marks::short_age(stash.time, now)])
             .map(Badge::text)
             .collect(),
-        dot: None,
-        icon: Some(icons::STASH),
         is_warning: false,
+        mark: Mark::Icon(icons::STASH),
         name: stash.name.clone(),
     };
 }
@@ -1404,7 +1342,8 @@ mod tests {
             .push(item("refs/heads/login", ItemKind::Worktree, Some(2)));
         let missing = snap.worktrees[2].path.clone();
         let mut shown = window(snap);
-        let tops = ["gone", MISSING, "login", SHELF_TITLE].map(|text| return shown.center(text).y);
+        let tops =
+            ["gone", MISSING, "login", BRANCHES_TITLE].map(|text| return shown.center(text).y);
         assert!(tops.is_sorted(), "{tops:?}");
         assert_eq!(shown.rects("prune").len(), 1);
         let (start, title) = (shown.center("fix"), shown.center("gone"));
@@ -1419,6 +1358,51 @@ mod tests {
         locked.worktrees[2].locked = true;
         let window = window(locked);
         assert!(window.has_text(MISSING) && !window.has_text("prune"));
+    }
+
+    #[test]
+    fn branches_have_a_title_to_drag_for_an_origin_without_a_branch() {
+        for (remotes, is_shown) in [(Vec::new(), false), (vec![remote_name(ORIGIN)], true)] {
+            let mut snap = snapshot();
+            snap.items.clear();
+            snap.settings.remotes = remotes;
+            assert_eq!(window(snap).has_text(BRANCHES_TITLE), is_shown);
+        }
+    }
+
+    #[test]
+    fn branches_have_the_order_of_their_names_with_the_local_one_first() {
+        let mut snap = snapshot();
+        snap.settings.remotes = ["fork", "origin"].map(remote_name).to_vec();
+        let remote = ["fork/feat/cart", "origin/feat/cart", "origin/Zoom"].map(|name| {
+            return item(
+                &format!("refs/remotes/{name}"),
+                ItemKind::RemoteBranch,
+                None,
+            );
+        });
+        let local = ["feat/cart", "shop"].map(|name| {
+            return item(&format!("refs/heads/{name}"), ItemKind::LocalBranch, None);
+        });
+        snap.items = remote.into_iter().chain(local).collect();
+        let shown: Vec<_> = parts(&snap)
+            .branches
+            .iter()
+            .map(|branch| return free_look(&egui::Visuals::dark(), &snap, branch))
+            .map(|look| match look.mark {
+                Mark::Branch(icon, _) => return (icon, look.name),
+                Mark::Dot(_) | Mark::Empty | Mark::Icon(_) => panic!("no icon of a branch"),
+            })
+            .collect();
+        let wanted = [
+            (icons::LOCAL_BRANCH, "feat/cart"),
+            (icons::REMOTE_BRANCH, "feat/cart"),
+            (icons::REMOTE_BRANCH, "fork/feat/cart"),
+            (icons::LOCAL_BRANCH, "shop"),
+            (icons::REMOTE_BRANCH, "Zoom"),
+        ]
+        .map(|(icon, name)| return (icon, name.to_owned()));
+        assert_eq!(shown, wanted);
     }
 
     #[test]
@@ -1578,7 +1562,7 @@ mod tests {
     }
 
     #[test]
-    fn parts_give_a_slot_to_each_worktree_and_the_free_branches_to_the_shelf() {
+    fn parts_give_a_slot_to_each_worktree_and_a_section_to_the_other_branches() {
         let snap = snapshot();
         let found = parts(&snap);
         let keys = |items: &[&Item]| {
@@ -1602,15 +1586,12 @@ mod tests {
             "a missing worktree keeps its slot"
         );
         assert_eq!(
-            keys(&found.shelf),
-            [item_key("refs/heads/fix")],
+            keys(&found.branches),
+            [
+                item_key("refs/heads/fix"),
+                item_key("refs/remotes/origin/main")
+            ],
             "a branch of a worktree is only in its slot"
-        );
-        assert_eq!(found.remotes.len(), 1);
-        assert_eq!(found.remotes[0].name, "origin");
-        assert_eq!(
-            keys(&found.remotes[0].branches),
-            [item_key("refs/remotes/origin/main")]
         );
     }
 
@@ -1643,8 +1624,7 @@ mod tests {
             ("no commit".to_owned(), 1),
             (MAIN_TITLE.to_owned(), 1),
             ("spike".to_owned(), 1),
-            (SHELF_TITLE.to_owned(), 1),
-            ("origin branches".to_owned(), 1),
+            (BRANCHES_TITLE.to_owned(), 1),
             ("origin/main".to_owned(), 0),
         ] {
             assert_eq!(window.rects(&wanted).len(), times, "{wanted}");
@@ -1705,59 +1685,6 @@ mod tests {
         );
         window.press_button(arrow, egui::PointerButton::Secondary);
         assert!(!window.has_text("Rename…"), "no menu");
-    }
-
-    #[test]
-    fn remotes_give_a_section_to_each_remote_with_a_branch_and_to_origin() {
-        let mut snap = snapshot();
-        snap.settings.remotes = ["empty", "fork", "origin", "team/shop"]
-            .map(remote_name)
-            .to_vec();
-        snap.items = [
-            "deleted/dev",
-            "fork/feat/cart",
-            "origin/dev",
-            "origin/feat/cart",
-            "team/shop/dev",
-        ]
-        .map(|name| {
-            return item(
-                &format!("refs/remotes/{name}"),
-                ItemKind::RemoteBranch,
-                None,
-            );
-        })
-        .to_vec();
-        let found: Vec<_> = remotes(&snap)
-            .iter()
-            .map(|remote| {
-                let names = remote
-                    .branches
-                    .iter()
-                    .map(|branch| return remote_look(&egui::Visuals::dark(), &snap, branch).name)
-                    .collect();
-                return (remote.name, names);
-            })
-            .collect();
-        let names = |all: &[&str]| {
-            return all
-                .iter()
-                .map(|&name| return name.to_owned())
-                .collect::<Vec<_>>();
-        };
-        assert_eq!(
-            found,
-            [
-                ("origin", names(&["dev", "feat/cart"])),
-                ("deleted", names(&["dev"])),
-                ("fork", names(&["feat/cart"])),
-                ("team/shop", names(&["dev"])),
-            ]
-        );
-        snap.items.clear();
-        let alone = remotes(&snap);
-        assert_eq!(alone.len(), 1, "origin without a branch");
-        assert_eq!(alone[0].name, ORIGIN);
     }
 
     #[test]
@@ -1903,8 +1830,8 @@ mod tests {
                 .map(|found| return found.rect.left())
                 .collect::<Vec<_>>();
         };
-        let mut starts = lefts(&[MAIN_TITLE, "spike", SHELF_TITLE, "origin branches"]);
-        assert_eq!(starts.len(), 4);
+        let mut starts = lefts(&[MAIN_TITLE, "spike", BRANCHES_TITLE]);
+        assert_eq!(starts.len(), 3);
         for clipped in &window.output().shapes {
             #[expect(clippy::wildcard_enum_match_arm, reason = "only a dot is a circle")]
             match &clipped.shape {
@@ -1914,7 +1841,7 @@ mod tests {
         }
         let names = lefts(&["fix", "main", "topic"]);
         assert!(
-            starts.len() == 8 && names.len() == 4,
+            starts.len() == 5 && names.len() == 4,
             "{starts:?} {names:?}"
         );
         for (column, wanted) in [(starts, TITLE_GAP), (names, TITLE_GAP + MARK_W)] {
@@ -1957,10 +1884,13 @@ mod tests {
     }
 
     #[test]
-    fn title_of_origin_moves() {
-        let snap = snapshot();
-        let mut window = window(snapshot());
-        let origin = window.center("origin branches");
+    fn title_of_the_branches_moves_to_change_the_url_of_origin() {
+        let mut snap = snapshot();
+        snap.settings.remotes = vec![remote_name(ORIGIN)];
+        let mut drawn = snapshot();
+        drawn.settings.remotes.clone_from(&snap.settings.remotes);
+        let mut window = window(drawn);
+        let origin = window.center(BRANCHES_TITLE);
         window.move_to(origin);
         assert!(!window.has_text("edit url"), "no word");
         let fills = |shown: &Harness<'_, Tested<RepoSnapshot, ProjectAction>>| {

@@ -44,7 +44,7 @@ The user can continue to work, but a second one of these actions is not possible
 - When a person pushed on the branch since the fetch of the dialog, the deletion is refused.
 
 ### URL of origin
-"edit url" shows during a drag of the title "origin branches". Without `origin`, the title of the open project has the
+"edit url" shows during a drag of the title "branches". Without `origin`, the title of the open project has the
 word "add origin". The app does not test the URL, and no text shows it: it can have a password.
 
 ## Examples
