@@ -18,16 +18,14 @@ use eframe::egui::{
 #[cfg(target_os = "linux")]
 use gitkree_exit::OrError as _;
 #[cfg(target_os = "linux")]
-use zbus::blocking::{
-    Connection,
-    Proxy,
-};
+use ordered_stream::OrderedStreamExt as _;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{
-    self,
-    OwnedValue,
+use zbus::{
+    Connection,
+    OwnedVariant,
+    Proxy,
     Structure,
-    Value,
+    Variant,
 };
 
 #[cfg(target_os = "linux")]
@@ -67,7 +65,7 @@ impl SystemTheme {
         let shown = ctx.clone();
         let started = thread::Builder::new()
             .name("system-theme".to_owned())
-            .spawn(move || match watch(&shown, &sender) {
+            .spawn(move || match zbus::block_on(watch(&shown, &sender)) {
                 Err(error) => {
                     console::error(&format!("cannot read the theme of the system: {error}"));
                 }
@@ -104,16 +102,16 @@ impl SystemTheme {
 #[cfg(target_os = "linux")]
 fn changed_value<'message>(
     arguments: &'message Structure<'_>,
-) -> zbus::Result<&'message Value<'message>> {
+) -> zbus::Result<&'message Variant<'message>> {
     match arguments.fields() {
         [_, _, value] => return Ok(value),
-        [..] => return Err(zvariant::Error::IncorrectType.into()),
+        [..] => return Err(zbus::Error::IncorrectType),
     }
 }
 
 /// Sends a theme to the app, and wakes it.
 #[cfg(target_os = "linux")]
-fn send(ctx: &egui::Context, sender: &Sender<Theme>, value: &Value<'_>) {
+fn send(ctx: &egui::Context, sender: &Sender<Theme>, value: &Variant<'_>) {
     match theme_of(value).map(|theme| return sender.send(theme)) {
         // The app is closed, or the value is not a theme
         None | Some(Err(_)) => {}
@@ -124,7 +122,7 @@ fn send(ctx: &egui::Context, sender: &Sender<Theme>, value: &Value<'_>) {
 /// The theme of a value of the portal: 1 is dark, and 2 is light. GNOME gives 0, no preference, for its
 /// light style.
 #[cfg(target_os = "linux")]
-fn theme_of(value: &Value<'_>) -> Option<Theme> {
+fn theme_of(value: &Variant<'_>) -> Option<Theme> {
     return value.downcast_ref::<u32>().ok().map(|scheme| {
         if scheme == 1 {
             return Theme::Dark;
@@ -135,23 +133,25 @@ fn theme_of(value: &Value<'_>) -> Option<Theme> {
 
 /// Sends the theme now, then at each change. It ends when the bus closes.
 #[cfg(target_os = "linux")]
-fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> {
-    let bus = Connection::session().or_error()?;
+async fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> {
+    let bus = Connection::session().await.or_error()?;
     let portal = Proxy::new(
         &bus,
         "org.freedesktop.portal.Desktop",
         "/org/freedesktop/portal/desktop",
         "org.freedesktop.portal.Settings",
     )
+    .await
     .or_error()?;
     // Before the read: no change is lost between the two
-    let changes = portal
+    let mut changes = portal
         .receive_signal_with_args("SettingChanged", &[(0, NAMESPACE), (1, KEY)])
+        .await
         .or_error()?;
     // `ReadOne` replaces it, but the portal of Debian 12 does not have it
-    let now: OwnedValue = portal.call("Read", &(NAMESPACE, KEY)).or_error()?;
+    let now: OwnedVariant = portal.call("Read", &(NAMESPACE, KEY)).await.or_error()?;
     send(ctx, sender, &now);
-    for change in changes {
+    while let Some(change) = changes.next().await {
         let body = change.body();
         let arguments: Structure<'_> = body.deserialize().or_error()?;
         send(ctx, sender, changed_value(&arguments).or_error()?);
@@ -173,8 +173,7 @@ mod tests {
     fn changed_value_reads_the_arguments_of_the_portal() {
         let path = "/org/freedesktop/portal/desktop";
         let message = Message::signal(path, "org.freedesktop.portal.Settings", "SettingChanged")
-            .unwrap()
-            .build(&(NAMESPACE, KEY, Value::U32(1)))
+            .build(&(NAMESPACE, KEY, Variant::U32(1)))
             .unwrap();
         let body = message.body();
         let arguments: Structure<'_> = body.deserialize().unwrap();
@@ -215,12 +214,12 @@ mod tests {
     #[test]
     fn theme_of_reads_the_values_of_the_portal() {
         for (scheme, expected) in [(0_u32, Theme::Light), (1, Theme::Dark), (2, Theme::Light)] {
-            let value = Value::U32(scheme);
+            let value = Variant::U32(scheme);
             assert_eq!(theme_of(&value), Some(expected), "{scheme}");
             // `Read` gives a variant in a variant
-            let nested = Value::Value(Box::new(value));
+            let nested = Variant::Variant(Box::new(value));
             assert_eq!(theme_of(&nested), Some(expected), "{scheme}");
         }
-        assert_eq!(theme_of(&Value::from("dark")), None);
+        assert_eq!(theme_of(&Variant::from("dark")), None);
     }
 }
