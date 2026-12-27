@@ -37,6 +37,8 @@ pub(crate) const LOCAL_BRANCH: &str = regular::FOLDER;
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The commit after the current one, in the ones of a search.
 pub(crate) const NEXT: &str = regular::CARET_DOWN;
+/// The file of a diff in the IDE.
+pub(crate) const OPEN_IN_IDE: &str = regular::ARROW_SQUARE_OUT;
 /// The options of the app.
 pub(crate) const OPTIONS: &str = regular::GEAR;
 /// The mark of a parent: the history goes back to it.

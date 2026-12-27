@@ -31,7 +31,18 @@ The app keeps each choice for the other files, and after a restart.
 The person shows the [commit of each line](#commit-of-each-line): the app also keeps this choice. The clock opens the
 [history of the file](#history-of-the-file), which does not stay open after a restart.
 
-In a narrow window, the buttons go under the name of the file.
+In a narrow window, the buttons go under the name of the file. The one of the IDE stays on the right of the name.
+
+### Open in the IDE
+The arrow that leaves a square opens the file in IntelliJ IDEA, at the first change on the screen. The tooltip gives the
+line. Without a change on the screen, it is the first line on the screen.
+
+- The button is there for a change that is not committed. The file is the one of the worktree of the diff.
+- A deleted file has no button. A file of a commit has none too: the one on the disk can be different.
+- The line has the number of the diff. For a staged change, the file on the disk can have other lines.
+- The app reads the program in the menu entry `jetbrains-idea.desktop` when it starts. Without this entry, there is no
+  button. Thus macOS has none.
+- When the file or the IDE is missing, a notification tells it.
 
 ### Colors of the code
 - The keywords, the texts, the comments, the numbers, the functions and the types have the colors of GitHub. Each theme
@@ -94,6 +105,8 @@ libgit2 does not have `git diff --color-moved`: `moved_lines.rs` finds these lin
 
 ## Examples
 Good: the user reads the diff of `app.rs`, then clicks `worker.rs`: the center shows the diff of `worker.rs`.
+
+Good: the user finds an error in the change of `cart.rs`, and corrects it in the IDE at the same line.
 
 Good: the user opens the history of `cart.rs`, and presses ↓ to see how each commit changes it.
 
