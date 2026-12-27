@@ -41,6 +41,8 @@ The release has a zip of `Gitkree.app`, for Apple Silicon only. A Homebrew cask 
   not examine it. The cask removes the quarantine, or Gatekeeper stops the app.
 - `local:package-macos` uses only the tools of macOS: `iconutil`, `plutil`, `codesign` and `ditto`.
 - The CI installs the zip on a Mac, and starts the app.
+- Each format has its own job: `package-deb`, `package-rpm` and `package-macos`. A release needs all of them, so Linux
+  and macOS always have the same version.
 
 ### The version
 Only `create-tag` chooses the version. The CI gives it to the tasks in `RELEASE_VERSION`: no task

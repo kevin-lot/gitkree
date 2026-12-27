@@ -34,4 +34,4 @@ installed app.
 
 1. Change `FEDORA_RELEASES` in `mise.toml`.
 2. Add its image, pinned by digest, to `fedora_image` in `packaging/container/build-image.sh`.
-3. Add it to the matrices of `package` and of `test-install` in `.github/workflows/ci.yml`.
+3. Add it to the matrices of `package-rpm` and of `test-install` in `.github/workflows/ci.yml`.
