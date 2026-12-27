@@ -64,7 +64,7 @@ impl Content for PushDialog {
 
     fn layout(&self) -> Layout {
         return Layout {
-            id: "push",
+            id: egui::Id::unique("push"),
             main: "Force push".to_owned(),
             title: format!("Force push {}", self.branch),
             width: window::WIDTH,

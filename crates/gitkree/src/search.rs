@@ -16,6 +16,7 @@ use eframe::egui::{
     },
     text_edit::TextEditState,
 };
+use git2::Oid;
 use gitkree_core::git::{
     CommitRow,
     RepoSnapshot,
@@ -85,8 +86,7 @@ impl<'search> Marker<'search> {
 /// A text to find. The case does not count.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Query {
-    /// The start of an id, when the text can be one.
-    id: Option<String>,
+    id: Option<IdStart>,
     /// The text in lower case.
     letters: Vec<char>,
 }
@@ -131,11 +131,9 @@ impl Query {
         if low.is_empty() {
             return None;
         }
-        let is_id =
-            low.len() >= ID_MIN && low.chars().all(|letter| return letter.is_ascii_hexdigit());
         return Some(Self {
+            id: IdStart::new(&low),
             letters: low.chars().collect(),
-            id: is_id.then_some(low),
         });
     }
 
@@ -167,7 +165,7 @@ impl Query {
         let has_id = self
             .id
             .as_ref()
-            .is_some_and(|start| return commit.oid.to_string().starts_with(start));
+            .is_some_and(|start| return start.is_in(commit.oid));
         return has_id
             || has(&commit.summary)
             || has(&commit.description)
@@ -307,6 +305,23 @@ impl Search {
         }
         // The hint does not always have a text
         field.accessible_name("Search");
+    }
+}
+
+/// The start of the id of a commit, in lower case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IdStart(String);
+
+impl IdStart {
+    fn is_in(&self, oid: Oid) -> bool {
+        return oid.to_string().starts_with(&self.0);
+    }
+
+    /// None for a text that is too short, or that has a letter that no id has.
+    fn new(text: &str) -> Option<Self> {
+        let is_id =
+            text.len() >= ID_MIN && text.chars().all(|letter| return letter.is_ascii_hexdigit());
+        return is_id.then(|| return Self(text.to_owned()));
     }
 }
 

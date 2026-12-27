@@ -51,6 +51,8 @@ check_install() {
   fi
   check "libraries of gitkree" libraries_found /usr/bin/gitkree
   check "menu entry" desktop-file-validate /usr/share/applications/gitkree.desktop
+  # `test` has no long options.
+  # options-check: keep
   check "icon" test -s /usr/share/icons/hicolor/scalable/apps/gitkree.svg
 }
 

@@ -68,7 +68,7 @@ impl Content for DeleteDialog {
 
     fn layout(&self) -> Layout {
         return Layout {
-            id: "delete",
+            id: egui::Id::unique("delete"),
             main: "Delete".to_owned(),
             title: format!("Delete {}", self.branch),
             width: window::WIDTH,

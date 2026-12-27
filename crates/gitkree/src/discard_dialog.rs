@@ -39,7 +39,7 @@ impl Content for DiscardDialog {
     fn layout(&self) -> Layout {
         let texts = texts(self.order.effect);
         return Layout {
-            id: "discard",
+            id: egui::Id::unique("discard"),
             main: texts.main.to_owned(),
             title: texts.title.to_owned(),
             width: window::WIDTH,

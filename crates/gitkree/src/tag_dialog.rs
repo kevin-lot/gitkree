@@ -7,6 +7,7 @@ use crate::window::{
     Body,
     Content,
     Enter,
+    InputError,
     Layout,
 };
 use crate::worker::Request;
@@ -17,15 +18,11 @@ use gitkree_core::git::{
     RepoSnapshot,
 };
 use gitkree_core::names::{
-    InvalidName,
     RemoteName,
     TagName,
 };
 use gitkree_core::paths::ProjectPath;
-use gitkree_core::tag::{
-    Order,
-    Refusal,
-};
+use gitkree_core::tag::Order;
 
 pub(crate) struct TagDialog {
     at: Oid,
@@ -48,31 +45,26 @@ impl TagDialog {
     }
 
     /// The tag to create, or why the app refuses its name. An empty name gives none.
-    fn order(&self) -> Option<Result<Order, String>> {
+    fn order(&self) -> Option<Result<Order, InputError>> {
         let written = self.name.written();
         if written.is_empty() {
             return None;
         }
-        return Some(TagName::new(written).map_or_else(
-            |InvalidName(name)| {
-                let refusal = Refusal::InvalidName(name.clone());
-                return Err(format!("Tag {name}: {refusal}"));
-            },
-            |name| {
-                return Ok(Order {
-                    at: self.at,
-                    name,
-                    remote: self.remote.clone(),
-                });
-            },
-        ));
+        let order = TagName::new(written).map(|name| {
+            return Order {
+                at: self.at,
+                name,
+                remote: self.remote.clone(),
+            };
+        });
+        return Some(order.map_err(InputError::Tag));
     }
 }
 
 impl Content for TagDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "tag",
+            id: egui::Id::unique("tag"),
             main: "Create".to_owned(),
             title: format!("New tag at {}", git::short_id(self.at)),
             width: window::WIDTH,
@@ -104,6 +96,8 @@ impl Content for TagDialog {
 
 #[cfg(test)]
 mod tests {
+    use gitkree_core::names::InvalidName;
+
     use super::*;
     use crate::commit_menu::tests::{
         oid,
@@ -124,7 +118,7 @@ mod tests {
         };
         assert_eq!(shown.order(), Some(Ok(expected)));
         "a b".clone_into(shown.name.text_mut());
-        let refused = "Tag a b: a b is not a valid name for a tag".to_owned();
+        let refused = InputError::Tag(InvalidName("a b".to_owned()));
         assert_eq!(shown.order(), Some(Err(refused)));
     }
 }

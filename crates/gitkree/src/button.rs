@@ -1,6 +1,4 @@
-//! The buttons of the app, with one height and one size of text. A new button comes from here: `main` and `normal` have
-//! a background, `quiet` and `icon` show it under the pointer only, `copy` is a text to copy, and `drop` accepts a
-//! dragged thing.
+//! The buttons of the app, with one height and one size of text. A new button comes from here.
 
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{

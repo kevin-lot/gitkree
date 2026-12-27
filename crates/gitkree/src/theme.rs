@@ -245,11 +245,11 @@ pub(crate) fn menu_rows(ui: &mut egui::Ui) {
 }
 
 /// A dialog over the window, with space around its content.
-pub(crate) fn modal(ctx: &egui::Context, name: &str) -> egui::Modal {
+pub(crate) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
     let frame = egui::Frame::popup(&ctx.global_style())
         .corner_radius(RADIUS_DIALOG)
         .inner_margin(MODAL_MARGIN);
-    return egui::Modal::new(egui::Id::unique(name)).frame(frame);
+    return egui::Modal::new(id).frame(frame);
 }
 
 /// The color of a small text or of an icon on the page: the light page needs a darker one.

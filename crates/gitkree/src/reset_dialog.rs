@@ -48,7 +48,7 @@ impl Content for ResetDialog {
     fn layout(&self) -> Layout {
         let target = git::short_id(self.order.target);
         return Layout {
-            id: "reset",
+            id: egui::Id::unique("reset"),
             main: "Reset".to_owned(),
             title: format!("Reset {} to {target}", self.order.branch),
             width: window::WIDTH,

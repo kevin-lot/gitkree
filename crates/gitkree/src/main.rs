@@ -78,7 +78,7 @@ use gitkree_exit::OrError as _;
 use crate::app::GitkreeApp;
 
 /// The id of the window. The desktop uses it to find the menu entry, and eframe to find its data.
-const APP_ID: &str = "dev.kevin.gitkree";
+const APP_ID: AppId = AppId("dev.kevin.gitkree");
 
 /// The number of commits of a dump.
 const DUMP_COMMITS: usize = 50;
@@ -105,6 +105,9 @@ enum CommandError {
     #[error("the window failed: {0}")]
     Window(#[source] eframe::Error),
 }
+
+/// The id of an app for the desktop.
+struct AppId(&'static str);
 
 fn dump(project: &ProjectPath) -> Result<(), CommandError> {
     let snap = git::load(project, DUMP_COMMITS).or_error()?;
@@ -139,7 +142,7 @@ fn show_window(args: Vec<String>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Gitkree")
-            .with_app_id(APP_ID)
+            .with_app_id(APP_ID.0)
             .with_icon(icon)
             .with_inner_size([1400.0, 850.0])
             .with_min_inner_size([900.0, 500.0])
@@ -186,7 +189,7 @@ mod tests {
     #[test]
     fn menu_entry_has_the_id_of_the_window() {
         let entry = include_str!("../icons/gitkree.desktop");
-        let expected = format!("StartupWMClass={APP_ID}");
+        let expected = format!("StartupWMClass={}", APP_ID.0);
         assert!(entry.lines().any(|line| return line == expected));
     }
 }

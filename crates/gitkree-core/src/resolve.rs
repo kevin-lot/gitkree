@@ -667,7 +667,7 @@ fn name_of(repo: &Repository, oid: Oid, rebased: Option<&BranchName>) -> String 
         .collect();
     names.sort();
     return names.into_iter().next().map_or_else(
-        || return git::short_id(oid),
+        || return git::short_id(oid).to_string(),
         |candidate| return candidate.name,
     );
 }

@@ -37,7 +37,7 @@ impl DropStashDialog {
 impl Content for DropStashDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "drop_stash",
+            id: egui::Id::unique("drop_stash"),
             main: "Drop".to_owned(),
             title: "Drop stash".to_owned(),
             width: window::WIDTH,

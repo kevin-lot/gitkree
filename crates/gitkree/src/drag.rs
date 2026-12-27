@@ -68,6 +68,17 @@ pub(crate) enum DragKind {
     Worktree(WorktreePath),
 }
 
+/// Why a place does not accept the dragged thing.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum DropRefusal {
+    /// The branch, and the worktree that has it.
+    #[error("{} is in {}", local_name(.0), folder_name(.1))]
+    InWorktree(RefName, WorktreePath),
+    /// The name of a remote that the project does not have.
+    #[error("The project has no remote {0}")]
+    NoRemote(String),
+}
+
 /// A thing that the user drags, and its project: a drop is possible only in its project.
 pub(crate) struct Dragged {
     /// The full names of the branches that have one of the commits: they do not get it again.
@@ -80,7 +91,7 @@ pub(crate) struct Dragged {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Offer {
     /// What the drop asks for, or why the place refuses it.
-    pub action: Result<ProjectAction, String>,
+    pub action: Result<ProjectAction, DropRefusal>,
     pub color: Color32,
     pub label: &'static str,
 }
@@ -144,7 +155,7 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
 /// The short id of a commit, or the number of the commits.
 pub(crate) fn commits_name(commits: &[Oid]) -> String {
     match commits {
-        [one] => return git::short_id(*one),
+        [one] => return git::short_id(*one).to_string(),
         [] | [_, _, ..] => return commits_text(commits.len()),
     }
 }
@@ -171,7 +182,10 @@ pub(crate) fn ghost(ctx: &egui::Context) {
     let project = egui::DragAndDrop::payload::<project_order::Dragged>(ctx)
         .map(|dragged| return dragged.name.clone());
     let pointer = ctx.pointer_interact_pos();
-    let reason = ctx.data_mut(|data| return data.remove_temp::<String>(reason_id()));
+    let reason = ctx
+        .data_mut(|data| return data.remove_temp::<Option<DropRefusal>>(reason_id()))
+        .flatten()
+        .map(|refusal| return refusal.to_string());
     match (thing.or(project), pointer) {
         (None, _) | (_, None) => {}
         (Some(name), Some(pos)) => ghost_at(ctx, &name, reason.as_deref(), pos),
@@ -248,8 +262,8 @@ pub(crate) fn worktree_offer(
 }
 
 /// Tells why a place under the pointer does not accept the dragged thing. [`ghost`] shows it in the same frame.
-fn explain(ctx: &egui::Context, reason: String) {
-    ctx.data_mut(|data| return data.insert_temp(reason_id(), reason));
+fn explain(ctx: &egui::Context, reason: DropRefusal) {
+    ctx.data_mut(|data| return data.insert_temp(reason_id(), Some(reason)));
 }
 
 fn ghost_at(ctx: &egui::Context, name: &str, reason: Option<&str>, pos: egui::Pos2) {
@@ -310,7 +324,7 @@ fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<RefName> {
     }
 }
 
-/// Where [`explain`] keeps its text for [`ghost`].
+/// Where [`explain`] keeps its reason for [`ghost`].
 fn reason_id() -> egui::Id {
     return egui::Id::unique("drag_reason");
 }

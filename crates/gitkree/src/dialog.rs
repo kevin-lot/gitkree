@@ -217,6 +217,7 @@ mod tests {
     use egui_kittest::Harness;
     use gitkree_core::checkout::Start;
     use gitkree_core::delete::Unmerged;
+    use gitkree_core::names::InvalidName;
     use gitkree_core::paths::RepoFilePath;
     use gitkree_core::push::ForcePlan;
     use gitkree_core::rebase::{
@@ -249,33 +250,39 @@ mod tests {
         WINDOW,
         show,
     };
+    use crate::window::InputError;
     use crate::worker::Request;
 
     const PROJECT: &str = "/wt/shop";
 
     #[test]
     fn a_name_that_is_not_valid_closes_the_dialog_with_the_reason() {
+        let invalid = InvalidName("a b".to_owned());
         let cases = [
             (
                 Topic::NewWorktree(Place::Commit(oid(4))),
+                InputError::Worktree(invalid.clone()),
                 "No worktree: a b is not a valid name for a branch",
             ),
             (
                 Topic::Setting(Field::Create(oid(4), None)),
+                InputError::Branch(invalid.clone()),
                 "\"a b\" is not a valid branch name",
             ),
             (
                 Topic::Tag(oid(4)),
+                InputError::Tag(invalid),
                 "Tag a b: a b is not a valid name for a tag",
             ),
         ];
-        for (topic, reason) in cases {
+        for (topic, reason, text) in cases {
             let mut window = window(topic);
             write(&mut window, "a b");
             window.press(Key::Enter);
+            assert_eq!(reason.to_string(), text);
             let refused = Answer::Refuse {
                 project: project(),
-                text: reason.to_owned(),
+                reason,
             };
             assert_eq!(window.state_mut().answers(), [refused]);
         }

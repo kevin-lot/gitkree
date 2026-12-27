@@ -640,7 +640,7 @@ mod tests {
     };
     use crate::squash::Skipped;
 
-    const ID: &str = "0101010101010101010101010101010101010101";
+    const COMMIT_TEXT: &str = "0101010101010101010101010101010101010101";
 
     struct Shop {
         dir: TempDir,
@@ -684,10 +684,10 @@ mod tests {
             "--quiet",
         ]);
         command.args([
-            &format!("--force-with-lease=refs/heads/feat/cart:{ID}"),
+            &format!("--force-with-lease=refs/heads/feat/cart:{COMMIT_TEXT}"),
             "--",
             "origin",
-            &format!("{ID}:refs/heads/feat/cart"),
+            &format!("{COMMIT_TEXT}:refs/heads/feat/cart"),
         ]);
         record(&command, None);
         let ran = take();
@@ -701,7 +701,7 @@ mod tests {
             ran[0].full(),
             format!(
                 "git -C /shop -c http.lowSpeedLimit=1 push --quiet \
-                 --force-with-lease=refs/heads/feat/cart:{ID} -- origin {ID}:refs/heads/feat/cart"
+                 --force-with-lease=refs/heads/feat/cart:{COMMIT_TEXT} -- origin {COMMIT_TEXT}:refs/heads/feat/cart"
             )
         );
         assert_eq!(take(), Vec::new(), "one time");
@@ -736,7 +736,7 @@ mod tests {
         }];
         assert_eq!(
             rebase(shop, &plan)[0].full(),
-            format!("git -C /shop rebase --onto shop {ID} feat/cart")
+            format!("git -C /shop rebase --onto shop {COMMIT_TEXT} feat/cart")
         );
     }
 

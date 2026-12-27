@@ -19,12 +19,12 @@ use crate::dialog::Topic;
 use crate::drag::{
     self,
     DragKind,
+    DropRefusal,
     Offer,
 };
 use crate::settings_dialog::Field;
 use crate::sidebar::{
     RemoteParts,
-    folder_name,
     remote_parts,
 };
 use crate::theme;
@@ -127,11 +127,7 @@ fn branch_offers(snap: &RepoSnapshot, full: &RefName) -> Option<Vec<Vec<Offer>>>
         .find(|item| return item.full_name() == Some(full))
         .or_none()?;
     let taken = drag::holder(snap, full).map(|worktree| {
-        return format!(
-            "{} is in {}",
-            drag::local_name(full),
-            folder_name(&worktree.path)
-        );
+        return DropRefusal::InWorktree(full.clone(), worktree.path.clone());
     });
     let new = new_offers(
         Field::Create(item.tip, Some(full.short().to_owned())),
@@ -192,7 +188,11 @@ fn button_lines(ui: &mut egui::Ui, lines: Vec<Vec<Offer>>) -> Option<ProjectActi
 
 /// What deletes the branch, or why nothing can. `taken` tells which worktree has a local branch: a branch of a
 /// remote can go away also then.
-fn deletion(snap: &RepoSnapshot, full: &RefName, taken: Option<String>) -> Result<Topic, String> {
+fn deletion(
+    snap: &RepoSnapshot,
+    full: &RefName,
+    taken: Option<DropRefusal>,
+) -> Result<Topic, DropRefusal> {
     match full.local_branch() {
         None => {}
         Some(branch) => {
@@ -212,7 +212,7 @@ fn deletion(snap: &RepoSnapshot, full: &RefName, taken: Option<String>) -> Resul
                 remote: name.clone(),
             }));
         }
-        (Err(_), _) | (_, None) => return Err(format!("The project has no remote {remote}")),
+        (Err(_), _) | (_, None) => return Err(DropRefusal::NoRemote(remote.to_owned())),
     }
 }
 
@@ -224,7 +224,7 @@ fn drop_button(ui: &egui::Ui, offer: Offer, response: &egui::Response) -> Option
 }
 
 /// The buttons that create a branch or a worktree. `start` is where the worktree starts, or why it cannot.
-fn new_offers(branch: Field, start: Result<Place, String>) -> [Offer; 2] {
+fn new_offers(branch: Field, start: Result<Place, DropRefusal>) -> [Offer; 2] {
     return [
         Offer::open("new branch", theme::BLUE, Topic::Setting(branch)),
         Offer {
@@ -414,7 +414,7 @@ mod tests {
             let found = offers(&snapshot(), &branch(full)).unwrap().into_iter();
             return found
                 .flatten()
-                .map(|offer| return offer.action.err())
+                .map(|offer| return offer.action.err().map(|refusal| return refusal.to_string()))
                 .collect::<Vec<Option<String>>>();
         };
         let taken = Some("feat/cart is in cart".to_owned());

@@ -35,7 +35,7 @@ impl AbortDialog {
 impl Content for AbortDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "abort",
+            id: egui::Id::unique("abort"),
             main: "Abort".to_owned(),
             title: "Abort".to_owned(),
             width: window::WIDTH,

@@ -122,7 +122,7 @@ impl ConflictDialog {
 impl Content for ConflictDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "conflict",
+            id: egui::Id::unique("conflict"),
             main: self.conflict.main.to_owned(),
             title: self.conflict.title.to_owned(),
             width: window::WIDTH,

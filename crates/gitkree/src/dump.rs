@@ -97,6 +97,7 @@ mod tests {
     use gitkree_core::positions::LaneIndex;
 
     use super::*;
+    use gitkree_core::git;
 
     fn commit(parents: usize) -> CommitRow {
         let zero = Oid::from_bytes(&[0; 20]).unwrap();
@@ -112,7 +113,7 @@ mod tests {
             owner: None,
             parents: vec![zero; parents],
             refs: Vec::new(),
-            short: String::new(),
+            short: git::short_id(zero),
             summary: String::new(),
             time: 0,
             wt_mask: 0,

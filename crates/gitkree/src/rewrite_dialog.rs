@@ -58,7 +58,7 @@ impl Content for RewriteDialog {
     fn layout(&self) -> Layout {
         let Texts { button, title } = texts(&self.order.edit);
         return Layout {
-            id: "rewrite",
+            id: egui::Id::unique("rewrite"),
             main: button.to_owned(),
             title,
             width: WIDTH,

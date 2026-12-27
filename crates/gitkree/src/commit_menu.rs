@@ -392,6 +392,7 @@ pub(crate) mod tests {
 
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::{
+        self,
         ItemKey,
         ItemKind,
         WorktreeInfo,
@@ -413,7 +414,7 @@ pub(crate) mod tests {
         return BranchName::new(name).unwrap();
     }
 
-    pub(crate) fn commit(id: u8, parents: &[u8]) -> CommitRow {
+    pub(crate) fn commit(byte: u8, parents: &[u8]) -> CommitRow {
         return CommitRow {
             author: Person::default(),
             author_time: 0,
@@ -421,13 +422,13 @@ pub(crate) mod tests {
             committer: Person::default(),
             description: String::new(),
             heads_of: Vec::new(),
-            message: format!("message {id}\n"),
-            oid: oid(id),
+            message: format!("message {byte}\n"),
+            oid: oid(byte),
             owner: None,
             parents: parents.iter().map(|&parent| return oid(parent)).collect(),
             refs: Vec::new(),
-            short: String::new(),
-            summary: format!("message {id}"),
+            short: git::short_id(oid(byte)),
+            summary: format!("message {byte}"),
             time: 0,
             wt_mask: 0,
         };
