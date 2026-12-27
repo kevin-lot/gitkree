@@ -33,9 +33,10 @@ winit = "0.30"
 egui_kittest = "0.38"
 tempfile = "3"
 
-# Reads the theme of the system (XDG portal). accesskit, a dependency of egui, already has it.
+# Reads the theme of the system (XDG portal). ordered-stream, a dependency of zbus, gives its next signal.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { default-features = false, features = ["async-io", "blocking-api"], version = "5.19" }
+ordered-stream = "0.2"
+zbus = { default-features = false, features = ["default-rt", "proxy"], version = "6.9" }
 
 [lints]
 workspace = true
