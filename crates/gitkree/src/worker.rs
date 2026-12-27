@@ -4,6 +4,7 @@
 use std::collections::{
     BTreeMap,
     BTreeSet,
+    HashMap,
 };
 use std::io;
 use std::mem;
@@ -77,6 +78,10 @@ use gitkree_core::git_command::{
     GitCommand,
 };
 use gitkree_core::git_program::RunError;
+use gitkree_core::line_counts::{
+    self,
+    LineCounts,
+};
 use gitkree_core::names::{
     BranchName,
     RefName,
@@ -165,6 +170,8 @@ pub(crate) enum Request {
     Forget(ProjectPath),
     /// Load this number of commits at most, from the next load of each repository.
     LimitHistory(usize),
+    /// Count the lines of the files of change sets of this repository. It stops the count of the request before.
+    LineCounts(ProjectPath, Vec<ChangeSet>),
     /// Load (or load again) the repository at this path.
     Load(ProjectPath),
     /// Apply commits of this repository on a local branch, the oldest first.
@@ -280,6 +287,11 @@ pub(crate) enum Response {
     ForcePlanned(ProjectPath, BranchName, Result<ForcePlan, push::Refusal>),
     /// The force push of the plan is done, or is refused.
     Forced(ProjectPath, ForcePlan, Result<(), push::Refusal>),
+    /// The counts of the lines of change sets, or the error.
+    LineCounts(
+        Vec<ChangeSet>,
+        Result<HashMap<ChangeSet, LineCounts>, FilesError>,
+    ),
     /// The requested path, and the result.
     Loaded(ProjectPath, Box<RepoSnapshot>),
     /// The cherry-pick of commits of this repository on a branch: its short name, and the result.
@@ -381,6 +393,7 @@ impl Worker {
             is_blaming: false,
             changes: BTreeMap::new(),
             check_at: None,
+            counts_stop: Arc::default(),
             ctx,
             followed: None,
             history_stop: Arc::default(),
@@ -448,6 +461,12 @@ enum Msg {
     /// A force push is at its end: the project, the plan and the result.
     Forced(ProjectPath, ForcePlan, Result<(), push::Refusal>),
     FsChanged(PathBuf),
+    /// The counts of the lines of change sets: the result, and if a new request stopped the count.
+    LineCounts(
+        Vec<ChangeSet>,
+        Result<HashMap<ChangeSet, LineCounts>, FilesError>,
+        Arc<AtomicBool>,
+    ),
     /// The fetch of a pull is at its end: the project, the branch, its commands and the result.
     PullFetched(
         ProjectPath,
@@ -501,6 +520,8 @@ struct State {
     changes: BTreeMap<ProjectPath, Vec<WorktreeChanges>>,
     /// The time of the next read of the worktrees of the followed project.
     check_at: Option<Instant>,
+    /// Stops the last count of the lines.
+    counts_stop: Arc<AtomicBool>,
     ctx: egui::Context,
     followed: Option<ProjectPath>,
     /// Stops the last read of the history of a file.
@@ -557,9 +578,8 @@ impl State {
             }
             Request::ForcePush(project, plan) => self.force_push(project, plan),
             Request::Forget(project) => self.forget(&project),
-            Request::LimitHistory(max_commits) => {
-                self.max_commits = max_commits;
-            }
+            Request::LimitHistory(max_commits) => self.max_commits = max_commits,
+            Request::LineCounts(project, sets) => self.line_counts(project, sets),
             Request::Load(project) => self.request_load(project),
             Request::Pick(project, commits, branch) => {
                 let result = pick::apply(&project, &commits, &branch);
@@ -878,6 +898,12 @@ impl State {
                     .map(|(_, project)| return project.clone());
                 self.pending.extend(changed);
             }
+            // The counts of a stopped read are not complete
+            Msg::LineCounts(sets, result, stop) => {
+                if !stop.load(Ordering::Relaxed) {
+                    self.reply(Response::LineCounts(sets, result));
+                }
+            }
             Msg::PullFetched(project, branch, mut commands, fetched) => {
                 let forward = git_command::forward(&project, &branch);
                 let result = fetched.and_then(|()| return pull::forward(&project, &branch));
@@ -916,6 +942,21 @@ impl State {
             }
             Msg::Ui(request) => self.answer(request),
         }
+    }
+
+    /// Counts the lines of change sets in a thread of its own: it compares all their files.
+    fn line_counts(&mut self, project: ProjectPath, sets: Vec<ChangeSet>) {
+        let stop = restart(&mut self.counts_stop);
+        let (folder, wanted) = (project.clone(), sets.clone());
+        self.start(
+            project,
+            "gitkree-counts",
+            move || {
+                let result = line_counts::read(&folder, &wanted, &stop);
+                return Msg::LineCounts(wanted, result, stop);
+            },
+            |error| return Response::LineCounts(sets, Err(FilesError::Start(error))),
+        );
     }
 
     fn load(&mut self, project: ProjectPath) -> Response {
@@ -1160,6 +1201,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::ForcePush(..)
         | Request::Forget(_)
         | Request::LimitHistory(_)
+        | Request::LineCounts(..)
         | Request::Load(_)
         | Request::PlanDelete(..)
         | Request::PlanDeleteOnRemote(..)
@@ -1387,6 +1429,7 @@ mod tests {
                     | Response::Files(..)
                     | Response::ForcePlanned(..)
                     | Response::Forced(..)
+                    | Response::LineCounts(..)
                     | Response::Loaded(..)
                     | Response::Picked(..)
                     | Response::Planned(..)
@@ -1443,6 +1486,7 @@ mod tests {
                         | Response::Files(..)
                         | Response::ForcePlanned(..)
                         | Response::Forced(..)
+                        | Response::LineCounts(..)
                         | Response::Loaded(..)
                         | Response::Picked(..)
                         | Response::Planned(..)
@@ -1588,6 +1632,7 @@ mod tests {
                 | Response::Files(..)
                 | Response::ForcePlanned(..)
                 | Response::Forced(..)
+                | Response::LineCounts(..)
                 | Response::Picked(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
@@ -1726,6 +1771,28 @@ mod tests {
         shows(true);
         fs::rename(&moved, &folder).unwrap();
         shows(false);
+    }
+
+    #[test]
+    fn a_new_count_of_the_lines_stops_the_one_before() {
+        let project = Project::loaded();
+        let commit = project.repo.head().unwrap().target().unwrap();
+        let sets = [
+            vec![ChangeSet::Commit(commit)],
+            vec![ChangeSet::Unstaged(project.path().main_worktree())],
+        ];
+        for asked in sets.clone() {
+            project
+                .worker
+                .send(Request::LineCounts(project.path(), asked));
+        }
+        let last = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| {
+            return matches!(response, Response::LineCounts(found, Ok(_)) if Some(found) == sets.last());
+        });
+        assert!(last.is_some());
     }
 
     #[test]
@@ -1966,6 +2033,7 @@ mod tests {
             | Response::Files(..)
             | Response::ForcePlanned(..)
             | Response::Forced(..)
+            | Response::LineCounts(..)
             | Response::Loaded(..)
             | Response::Picked(..)
             | Response::Planned(..)
@@ -2250,6 +2318,7 @@ mod tests {
                     | Response::Files(..)
                     | Response::ForcePlanned(..)
                     | Response::Forced(..)
+                    | Response::LineCounts(..)
                     | Response::Loaded(..)
                     | Response::Picked(..)
                     | Response::Planned(..)

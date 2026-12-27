@@ -222,11 +222,7 @@ pub fn changed_files(
 ) -> Result<Vec<ChangedFile>, FilesError> {
     let repo = git::open_main(project).or_error()?;
     let mut diff = range_diff(&repo, range, &mut DiffOptions::new()).or_error()?;
-    let mut search = DiffFindOptions::new();
-    search
-        .renames(true)
-        .exact_match_only(has_too_many_pairs(&diff));
-    diff.find_similar(Some(&mut search))
+    find_renames(&mut diff)
         .map_err(FilesError::Compare)
         .or_error()?;
     return Ok(files_of(&diff));
@@ -243,6 +239,15 @@ pub(crate) fn conflict_diff<'repo>(
     return repo
         .diff_tree_to_workdir(tree.as_ref(), Some(options))
         .map_err(FilesError::CompareWorktree);
+}
+
+/// Makes one renamed file of an added and a deleted file that are almost the same.
+pub(crate) fn find_renames(diff: &mut Diff<'_>) -> Result<(), git2::Error> {
+    let mut search = DiffFindOptions::new();
+    search
+        .renames(true)
+        .exact_match_only(has_too_many_pairs(diff));
+    return diff.find_similar(Some(&mut search));
 }
 
 /// Compares the newest commit to the first parent of the oldest one. The renamed files are still an added
@@ -307,12 +312,7 @@ pub fn uncommitted_files(worktree: &WorktreePath) -> Result<WorktreeStatus, File
     let repo = git::open(worktree).or_error()?;
     let mut staged = staged_diff(&repo, &mut DiffOptions::new()).or_error()?;
     // As `git status`: only a staged file can have a new name
-    let mut search = DiffFindOptions::new();
-    search
-        .renames(true)
-        .exact_match_only(has_too_many_pairs(&staged));
-    staged
-        .find_similar(Some(&mut search))
+    find_renames(&mut staged)
         .map_err(FilesError::CompareWorktree)
         .or_error()?;
     let unstaged = unstaged_diff(&repo, &mut DiffOptions::new()).or_error()?;

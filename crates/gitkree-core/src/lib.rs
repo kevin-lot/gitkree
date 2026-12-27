@@ -17,6 +17,7 @@ pub mod git;
 pub mod git_command;
 pub mod git_program;
 pub mod graph;
+pub mod line_counts;
 pub mod names;
 pub mod paths;
 pub mod people;

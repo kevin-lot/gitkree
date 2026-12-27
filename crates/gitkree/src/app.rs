@@ -14,6 +14,7 @@ use std::fs;
 use std::iter;
 use std::mem;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::text::{
     LayoutJob,
@@ -24,6 +25,7 @@ use eframe::egui::{
     Color32,
     CursorIcon,
     Frame,
+    Galley,
     Margin,
     Rangef,
     RichText,
@@ -82,6 +84,10 @@ use crate::graph_view::{
 };
 use crate::history_list::FileHistory;
 use crate::icons;
+use crate::line_counts::{
+    self,
+    ShownCounts,
+};
 use crate::loaded::Loaded;
 use crate::message_edit::{
     self,
@@ -170,6 +176,7 @@ use gitkree_core::git::{
     WorktreeInfo,
 };
 use gitkree_core::git_command::GitCommand;
+use gitkree_core::line_counts::LineCounts;
 use gitkree_core::names::{
     BranchName,
     RefName,
@@ -264,6 +271,8 @@ pub(crate) struct GitkreeApp {
     calculated: HashMap<ProjectPath, Calculated>,
     /// project -> its last `git` commands, or the equivalent of what libgit2 did.
     commands: HashMap<ProjectPath, Vec<GitCommand>>,
+    /// The lines that the files of the details add and delete.
+    counts: ShownCounts,
     /// The dialog that is open.
     dialog: Option<Dialog>,
     /// The selected file. Its diff takes the place of the graph when it is shown.
@@ -343,6 +352,7 @@ impl GitkreeApp {
             reveals_file: false,
             scroll_to: None,
             search: None,
+            counts: ShownCounts::default(),
             diff: None,
             dialog: None,
             history: None,
@@ -485,12 +495,14 @@ impl GitkreeApp {
     /// Shows the files that commits change together. A click on a file shows its diff.
     fn commit_files(&mut self, ui: &mut egui::Ui, project: &ProjectPath, range: CommitRange) {
         self.request_files(project, range);
+        self.counts
+            .ask(&self.worker, project, vec![range.change_set()]);
         let open = self.diff.as_ref().map(|diff| return &diff.file);
         let reveal = self.reveals_file;
         let clicked = self
             .files
             .as_ref()
-            .and_then(|files| return commit_files(ui, files, open, reveal));
+            .and_then(|files| return commit_files(ui, files, &self.counts, open, reveal));
         match clicked {
             None => {}
             Some(file) => self.toggle_diff(project, range.change_set(), file),
@@ -1025,7 +1037,7 @@ impl GitkreeApp {
         match response {
             Response::Added(project, result) => self.report(&project, report::added(&result)),
             Response::Blame(project, order, end) => self.receive_blame(&project, &order, end),
-            Response::Checked(project) => self.refresh_diff(&project),
+            Response::Checked(project) => self.receive_check(&project),
             Response::Committed(project, worktree, result) => {
                 self.receive_committed(&project, worktree, &result);
             }
@@ -1062,6 +1074,7 @@ impl GitkreeApp {
             Response::Forced(project, plan, result) => {
                 self.report_remote(&project, report::forced(&plan, &result));
             }
+            Response::LineCounts(sets, result) => self.counts.receive(&sets, result),
             Response::Loaded(requested, snap) => {
                 if self.saved.projects.contains(&requested) {
                     self.receive_snapshot(&requested, snap);
@@ -1140,6 +1153,12 @@ impl GitkreeApp {
             None => {}
             Some(blame) => blame.state = Loaded::of(result),
         }
+    }
+
+    /// The text of the files of a worktree can be different: the open diff and the numbers of the lines are read again.
+    fn receive_check(&mut self, project: &ProjectPath) {
+        self.refresh_diff(project);
+        self.counts.mark_old();
     }
 
     fn receive_committed(
@@ -1468,6 +1487,7 @@ impl GitkreeApp {
         self.files = self.files.take().filter(|files| {
             return files.project != root || !files.state.is_error();
         });
+        self.counts.mark_old();
         self.reload_diff(&snap);
         self.reload_history(&snap);
         self.projects.receive(root, Ok(snap));
@@ -2283,6 +2303,11 @@ impl GitkreeApp {
             Some(found) => found,
         };
         let changes = &worktree.changes;
+        let sets = vec![
+            ChangeSet::Unstaged(folder.clone()),
+            ChangeSet::Staged(folder.clone()),
+        ];
+        self.counts.ask(&self.worker, &snap.path, sets);
         if worktree.progress.is_some() && changes.conflicts().is_empty() {
             all_resolved(ui);
         }
@@ -2313,6 +2338,7 @@ impl GitkreeApp {
             let list = FileList {
                 action: can_stage.then_some(action),
                 change_set: &change_set,
+                counts: self.counts.of(&change_set),
                 files,
                 has_all,
                 has_discard: can_stage && has_all && action == Action::Stage,
@@ -2517,6 +2543,8 @@ struct FileList<'files> {
     /// The button of each row: none for the files of a commit.
     action: Option<Action>,
     change_set: &'files ChangeSet,
+    /// None until the worker counted the lines.
+    counts: Option<&'files LineCounts>,
     files: &'files [ChangedFile],
     /// The title has the button that acts on all the files.
     has_all: bool,
@@ -2817,15 +2845,18 @@ fn commit_file_list(commit: &CommitFiles) -> Vec<ListedFile> {
 fn commit_files(
     ui: &mut egui::Ui,
     commit: &CommitFiles,
+    counts: &ShownCounts,
     open: Option<&ChangedFile>,
     reveals_open: bool,
 ) -> Option<ChangedFile> {
+    let change_set = commit.range.change_set();
     return commit
         .state
         .show(ui, |list_ui, files| {
             let list = FileList {
                 action: None,
-                change_set: &commit.range.change_set(),
+                change_set: &change_set,
+                counts: counts.of(&change_set),
                 files,
                 has_all: false,
                 has_discard: false,
@@ -3236,6 +3267,13 @@ fn file_list(
     let mut clicked = None;
     ui.horizontal(|line| {
         line.label(RichText::new(format!("{} ({})", list.title, files.len())).strong());
+        match list.counts.map(|counts| return counts.total(files)) {
+            None => {}
+            Some(total) => {
+                let text = line_counts::lines_job(line.visuals(), total);
+                line.add(egui::Label::new(text).selectable(false));
+            }
+        }
         let all = list.action.filter(|_| return list.has_all).map(|action| {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             return line
@@ -3291,6 +3329,10 @@ fn file_row(
     let ChangeLabel { color, icon, name } = change_label(ui.visuals(), file.kind);
     ui.spacing_mut().interact_size.y = theme::ROW_H;
     let background = ui.painter().add(egui::Shape::Noop);
+    let count = list
+        .counts
+        .and_then(|counts| return counts.of(file))
+        .and_then(|found| return line_counts::file_text(ui, found));
     let mut button = None;
     let row = ui
         .horizontal(|line| {
@@ -3305,6 +3347,11 @@ fn file_row(
             ] {
                 line.add(egui::Label::new(text).extend().selectable(false));
             }
+            // With a scroll to the end, the path is not under the numbers
+            let count_w = count
+                .as_ref()
+                .map_or(0.0, |text| return text.size().x + theme::SMALL);
+            line.add_space(count_w);
         })
         .response;
     let right = row.rect.right().max(ui.clip_rect().right());
@@ -3339,6 +3386,15 @@ fn file_row(
         background,
         egui::Shape::rect_filled(rect, theme::RADIUS, tint),
     );
+    match count {
+        None => {}
+        Some(text) => {
+            let has_button = discard.is_some() && ui.rect_contains_pointer(rect);
+            let button_w = theme::ROW_H * f32::from(u8::from(has_button));
+            let end = theme::SMALL + button_w;
+            row_count(ui, rect.y_range(), end, text, tint);
+        }
+    }
     return RowResponse {
         acted: button.is_some_and(|shown| return shown.clicked()),
         discarded: discard.is_some_and(|shown| return shown.clicked()),
@@ -3852,6 +3908,20 @@ fn project_title(
     return action;
 }
 
+/// Draws the numbers of a file, `end` before the right side of the list. A long path goes under them.
+fn row_count(ui: &egui::Ui, row: Rangef, end: f32, text: Arc<Galley>, tint: Color32) {
+    let right = ui.clip_rect().right() - end;
+    // The path does not show again between the numbers and the side, or the button
+    let columns = Rangef::new(right - text.size().x - theme::SMALL, right + theme::SMALL);
+    let rect = egui::Rect::from_x_y_ranges(columns, row);
+    for color in [ui.visuals().panel_fill, tint] {
+        ui.painter().rect_filled(rect, 0.0, color);
+    }
+    let top = rect.center().y - text.size().y / 2.0;
+    let start = egui::pos2(rect.left() + theme::SMALL, top);
+    ui.painter().galley(start, text, Color32::PLACEHOLDER);
+}
+
 /// For each row, the mask of the color of its branch, and the mark of a branch that a worktree has. The
 /// uncommitted changes have none.
 fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
@@ -4076,6 +4146,10 @@ mod tests {
     };
     use gitkree_core::git_command;
     use gitkree_core::graph;
+    use gitkree_core::line_counts::{
+        FileCount,
+        LineCount,
+    };
     use gitkree_core::people::Person;
     use gitkree_core::reset::Order;
     use gitkree_core::settings::Settings;
@@ -5067,6 +5141,7 @@ mod tests {
         return GitkreeApp {
             calculated: HashMap::new(),
             commands: HashMap::new(),
+            counts: ShownCounts::default(),
             diff: None,
             dialog: None,
             history: None,
@@ -5116,6 +5191,55 @@ mod tests {
     }
 
     #[test]
+    fn file_list_shows_the_lines_of_each_file_and_their_total() {
+        let files = ["cart", "new", "picture", "moved", "link"].map(changed_file);
+        let lines = |added, deleted| return FileCount::Lines(LineCount { added, deleted });
+        let mut counts = LineCounts::default();
+        for (file, count) in
+            files
+                .iter()
+                .zip([lines(6, 3), lines(20, 0), FileCount::Binary, lines(0, 0)])
+        {
+            counts.insert(file.path.clone(), count);
+        }
+        let change_set = ChangeSet::Unstaged(WorktreePath::new(SHOP));
+        let mut window = paint(WINDOW, None, |ui, shown: &mut Option<LineCounts>| {
+            let list = FileList {
+                counts: shown.as_ref(),
+                files: &files,
+                ..unstaged_list(&change_set)
+            };
+            file_list(ui, &list, None);
+        });
+        assert!(
+            !window.has_text("+6 −3"),
+            "the list shows before the counts"
+        );
+        window.state_mut().data = Some(counts);
+        window.run_ok();
+        let (title, total) = (window.rect("Not staged (5)"), window.rect("+26 −3"));
+        assert!(total.left() > title.right() && total.right() < title.right() + 80.0);
+        for (path, numbers) in [("cart", "+6 −3"), ("new", "+20"), ("picture", "binary")] {
+            let (name, end) = (window.rect(path), window.rect(numbers));
+            assert!((name.center().y - end.center().y).abs() < 2.0, "{path}");
+            assert!(end.right() > WINDOW.x - theme::MEDIUM, "{path}");
+        }
+        let signs = window
+            .painted()
+            .iter()
+            .filter(|found| return found.text.starts_with(['+', '−']))
+            .count();
+        assert_eq!(signs, 3, "nothing for a file without a line or a count");
+        let before = window.rect("+6 −3");
+        window.move_to(before.center());
+        let after = window.rect("+6 −3");
+        assert!(
+            after.right() < before.right() - 20.0,
+            "the arrow has its place"
+        );
+    }
+
+    #[test]
     fn file_row_gives_the_click_of_its_button_apart() {
         let file = changed_file("doc/usage.md");
         let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
@@ -5157,6 +5281,29 @@ mod tests {
         });
         let height = window.state().data;
         assert!((height - theme::ROW_H).abs() < 0.1, "{height}");
+    }
+
+    #[test]
+    fn file_row_keeps_the_place_of_its_numbers_after_a_long_path() {
+        let path = "cart/".repeat(100);
+        let file = changed_file(&path);
+        let mut counts = LineCounts::default();
+        let lines = LineCount {
+            added: 20,
+            deleted: 0,
+        };
+        counts.insert(file.path.clone(), FileCount::Lines(lines));
+        let change_set = ChangeSet::Unstaged(WorktreePath::new(SHOP));
+        let window = paint(WINDOW, 0.0, |ui, right| {
+            let list = FileList {
+                counts: Some(&counts),
+                ..unstaged_list(&change_set)
+            };
+            *right = file_row(ui, &file, false, &list).row.rect.right();
+        });
+        let end = window.state().data - window.rect(&path).right();
+        let covered = window.rect("+20").width() + 2.0 * theme::SMALL;
+        assert!(end >= covered - 1.0, "{end} {covered}");
     }
 
     #[test]
@@ -6629,6 +6776,7 @@ mod tests {
         return FileList {
             action: Some(Action::Stage),
             change_set,
+            counts: None,
             files: &[],
             has_all: true,
             has_discard: true,
