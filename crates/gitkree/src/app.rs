@@ -71,6 +71,7 @@ use crate::dialog::{
     Dialog,
     Topic,
 };
+use crate::diff_rows::LongLines;
 use crate::diff_view::{
     DiffLook,
     DiffMode,
@@ -265,7 +266,7 @@ const DETAIL_W: f32 = 80.0;
 /// The lowest width of the name of the file in the line of the buttons of the diff.
 const DIFF_TITLE_MIN_W: f32 = 80.0;
 /// The width of the buttons of the diff on one line.
-const DIFF_TOOLS_W: f32 = 384.0;
+const DIFF_TOOLS_W: f32 = 416.0;
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
@@ -2765,6 +2766,8 @@ struct Persisted {
     dims_moved: bool,
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
+    /// The diffs show the end of a long line below its start.
+    long_lines: LongLines,
     options: Options,
     /// project -> its pull requests, as the last fetch or push saw them.
     pull_requests: HashMap<ProjectPath, PullRequests>,
@@ -3223,6 +3226,7 @@ fn diff_panel(
         blame: diff.blame.as_ref(),
         dims_moved: saved.dims_moved,
         kind: diff.file.kind,
+        long_lines: saved.long_lines,
         mode: saved.diff_mode,
         snap: shown.snap,
         syntax: diff.syntax.as_ref(),
@@ -3282,6 +3286,10 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
         .clicked()
     {
         saved.hides_whitespace = !saved.hides_whitespace;
+    }
+    let wrap = button::icon(ui, icons::WRAP, saved.long_lines == LongLines::Wrapped);
+    if wrap.on_hover_text(wrap_hint(saved.long_lines)).clicked() {
+        saved.long_lines = saved.long_lines.toggle();
     }
     tool_line(ui);
     for (mode, icon, hint) in [
@@ -4246,6 +4254,14 @@ fn worktree_of<'snap>(
         .worktrees
         .iter()
         .find(|worktree| return worktree.path == *folder);
+}
+
+/// The tooltip of the button of the long lines.
+const fn wrap_hint(lines: LongLines) -> &'static str {
+    match lines {
+        LongLines::Scrolled => return "Wrap the long lines",
+        LongLines::Wrapped => return "Show each line on one line",
+    }
 }
 
 #[cfg(test)]
@@ -6857,6 +6873,20 @@ mod tests {
                 clicks.as_slice(),
                 [DiffClick::OpenInIde(Some(line))] if line.to_string() == "42"
             ));
+        }
+    }
+
+    #[test]
+    fn the_long_lines_have_a_toggle_in_the_bar_of_a_diff() {
+        let mut window = paint(WINDOW, Persisted::default(), |ui, saved| {
+            // As in the bar: from the right
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |bar| {
+                diff_tools(bar, saved, false);
+            });
+        });
+        for lines in [LongLines::Wrapped, LongLines::Scrolled] {
+            window.click_text(icons::WRAP);
+            assert_eq!(window.state().data.long_lines, lines);
         }
     }
 

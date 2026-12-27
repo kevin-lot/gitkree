@@ -55,6 +55,8 @@ pub(crate) const STASH: &str = regular::ARCHIVE;
 pub(crate) const UNIFIED: &str = regular::ROWS;
 /// The whitespace of a diff: a pilcrow.
 pub(crate) const WHITESPACE: &str = regular::PARAGRAPH;
+/// The long lines of a diff continue on the next line.
+pub(crate) const WRAP: &str = regular::ARROW_ELBOW_DOWN_LEFT;
 
 pub(crate) struct StageButton {
     pub hint: &'static str,

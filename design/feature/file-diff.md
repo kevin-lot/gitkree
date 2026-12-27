@@ -24,6 +24,7 @@ The app keeps each choice for the other files, and after a restart.
 | Button | Effect |
 |---|---|
 | Unified or Split | One text, or the old one on the left and the new one on the right. In Split, a selection stays in its side. |
+| Long lines (↵) | A line that is too long [continues below](#long-lines), in place of the horizontal scroll. |
 | Whitespace (¶) | Hides the changes that are only whitespace, and the blank lines. |
 | Moved lines | Shows in gray the lines that only change their place. |
 | All the file | Shows all the lines of the file. |
@@ -54,6 +55,19 @@ line. Without a change on the screen, it is the first line on the screen.
 
 `syntax.rs` finds the words with syntect: see the
 [decision 0066](../decision/0066-syntect-for-the-colors-of-the-code.md).
+
+### Long lines
+By default, a long line goes out of the screen, and the horizontal scroll shows its end. With the button, it continues
+on the next line.
+
+- The cut is after a space, or else after a dash or another punctuation mark, or else inside the word.
+- The numbers, the sign and the commit of the line are only on its first line on the screen.
+- In Split, the two sides of a row have the same height.
+- A copy gives the line in one piece, without the cuts.
+- When the button or the width of the window changes the heights, the same line stays at the top of the screen.
+
+`diff_rows.rs` counts the lines on the screen of each row with the rule of egui, but without its layout. Thus a diff of
+50,000 lines takes 50 ms.
 
 ### Marks of the scroll bar
 The marks tell where the changes are in a long diff, above all with "All the file".
@@ -107,6 +121,8 @@ libgit2 does not have `git diff --color-moved`: `moved_lines.rs` finds these lin
 Good: the user reads the diff of `app.rs`, then clicks `worker.rs`: the center shows the diff of `worker.rs`.
 
 Good: the user finds an error in the change of `cart.rs`, and corrects it in the IDE at the same line.
+
+Good: the user reads a long sentence of `README.md` in Split, and wraps the lines: there is no horizontal scroll.
 
 Good: the user opens the history of `cart.rs`, and presses ↓ to see how each commit changes it.
 
