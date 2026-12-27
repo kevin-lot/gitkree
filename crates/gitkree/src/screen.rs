@@ -32,6 +32,9 @@ pub(crate) trait Screen {
         self.click_at(self.center(wanted));
     }
 
+    /// The cursor of the last frame.
+    fn cursor(&self) -> egui::CursorIcon;
+
     fn double_click_at(&mut self, pos: Pos2);
 
     /// Moves the pointer with the button down, from a place to a different one, and keeps the button down.
@@ -98,6 +101,10 @@ impl<T, A> Tested<T, A> {
 }
 
 impl<State> Screen for Harness<'_, State> {
+    fn cursor(&self) -> egui::CursorIcon {
+        return self.output().platform_output.cursor_icon;
+    }
+
     fn double_click_at(&mut self, pos: Pos2) {
         // A frame of the harness takes a quarter of a second
         self.ctx

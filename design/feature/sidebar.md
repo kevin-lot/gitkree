@@ -17,6 +17,8 @@ become visible.
   title in the error color.
 - "Add repository…" and the gear are at the top, and stay there when the list scrolls.
 - A drag of the title of a project changes the order of the projects.
+- The cursor tells what a place does: a finger for a click, an open hand for a drag alone, an arrow for nothing. Thus
+  the title of the open project has an open hand, and its buttons have a finger.
 - The word "remove" shows on the title of the open project under the pointer: the project leaves the list, and its
   folder stays.
 - The sidebar is wide enough for the names of the open project, up to a limit. The width that the user chose stays after

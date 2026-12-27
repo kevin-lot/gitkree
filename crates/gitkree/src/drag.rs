@@ -10,7 +10,6 @@ use eframe::egui::text::{
 use eframe::egui::{
     self,
     Color32,
-    CursorIcon,
 };
 use git2::Oid;
 use gitkree_core::git::{
@@ -38,6 +37,7 @@ use crate::sidebar::{
     folder_name,
 };
 use crate::theme;
+use crate::zone::Touched;
 use gitkree_core::paths::{
     ProjectPath,
     WorktreePath,
@@ -217,17 +217,14 @@ pub(crate) fn local_name(full: &RefName) -> &str {
 }
 
 /// Starts the drag of a thing of a project.
-pub(crate) fn start(response: &egui::Response, snap: &RepoSnapshot, kind: DragKind) {
-    if response.drag_started() {
-        response.dnd_set_drag_payload(Dragged {
+pub(crate) fn start<A>(touched: &Touched<A>, snap: &RepoSnapshot, kind: DragKind) {
+    touched.carry(|| {
+        return Dragged {
             holders: holders(snap, &kind),
             kind,
             project: snap.path.clone(),
-        });
-    }
-    if response.dragged() {
-        response.ctx.set_cursor_icon(CursorIcon::Grabbing);
-    }
+        };
+    });
 }
 
 /// What a drop on the name of a worktree does: it switches to a branch that no worktree has, or gets the changes of a

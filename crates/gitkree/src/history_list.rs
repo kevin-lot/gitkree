@@ -2,7 +2,6 @@
 
 use eframe::egui::{
     self,
-    CursorIcon,
     RichText,
 };
 use gitkree_core::changes::{
@@ -28,6 +27,7 @@ use crate::graph_view::{
 };
 use crate::loaded::Loaded;
 use crate::search::Step;
+use crate::zone::Zone;
 use crate::{
     commit_line,
     drag,
@@ -141,13 +141,11 @@ impl FileHistory {
                     let start = range.start;
                     for (at, row) in found.get(range).unwrap_or_default().iter().enumerate() {
                         let is_selected = selected == Some(start.saturating_add(at));
-                        if row.show(list, snap, is_selected, now).clicked() {
-                            clicked = Some(row.version.clone());
-                        }
+                        clicked = row.show(list, snap, is_selected, now).or(clicked);
                     }
                 });
         });
-        return clicked;
+        return clicked.cloned();
     }
 }
 
@@ -157,19 +155,20 @@ struct Row<'data> {
     version: &'data Version,
 }
 
-impl Row<'_> {
-    /// Draws the color of the branch, the title, the author and the age.
+impl<'data> Row<'data> {
+    /// Draws the color of the branch, the title, the author and the age. Gives the version after a click.
     fn show(
         &self,
         ui: &mut egui::Ui,
         snap: &RepoSnapshot,
         is_selected: bool,
         now: i64,
-    ) -> egui::Response {
+    ) -> Option<&'data Version> {
         let size = egui::vec2(ui.available_width(), theme::ROW_H);
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let touched = Zone::click(self.version).allocate(ui, size);
+        let rect = touched.response.rect;
         let visuals = ui.visuals();
-        let fill = match (is_selected, response.hovered()) {
+        let fill = match (is_selected, touched.is_pointed) {
             (true, _) => visuals.selection.bg_fill.gamma_multiply(0.5),
             (false, true) => visuals.widgets.hovered.weak_bg_fill,
             (false, false) => egui::Color32::TRANSPARENT,
@@ -181,7 +180,7 @@ impl Row<'_> {
         ];
         let font = egui::TextStyle::Body.resolve(ui.style());
         commit_line::show(ui, rect, snap, self.commit, &font, &ends);
-        return response.on_hover_cursor(CursorIcon::PointingHand);
+        return touched.action;
     }
 }
 

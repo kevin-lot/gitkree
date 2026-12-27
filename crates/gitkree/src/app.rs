@@ -140,6 +140,7 @@ use crate::worker::{
     SpawnError,
     Worker,
 };
+use crate::zone::Zone;
 use gitkree_core::blame::{
     self,
     Blame,
@@ -3238,14 +3239,10 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
 /// The button at the end of a row that discards the changes of its file. It shows only under the pointer.
 fn discard_button(ui: &egui::Ui, row: egui::Rect, path: &RepoFilePath) -> egui::Response {
     let rect = row.with_min_x(row.right() - theme::ROW_H);
-    let response = ui
-        .interact(
-            rect,
-            ui.scope_id().with(("discard", path)),
-            egui::Sense::click(),
-        )
-        .on_hover_text("Discard the changes")
-        .on_hover_cursor(CursorIcon::PointingHand);
+    let response = Zone::click(())
+        .interact(ui, rect, ui.scope_id().with(("discard", path)))
+        .hint("Discard the changes")
+        .response;
     if !ui.rect_contains_pointer(row) {
         return response;
     }
@@ -3426,10 +3423,10 @@ fn file_row(
         .as_ref()
         .map_or_else(|| return row.rect.left(), |shown| return shown.rect.right());
     let rect = row.rect.with_max_x(right).with_min_x(left);
-    let response = ui
-        .interact(rect, ui.scope_id().with(&file.path), egui::Sense::click())
-        .on_hover_text(name)
-        .on_hover_cursor(CursorIcon::PointingHand);
+    let response = Zone::click(())
+        .interact(ui, rect, ui.scope_id().with(&file.path))
+        .hint(name)
+        .response;
     let discard = list
         .has_discard
         .then(|| return discard_button(ui, rect.with_max_x(ui.clip_rect().right()), &file.path));
@@ -3908,19 +3905,17 @@ fn project_header(
         .corner_radius(0)
         .right_text("")
         .stroke(Stroke::NONE)
-        .sense(egui::Sense::click_and_drag())
         .truncate();
-    // Its own id: the words before it come and go
-    let response = ui
-        .push_id("name", |name| {
-            return name.add_sized([name.available_width(), theme::TITLE_H], button);
-        })
-        .inner;
-    project_order::start(&response, &title, project);
-    return response
-        .on_hover_text(project.to_string())
-        .clicked()
-        .then(|| return ProjectAction::Activate);
+    // An open project has nothing to open: only the drag stays
+    let zone = Zone {
+        click: (!is_active).then_some(ProjectAction::Activate),
+        is_movable: true,
+    };
+    let size = egui::vec2(ui.available_width(), theme::TITLE_H);
+    let id = ui.scope_id().with(("name", project));
+    let touched = zone.button(ui, size, id, button);
+    project_order::start(&touched, &title, project);
+    return touched.hint(project.to_string()).action;
 }
 
 /// Shows the line of a project: its name, and the buttons of the open project. "fetch" needs a remote, "add origin"
@@ -5812,6 +5807,31 @@ mod tests {
             matches!(actions.as_slice(), [ProjectAction::Fetch]),
             "a click fetches"
         );
+    }
+
+    #[test]
+    fn project_title_has_a_finger_only_on_what_a_click_does() {
+        let project = ProjectPath::new("/project");
+        let name = egui::pos2(20.0, 20.0);
+        let mut closed = title(&project, Some("origin"), false, false);
+        closed.move_to(name);
+        assert_eq!(closed.cursor(), CursorIcon::PointingHand);
+        closed.click_at(name);
+        let actions = closed.state_mut().answers();
+        assert_eq!(actions, [ProjectAction::Activate]);
+        let mut open = title(&project, Some("origin"), true, false);
+        open.move_to(name);
+        assert_eq!(open.cursor(), CursorIcon::Grab, "only a drag");
+        open.click_at(name);
+        assert_eq!(open.state_mut().answers(), []);
+        for place in [open.center("remove"), find_fetch(&open).unwrap()] {
+            open.move_to(place);
+            assert_eq!(open.cursor(), CursorIcon::PointingHand);
+        }
+        // "remove" goes away with the pointer: the drag must stay
+        open.drag(name, name + egui::vec2(0.0, 60.0));
+        assert_eq!(open.cursor(), CursorIcon::Grabbing);
+        assert!(egui::DragAndDrop::has_any_payload(&open.ctx));
     }
 
     #[test]

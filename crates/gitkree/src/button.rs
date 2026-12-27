@@ -7,6 +7,7 @@ use eframe::egui::{
     RichText,
 };
 
+use crate::zone::Zone;
 use crate::{
     icons,
     theme,
@@ -177,7 +178,8 @@ impl Link<'_> {
         }
         let galley = ui.painter().layout_job(job);
         let size = egui::vec2(galley.size().x + icon_w, galley.size().y);
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let response = Zone::click(()).allocate(ui, size).response;
+        let rect = response.rect;
         response.widget_info(|| {
             // A commit can have an empty title
             let name = Some(text)
@@ -205,7 +207,7 @@ impl Link<'_> {
                 link_icon_color(ui.visuals(), is_pointed),
             );
         }
-        return response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        return response;
     }
 }
 

@@ -58,6 +58,7 @@ mod window;
 mod worker;
 mod worktree_dialog;
 mod worktree_pattern;
+mod zone;
 
 use std::env;
 use std::process::ExitCode;
