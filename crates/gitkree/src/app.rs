@@ -3348,7 +3348,10 @@ fn file_row(
                 line.add(egui::Label::new(text).extend().selectable(false));
             }
             // With a scroll to the end, the path is not under the numbers
-            line.add_space(count.as_ref().map_or(0.0, |text| return text.size().x));
+            let count_w = count
+                .as_ref()
+                .map_or(0.0, |text| return text.size().x + theme::SMALL);
+            line.add_space(count_w);
         })
         .response;
     let right = row.rect.right().max(ui.clip_rect().right());
@@ -5278,6 +5281,29 @@ mod tests {
         });
         let height = window.state().data;
         assert!((height - theme::ROW_H).abs() < 0.1, "{height}");
+    }
+
+    #[test]
+    fn file_row_keeps_the_place_of_its_numbers_after_a_long_path() {
+        let path = "cart/".repeat(100);
+        let file = changed_file(&path);
+        let mut counts = LineCounts::default();
+        let lines = LineCount {
+            added: 20,
+            deleted: 0,
+        };
+        counts.insert(file.path.clone(), FileCount::Lines(lines));
+        let change_set = ChangeSet::Unstaged(WorktreePath::new(SHOP));
+        let window = paint(WINDOW, 0.0, |ui, right| {
+            let list = FileList {
+                counts: Some(&counts),
+                ..unstaged_list(&change_set)
+            };
+            *right = file_row(ui, &file, false, &list).row.rect.right();
+        });
+        let end = window.state().data - window.rect(&path).right();
+        let covered = window.rect("+20").width() + 2.0 * theme::SMALL;
+        assert!(end >= covered - 1.0, "{end} {covered}");
     }
 
     #[test]

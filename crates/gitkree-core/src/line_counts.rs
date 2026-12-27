@@ -56,7 +56,8 @@ impl LineCounts {
         self.by_path.insert(path, count);
     }
 
-    /// None for a file without a diff of its text: a conflict, a link, a different repository or a very large file.
+    /// None for a file without a diff of its text: a conflict, a link, a different repository, a very large
+    /// file or a file that cannot be read.
     #[must_use]
     pub fn of(&self, file: &ChangedFile) -> Option<FileCount> {
         return self.by_path.get(&file.path).copied();
@@ -134,7 +135,11 @@ fn count(repo: &Repository, diff: &Diff<'_>, stop: &AtomicBool) -> Result<LineCo
         {
             continue;
         }
-        let compared = Patch::from_diff(diff, position).or_error()?;
+        let compared = match Patch::from_diff(diff, position) {
+            // Without its text, only this file has no number: it is not readable, or it was just deleted
+            Err(_) => continue,
+            Ok(text) => text,
+        };
         // The comparison of the texts finds the binary files
         let is_binary = diff
             .get_delta(position)
@@ -262,6 +267,24 @@ mod tests {
             let files = changes::changed_files(&project(&test), range).unwrap();
             assert_eq!(found(&test, &range.change_set(), &files), wanted);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_counts_the_other_files_when_one_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let test = history();
+        let folder = WorktreePath::new(test.dir.path());
+        fs::write(test.dir.path().join("cart"), "a\n").unwrap();
+        let closed = test.dir.path().join("closed");
+        fs::write(&closed, "a\n").unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let status = uncommitted_files(&folder).unwrap();
+        assert_eq!(
+            found(&test, &ChangeSet::Unstaged(folder), &status.unstaged),
+            ["cart 1 0", "closed none", "total 1 0"]
+        );
     }
 
     #[test]

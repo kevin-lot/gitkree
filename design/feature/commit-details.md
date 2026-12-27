@@ -42,7 +42,8 @@ next to the title of the list, and each file has its own numbers at the end of i
   the [changes that are not committed](commit.md#lists).
 - For several commits, a line that one commit adds and the next one changes counts one time: it is one diff.
 - A zero does not show. A file that is not a text has the word "binary".
-- A conflict, a file that becomes a link, a different repository and a file of more than 2 MB have no number.
+- A conflict, a file that becomes a link, a different repository, a file of more than 2 MB and a file that cannot be
+  read have no number.
 - The list shows at once, and the numbers come after.
 - A long path goes under the numbers. A scroll to the right shows all of it.
 
