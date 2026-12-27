@@ -34,6 +34,7 @@ use crate::file_diff::{
     FileDiff,
     Line,
     LineKind,
+    MAX_LINE_CHARS,
     View,
     Whitespace,
 };
@@ -302,10 +303,15 @@ fn words<'text>(
     };
     let mut scopes = ScopeStack::new();
     for line in rest.take_while(|_| return !stop.load(Ordering::Relaxed)) {
+        let (old_state, old_scopes) = (state.clone(), scopes.clone());
         match line_words(line, &mut state, &mut scopes) {
             // The state is lost: the next lines have no color
             None => return found,
             Some(line_found) => found.push(line_found),
+        }
+        // The end of a cut line is lost, with the quote that closes its text
+        if line.chars().nth(MAX_LINE_CHARS).is_some() {
+            (state, scopes) = (old_state, old_scopes);
         }
     }
     return found;
@@ -353,6 +359,14 @@ mod tests {
         assert_eq!(found.words(&line(LineKind::Added)), comment);
         assert_eq!(found.words(&line(LineKind::Deleted)), comment);
         assert_eq!(found.words(&line(LineKind::Hunk)), []);
+    }
+
+    #[test]
+    fn a_line_that_is_cut_does_not_change_the_colors_of_the_next_ones() {
+        let long = format!("let a = \"{}\";\n", "b".repeat(MAX_LINE_CHARS));
+        let found = changed("", &format!("{long}fn price() {{}}\n"));
+        let kinds: Vec<WordKind> = found.new[1].iter().map(|word| return word.kind).collect();
+        assert_eq!(kinds, [WordKind::Keyword, WordKind::Entity]);
     }
 
     #[test]

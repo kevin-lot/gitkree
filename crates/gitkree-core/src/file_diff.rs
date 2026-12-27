@@ -36,14 +36,15 @@ use crate::{
 type WorktreeCompare =
     for<'repo> fn(&'repo Repository, &mut DiffOptions) -> Result<Diff<'repo>, FilesError>;
 
+/// The most characters of a line: a generated file can have all its text on one line.
+pub(crate) const MAX_LINE_CHARS: usize = 2000;
+
 /// The lines of context that show all the file: more than the lines of a file of `MAX_BYTES`, and
 /// small enough for the sums of xdiff in a 32-bit `long`.
 const FILE_CONTEXT: u32 = 0x0040_0000;
 /// The most bytes of a file to compare. The worst comparison at this size stops the worker for 2 s.
 const MAX_BYTES: usize = 2_000_000;
 const MAX_LINES: usize = 50_000;
-/// The most characters of a line: a generated file can have all its text on one line.
-const MAX_LINE_CHARS: usize = 2000;
 
 /// The lines around the changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
