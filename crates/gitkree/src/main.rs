@@ -6,6 +6,7 @@ mod app;
 mod blame_column;
 mod button;
 mod change_marks;
+mod code_colors;
 mod commit_form;
 mod commit_line;
 mod commit_menu;

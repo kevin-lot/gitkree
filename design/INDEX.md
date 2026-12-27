@@ -16,6 +16,7 @@
 - [decision/0063-resolve-a-conflict-in-the-files.md](decision/0063-resolve-a-conflict-in-the-files.md)
 - [decision/0064-write-without-a-loss.md](decision/0064-write-without-a-loss.md)
 - [decision/0065-the-look-of-the-app.md](decision/0065-the-look-of-the-app.md)
+- [decision/0066-syntect-for-the-colors-of-the-code.md](decision/0066-syntect-for-the-colors-of-the-code.md)
 - [feature/branches.md](feature/branches.md)
 - [feature/commit-actions.md](feature/commit-actions.md)
 - [feature/commit-details.md](feature/commit-details.md)

@@ -14,4 +14,5 @@ The [documentation](doc/DOC.md) tells how to install it and how to use it.
 
 ## License
 
-MIT. The app contains the font [Inter](crates/gitkree/fonts/README.md), under the SIL Open Font License 1.1.
+MIT. The app contains the font [Inter](crates/gitkree/fonts/README.md), under the SIL Open Font License 1.1, and
+grammars under [their own licenses](crates/gitkree/grammars/LICENSES.md).

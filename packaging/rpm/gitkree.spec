@@ -49,7 +49,7 @@ install -D --mode=0644 --preserve-timestamps \
   crates/gitkree/icons/gitkree.svg
 
 %files
-%license LICENSE crates/gitkree/fonts/Inter-LICENSE.txt
+%license LICENSE crates/gitkree/fonts/Inter-LICENSE.txt crates/gitkree/grammars/LICENSES.md
 %{_bindir}/gitkree
 %{_datadir}/applications/gitkree.desktop
 %{_datadir}/icons/hicolor/scalable/apps/gitkree.svg

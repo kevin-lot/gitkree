@@ -211,6 +211,7 @@ use gitkree_core::stash::{
     self,
     Stash,
 };
+use gitkree_core::syntax::Syntax;
 use gitkree_core::tag;
 use gitkree_exit::{
     OrError as _,
@@ -1110,13 +1111,12 @@ impl GitkreeApp {
                 self.report(&project, report::set(&change, &result));
             }
             Response::Staged(project, result) => self.receive_stage(&project, &result),
-            Response::Stashed(project, order, result) => {
-                self.receive_stashed(&project, order, &result);
-            }
+            Response::Stashed(project, order, end) => self.receive_stashed(&project, order, &end),
             Response::Switched(project, result) => self.receive_switch(&project, &result),
-            Response::Tagged(project, order, result) => {
-                self.receive_tagged(&project, &order, &result);
+            Response::Syntax(project, change_set, file, result) => {
+                self.receive_syntax(&project, &change_set, &file, result);
             }
+            Response::Tagged(project, order, end) => self.receive_tagged(&project, &order, &end),
             Response::Undone(project, order, result) => {
                 self.report(&project, report::undone(&order, &result));
             }
@@ -1199,12 +1199,15 @@ impl GitkreeApp {
                     && diff.view == shown_view =>
             {
                 let new = Loaded::of(result.map(DiffText::new));
+                let is_new = diff.state.ready() != new.ready();
                 // The index can have a new text. The old commits stay on the screen until the new ones come
-                if matches!(change_set, ChangeSet::Unstaged(_)) && diff.state.ready() != new.ready()
-                {
+                if is_new && matches!(change_set, ChangeSet::Unstaged(_)) {
                     diff.load_blame(&self.worker);
                 }
                 diff.state = new;
+                if is_new {
+                    diff.load_syntax(&self.worker);
+                }
             }
             None | Some(_) => {}
         }
@@ -1522,6 +1525,26 @@ impl GitkreeApp {
         self.report(project, report::switched(result));
     }
 
+    /// Gives the words that have a color to the diff, if it still shows this file. After an error the diff has no color:
+    /// the diff itself tells the error.
+    fn receive_syntax(
+        &mut self,
+        project: &ProjectPath,
+        change_set: &ChangeSet,
+        file: &ChangedFile,
+        result: Result<Syntax, DiffError>,
+    ) {
+        let shown = self.diff.as_mut().filter(|diff| {
+            return diff.project == *project
+                && diff.change_set == *change_set
+                && diff.file == *file;
+        });
+        match shown {
+            None => {}
+            Some(diff) => diff.syntax = result.ok(),
+        }
+    }
+
     fn receive_tagged(
         &mut self,
         project: &ProjectPath,
@@ -1803,6 +1826,7 @@ impl GitkreeApp {
             project: project.clone(),
             shown,
             state: Loaded::Loading,
+            syntax: None,
             view: view(&self.saved),
         };
         diff.load(&self.worker);
@@ -2533,6 +2557,8 @@ struct OpenDiff {
     /// The diff takes the place of the graph. A hidden diff keeps the file selected.
     shown: bool,
     state: Loaded<DiffText, DiffError>,
+    /// The words that have a color, when the worker found them.
+    syntax: Option<Syntax>,
     /// The whitespace and the context of the diff that the worker reads.
     view: View,
 }
@@ -2562,6 +2588,23 @@ impl OpenDiff {
             None => {}
             Some(order) => worker.send(Request::Blame(self.project.clone(), order.clone())),
         }
+    }
+
+    /// Asks the worker to find the words that have a color. The text of a commit does not change: one time is enough.
+    fn load_syntax(&self, worker: &Worker) {
+        let is_fixed = matches!(
+            self.change_set,
+            ChangeSet::Commit(_) | ChangeSet::Commits(_)
+        );
+        if !self.state.ready().is_some_and(DiffText::has_lines) || is_fixed && self.syntax.is_some()
+        {
+            return;
+        }
+        worker.send(Request::Syntax(
+            self.project.clone(),
+            self.change_set.clone(),
+            self.file.clone(),
+        ));
     }
 
     /// The request that reads this diff.
@@ -3027,6 +3070,7 @@ fn diff_panel(
         kind: diff.file.kind,
         mode: saved.diff_mode,
         snap: shown.snap,
+        syntax: diff.syntax.as_ref(),
     };
     // Each file has its own scroll position
     let author = diff.state.show(ui, |center, text| {
@@ -5312,6 +5356,7 @@ mod tests {
             project,
             shown: true,
             state: Loaded::Loading,
+            syntax: None,
             view: View::default(),
         };
         diff.file.old_path = Some(changed_file("cart").path);
@@ -5712,6 +5757,7 @@ mod tests {
                 project: project.clone(),
                 shown: true,
                 state: Loaded::Loading,
+                syntax: None,
                 view: View::default(),
             };
             let order = blame::Order {
@@ -5729,6 +5775,54 @@ mod tests {
                 return iter::from_fn(|| return app.worker.next_response())
                     .filter(|response| return matches!(response, Response::Blame(..)))
                     .count();
+            });
+            assert_eq!(counts, asked, "{change_set:?}");
+        }
+    }
+
+    #[test]
+    fn receive_diff_asks_the_colors_again_only_when_the_text_can_change() {
+        let mut app = shop_app(|_| {});
+        let project = ProjectPath::new(SHOP);
+        let text = |content: &str| {
+            let line = Line {
+                changed: Vec::new(),
+                has_crlf_mark: false,
+                is_moved: false,
+                kind: LineKind::Added,
+                new_number: Some(1),
+                old_number: None,
+                text: content.to_owned(),
+            };
+            return FileDiff::Text(TextDiff {
+                is_cut: false,
+                lines: vec![line],
+            });
+        };
+        let unstaged = ChangeSet::Unstaged(project.main_worktree());
+        for (change_set, asked) in [
+            (unstaged, [1, 0, 1, 0]),
+            (ChangeSet::Commit(oid(6)), [1, 0, 0, 0]),
+        ] {
+            let file = changed_file("cart");
+            app.diff = Some(OpenDiff {
+                blame: None,
+                change_set: change_set.clone(),
+                file: file.clone(),
+                project: project.clone(),
+                shown: true,
+                state: Loaded::Loading,
+                syntax: None,
+                view: View::default(),
+            });
+            let counts = [text("a"), text("a"), text("b"), FileDiff::Binary].map(|diff| {
+                app.receive_diff(&project, &change_set, &file, View::default(), Ok(diff));
+                thread::sleep(Duration::from_millis(300));
+                let count = iter::from_fn(|| return app.worker.next_response())
+                    .filter(|response| return matches!(response, Response::Syntax(..)))
+                    .count();
+                app.receive_syntax(&project, &change_set, &file, Ok(Syntax::default()));
+                return count;
             });
             assert_eq!(counts, asked, "{change_set:?}");
         }

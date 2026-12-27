@@ -105,6 +105,10 @@ use gitkree_core::settings::{
     Change,
     WriteError,
 };
+use gitkree_core::syntax::{
+    self,
+    Syntax,
+};
 use gitkree_core::{
     resolve,
     rewrite,
@@ -203,6 +207,8 @@ pub(crate) enum Request {
     /// Switch a worktree of this repository to a branch: the folder of the worktree, and the full
     /// name of the branch.
     Switch(ProjectPath, WorktreePath, RefName),
+    /// Read the words of a file of a change set that have a color. It stops the read of the request before.
+    Syntax(ProjectPath, ChangeSet, ChangedFile),
     /// Create a tag, and push it when it has a remote.
     Tag(ProjectPath, tag::Order),
     /// Put a local branch back where it was before an action.
@@ -325,6 +331,13 @@ pub(crate) enum Response {
     /// The switch of the main worktree of this repository to a branch: the local branch, or the
     /// error.
     Switched(ProjectPath, Result<BranchName, SwitchError>),
+    /// The words of a file of a change set that have a color, or the error.
+    Syntax(
+        ProjectPath,
+        ChangeSet,
+        ChangedFile,
+        Result<Syntax, DiffError>,
+    ),
     /// The creation of a tag, and its push, or the refusal.
     Tagged(ProjectPath, tag::Order, Result<(), tag::Refusal>),
     /// A local branch is back where it was, or the refusal.
@@ -375,6 +388,7 @@ impl Worker {
             max_commits,
             messages: tx.clone(),
             pending: BTreeSet::new(),
+            syntax_stop: Arc::default(),
             tx: response_tx,
             watched: BTreeMap::new(),
             watcher,
@@ -459,6 +473,14 @@ enum Msg {
         resolve::Order,
         Result<resolve::Outcome, resolve::Refusal>,
     ),
+    /// The words of a file: the project, the change set, the file, the result, and if a new request stopped the read.
+    Syntax(
+        ProjectPath,
+        ChangeSet,
+        ChangedFile,
+        Result<Syntax, DiffError>,
+        Arc<AtomicBool>,
+    ),
     /// The push of a tag is at its end: the project, the tag and the result.
     Tagged(ProjectPath, tag::Order, Result<(), tag::Refusal>),
     Ui(Request),
@@ -491,6 +513,8 @@ struct State {
     messages: Sender<Msg>,
     /// The projects to load at the end of the debounce window.
     pending: BTreeSet<ProjectPath>,
+    /// Stops the last read of the words of a file.
+    syntax_stop: Arc<AtomicBool>,
     tx: Sender<Response>,
     /// The watched .git folder -> the project path as the UI knows it.
     watched: BTreeMap<GitFolder, ProjectPath>,
@@ -596,6 +620,7 @@ impl State {
                 self.finish(&project, result.is_ok(), commands);
                 self.reply(Response::Switched(project, result));
             }
+            Request::Syntax(project, change_set, file) => self.syntax(project, change_set, file),
             Request::Tag(project, order) => self.tag(project, order, commands),
             Request::Undo(project, order) => self.undo(project, order, commands),
         }
@@ -748,9 +773,7 @@ impl State {
 
     /// Reads the history of a file in a thread of its own: it can read all the commits.
     fn file_history(&mut self, project: ProjectPath, start: file_history::Start) {
-        self.history_stop.store(true, Ordering::Relaxed);
-        self.history_stop = Arc::default();
-        let (stop, max_commits) = (Arc::clone(&self.history_stop), self.max_commits);
+        let (stop, max_commits) = (restart(&mut self.history_stop), self.max_commits);
         let (folder, from) = (project.clone(), start.clone());
         self.start(
             project.clone(),
@@ -880,6 +903,12 @@ impl State {
             Msg::Resolved(project, order, result) => {
                 self.request_known_load(&project);
                 self.reply(Response::Resolved(project, order, result));
+            }
+            // The words of a stopped read are not complete
+            Msg::Syntax(project, change_set, file, result, stop) => {
+                if !stop.load(Ordering::Relaxed) {
+                    self.reply(Response::Syntax(project, change_set, file, result));
+                }
             }
             Msg::Tagged(project, order, result) => {
                 self.request_known_load(&project);
@@ -1034,6 +1063,24 @@ impl State {
         self.reply(Response::Stashed(project, order, result));
     }
 
+    /// Reads the words of a file in a thread of its own: a long file takes some seconds.
+    fn syntax(&mut self, project: ProjectPath, change_set: ChangeSet, file: ChangedFile) {
+        let stop = restart(&mut self.syntax_stop);
+        let (folder, set, wanted) = (project.clone(), change_set.clone(), file.clone());
+        self.start(
+            project.clone(),
+            "gitkree-syntax",
+            move || {
+                let result = syntax::read(&folder, &set, &wanted, &stop);
+                return Msg::Syntax(folder, set, wanted, result, stop);
+            },
+            |error| {
+                let refusal = DiffError::Files(FilesError::Start(error));
+                return Response::Syntax(project, change_set, file, Err(refusal));
+            },
+        );
+    }
+
     /// Creates a tag, then pushes it in a thread of its own, as [`State::push`].
     fn tag(&mut self, project: ProjectPath, order: tag::Order, commands: Vec<GitCommand>) {
         let created = tag::create(&project, &order);
@@ -1121,7 +1168,8 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::PlanRebase(..)
         | Request::Pull(..)
         | Request::Push(..)
-        | Request::Resolve(..) => return Vec::new(),
+        | Request::Resolve(..)
+        | Request::Syntax(..) => return Vec::new(),
         Request::DeleteBranch(project, branch, _) => {
             return git_command::delete_branch(project, branch);
         }
@@ -1165,6 +1213,13 @@ fn next_message_before(
             return next_message(messages, time.saturating_duration_since(Instant::now()));
         }
     }
+}
+
+/// Stops the last read, and gives the stop of the next one.
+fn restart(last: &mut Arc<AtomicBool>) -> Arc<AtomicBool> {
+    last.store(true, Ordering::Relaxed);
+    *last = Arc::default();
+    return Arc::clone(last);
 }
 
 /// Runs until the UI drops the worker.
@@ -1348,6 +1403,7 @@ mod tests {
                     | Response::Staged(..)
                     | Response::Stashed(..)
                     | Response::Switched(..)
+                    | Response::Syntax(..)
                     | Response::Tagged(..)
                     | Response::Undone(..) => {}
                     Response::Ran(_, commands) => return commands,
@@ -1404,6 +1460,7 @@ mod tests {
                         | Response::Staged(..)
                         | Response::Stashed(..)
                         | Response::Switched(..)
+                        | Response::Syntax(..)
                         | Response::Tagged(..)
                         | Response::Undone(..),
                     ) => {}
@@ -1547,6 +1604,7 @@ mod tests {
                 | Response::Staged(..)
                 | Response::Stashed(..)
                 | Response::Switched(..)
+                | Response::Syntax(..)
                 | Response::Tagged(..)
                 | Response::Undone(..) => {}
                 Response::Loaded(changed, _) => {
@@ -1698,6 +1756,32 @@ mod tests {
         })
         .find(|response| {
             return matches!(response, Response::FileHistory(_, start, Ok(_)) if Some(start) == starts.last());
+        });
+        assert!(last.is_some());
+    }
+
+    #[test]
+    fn a_new_read_of_the_colors_stops_the_one_before() {
+        let project = Project::loaded();
+        let commit = project.repo.head().unwrap().target().unwrap();
+        let files = ["a", "b"].map(|name| {
+            return ChangedFile {
+                kind: ChangeKind::Modified,
+                old_path: None,
+                path: RepoFilePath::new(name),
+            };
+        });
+        for file in files.clone() {
+            let change_set = ChangeSet::Commit(commit);
+            project
+                .worker
+                .send(Request::Syntax(project.path(), change_set, file));
+        }
+        let last = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| {
+            return matches!(response, Response::Syntax(_, _, file, _) if Some(file) == files.last());
         });
         assert!(last.is_some());
     }
@@ -1899,6 +1983,7 @@ mod tests {
             | Response::Staged(..)
             | Response::Stashed(..)
             | Response::Switched(..)
+            | Response::Syntax(..)
             | Response::Tagged(..)
             | Response::Undone(..) => panic!("no plan"),
         };
@@ -2182,6 +2267,7 @@ mod tests {
                     | Response::Staged(..)
                     | Response::Stashed(..)
                     | Response::Switched(..)
+                    | Response::Syntax(..)
                     | Response::Tagged(..)
                     | Response::Undone(..) => {}
                     Response::Diff(_, read, asked, _, result) => {

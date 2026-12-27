@@ -27,6 +27,10 @@ use gitkree_core::file_diff::{
 };
 use gitkree_core::file_history::Version;
 use gitkree_core::git::RepoSnapshot;
+use gitkree_core::syntax::{
+    Syntax,
+    Word,
+};
 use gitkree_exit::OrNone as _;
 use serde::{
     Deserialize,
@@ -42,7 +46,10 @@ use crate::change_marks::{
     self,
     ChangeMarks,
 };
-use crate::theme;
+use crate::{
+    code_colors,
+    theme,
+};
 
 pub(crate) const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
 pub(crate) const DELETED: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
@@ -81,6 +88,8 @@ pub(crate) struct DiffLook<'view> {
     pub kind: ChangeKind,
     pub mode: DiffMode,
     pub snap: &'view RepoSnapshot,
+    /// The words that have a color, when the worker found them.
+    pub syntax: Option<&'view Syntax>,
 }
 
 /// A diff, ready to show.
@@ -199,6 +208,7 @@ impl DiffText {
                         dims_moved: look.dims_moved,
                         left,
                         lines: &text.lines,
+                        syntax: look.syntax,
                         width: list.available_width() - column_w,
                     };
                     let width = column_w + view.row_width(text_width, title_width);
@@ -223,7 +233,7 @@ impl DiffText {
                         .as_ref()
                         .and_then(|shown| return shown.show(list, author, at, range.start));
                     clicked = clicked.take().or(chosen);
-                    let colors = LineLook::new(list.visuals(), line, look.dims_moved);
+                    let colors = LineLook::new(list.visuals(), line, look.dims_moved, look.syntax);
                     line_row(list, rect.with_min_x(middle), line, &colors, char_width);
                 }
             }),
@@ -253,17 +263,24 @@ enum Side {
 }
 
 /// The colors of a line, and its sign.
-struct LineLook {
+struct LineLook<'view> {
     /// The color behind the characters that change.
     changed_fill: Color32,
     fill: Color32,
     sign: &'static str,
     sign_color: Color32,
     text_color: Color32,
+    /// The words with a color of their own.
+    words: &'view [Word],
 }
 
-impl LineLook {
-    fn new(visuals: &egui::Visuals, line: &Line, dims_moved: bool) -> Self {
+impl<'view> LineLook<'view> {
+    fn new(
+        visuals: &egui::Visuals,
+        line: &Line,
+        dims_moved: bool,
+        syntax: Option<&'view Syntax>,
+    ) -> Self {
         let weak = visuals.weak_text_color();
         let (sign, color) = match line.kind {
             LineKind::Added => ("+", ADDED),
@@ -278,6 +295,7 @@ impl LineLook {
                 sign,
                 sign_color: weak,
                 text_color: weak,
+                words: &[],
             };
         }
         return Self {
@@ -289,6 +307,7 @@ impl LineLook {
                 LineKind::Added | LineKind::Context | LineKind::Deleted => visuals.text_color(),
                 LineKind::Hunk | LineKind::Note => weak,
             },
+            words: syntax.map_or(&[], |found| return found.words(line)),
         };
     }
 }
@@ -311,6 +330,7 @@ struct SplitView<'view> {
     /// The left side of the texts on the screen.
     left: f32,
     lines: &'view [Line],
+    syntax: Option<&'view Syntax>,
     width: f32,
 }
 
@@ -337,7 +357,7 @@ impl SplitView<'_> {
             (_, Side::New) => (line.new_number, side_rect),
             (_, Side::Old) => (line.old_number, side_rect),
         };
-        let look = LineLook::new(ui.visuals(), line, self.dims_moved);
+        let look = LineLook::new(ui.visuals(), line, self.dims_moved, self.syntax);
         let weak = ui.visuals().weak_text_color();
         let painter = ui.painter();
         painter.rect_filled(shown_rect, 0.0, look.fill);
@@ -422,28 +442,54 @@ fn column_count(text: &str) -> usize {
         .sum();
 }
 
-/// The text of a line, with a stronger color behind the characters that change.
-fn line_job(line: &Line, look: &LineLook) -> LayoutJob {
+/// The text of a line: its words with their colors, and a stronger color behind the characters that change.
+fn line_job(visuals: &egui::Visuals, line: &Line, look: &LineLook<'_>) -> LayoutJob {
+    // The words can be the ones of the text before, until the worker finds the new ones
+    let mut ends: Vec<usize> = line
+        .changed
+        .iter()
+        .chain(look.words.iter().map(|word| return &word.range))
+        .flat_map(|range| return [range.start, range.end])
+        .filter(|end| return line.text.is_char_boundary(*end))
+        .chain([line.text.len()])
+        .collect();
+    ends.sort_unstable();
+    ends.dedup();
     let mut job = LayoutJob::default();
-    let mut add = |range: Range<usize>, background: Color32| {
+    let mut start = 0;
+    for end in ends {
+        let next_part = line
+            .changed
+            .partition_point(|part| return part.end <= start);
+        let is_changed = line
+            .changed
+            .get(next_part)
+            .is_some_and(|part| return part.contains(&start));
+        let background = look
+            .changed_fill
+            .gamma_multiply(f32::from(u8::from(is_changed)));
+        let next_word = look
+            .words
+            .partition_point(|word| return word.range.end <= start);
+        let color = look
+            .words
+            .get(next_word)
+            .filter(|word| return word.range.contains(&start))
+            .map_or(look.text_color, |word| {
+                return code_colors::color(visuals, word.kind);
+            });
         let format = TextFormat {
             background,
-            ..TextFormat::simple(FONT, look.text_color)
+            ..TextFormat::simple(FONT, color)
         };
-        job.append(line.text.get(range).unwrap_or_default(), 0.0, format);
-    };
-    let mut end = 0;
-    for part in &line.changed {
-        add(end..part.start, Color32::TRANSPARENT);
-        add(part.clone(), look.changed_fill);
-        end = part.end;
+        job.append(line.text.get(start..end).unwrap_or_default(), 0.0, format);
+        start = end;
     }
-    add(end..line.text.len(), Color32::TRANSPARENT);
     return job;
 }
 
 /// Writes the text of a line, and its CRLF mark. Only the part in `clip` is visible.
-fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &LineLook) {
+fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &LineLook<'_>) {
     let weak = ui.visuals().weak_text_color();
     let builder = egui::UiBuilder::new()
         .max_rect(rect)
@@ -451,7 +497,7 @@ fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &Lin
     // A child: it does not change the place of the next row
     let mut child = ui.new_child(builder);
     child.shrink_clip_rect(clip);
-    let label = egui::Label::new(line_job(line, look)).extend();
+    let label = egui::Label::new(line_job(ui.visuals(), line, look)).extend();
     let right = child.add(label).rect.right();
     // Out of the label: a copy does not take it
     if line.has_crlf_mark {
@@ -463,7 +509,7 @@ fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &Lin
 }
 
 /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
-fn line_row(ui: &mut egui::Ui, rect: Rect, line: &Line, look: &LineLook, char_width: f32) {
+fn line_row(ui: &mut egui::Ui, rect: Rect, line: &Line, look: &LineLook<'_>, char_width: f32) {
     let weak = ui.visuals().weak_text_color();
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, look.fill);
@@ -544,6 +590,7 @@ fn split_rows(lines: &[Line]) -> Vec<SplitRow> {
 #[cfg(test)]
 mod tests {
     use gitkree_core::file_diff::TextDiff;
+    use gitkree_core::syntax::WordKind;
 
     use super::*;
     use crate::commit_menu;
@@ -585,6 +632,7 @@ mod tests {
                             kind,
                             mode,
                             snap: &snap,
+                            syntax: None,
                         };
                         diff.show(ui, &look);
                     });
@@ -620,7 +668,54 @@ mod tests {
     }
 
     #[test]
+    fn line_job_gives_the_color_of_each_word_and_keeps_all_the_text() {
+        let visuals = egui::Visuals::dark();
+        let line = Line {
+            changed: vec![4..6, 8..9],
+            has_crlf_mark: false,
+            is_moved: false,
+            kind: LineKind::Added,
+            new_number: Some(1),
+            old_number: None,
+            text: "let é = 1;".to_owned(),
+        };
+        let word = |kind: WordKind, range: Range<usize>| return Word { kind, range };
+        let keyword = code_colors::color(&visuals, WordKind::Keyword);
+        // The last words are the ones of an old text: one cuts a character, and one is after the end
+        for (words, colored) in [
+            (
+                vec![word(WordKind::Keyword, 0..3), word(WordKind::Keyword, 7..8)],
+                "let=",
+            ),
+            (
+                vec![
+                    word(WordKind::Keyword, 2..5),
+                    word(WordKind::Keyword, 9..99),
+                ],
+                "t é1;",
+            ),
+        ] {
+            let look = LineLook {
+                words: &words,
+                ..LineLook::new(&visuals, &line, false, None)
+            };
+            let job = line_job(&visuals, &line, &look);
+            let shown: String = job
+                .sections
+                .iter()
+                .filter(|section| return section.format.color == keyword)
+                .filter_map(|section| {
+                    let range = &section.byte_range;
+                    return job.text.get(range.start.0..range.end.0);
+                })
+                .collect();
+            assert_eq!((job.text.as_str(), shown.as_str()), ("let é = 1;", colored));
+        }
+    }
+
+    #[test]
     fn line_job_marks_only_the_characters_that_change() {
+        let visuals = egui::Visuals::dark();
         let line = Line {
             changed: vec![2..3, 6..7],
             has_crlf_mark: false,
@@ -630,8 +725,8 @@ mod tests {
             old_number: None,
             text: "0.3 + 4".to_owned(),
         };
-        let look = LineLook::new(&egui::Visuals::dark(), &line, false);
-        let job = line_job(&line, &look);
+        let look = LineLook::new(&visuals, &line, false, None);
+        let job = line_job(&visuals, &line, &look);
         assert_eq!(job.text, line.text, "a copy has all the text");
         let marked: Vec<&str> = job
             .sections
@@ -658,7 +753,7 @@ mod tests {
                 old_number: None,
                 text: "text".to_owned(),
             };
-            let look = LineLook::new(&visuals, &line, dims_moved);
+            let look = LineLook::new(&visuals, &line, dims_moved, None);
             assert_eq!(look.sign, "+", "the sign stays");
             return look.fill;
         };
@@ -682,7 +777,7 @@ mod tests {
         let window = paint(WINDOW, 0.0, |ui, height| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let top = ui.cursor().top();
-            let look = LineLook::new(ui.visuals(), &line, false);
+            let look = LineLook::new(ui.visuals(), &line, false, None);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(200.0, ROW_H), Sense::hover());
             line_row(ui, rect, &line, &look, 8.0);
             *height = ui.cursor().top() - top;
@@ -699,6 +794,7 @@ mod tests {
             dims_moved: false,
             left: 0.0,
             lines: &[],
+            syntax: None,
             width: 100.0,
         };
         // A side has 50 characters, with its margin of 10
