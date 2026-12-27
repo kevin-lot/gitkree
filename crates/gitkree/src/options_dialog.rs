@@ -147,7 +147,7 @@ impl OptionsDialog {
 impl Content for OptionsDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "options",
+            id: egui::Id::unique("options"),
             main: "Save".to_owned(),
             title: "Options".to_owned(),
             width: window::WIDTH,

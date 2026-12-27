@@ -40,7 +40,7 @@ impl RemoveDialog {
 impl Content for RemoveDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "remove",
+            id: egui::Id::unique("remove"),
             main: "Remove".to_owned(),
             title: "Remove worktree".to_owned(),
             width: window::WIDTH,

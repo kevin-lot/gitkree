@@ -5,6 +5,11 @@ use std::collections::{
     HashMap,
     HashSet,
 };
+use std::fmt::{
+    self,
+    Display,
+    Formatter,
+};
 use std::hash::BuildHasher;
 use std::path::{
     Path,
@@ -136,7 +141,7 @@ pub struct CommitRow {
     pub owner: Option<ItemIndex>,
     pub parents: Vec<Oid>,
     pub refs: Vec<RefLabel>,
-    pub short: String,
+    pub short: ShortId,
     pub summary: String,
     /// The time of the committer.
     pub time: i64,
@@ -334,6 +339,23 @@ impl RepoSnapshot {
             }
         }
         return found;
+    }
+}
+
+/// The first 8 characters of a commit id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortId(String);
+
+impl ShortId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        return &self.0;
+    }
+}
+
+impl Display for ShortId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return f.pad(&self.0);
     }
 }
 
@@ -612,10 +634,9 @@ where
     return masks;
 }
 
-/// The first 8 characters of a commit id.
 #[must_use]
-pub fn short_id(oid: Oid) -> String {
-    return oid.to_string().chars().take(8).collect();
+pub fn short_id(oid: Oid) -> ShortId {
+    return ShortId(oid.to_string().chars().take(8).collect());
 }
 
 /// The worktrees that have changes or an operation in progress, with their last commit. The changes before the first commit
@@ -1082,10 +1103,10 @@ mod tests {
         );
     }
 
-    fn commit(id: u8, parents: &[u8]) -> CommitRow {
+    fn commit(byte: u8, parents: &[u8]) -> CommitRow {
         return CommitRow {
-            oid: oid(id),
-            short: String::new(),
+            oid: oid(byte),
+            short: short_id(oid(byte)),
             summary: String::new(),
             description: String::new(),
             author: Person::default(),

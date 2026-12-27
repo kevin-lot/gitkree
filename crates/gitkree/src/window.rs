@@ -15,7 +15,16 @@ use crate::button::{
 use crate::options_dialog::Options;
 use crate::theme;
 use crate::worker::Request;
+use gitkree_core::checkout::SwitchError;
+use gitkree_core::names::{
+    InvalidName,
+    InvalidUrl,
+};
 use gitkree_core::paths::ProjectPath;
+use gitkree_core::{
+    settings,
+    tag,
+};
 
 /// The width of most of the dialogs.
 pub(crate) const WIDTH: f32 = 420.0;
@@ -47,7 +56,7 @@ pub(crate) enum Answer {
     /// Tell why the app refuses the text of the user.
     Refuse {
         project: ProjectPath,
-        text: String,
+        reason: InputError,
     },
     Run(Request),
     Save(Options),
@@ -55,12 +64,12 @@ pub(crate) enum Answer {
 
 impl Answer {
     /// The answer of a text of the user: its request, or why the app refuses it.
-    pub(crate) fn of(project: &ProjectPath, written: Result<Request, String>) -> Self {
+    pub(crate) fn of(project: &ProjectPath, written: Result<Request, InputError>) -> Self {
         return written.map_or_else(
-            |text| {
+            |reason| {
                 return Self::Refuse {
                     project: project.clone(),
-                    text,
+                    reason,
                 };
             },
             Self::Run,
@@ -80,6 +89,20 @@ pub(crate) enum Enter {
     Read,
 }
 
+/// Why the app refuses a text of the user. The messages are those of the worker for the same names.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum InputError {
+    #[error("{}", settings::WriteError::InvalidName(.0.0.clone()))]
+    Branch(InvalidName),
+    #[error("Tag {}: {}", .0.0, tag::Refusal::InvalidName(.0.0.clone()))]
+    Tag(InvalidName),
+    #[error(transparent)]
+    Url(#[from] InvalidUrl),
+    /// The name of the new branch of a worktree.
+    #[error("No worktree: {}", SwitchError::InvalidName(.0.0.clone()))]
+    Worktree(InvalidName),
+}
+
 /// What a frame of the content gives to its window.
 pub(crate) struct Body {
     /// The answer of the main button. The button is off without it.
@@ -89,8 +112,7 @@ pub(crate) struct Body {
 
 /// The texts of a window, and its size.
 pub(crate) struct Layout {
-    /// The name of the window for egui.
-    pub id: &'static str,
+    pub id: egui::Id,
     /// The text of the main button.
     pub main: String,
     pub title: String,

@@ -71,7 +71,7 @@ impl Content for DeleteRemoteBranchDialog {
 
     fn layout(&self) -> Layout {
         return Layout {
-            id: "delete_remote_branch",
+            id: egui::Id::unique("delete_remote_branch"),
             main: format!("Delete on {}", self.target.remote),
             title: format!("Delete {} on {}", self.target.branch, self.target.remote),
             width: window::WIDTH,

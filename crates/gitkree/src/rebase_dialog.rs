@@ -87,7 +87,7 @@ impl Content for RebaseDialog {
 
     fn layout(&self) -> Layout {
         return Layout {
-            id: "rebase",
+            id: egui::Id::unique("rebase"),
             main: "Rebase".to_owned(),
             title: format!("Rebase {} onto {}", self.branch, self.onto.short()),
             width: window::WIDTH,
@@ -115,7 +115,7 @@ impl Content for RebaseDialog {
 pub(crate) fn changes_places(skipped: &[Skipped]) -> String {
     let mut places: Vec<String> = skipped
         .iter()
-        .map(|commit| return git::short_id(commit.into))
+        .map(|commit| return git::short_id(commit.into).to_string())
         .collect();
     places.dedup();
     return places.join(", ");

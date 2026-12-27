@@ -8,6 +8,7 @@ use crate::window::{
     Body,
     Content,
     Enter,
+    InputError,
     Layout,
 };
 use crate::worker::Request;
@@ -27,10 +28,7 @@ use gitkree_core::names::{
     Upstream,
 };
 use gitkree_core::paths::ProjectPath;
-use gitkree_core::settings::{
-    Change,
-    WriteError,
-};
+use gitkree_core::settings::Change;
 
 /// The height of the list of the remote branches.
 const CHOICES_H: f32 = 200.0;
@@ -93,7 +91,7 @@ impl SettingsDialog {
 
     /// The change to write, or why the app refuses the name. A value that does not change, or an empty name or
     /// URL, gives none. An empty upstream removes it.
-    fn change(&self) -> Option<Result<Change, String>> {
+    fn change(&self) -> Option<Result<Change, InputError>> {
         let text = self.text.written();
         if text == self.initial {
             return None;
@@ -102,19 +100,19 @@ impl SettingsDialog {
         match &self.field {
             Field::Create(at, _) => {
                 return filled.map(|written| {
-                    return with_name(written, |name| return Change::Create { at: *at, name });
+                    return with_name(&written, |name| return Change::Create { at: *at, name });
                 });
             }
             Field::Origin => {
                 return filled.map(|url| {
                     return RemoteUrl::new(&url)
                         .map(Change::Origin)
-                        .map_err(|error| return error.to_string());
+                        .map_err(InputError::Url);
                 });
             }
             Field::Rename(from) => {
                 return filled.map(|written| {
-                    return with_name(written, |to| {
+                    return with_name(&written, |to| {
                         return Change::Rename {
                             from: from.clone(),
                             to,
@@ -176,7 +174,7 @@ impl SettingsDialog {
 impl Content for SettingsDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: "settings",
+            id: egui::Id::unique("settings"),
             main: save_label(&self.field).to_owned(),
             title: self.texts().title,
             width: window::WIDTH,
@@ -235,16 +233,22 @@ const fn save_label(field: &Field) -> &'static str {
 }
 
 /// The change with the name that the user wrote.
-fn with_name(written: String, change: impl FnOnce(BranchName) -> Change) -> Result<Change, String> {
-    match BranchName::new(&written) {
-        Err(_) => return Err(WriteError::InvalidName(written).to_string()),
-        Ok(name) => return Ok(change(name)),
-    }
+fn with_name(
+    written: &str,
+    change: impl FnOnce(BranchName) -> Change,
+) -> Result<Change, InputError> {
+    return BranchName::new(written)
+        .map(change)
+        .map_err(InputError::Branch);
 }
 
 #[cfg(test)]
 mod tests {
-    use gitkree_core::names::Upstream;
+    use gitkree_core::names::{
+        InvalidName,
+        InvalidUrl,
+        Upstream,
+    };
     use gitkree_core::paths::GitFolder;
     use std::collections::HashMap;
 
@@ -323,10 +327,14 @@ mod tests {
             name: branch_name("fix"),
         };
         assert_eq!(written(Field::Create(at, None), " fix "), Some(Ok(created)));
-        let refused = Err("\"a b\" is not a valid branch name".to_owned());
+        let refused = Err(InputError::Branch(InvalidName("a b".to_owned())));
         assert_eq!(written(Field::Create(at, None), "a b"), Some(refused));
         assert_eq!(written(Field::Origin, ""), None);
-        let wrong_url = "the URL is empty, or has a character that is not valid".to_owned();
+        let wrong_url = InputError::Url(InvalidUrl);
+        assert_eq!(
+            wrong_url.to_string(),
+            "the URL is empty, or has a character that is not valid"
+        );
         assert_eq!(written(Field::Origin, "-x"), Some(Err(wrong_url)));
         assert_eq!(written(upstream.clone(), "origin/main"), None);
         let removed = Change::Upstream {

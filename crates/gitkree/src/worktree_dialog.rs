@@ -7,14 +7,10 @@ use eframe::egui::{
 };
 
 use git2::Oid;
-use gitkree_core::checkout::{
-    Start,
-    SwitchError,
-};
+use gitkree_core::checkout::Start;
 use gitkree_core::git;
 use gitkree_core::names::{
     BranchName,
-    InvalidName,
     RefName,
 };
 
@@ -26,6 +22,7 @@ use crate::window::{
     Body,
     Content,
     Enter,
+    InputError,
     Layout,
 };
 use crate::worker::Request;
@@ -86,16 +83,13 @@ impl WorktreeDialog {
     }
 
     /// Where the worktree starts, or why the app refuses the name of the branch.
-    fn start(&self) -> Result<Start, String> {
+    fn start(&self) -> Result<Start, InputError> {
         match &self.place {
             Place::Branch(full) => return Ok(Start::Branch(full.clone())),
             Place::Commit(at) => {
-                return BranchName::new(self.name.written()).map_or_else(
-                    |InvalidName(name)| {
-                        return Err(format!("No worktree: {}", SwitchError::InvalidName(name)));
-                    },
-                    |name| return Ok(Start::Commit { at: *at, name }),
-                );
+                return BranchName::new(self.name.written())
+                    .map(|name| return Start::Commit { at: *at, name })
+                    .map_err(InputError::Worktree);
             }
         }
     }
@@ -108,7 +102,7 @@ impl Content for WorktreeDialog {
             Place::Commit(at) => format!("New worktree at {}", git::short_id(*at)),
         };
         return Layout {
-            id: "worktree",
+            id: egui::Id::unique("worktree"),
             main: "Create".to_owned(),
             title,
             width: window::WIDTH,
@@ -143,6 +137,7 @@ impl Content for WorktreeDialog {
 #[cfg(test)]
 mod tests {
     use git2::Oid;
+    use gitkree_core::names::InvalidName;
 
     use std::path::PathBuf;
 
@@ -174,7 +169,7 @@ mod tests {
         };
         assert_eq!(shown.start(), Ok(start));
         "a b".clone_into(shown.name.text_mut());
-        let refused = "No worktree: a b is not a valid name for a branch".to_owned();
+        let refused = InputError::Worktree(InvalidName("a b".to_owned()));
         assert_eq!(shown.start(), Err(refused));
     }
 

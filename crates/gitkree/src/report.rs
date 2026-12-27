@@ -449,9 +449,10 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
 /// The end of an operation that started with a conflict. None is a stash, which has no end.
 fn ended(operation: Option<Operation>, moved: &Moved) -> Report {
     let branch = &moved.branch;
-    let commits = moved
-        .commit
-        .map_or_else(|| return commits_text(moved.commits), git::short_id);
+    let commits = moved.commit.map_or_else(
+        || return commits_text(moved.commits),
+        |oid| return git::short_id(oid).to_string(),
+    );
     let text = match operation {
         Some(Operation::CherryPick) => format!("Applied {commits} on {branch}"),
         None | Some(Operation::Rebase) => format!("Rebased {branch}"),

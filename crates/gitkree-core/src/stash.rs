@@ -577,7 +577,7 @@ mod tests {
         let words = git_command::store_stash(&one);
         let id = git::short_id(one.oid);
         assert_eq!(words, format!("git stash store -m 'On main: one' {id}"));
-        git(&repo, &["stash", "store", "-m", &one.text, &id]);
+        git(&repo, &["stash", "store", "-m", &one.text, id.as_str()]);
         assert_eq!(list(&repo).unwrap(), [one, two]);
     }
 

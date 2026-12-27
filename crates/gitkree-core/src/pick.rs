@@ -85,7 +85,7 @@ pub fn apply(
     let new_tip = last.id();
     let names: Vec<String> = commits
         .iter()
-        .map(|oid| return git::short_id(*oid))
+        .map(|oid| return git::short_id(*oid).to_string())
         .collect();
     let message = format!("cherry-pick: {}", names.join(" "));
     let branch_move = BranchMove {

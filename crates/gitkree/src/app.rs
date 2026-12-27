@@ -972,7 +972,7 @@ impl GitkreeApp {
                         font: egui::TextStyle::Monospace.resolve(ui.style()),
                         icon: icons::PARENT,
                         is_wrapped: false,
-                        text: &id,
+                        text: id.as_str(),
                     };
                     let shown = link.show(ui);
                     if shown
@@ -1908,8 +1908,8 @@ impl GitkreeApp {
                 return;
             }
             Some(window::Answer::Close) => {}
-            Some(window::Answer::Refuse { project, text }) => {
-                self.report(&project, Report::failed(text));
+            Some(window::Answer::Refuse { project, reason }) => {
+                self.report(&project, Report::failed(reason.to_string()));
             }
             Some(window::Answer::Run(request)) => {
                 if !self.send_answer(request) {
@@ -2805,7 +2805,7 @@ fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
             note: None,
             text: full.clone(),
         }],
-        shown: &commit.short,
+        shown: commit.short.as_str(),
     };
     return button::copy(ui, &text, || return full);
 }
@@ -3496,7 +3496,7 @@ fn marked_titles(ui: &mut egui::Ui, snap: &RepoSnapshot, marked: &[Oid]) {
                     .filter_map(|oid| return snap.commit(*oid))
                 {
                     rows.horizontal(|line| {
-                        line.label(RichText::new(&commit.short).monospace().weak());
+                        line.label(RichText::new(commit.short.as_str()).monospace().weak());
                         line.add(egui::Label::new(&commit.summary).truncate());
                     });
                 }
