@@ -15,7 +15,7 @@ or a second click hides the diff: the file stays selected, and the graph comes b
 - When a commit changes the line endings, a changed line that ends with CRLF shows `^M`.
 - When there is no text to show, a message tells why: a binary file, an empty file, a new type, a file that is too
   large…
-- There are no syntax colors.
+- The code has the [colors of GitHub](#colors-of-the-code).
 - The scroll bar has a soft [mark](#marks-of-the-scroll-bar) at the place of each change.
 
 ### Buttons
@@ -32,6 +32,17 @@ The person shows the [commit of each line](#commit-of-each-line): the app also k
 [history of the file](#history-of-the-file), which does not stay open after a restart.
 
 In a narrow window, the buttons go under the name of the file.
+
+### Colors of the code
+- The keywords, the texts, the comments, the numbers, the functions and the types have the colors of GitHub. Each theme
+  has its own colors: Light, Dark, and the two ones with more contrast.
+- The name of the file gives the language, or its first line, such as `#!/bin/bash`. An unknown language has no color.
+- The diff shows at once, and the colors come after: 1 s for a file of 6000 lines, much less for a usual one.
+- The red and green backgrounds stay. A moved line that is gray has no color.
+- The engine is not the one of GitHub: a word can have a different color.
+
+`syntax.rs` finds the words with syntect: see the
+[decision 0066](../decision/0066-syntect-for-the-colors-of-the-code.md).
 
 ### Marks of the scroll bar
 The marks tell where the changes are in a long diff, above all with "All the file".

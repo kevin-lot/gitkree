@@ -15,7 +15,11 @@ resolver = "3"
 # Git: bindings to libgit2, compiled and linked statically (vendored).
 # No network features (https/ssh) -> no OpenSSL, a standalone binary.
 git2 = { default-features = false, features = ["vendored-libgit2"], version = "0.22" }
+# Reads the grammars of the languages. The engine in Rust, `regex-fancy`, is 10 times slower on TypeScript.
+syntect = { default-features = false, features = ["dump-load", "parsing", "regex-onig"], version = "5.3" }
 thiserror = "2.0.21"
+# The grammars of bat: Kotlin, Dart, TOML and TypeScript are not in syntect
+two-face = { default-features = false, features = ["syntect-onig"], version = "0.5" }
 
 [workspace.lints.clippy]
 # Each `allow` gives its reason: a lint that contradicts a different rule, or that has no use
