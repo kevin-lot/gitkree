@@ -32,6 +32,7 @@ pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 /// The commits that change the file of a diff.
 pub(crate) const HISTORY: &str = regular::CLOCK_COUNTER_CLOCKWISE;
+pub(crate) const LOCAL_BRANCH: &str = regular::FOLDER;
 /// The lines of a diff that only change their place.
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The commit after the current one, in the ones of a search.
@@ -42,6 +43,7 @@ pub(crate) const OPTIONS: &str = regular::GEAR;
 pub(crate) const PARENT: &str = regular::ARROW_ELBOW_LEFT_UP;
 /// The commit before the current one, in the ones of a search.
 pub(crate) const PREVIOUS: &str = regular::CARET_UP;
+pub(crate) const REMOTE_BRANCH: &str = regular::CLOUD;
 pub(crate) const SEARCH: &str = regular::MAGNIFYING_GLASS;
 /// The split mode of a diff: the old text on the left, the new text on the right.
 pub(crate) const SPLIT: &str = regular::COLUMNS;

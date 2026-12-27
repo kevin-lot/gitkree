@@ -29,20 +29,24 @@ The open project shows these sections, in this order. In a section, the branches
 |---|---|---|
 | Main worktree | "main worktree" | Its branch. |
 | Each linked worktree | The name of its folder | Its branch. |
-| Local branches | "local branches" | The ones that no worktree has. |
 | Stashes | "stashes" | The [stashes](stash.md) of all the worktrees. |
-| Each remote, `origin` first | "origin branches" | Its branches, without the name of the remote. |
+| Branches | "branches" | The other local branches, and the branches of the remotes. |
 
-- A branch that is checked out is only under the title of its worktree.
-- A section without a row does not show. The tags are not in the sidebar.
+- A local branch that is checked out is only under the title of its worktree.
+- In "branches", a folder shows a local branch, and a cloud shows a branch of a remote. When the two have the same name,
+  the local one is first.
+- A branch of `origin` shows without the name of the remote. The other remotes keep it: `fork/feat/cart`.
+- A section without a row does not show, but "branches" shows when there is an `origin`: its title has a
+  [drag](#drag-and-drop). The tags are not in the sidebar.
 - A worktree without a branch shows "detached at <short id>", in the warning color.
 - A worktree whose folder is missing stays, because git keeps its branch. Its title is in the error color, with "prune"
   on its right. The message "folder is missing" is above its branch.
-  - "prune" forgets this worktree, and its branch goes to "local branches". A locked worktree has no "prune".
+  - "prune" forgets this worktree, and its branch goes to "branches". A locked worktree has no "prune".
   - It has no drag, and accepts no drop.
 
 ### Rows
-A row has a dot in the [color of the branch](graph.md#colors), its name, then its counts. A count of zero does not show.
+A row has a dot, its name, then its counts. In "branches", the icon takes the place of the dot. The two have the
+[color of the branch](graph.md#colors). A count of zero does not show.
 
 | Count | Meaning |
 |---|---|
@@ -59,7 +63,7 @@ A row has a dot in the [color of the branch](graph.md#colors), its name, then it
 ### Drag and drop
 The screen tells the result before the drop:
 - Each place that accepts the drop shows the name of the action, from the start of the drag.
-- Buttons show under the remote branches. For a commit, they show over the graph, in the place of its titles.
+- Buttons show under the branches. For a commit, they show over the graph, in the place of its titles.
 - A button that is off is gray. With the pointer on it, the reason is under the name that follows the pointer.
 
 | Drag | Drop on | Result |
@@ -72,7 +76,7 @@ The screen tells the result before the drop:
 | The title of a linked worktree | "remove worktree" | A confirmation. The branch stays. |
 | A stash | The title of a worktree | The worktree gets its [changes](stash.md#actions). |
 | A stash | "drop stash" | A confirmation. |
-| The title "origin branches" | "edit url" | The dialog of the [URL](remotes.md#url-of-origin). |
+| The title "branches" | "edit url" | The dialog of the [URL](remotes.md#url-of-origin). |
 | Commits of the graph | A local branch that does not have them | A [cherry-pick](commit-actions.md#cherry-pick). |
 | One commit of the graph | "new branch", "new worktree", "new tag" | The dialog of the name, empty. |
 
@@ -80,8 +84,8 @@ A remote branch counts as its local branch: when a worktree has `feat/cart`, `or
 worktree.
 
 ## Examples
-Good: the section `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`. `feat/cart` is not in "local
-branches": it is in one place only.
+Good: the section `shop-cart` shows `feat/cart`, a pencil with 3, `↑ 1` and `↓ 2`. The local
+`feat/cart` is not in "branches": it is in one place only.
 
 Bad: a clean worktree shows "clean", and a branch that is up to date shows `↑ 0`. The user reads texts that ask for
 nothing.

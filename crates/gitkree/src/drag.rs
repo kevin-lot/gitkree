@@ -34,7 +34,7 @@ use crate::dialog::Topic;
 use crate::project_order;
 use crate::rebase_dialog::commits_text;
 use crate::sidebar::{
-    ORIGIN,
+    BRANCHES_TITLE,
     folder_name,
 };
 use crate::theme;
@@ -301,7 +301,7 @@ fn ghost_name(kind: &DragKind) -> String {
     match kind {
         DragKind::Branch(full) => return full.short().to_owned(),
         DragKind::Commits(commits) => return commits_name(commits),
-        DragKind::Origin => return ORIGIN.to_owned(),
+        DragKind::Origin => return BRANCHES_TITLE.to_owned(),
         DragKind::Stash(stash) => return cut(&stash.name, GHOST_MAX),
         DragKind::Worktree(folder) => return folder_name(folder),
     }
