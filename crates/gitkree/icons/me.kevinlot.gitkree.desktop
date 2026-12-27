@@ -4,6 +4,6 @@ Comment=Git history viewer for many projects, with a focus on worktrees
 Exec=gitkree
 Icon=gitkree
 Name=Gitkree
-StartupWMClass=dev.kevin.gitkree
+StartupWMClass=me.kevinlot.gitkree
 Terminal=false
 Type=Application

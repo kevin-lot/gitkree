@@ -40,7 +40,7 @@ version.workspace = true
 [package.metadata.deb]
 assets = [
     ["target/release/gitkree", "usr/bin/", "755"],
-    ["icons/gitkree.desktop", "usr/share/applications/", "644"],
+    ["icons/me.kevinlot.gitkree.desktop", "usr/share/applications/", "644"],
     ["icons/gitkree.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["fonts/Inter-LICENSE.txt", "usr/share/doc/gitkree/", "644"],
     ["grammars/LICENSES.md", "usr/share/doc/gitkree/", "644"],
@@ -50,7 +50,7 @@ depends = "$auto"
 extended-description = """\
 Gitkree shows the git history of more than one project in one window, with their worktrees. \
 The graph has a color for each selected branch or worktree. \
-It only reads the local repositories: it does not fetch or push."""
+It stages and commits files, moves branches with a drag, and works with the remotes."""
 license-file = ["../../LICENSE", "0"]
 maintainer = "Gitkree <mail+gitkree@kevinlot.me>"
 priority = "optional"
@@ -66,5 +66,5 @@ section = "vcs"
 before-packaging-command = "cargo build --release"
 category = "DeveloperTool"
 icons = ["icons/*.png"]
-identifier = "dev.kevin.gitkree"
+identifier = "me.kevinlot.gitkree"
 product-name = "Gitkree"
