@@ -1,6 +1,16 @@
 [dependencies]
 # GUI: eframe = egui + window (winit) + GPU rendering (wgpu)
-eframe = { features = ["persistence"], version = "0.38" }
+# All its default features, but not accesskit: it needs an old zbus
+eframe = { default-features = false, features = [
+    "clipboard",
+    "default_fonts",
+    "links",
+    "persistence",
+    "system_fonts",
+    "wayland",
+    "wgpu",
+    "x11",
+], version = "0.38" }
 # Icon font: the icons of the sidebar
 egui-phosphor = "0.15"
 git2.workspace = true
@@ -15,6 +25,8 @@ open = "5"
 rfd = "0.18"
 serde = { features = ["derive"], version = "1" }
 thiserror.workspace = true
+# Only for its default features, which eframe cannot name: the title bar on GNOME, and Wayland
+winit = "0.30"
 
 [dev-dependencies]
 # Shows the UI without a window, and plays the mouse and the keyboard
