@@ -8,13 +8,14 @@ A diff had no color for its code. The user wants the colors of GitHub, in many l
 ## Decision
 - `syntect` finds the words, with the grammars of `bat` from `two-face`: syntect alone does not have Kotlin, Dart, TOML
   and TypeScript.
-- The regex engine is `fancy-regex`, in Rust: `onig` is a C library.
+- The regex engine is `onig`, the default one of syntect. It is a C library, linked statically like libgit2.
 - The core gives a kind to each word, and `code_colors.rs` gives the color of a kind, from the palette
   `@primer/primitives` of GitHub.
 - The worker reads all the file, not only the lines of the diff: a comment can start far above a change.
 
 ## Other options
 - tree-sitter: more precise, but each language is a library to add and to compile.
+- `fancy-regex`, the engine in Rust: the first TypeScript file of 160 lines has its colors after 2 s, not 0.2 s.
 - The themes of `two-face`: they have the light colors of GitHub only, and not the ones with more contrast.
 
 ## Consequences
