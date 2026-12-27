@@ -17,6 +17,7 @@
 - [decision/0065-the-look-of-the-app.md](decision/0065-the-look-of-the-app.md)
 - [decision/0066-syntect-for-the-colors-of-the-code.md](decision/0066-syntect-for-the-colors-of-the-code.md)
 - [decision/0067-read-the-theme-of-the-system.md](decision/0067-read-the-theme-of-the-system.md)
+- [decision/0068-the-cursor-comes-from-the-action.md](decision/0068-the-cursor-comes-from-the-action.md)
 - [feature/branches.md](feature/branches.md)
 - [feature/commit-actions.md](feature/commit-actions.md)
 - [feature/commit-details.md](feature/commit-details.md)

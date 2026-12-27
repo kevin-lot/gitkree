@@ -2,10 +2,8 @@
 
 use eframe::egui::{
     self,
-    CursorIcon,
     FontId,
     Rect,
-    Sense,
 };
 use gitkree_core::blame::{
     Author,
@@ -23,6 +21,7 @@ use serde::{
 };
 
 use crate::loaded::Loaded;
+use crate::zone::Zone;
 use crate::{
     commit_line,
     theme,
@@ -106,21 +105,20 @@ impl<'view> Column<'view> {
         };
         let age = time_marks::age(commit.time, self.now);
         let hint = format!("{}\n{}, {age}", commit.summary, commit.author.name);
-        let response = ui
-            .interact(rect, ui.scope_id().with(("blame", at)), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(hint);
-        if response.hovered() {
+        let zone = Zone {
+            click: self.blame.and_then(|blame| return blame.version(oid)),
+            is_movable: false,
+        };
+        let touched = zone
+            .interact(ui, rect, ui.scope_id().with(("blame", at)))
+            .hint(hint);
+        if touched.is_pointed {
             let fill = ui.visuals().widgets.hovered.weak_bg_fill;
             ui.painter().rect_filled(rect, theme::RADIUS_MENU, fill);
         }
         let ends = [time_marks::short_age(commit.time, self.now)];
         commit_line::show(ui, rect, self.snap, commit, &FONT, &ends);
-        return self
-            .blame
-            .filter(|_| return response.clicked())
-            .and_then(|blame| return blame.version(oid))
-            .cloned();
+        return touched.action.cloned();
     }
 
     /// The author of a line, when the line above has a different one. The line `first` always has its author: it is

@@ -2,12 +2,12 @@
 
 use eframe::egui::{
     self,
-    CursorIcon,
     Rangef,
     Stroke,
 };
 
 use crate::theme;
+use crate::zone::Touched;
 use gitkree_core::paths::ProjectPath;
 
 /// The width of the line that shows the new place.
@@ -73,16 +73,13 @@ pub(crate) fn show(
 }
 
 /// Starts the drag of a project from its title.
-pub(crate) fn start(title: &egui::Response, name: &str, project: &ProjectPath) {
-    if title.drag_started() {
-        title.dnd_set_drag_payload(Dragged {
+pub(crate) fn start<A>(title: &Touched<A>, name: &str, project: &ProjectPath) {
+    title.carry(|| {
+        return Dragged {
             name: name.to_owned(),
             project: project.clone(),
-        });
-    }
-    if title.dragged() {
-        title.ctx.set_cursor_icon(CursorIcon::Grabbing);
-    }
+        };
+    });
 }
 
 /// The middle of the space before a place.

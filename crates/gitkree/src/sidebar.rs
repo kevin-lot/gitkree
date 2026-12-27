@@ -7,7 +7,6 @@ use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
     self,
     Color32,
-    CursorIcon,
     RichText,
 };
 use git2::Oid;
@@ -44,6 +43,10 @@ use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 use crate::time_marks;
+use crate::zone::{
+    Touched,
+    Zone,
+};
 use gitkree_core::paths::{
     RepoFilePath,
     WorktreePath,
@@ -220,12 +223,6 @@ struct RowLook {
     name: String,
 }
 
-/// A row on the screen, and what a click on one of its badges asks for.
-struct RowResponse {
-    action: Option<ProjectAction>,
-    row: egui::Response,
-}
-
 /// A worktree, and the item of its HEAD: its branch, or the worktree without a branch.
 struct Slot<'snap> {
     /// None when the HEAD has no commit.
@@ -350,7 +347,7 @@ fn badge_button(
     row: &egui::Response,
     badge: &Badge,
     right: f32,
-) -> Option<egui::Response> {
+) -> Option<Touched<ProjectAction>> {
     let asked = badge.button.as_ref().or_none()?;
     let half = BADGE_GAP / 2.0;
     let left = right - text_width(ui, &badge.text, BADGE_FONT) - half;
@@ -360,12 +357,8 @@ fn badge_button(
         .with_max_x(row.rect.right().min(right + half));
     // The icon and not the word: the button stays the same after its click
     let id = row.id.with(badge.text.chars().next());
-    let button = ui.interact(rect, id, egui::Sense::click());
-    return Some(
-        button
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(&asked.hint),
-    );
+    let button = Zone::click(asked.action.clone()).interact(ui, rect, id);
+    return Some(button.hint(&asked.hint));
 }
 
 /// The texts on the right of the branch of a worktree: its changes, then its distance to its upstream.
@@ -421,17 +414,20 @@ fn branch_row(
         .and_then(|thing| return drag::branch_offer(item, thing));
     let kind = dragged.as_ref().map(|thing| return &thing.kind);
     let state = row_drag(item, kind, offer.as_ref());
-    let shown = item_row(ui, look, &state);
-    let response = shown.row.on_hover_text(hint);
-    // A detached HEAD has no branch to drag
+    let zone = Zone {
+        click: Some(ProjectAction::Show(item.tip)),
+        // A detached HEAD has no branch to drag
+        is_movable: item.full_name().is_some(),
+    };
+    let touched = item_row(ui, look, &state, zone).hint(hint);
     match item.full_name() {
         None => {}
-        Some(full) => drag::start(&response, snap, DragKind::Branch(full.clone())),
+        Some(full) => drag::start(&touched, snap, DragKind::Branch(full.clone())),
     }
     return offer
-        .and_then(|found| return found.accept(&response))
-        .or(shown.action)
-        .or_else(|| return item_action(&response, item));
+        .and_then(|found| return found.accept(&touched.response))
+        .or_else(|| return switch(&touched.response, item))
+        .or(touched.action);
 }
 
 /// The section of the branches that no worktree has. The user can drag its title, to change the URL of `origin`.
@@ -598,34 +594,26 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
     return drag::current(ui.ctx(), snap).is_some_and(|thing| return thing.kind == *kind);
 }
 
-/// What a click or a double-click on a row asks for. The double-click wins.
-fn item_action(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
-    let is_switch = response.double_clicked() && item.worktree != Some(WorktreeIndex::MAIN);
-    let switch = item
-        .full_name()
-        .filter(|_| return is_switch)
-        .cloned()
-        .map(ProjectAction::Switch);
-    let show = response
-        .clicked()
-        .then(|| return ProjectAction::Show(item.tip));
-    return switch.or(show);
-}
-
 /// Draws one row: the icon, the dot of the branch, the name, and the badges on the right. The name stops before the badges. During
 /// a drag, the name of the drop takes the place of the badges. Under the pointer, "↓ 5" becomes "pull ↓ 5".
-fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
+fn item_row(
+    ui: &mut egui::Ui,
+    look: &RowLook,
+    state: &RowDrag,
+    zone: Zone<ProjectAction>,
+) -> Touched<ProjectAction> {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let touched = zone.allocate(ui, size);
+    let rect = touched.response.rect;
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    match row_fill(visuals, state, &response) {
+    match row_fill(visuals, state, &touched) {
         None => {}
         Some(fill) => {
             painter.rect_filled(rect, theme::RADIUS, fill);
         }
     }
-    let is_marked = response.hovered() || matches!(state, RowDrag::Moved);
+    let is_marked = touched.is_pointed || matches!(state, RowDrag::Moved);
     let text_color = row_color(visuals, look, is_marked);
     let middle = rect.center().y;
     let mark = egui::pos2(rect.left() + NAME_LEFT + DOT_R, middle);
@@ -644,15 +632,15 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     let mut right = rect.right() - END_GAP;
     // The buttons keep their place when a word shows: the pointer can go from one to the other
     let mut button_end = right;
-    let mut action = None;
+    let mut action = touched.action;
     let RowBadges {
         badges,
         color: badge_color,
-    } = row_badges(visuals, look, state, response.contains_pointer());
+    } = row_badges(visuals, look, state, touched.response.contains_pointer());
     for badge in badges.iter().rev() {
-        let button = badge_button(ui, &response, badge, button_end);
+        let button = badge_button(ui, &touched.response, badge, button_end);
         button_end -= text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
-        let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
+        let is_hovered = button.as_ref().is_some_and(|found| return found.is_pointed);
         let BadgeLook { color, text } = badge.look(visuals, is_hovered, badge_color);
         let shown = painter.text(
             egui::pos2(right, middle),
@@ -662,15 +650,7 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
             color,
         );
         right = shown.left() - BADGE_GAP;
-        match button {
-            Some(found) if found.clicked() => {
-                action = badge
-                    .button
-                    .as_ref()
-                    .map(|asked| return asked.action.clone());
-            }
-            None | Some(_) => {}
-        }
+        action = button.and_then(|found| return found.action).or(action);
     }
     // egui puts the text on a whole pixel: it can end a little after its width
     ui.painter_at(rect.with_max_x(right + 2.0)).text(
@@ -680,10 +660,7 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
         egui::FontId::proportional(NAME_FONT),
         text_color,
     );
-    return RowResponse {
-        action,
-        row: response.on_hover_cursor(CursorIcon::PointingHand),
-    };
+    return Touched { action, ..touched };
 }
 
 /// What the tooltip of a worktree adds when its folder is missing.
@@ -945,14 +922,15 @@ fn row_drag(item: &Item, dragged: Option<&DragKind>, offer: Option<&Offer>) -> R
 fn row_fill(
     visuals: &egui::Visuals,
     state: &RowDrag,
-    response: &egui::Response,
+    touched: &Touched<ProjectAction>,
 ) -> Option<Color32> {
     let hovered = visuals.widgets.hovered.weak_bg_fill;
     match state {
-        RowDrag::Idle => return response.hovered().then_some(hovered),
+        RowDrag::Idle => return touched.is_pointed.then_some(hovered),
         RowDrag::Moved => return Some(hovered),
         RowDrag::Target(_, color) => {
-            return response
+            return touched
+                .response
                 .contains_pointer()
                 .then(|| return color.gamma_multiply(TARGET_STRENGTH));
         }
@@ -1087,7 +1065,11 @@ fn slot_item(
         // Its message is enough
         None if slot.worktree.prunable => return None,
         None => {
-            item_row(ui, &look, &RowDrag::Idle).row.on_hover_text(hint);
+            let zone = Zone {
+                click: None,
+                is_movable: false,
+            };
+            item_row(ui, &look, &RowDrag::Idle, zone).hint(hint);
             return None;
         }
         Some(item) => return branch_row(ui, snap, item, &look, &hint),
@@ -1187,13 +1169,13 @@ fn stash_row(ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) -> Option<Pr
         .filter(|thing| return thing.kind == kind)
         .map_or(RowDrag::Idle, |_| return RowDrag::Moved);
     let look = stash_look(stash, Timestamp::now().as_second());
-    let response = item_row(ui, &look, &state)
-        .row
-        .on_hover_text(stash_hint(stash));
-    drag::start(&response, snap, kind);
-    return response
-        .clicked()
-        .then(|| return ProjectAction::Show(stash.oid));
+    let zone = Zone {
+        click: Some(ProjectAction::Show(stash.oid)),
+        is_movable: true,
+    };
+    let touched = item_row(ui, &look, &state, zone).hint(stash_hint(stash));
+    drag::start(&touched, snap, kind);
+    return touched.action;
 }
 
 /// The section of the stashes, the last one first.
@@ -1206,6 +1188,16 @@ fn stashes_content(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectActi
         }
         return action;
     });
+}
+
+/// The switch of the main worktree to the branch of a row, after a double-click.
+fn switch(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
+    return item
+        .full_name()
+        .filter(|_| return response.double_clicked())
+        .filter(|_| return item.worktree != Some(WorktreeIndex::MAIN))
+        .cloned()
+        .map(ProjectAction::Switch);
 }
 
 /// The width of a text on one line.
@@ -1233,7 +1225,7 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
     let line = ui.interact(rect, id, egui::Sense::hover());
     let right = rect.right() - TITLE_GAP;
     let button = badge_button(ui, &line, &badge, right);
-    let is_hovered = button.as_ref().is_some_and(|found| return found.hovered());
+    let is_hovered = button.as_ref().is_some_and(|found| return found.is_pointed);
     let BadgeLook { color, text } =
         badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
     let shown = ui.painter().text(
@@ -1243,12 +1235,8 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
         egui::FontId::proportional(BADGE_FONT),
         color,
     );
-    let action = button
-        .filter(egui::Response::clicked)
-        .and(badge.button)
-        .map(|asked| return asked.action);
     return TitleButton {
-        action,
+        action: button.and_then(|found| return found.action),
         width: rect.right() - shown.left() + BADGE_GAP,
     };
 }
@@ -1258,12 +1246,11 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
 fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, rect: egui::Rect) {
     let id = ui.scope_id().with(("title_drag", &kind));
     let is_moved = is_dragged(ui, snap, &kind);
-    // With the click, a drag waits for a move: a press alone does not show the button
-    let response = ui
-        .interact(rect, id, egui::Sense::click_and_drag())
-        .on_hover_cursor(CursorIcon::Grab)
-        .on_hover_text(hint);
-    drag::start(&response, snap, kind);
+    let zone: Zone<ProjectAction> = Zone {
+        click: None,
+        is_movable: true,
+    };
+    drag::start(&zone.interact(ui, rect, id).hint(hint), snap, kind);
     if is_moved {
         ui.painter().text(
             egui::pos2(rect.right() - TITLE_GAP, rect.center().y),
@@ -1372,6 +1359,7 @@ mod tests {
 
     use std::slice::from_ref;
 
+    use eframe::egui::CursorIcon;
     use egui_kittest::Harness;
     use gitkree_core::changes::{
         ChangeKind,
@@ -1699,6 +1687,22 @@ mod tests {
             ..Settings::default()
         };
         return snap;
+    }
+
+    #[test]
+    fn only_a_row_with_a_click_has_a_finger() {
+        let mut snap = snapshot();
+        snap.worktrees.push(worktree("empty", false));
+        let mut window = window(snap);
+        for (text, cursor) in [
+            ("no commit", CursorIcon::Default),
+            ("fix", CursorIcon::PointingHand),
+            (MAIN_TITLE, CursorIcon::Default),
+            ("empty", CursorIcon::Grab),
+        ] {
+            window.move_to(window.center(text));
+            assert_eq!(window.cursor(), cursor, "{text}");
+        }
     }
 
     #[test]

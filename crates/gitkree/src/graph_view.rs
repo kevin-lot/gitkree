@@ -10,7 +10,6 @@ use eframe::egui::{
     Pos2,
     Rangef,
     Rect,
-    Sense,
     Stroke,
     StrokeKind,
     Vec2,
@@ -74,6 +73,7 @@ use crate::search::{
     Query,
     Search,
 };
+use crate::zone::Zone;
 use crate::{
     button,
     commit_menu,
@@ -998,11 +998,7 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 (None, _) | (_, None) => continue,
             };
             let (_, rect) = list.allocate_space(Vec2::new(width, ROW_H));
-            // The id of the commit, not of the row: an open menu stays on its commit after a load
-            let id = list.scope_id().with(("row", kind.key()));
-            let area_response = list.interact(rect, id, Sense::click_and_drag());
-            let response = area_response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            drag_commits(&response, snap, kind, marked);
+            let response = row_zone(list, rect, snap, kind, marked);
             if !list.is_rect_visible(rect) {
                 continue;
             }
@@ -1147,18 +1143,6 @@ fn double_click(
     }
 }
 
-/// Drags the commit of a row, or the marked commits with it: a commit dropped on a branch goes on it.
-fn drag_commits(response: &egui::Response, snap: &RepoSnapshot, kind: RowKind<'_>, marked: &[Oid]) {
-    match kind {
-        RowKind::Commit(commit) => {
-            let mut commits = acted_on(commit.oid, marked);
-            commits.reverse();
-            drag::start(response, snap, DragKind::Commits(commits));
-        }
-        RowKind::Uncommitted(_) => {}
-    }
-}
-
 /// The start of a text, on one line.
 fn first_words(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().take(DESCRIPTION_WORDS).collect();
@@ -1275,6 +1259,36 @@ fn row_menu(
         action = commit_menu::show(ui, snap, menu, &commits);
     });
     return action;
+}
+
+/// Covers a row: a click selects it, and a drag takes its commit, or the marked ones with it.
+fn row_zone(
+    ui: &egui::Ui,
+    rect: Rect,
+    snap: &RepoSnapshot,
+    kind: RowKind<'_>,
+    marked: &[Oid],
+) -> egui::Response {
+    let commit = match kind {
+        RowKind::Commit(commit) => Some(commit.oid),
+        RowKind::Uncommitted(_) => None,
+    };
+    let zone = Zone {
+        click: Some(()),
+        is_movable: commit.is_some(),
+    };
+    // The id of the commit, not of the row: an open menu stays on its commit after a load
+    let id = ui.scope_id().with(("row", kind.key()));
+    let touched = zone.interact(ui, rect, id);
+    match commit {
+        None => {}
+        Some(oid) => {
+            let mut commits = acted_on(oid, marked);
+            commits.reverse();
+            drag::start(&touched, snap, DragKind::Commits(commits));
+        }
+    }
+    return touched.response;
 }
 
 fn s_curve(painter: &egui::Painter, segment: &Segment) {
