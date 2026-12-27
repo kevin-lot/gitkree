@@ -26,6 +26,7 @@ mod graph_view;
 mod history_limit;
 mod history_list;
 mod icons;
+mod line_counts;
 mod loaded;
 mod message_edit;
 mod message_field;

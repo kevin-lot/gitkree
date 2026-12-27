@@ -23,6 +23,7 @@ use crate::changes::{
 };
 use crate::paths::{
     ProjectPath,
+    RepoFilePath,
     WorktreePath,
 };
 use crate::{
@@ -33,7 +34,7 @@ use crate::{
 
 /// A comparison of the files of a worktree: [`changes::staged_diff`], [`changes::unstaged_diff`] or
 /// [`changes::worktree_diff`].
-type WorktreeCompare =
+pub(crate) type WorktreeCompare =
     for<'repo> fn(&'repo Repository, &mut DiffOptions) -> Result<Diff<'repo>, FilesError>;
 
 /// The most characters of a line: a generated file can have all its text on one line.
@@ -134,6 +135,44 @@ pub struct View {
     pub whitespace: Whitespace,
 }
 
+/// Tells if a path is a different repository. git gives its folder as one file, with a `/` at its end.
+pub(crate) fn is_repository(path: &RepoFilePath) -> bool {
+    return path
+        .as_path()
+        .as_os_str()
+        .as_encoded_bytes()
+        .ends_with(b"/");
+}
+
+/// The size comes from the object: the delta does not have it before the comparison. A file of a
+/// worktree that is not staged has no object, but the delta has its size.
+pub(crate) fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
+    let sides = match delta.status() {
+        Delta::Added => vec![delta.new_file()],
+        Delta::Conflicted
+        | Delta::Copied
+        | Delta::Ignored
+        | Delta::Modified
+        | Delta::Renamed
+        | Delta::Typechange
+        | Delta::Unmodified
+        | Delta::Unreadable
+        | Delta::Untracked => vec![delta.old_file(), delta.new_file()],
+        Delta::Deleted => vec![delta.old_file()],
+    };
+    let max_size = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
+    if sides.iter().any(|side| return side.size() > max_size) {
+        return true;
+    }
+    return repo.odb().is_ok_and(|odb| {
+        return sides.iter().any(|side| {
+            return odb
+                .read_header(side.id())
+                .is_ok_and(|(size, _)| return size > MAX_BYTES);
+        });
+    });
+}
+
 /// Gives the diff of a file of a change set. `path` is a folder of the repository.
 ///
 /// # Errors
@@ -188,14 +227,7 @@ fn diff_of_file(
     if delta.status() == Delta::Typechange {
         return Ok(FileDiff::NewType);
     }
-    // git gives the folder of a different repository as one file, with a `/` at its end
-    if file
-        .path
-        .as_path()
-        .as_os_str()
-        .as_encoded_bytes()
-        .ends_with(b"/")
-    {
+    if is_repository(&file.path) {
         return Ok(FileDiff::Repository);
     }
     if is_too_large(repo, &delta) {
@@ -264,35 +296,6 @@ fn file_options(file: &ChangedFile, view: View) -> Result<DiffOptions, DiffError
 /// The line has only whitespace, or nothing.
 fn is_blank(content: &[u8]) -> bool {
     return content.iter().all(u8::is_ascii_whitespace);
-}
-
-/// The size comes from the object: the delta does not have it before the comparison. A file of a
-/// worktree that is not staged has no object, but the delta has its size.
-fn is_too_large(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
-    let sides = match delta.status() {
-        Delta::Added => vec![delta.new_file()],
-        Delta::Conflicted
-        | Delta::Copied
-        | Delta::Ignored
-        | Delta::Modified
-        | Delta::Renamed
-        | Delta::Typechange
-        | Delta::Unmodified
-        | Delta::Unreadable
-        | Delta::Untracked => vec![delta.old_file(), delta.new_file()],
-        Delta::Deleted => vec![delta.old_file()],
-    };
-    let max_size = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
-    if sides.iter().any(|side| return side.size() > max_size) {
-        return true;
-    }
-    return repo.odb().is_ok_and(|odb| {
-        return sides.iter().any(|side| {
-            return odb
-                .read_header(side.id())
-                .is_ok_and(|(size, _)| return size > MAX_BYTES);
-        });
-    });
 }
 
 /// The text of a line, without its newline. A line that is cut ends with "…".
