@@ -1,6 +1,9 @@
 //! The diff of a file: its lines with their numbers. Only the visible lines are drawn.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::scroll_area::ScrollAreaOutput;
 use eframe::egui::text::{
@@ -16,6 +19,7 @@ use eframe::egui::{
     Pos2,
     Rect,
     RichText,
+    ScrollArea,
     Sense,
     Vec2,
 };
@@ -24,6 +28,7 @@ use gitkree_core::file_diff::{
     FileDiff,
     Line,
     LineKind,
+    TextDiff,
 };
 use gitkree_core::file_history::Version;
 use gitkree_core::git::RepoSnapshot;
@@ -46,6 +51,13 @@ use crate::change_marks::{
     self,
     ChangeMarks,
 };
+use crate::diff_rows::{
+    self,
+    LINE_H,
+    LongLines,
+    Rows,
+    Wrap,
+};
 use crate::ide::LineNumber;
 use crate::{
     code_colors,
@@ -63,11 +75,8 @@ const FONT: FontId = FontId::monospace(13.0);
 const HUNK: Color32 = Color32::from_rgb(0x4e, 0x9a, 0xf1);
 /// The characters of the two numbers, of the sign and of their spaces, before the text.
 const MARGIN_CHARS: f32 = 17.0;
-const ROW_H: f32 = 19.0;
 /// The characters of the number, of the sign and of their spaces, before the text of a side.
 const SIDE_MARGIN_CHARS: f32 = 10.0;
-/// The characters that a tab takes in egui.
-const TAB_CHARS: usize = 4;
 
 /// How the center shows a diff.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -87,6 +96,7 @@ pub(crate) struct DiffLook<'view> {
     pub dims_moved: bool,
     /// The change of the file.
     pub kind: ChangeKind,
+    pub long_lines: LongLines,
     pub mode: DiffMode,
     pub snap: &'view RepoSnapshot,
     /// The words that have a color, when the worker found them.
@@ -100,6 +110,7 @@ pub(crate) struct DiffText {
     /// scroll when the rows change.
     columns: usize,
     diff: FileDiff,
+    last: LastRows,
     /// The rows of the split mode.
     split: Vec<SplitRow>,
     /// The marks of the scroll bar in the split mode.
@@ -140,6 +151,7 @@ impl DiffText {
         return Self {
             columns,
             diff,
+            last: LastRows::default(),
             split,
             split_marks,
             title_columns,
@@ -178,75 +190,7 @@ impl DiffText {
                 return Seen::default();
             }
         };
-        if text.is_cut {
-            let count = text.lines.len();
-            let warning = format!("The diff is too long: only its first {count} lines.");
-            ui.label(RichText::new(warning).color(ui.visuals().warn_fg_color));
-        }
-        let char_width = ui
-            .ctx()
-            .fonts_mut(|fonts| return fonts.glyph_width(&FONT, '0'));
-        let [text_width, title_width] = [self.columns, self.title_columns].map(|count| {
-            let columns = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
-            return (columns + END_CHARS) * char_width;
-        });
-        let column = look.blame.map(|blame| {
-            return Column::new(look.snap, blame.state.ready(), &text.lines);
-        });
-        let column_w = column.as_ref().map_or(0.0, |_| return blame_column::WIDTH);
-        let mut clicked = None;
-        let mut visible = 0..0;
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        ui.spacing_mut().scroll.bar_width = change_marks::BAR_W;
-        let area =
-            change_marks::follow_click(ui, egui::ScrollArea::both().auto_shrink([false, false]));
-        let shown = match look.mode {
-            DiffMode::Split => {
-                let left = ui.cursor().left() + column_w;
-                area.show_rows(ui, ROW_H, self.split.len(), |list, range| {
-                    visible = range.clone();
-                    let view = SplitView {
-                        char_width,
-                        column: column.as_ref(),
-                        dims_moved: look.dims_moved,
-                        left,
-                        lines: &text.lines,
-                        syntax: look.syntax,
-                        width: list.available_width() - column_w,
-                    };
-                    let width = column_w + view.row_width(text_width, title_width);
-                    clicked = view.show(list, &self.split, range, width);
-                })
-            }
-            DiffMode::Unified => area.show_rows(ui, ROW_H, text.lines.len(), |list, range| {
-                visible = range.clone();
-                let texts_w = MARGIN_CHARS * char_width + text_width.max(title_width);
-                let width = (column_w + texts_w).max(list.available_width());
-                for (at, line) in text
-                    .lines
-                    .iter()
-                    .enumerate()
-                    .take(range.end)
-                    .skip(range.start)
-                {
-                    let size = Vec2::new(width, ROW_H);
-                    let (rect, _) = list.allocate_exact_size(size, Sense::hover());
-                    let middle = rect.left() + column_w;
-                    let author = rect.with_max_x(middle);
-                    let chosen = column
-                        .as_ref()
-                        .and_then(|shown| return shown.show(list, author, at, range.start));
-                    clicked = clicked.take().or(chosen);
-                    let colors = LineLook::new(list.visuals(), line, look.dims_moved, look.syntax);
-                    line_row(list, rect.with_min_x(middle), line, &colors, char_width);
-                }
-            }),
-        };
-        self.show_marks(ui, look, &shown);
-        return Seen {
-            line: self.first_change(&text.lines, visible, look.mode),
-            version: clicked,
-        };
+        return self.show_lines(ui, text, look);
     }
 
     /// The line of the file for the first change in the `visible` rows, or for their first line.
@@ -285,8 +229,131 @@ impl DiffText {
             .and_then(LineNumber::parse);
     }
 
+    /// The rows for a width. After a change of the width, the same row stays at the top.
+    fn place(&self, ui: &egui::Ui, lines: &[Line], mode: DiffMode, wraps: Option<Wraps>) -> Placed {
+        let last = self.last.0.take();
+        let same = last.filter(|before| return before.mode == mode);
+        let before = match same {
+            Some(before) if before.wraps == wraps => {
+                return Placed {
+                    offset: None,
+                    ..before
+                };
+            }
+            other => other,
+        };
+        let size = |position: Option<usize>| {
+            let line = position.and_then(|at| return lines.get(at));
+            return line.zip(wraps).map_or(1, |(found, both)| {
+                return both.of(found.kind).lines(ui, &FONT, &found.text);
+            });
+        };
+        let rows = match mode {
+            DiffMode::Split => {
+                let sizes = self.split.iter();
+                Rows::new(sizes.map(|row| return size(row.old).max(size(row.new))))
+            }
+            DiffMode::Unified => Rows::new((0..lines.len()).map(|at| return size(Some(at)))),
+        };
+        let offset = before.and_then(|old| {
+            return old.offset.map(|top| return rows.follow(&old.rows, top));
+        });
+        return Placed {
+            mode,
+            offset,
+            rows: Rc::new(rows),
+            wraps,
+        };
+    }
+
+    /// Shows the lines of the diff. Gives what the user sees and clicks.
+    fn show_lines(&self, ui: &mut egui::Ui, text: &TextDiff, look: &DiffLook<'_>) -> Seen {
+        if text.is_cut {
+            let count = text.lines.len();
+            let warning = format!("The diff is too long: only its first {count} lines.");
+            ui.label(RichText::new(warning).color(ui.visuals().warn_fg_color));
+        }
+        let char_width = ui
+            .ctx()
+            .fonts_mut(|fonts| return fonts.glyph_width(&FONT, '0'));
+        let [text_width, title_width] = [self.columns, self.title_columns].map(|count| {
+            let columns = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+            return (columns + END_CHARS) * char_width;
+        });
+        let column = look.blame.map(|blame| {
+            return Column::new(look.snap, blame.state.ready(), &text.lines);
+        });
+        let column_w = column.as_ref().map_or(0.0, |_| return blame_column::WIDTH);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.spacing_mut().scroll.bar_width = change_marks::BAR_W;
+        // The place of the bar is always free: the bar does not change the rows when it comes
+        let texts_w = ui.available_width() - ui.spacing().scroll.allocated_width() - column_w;
+        let wraps = match look.long_lines {
+            LongLines::Scrolled => None,
+            LongLines::Wrapped => Some(Wraps::new(look.mode, texts_w, char_width)),
+        };
+        let placed = self.place(ui, &text.lines, look.mode, wraps);
+        if placed.offset.is_some() {
+            // egui knows only the old height: it would go back from a place after the old end
+            ui.spacing_mut().scroll.kinetic.rubber_band = false;
+        }
+        let mut clicked = None;
+        let mut visible = 0..0;
+        let left = ui.cursor().left() + column_w;
+        let shown = placed.rows.show(ui, placed.area(ui), |list, range| {
+            visible = range.clone();
+            let width = list.available_width();
+            clicked = match look.mode {
+                DiffMode::Split => {
+                    let view = SplitView {
+                        char_width,
+                        column: column.as_ref(),
+                        dims_moved: look.dims_moved,
+                        left,
+                        lines: &text.lines,
+                        rows: &placed.rows,
+                        syntax: look.syntax,
+                        width: width - column_w,
+                        wraps,
+                    };
+                    let row_width = column_w + view.row_width(text_width, title_width);
+                    view.show(list, &self.split, range, row_width)
+                }
+                DiffMode::Unified => {
+                    let texts = MARGIN_CHARS * char_width + text_width.max(title_width);
+                    let view = UnifiedView {
+                        char_width,
+                        column: column.as_ref(),
+                        lines: &text.lines,
+                        look,
+                        rows: &placed.rows,
+                        width: wraps
+                            .map_or_else(|| return (column_w + texts).max(width), |_| return width),
+                        wraps,
+                    };
+                    view.show(list, range)
+                }
+            };
+        });
+        self.show_marks(ui, look, &placed.rows, &shown);
+        self.last.0.set(Some(Placed {
+            offset: Some(shown.state.clamped_offset().y),
+            ..placed
+        }));
+        return Seen {
+            line: self.first_change(&text.lines, visible, look.mode),
+            version: clicked,
+        };
+    }
+
     /// Marks the changes in the scroll bar. A new or a deleted file has no mark: all its lines change.
-    fn show_marks(&self, ui: &egui::Ui, look: &DiffLook<'_>, area: &ScrollAreaOutput<()>) {
+    fn show_marks(
+        &self,
+        ui: &egui::Ui,
+        look: &DiffLook<'_>,
+        rows: &Rows,
+        area: &ScrollAreaOutput<()>,
+    ) {
         if matches!(look.kind, ChangeKind::Added | ChangeKind::Deleted) {
             return;
         }
@@ -294,7 +361,7 @@ impl DiffText {
             DiffMode::Split => &self.split_marks,
             DiffMode::Unified => &self.unified_marks,
         };
-        marks.show(ui, area, look.dims_moved);
+        marks.show(ui, area, rows, look.dims_moved);
     }
 }
 
@@ -312,6 +379,16 @@ pub(crate) struct Seen {
 enum Side {
     New,
     Old,
+}
+
+/// The rows of the last frame. They are not a part of the diff: two equal diffs can have different ones.
+#[derive(Default)]
+struct LastRows(Cell<Option<Placed>>);
+
+impl PartialEq for LastRows {
+    fn eq(&self, _: &Self) -> bool {
+        return true;
+    }
 }
 
 /// The colors of a line, and its sign.
@@ -364,6 +441,31 @@ impl<'view> LineLook<'view> {
     }
 }
 
+/// The rows of a diff for a width.
+struct Placed {
+    mode: DiffMode,
+    /// The vertical scroll. None when it does not change.
+    offset: Option<f32>,
+    rows: Rc<Rows>,
+    wraps: Option<Wraps>,
+}
+
+impl Placed {
+    /// The scroll area of the rows.
+    fn area(&self, ui: &egui::Ui) -> ScrollArea {
+        let area = match self.wraps {
+            None => ScrollArea::both(),
+            Some(_) => ScrollArea::vertical().horizontal_scroll_offset(0.0),
+        };
+        let full = area.auto_shrink([false, false]);
+        let followed = match self.offset {
+            None => full,
+            Some(offset) => full.vertical_scroll_offset(offset),
+        };
+        return change_marks::follow_click(ui, followed);
+    }
+}
+
 /// A row of the split mode: the positions of its lines in the diff. The two sides of a context line
 /// and of the title of a hunk have the same position.
 #[derive(Debug, PartialEq, Eq)]
@@ -382,8 +484,10 @@ struct SplitView<'view> {
     /// The left side of the texts on the screen.
     left: f32,
     lines: &'view [Line],
+    rows: &'view Rows,
     syntax: Option<&'view Syntax>,
     width: f32,
+    wraps: Option<Wraps>,
 }
 
 impl SplitView<'_> {
@@ -420,17 +524,20 @@ impl SplitView<'_> {
         ];
         for (right, text, text_color) in columns {
             let x = shown_rect.left() + right * self.char_width;
-            let position = Pos2::new(x, shown_rect.center().y);
+            let position = Pos2::new(x, shown_rect.top() + LINE_H / 2.0);
             painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
         }
         let clip = shown_rect.with_min_x(shown_rect.left() + SIDE_MARGIN_CHARS * self.char_width);
         let text_rect = clip.translate(Vec2::new(-scroll, 0.0));
-        line_label(ui, text_rect, clip, line, &look);
+        line_label(ui, text_rect, clip, line, &look, self.wraps);
     }
 
     /// The width of a row, with the part that the horizontal scroll shows. A text has one side, and a
     /// title has the two.
     fn row_width(&self, text_width: f32, title_width: f32) -> f32 {
+        if self.wraps.is_some() {
+            return self.width;
+        }
         let margin = SIDE_MARGIN_CHARS * self.char_width;
         let hidden_text = margin + text_width - self.width / 2.0;
         let hidden_title = margin + title_width - self.width;
@@ -445,11 +552,12 @@ impl SplitView<'_> {
         visible: Range<usize>,
         row_width: f32,
     ) -> Option<Version> {
-        let size = Vec2::new(row_width, ROW_H);
-        let rows = all.get(visible).unwrap_or_default();
-        let rects: Vec<Rect> = rows
-            .iter()
-            .map(|_| return ui.allocate_exact_size(size, Sense::hover()).0)
+        let rows = all.get(visible.clone()).unwrap_or_default();
+        let rects: Vec<Rect> = visible
+            .map(|row| {
+                let size = Vec2::new(row_width, self.rows.height(row));
+                return ui.allocate_exact_size(size, Sense::hover()).0;
+            })
             .collect();
         let column_w = self.column.map_or(0.0, |_| return blame_column::WIDTH);
         // A side after the other: a selection of the text stays in its side
@@ -458,7 +566,7 @@ impl SplitView<'_> {
                 let scroll = self.left - column_w - rect.left();
                 let shown = Rect::from_min_size(
                     Pos2::new(self.left, rect.top()),
-                    Vec2::new(self.width, ROW_H),
+                    Vec2::new(self.width, rect.height()),
                 );
                 self.draw_side(ui, shown, row, side, scroll);
             }
@@ -473,7 +581,7 @@ impl SplitView<'_> {
             };
             let place = Rect::from_min_size(
                 Pos2::new(self.left - column_w, rect.top()),
-                Vec2::new(column_w, ROW_H),
+                Vec2::new(column_w, LINE_H),
             );
             let chosen = column.show(ui, place, at, first);
             clicked = clicked.take().or(chosen);
@@ -482,12 +590,108 @@ impl SplitView<'_> {
     }
 }
 
+/// The visible part of the unified mode.
+struct UnifiedView<'view> {
+    char_width: f32,
+    /// The authors of the lines, on the left of their numbers.
+    column: Option<&'view Column<'view>>,
+    lines: &'view [Line],
+    look: &'view DiffLook<'view>,
+    rows: &'view Rows,
+    /// The width of a row, with its author.
+    width: f32,
+    wraps: Option<Wraps>,
+}
+
+impl UnifiedView<'_> {
+    /// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
+    fn draw_line(&self, ui: &mut egui::Ui, rect: Rect, line: &Line) {
+        let look = LineLook::new(ui.visuals(), line, self.look.dims_moved, self.look.syntax);
+        let weak = ui.visuals().weak_text_color();
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, look.fill);
+        // The right side of each column, in characters
+        let columns = [
+            (6.0, number_text(line.old_number), weak),
+            (13.0, number_text(line.new_number), weak),
+            (15.5, look.sign.to_owned(), look.sign_color),
+        ];
+        for (right, text, text_color) in columns {
+            let x = rect.left() + right * self.char_width;
+            let position = Pos2::new(x, rect.top() + LINE_H / 2.0);
+            painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
+        }
+        let text_rect = rect.with_min_x(rect.left() + MARGIN_CHARS * self.char_width);
+        line_label(ui, text_rect, text_rect, line, &look, self.wraps);
+    }
+
+    /// Draws the `visible` lines, and gives the commit that the user clicks.
+    fn show(&self, ui: &mut egui::Ui, visible: Range<usize>) -> Option<Version> {
+        let column_w = self.column.map_or(0.0, |_| return blame_column::WIDTH);
+        let first = visible.start;
+        let mut clicked = None;
+        for at in visible {
+            let line = match self.lines.get(at) {
+                None => break,
+                Some(line) => line,
+            };
+            let size = Vec2::new(self.width, self.rows.height(at));
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let author = Rect::from_min_size(rect.min, Vec2::new(column_w, LINE_H));
+            let chosen = self
+                .column
+                .and_then(|shown| return shown.show(ui, author, at, first));
+            clicked = clicked.take().or(chosen);
+            self.draw_line(ui, rect.with_min_x(author.right()), line);
+        }
+        return clicked;
+    }
+}
+
+/// Where the long lines continue on the next line.
+#[derive(Clone, Copy, PartialEq)]
+struct Wraps {
+    text: Wrap,
+    /// The title of a hunk takes the two sides of the split mode.
+    title: Wrap,
+}
+
+impl Wraps {
+    /// `width` is the one of a row, without its author.
+    fn new(mode: DiffMode, width: f32, char_width: f32) -> Self {
+        let wrap = |space: f32, margin: f32| {
+            return Wrap::new(space - (margin + END_CHARS) * char_width, char_width);
+        };
+        match mode {
+            DiffMode::Split => {
+                return Self {
+                    text: wrap(width / 2.0, SIDE_MARGIN_CHARS),
+                    title: wrap(width, SIDE_MARGIN_CHARS),
+                };
+            }
+            DiffMode::Unified => {
+                let text = wrap(width, MARGIN_CHARS);
+                return Self { text, title: text };
+            }
+        }
+    }
+
+    const fn of(self, kind: LineKind) -> Wrap {
+        match kind {
+            LineKind::Added | LineKind::Context | LineKind::Deleted | LineKind::Note => {
+                return self.text;
+            }
+            LineKind::Hunk => return self.title,
+        }
+    }
+}
+
 /// The width of a text, in characters. An emoji or an Asian character is wider than the others.
 fn column_count(text: &str) -> usize {
     return text
         .chars()
         .map(|character| match character {
-            '\t' => return TAB_CHARS,
+            '\t' => return diff_rows::TAB_CHARS,
             '\u{1100}'.. => return 2,
             _ => return 1,
         })
@@ -532,6 +736,7 @@ fn line_job(visuals: &egui::Visuals, line: &Line, look: &LineLook<'_>) -> Layout
             });
         let format = TextFormat {
             background,
+            line_height: Some(LINE_H),
             ..TextFormat::simple(FONT, color)
         };
         job.append(line.text.get(start..end).unwrap_or_default(), 0.0, format);
@@ -541,42 +746,36 @@ fn line_job(visuals: &egui::Visuals, line: &Line, look: &LineLook<'_>) -> Layout
 }
 
 /// Writes the text of a line, and its CRLF mark. Only the part in `clip` is visible.
-fn line_label(ui: &mut egui::Ui, rect: Rect, clip: Rect, line: &Line, look: &LineLook<'_>) {
+fn line_label(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    clip: Rect,
+    line: &Line,
+    look: &LineLook<'_>,
+    wraps: Option<Wraps>,
+) {
     let weak = ui.visuals().weak_text_color();
     let builder = egui::UiBuilder::new()
         .max_rect(rect)
-        .layout(egui::Layout::left_to_right(Align::Center));
+        .layout(egui::Layout::left_to_right(Align::Min));
     // A child: it does not change the place of the next row
     let mut child = ui.new_child(builder);
     child.shrink_clip_rect(clip);
-    let label = egui::Label::new(line_job(ui.visuals(), line, look)).extend();
-    let right = child.add(label).rect.right();
+    let mut job = line_job(ui.visuals(), line, look);
+    job.wrap.max_width = wraps.map_or(f32::INFINITY, |both| return both.of(line.kind).width());
+    let galley = child.fonts_mut(|fonts| return fonts.layout_job(job));
+    let end_x = galley
+        .rows
+        .last()
+        .map_or(0.0, |row| return row.rect().right());
+    let text = child.add(egui::Label::new(Arc::clone(&galley))).rect;
     // Out of the label: a copy does not take it
     if line.has_crlf_mark {
-        let position = Pos2::new(right, rect.center().y);
+        let position = Pos2::new(text.left() + end_x, text.bottom() - LINE_H / 2.0);
         child
             .painter()
             .text(position, Align2::LEFT_CENTER, CRLF_MARK, FONT, weak);
     }
-}
-
-/// Draws a line. Only its text can be selected: a copy does not take the numbers and the sign.
-fn line_row(ui: &mut egui::Ui, rect: Rect, line: &Line, look: &LineLook<'_>, char_width: f32) {
-    let weak = ui.visuals().weak_text_color();
-    let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, look.fill);
-    // The right side of each column, in characters
-    let columns = [
-        (6.0, number_text(line.old_number), weak),
-        (13.0, number_text(line.new_number), weak),
-        (15.5, look.sign.to_owned(), look.sign_color),
-    ];
-    for (right, text, text_color) in columns {
-        let position = Pos2::new(rect.left() + right * char_width, rect.center().y);
-        painter.text(position, Align2::RIGHT_CENTER, text, FONT, text_color);
-    }
-    let text_rect = rect.with_min_x(rect.left() + MARGIN_CHARS * char_width);
-    line_label(ui, text_rect, text_rect, line, look);
 }
 
 /// The characters of the longest line.
@@ -641,7 +840,9 @@ fn split_rows(lines: &[Line]) -> Vec<SplitRow> {
 
 #[cfg(test)]
 mod tests {
-    use gitkree_core::file_diff::TextDiff;
+    use std::iter;
+
+    use egui_kittest::Harness;
     use gitkree_core::syntax::WordKind;
 
     use super::*;
@@ -682,6 +883,7 @@ mod tests {
                             blame: None,
                             dims_moved: false,
                             kind,
+                            long_lines: LongLines::Scrolled,
                             mode,
                             snap: &snap,
                             syntax: None,
@@ -712,6 +914,126 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_long_line_continues_below_and_keeps_its_place_when_the_mode_of_the_lines_changes() {
+        let line = |text: &str, kind: LineKind| {
+            return Line {
+                changed: Vec::new(),
+                has_crlf_mark: true,
+                is_moved: false,
+                kind,
+                new_number: None,
+                old_number: None,
+                text: text.to_owned(),
+            };
+        };
+        let words = "word ".repeat(60);
+        let mut lines = (0..200_u8)
+            .map(|at| return line(&format!("row {at}"), LineKind::Context))
+            .collect::<Vec<_>>();
+        for changed in lines.iter_mut().step_by(2) {
+            changed.text.clone_from(&words);
+        }
+        lines[100].kind = LineKind::Added;
+        let diff = DiffText::new(FileDiff::Text(TextDiff {
+            is_cut: false,
+            lines,
+        }));
+        let snap = commit_menu::tests::snapshot();
+        for mode in [DiffMode::Split, DiffMode::Unified] {
+            let mut window = paint(WINDOW, LongLines::Scrolled, |ui, long_lines| {
+                let look = DiffLook {
+                    blame: None,
+                    dims_moved: false,
+                    kind: ChangeKind::Modified,
+                    long_lines: *long_lines,
+                    mode,
+                    snap: &snap,
+                    syntax: None,
+                };
+                diff.show(ui, &look);
+            });
+            let shorts = |shown: &Harness<'_, _>| {
+                return shown
+                    .painted()
+                    .into_iter()
+                    .filter(|text| return text.text.starts_with("row "))
+                    .collect::<Vec<_>>();
+            };
+            window.click_at(Pos2::new(WINDOW.x - 1.0, WINDOW.y * 100.5 / 200.0));
+            let first = shorts(&window)[0].text.clone();
+            assert_ne!(first, "row 1");
+            window.state_mut().data = LongLines::Wrapped;
+            window.step();
+            assert_eq!(shorts(&window)[0].text, first, "{mode:?}");
+            for long in window.rects(&words) {
+                assert!(long.height() > LINE_H && long.right() <= WINDOW.x, "{long}");
+                for short in shorts(&window) {
+                    let common = long.y_range().intersection(short.rect.y_range()).span();
+                    assert!(common < 0.1, "{long} {}", short.rect);
+                }
+            }
+            window.state_mut().data = LongLines::Scrolled;
+            window.step();
+            assert_eq!(shorts(&window)[0].text, first, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_selection_of_a_wrapped_line_copies_one_line() {
+        let line = |text: &str, kind: LineKind| {
+            return Line {
+                changed: Vec::new(),
+                has_crlf_mark: true,
+                is_moved: false,
+                kind,
+                new_number: None,
+                old_number: None,
+                text: text.to_owned(),
+            };
+        };
+        let words = "word ".repeat(60);
+        let lines = vec![line(&words, LineKind::Context)];
+        let diff = DiffText::new(FileDiff::Text(TextDiff {
+            is_cut: false,
+            lines,
+        }));
+        let snap = commit_menu::tests::snapshot();
+        let mut window = paint(WINDOW, (), |ui, ()| {
+            let look = DiffLook {
+                blame: None,
+                dims_moved: false,
+                kind: ChangeKind::Modified,
+                long_lines: LongLines::Wrapped,
+                mode: DiffMode::Unified,
+                snap: &snap,
+                syntax: None,
+            };
+            diff.show(ui, &look);
+        });
+        let text = window.rect(&words);
+        window.drag(
+            text.left_top() + Vec2::new(1.0, 5.0),
+            text.right_bottom() - Vec2::new(1.0, 5.0),
+        );
+        window.input_mut().events.push(egui::Event::Copy);
+        window.step();
+        let copied = window
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|command| {
+                #[expect(clippy::wildcard_enum_match_arm, reason = "only the copy of a text")]
+                match command {
+                    egui::OutputCommand::CopyText(copied) => return Some(copied.clone()),
+                    _ => return None,
+                }
+            });
+        let shown = copied.unwrap();
+        assert!(!shown.contains('\n') && shown.len() > 200, "{shown:?}");
     }
 
     #[test]
@@ -857,29 +1179,6 @@ mod tests {
     }
 
     #[test]
-    fn line_row_has_the_height_that_the_list_expects() {
-        let line = Line {
-            changed: Vec::new(),
-            has_crlf_mark: true,
-            is_moved: false,
-            kind: LineKind::Added,
-            new_number: Some(1),
-            old_number: None,
-            text: "text".to_owned(),
-        };
-        let window = paint(WINDOW, 0.0, |ui, height| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let top = ui.cursor().top();
-            let look = LineLook::new(ui.visuals(), &line, false, None);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(200.0, ROW_H), Sense::hover());
-            line_row(ui, rect, &line, &look, 8.0);
-            *height = ui.cursor().top() - top;
-        });
-        let height = window.state().data;
-        assert!((height - ROW_H).abs() < 0.1, "{height}");
-    }
-
-    #[test]
     fn row_width_compares_a_title_with_the_two_sides() {
         let view = SplitView {
             column: None,
@@ -887,8 +1186,10 @@ mod tests {
             dims_moved: false,
             left: 0.0,
             lines: &[],
+            rows: &Rows::new(iter::empty()),
             syntax: None,
             width: 100.0,
+            wraps: None,
         };
         // A side has 50 characters, with its margin of 10
         let widths = [(40.0, 90.0), (45.0, 0.0), (0.0, 97.0)]

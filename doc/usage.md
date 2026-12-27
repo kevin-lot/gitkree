@@ -25,6 +25,7 @@ number of commits to load, and the folder of the new worktrees.
   id, a branch or a tag. Enter goes to the next one.
 - Click the clock over a diff to see the commits that change the file. Click one of them to see its diff.
 - Click the person over a diff to see the commit that wrote each line. Click its title to see its diff.
+- Click ↵ over a diff to continue the long lines below, without a horizontal scroll.
 - Click the arrow over the diff of a change that is not committed to open the file in IntelliJ IDEA (Linux).
 - The line at the bottom shows the `git` command of the last action. Click it to copy it.
 
