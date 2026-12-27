@@ -16,6 +16,8 @@ number of commits to load, and the folder of the new worktrees.
 
 - `↑ 2` is the number of commits to push, and `↓ 5` the number to pull, since the last fetch. A pencil gives the number
   of files that are not committed.
+- With a project on GitHub, `#42` shows on a pushed branch under the pointer: its pull request. `PR` tells that it has
+  none. They need one "fetch" the first time.
 - The main branch is gray, and always on the left of the graph. The other branches have a color. The branch of a
   worktree has a frame and a thick line.
 - Click a branch to see its last commit, a commit to see its files, and a file to see its diff.
@@ -53,6 +55,7 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 |---|---|
 | Double-click a branch | The main worktree switches to it. A remote branch gives its local branch. |
 | Click `↑ 2` or `↓ 5` | A push or a pull. The word under the pointer tells what the click does. |
+| Click `#42` or `PR` | The pull request of the branch in the browser, or the page that creates it. |
 | Click "fetch" | The new commits of all the remotes. |
 | Right-click a commit | Move it, revert it, or reset its branch to it. The files stay, as with `git reset --soft`. |
 | Ctrl+click or Shift+click commits | Select several commits: their common diff, and "Squash" with a right-click. |

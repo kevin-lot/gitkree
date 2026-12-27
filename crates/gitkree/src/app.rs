@@ -10,6 +10,7 @@ use std::collections::{
     HashMap,
     HashSet,
 };
+use std::ffi::OsStr;
 use std::fs;
 use std::iter;
 use std::mem;
@@ -192,6 +193,12 @@ use gitkree_core::pick::{
     Picked,
 };
 use gitkree_core::pull;
+use gitkree_core::pull_request::{
+    After,
+    PageUrl,
+    PullRequests,
+    ReadError,
+};
 use gitkree_core::push::{
     self,
     ForcePlan,
@@ -395,6 +402,14 @@ impl GitkreeApp {
         self.saved.active = Some(path.clone());
         self.selected = None;
         self.request_load(path);
+    }
+
+    /// Opens a page of GitHub in the browser.
+    fn browse(&mut self, project: &ProjectPath, page: &PageUrl) {
+        match open_outside(page.as_str(), "page") {
+            None => {}
+            Some(report) => self.report(project, report),
+        }
     }
 
     /// Forgets the marked commits when the user selects something else.
@@ -752,7 +767,7 @@ impl GitkreeApp {
                 ui.ctx().copy_text(snap.path.to_string());
                 Some(Report::done("Copied the path of the folder".to_owned()))
             }
-            Some(FolderAction::Open) => open_folder(&snap.path),
+            Some(FolderAction::Open) => open_outside(snap.path.as_path(), "folder"),
         };
         match result {
             None => {}
@@ -1058,11 +1073,7 @@ impl GitkreeApp {
                 self.receive_diff(&project, &change_set, &file, shown_view, result);
             }
             Response::Discarded(project, path, end) => self.receive_discard(&project, &path, &end),
-            Response::Failed(path, error) => {
-                if self.saved.projects.contains(&path) {
-                    self.projects.receive(path, Err(error));
-                }
-            }
+            Response::Failed(path, error) => self.receive_failure(path, error),
             Response::Fetched(project, result) => {
                 self.report_remote(&project, report::fetched(&result));
             }
@@ -1093,6 +1104,9 @@ impl GitkreeApp {
             Response::PullPlanned(project, branch, onto, plan) => {
                 self.fetching.remove(&project);
                 self.receive_plan(&project, &branch, &onto, plan);
+            }
+            Response::PullRequests(project, after, result) => {
+                self.receive_pull_requests(project, after, result);
             }
             Response::Pulled(project, branch, result) => {
                 self.report_remote(&project, report::pulled(&branch, &result));
@@ -1249,6 +1263,13 @@ impl GitkreeApp {
     }
 
     /// Keeps the files of the commits, if the details still show them.
+    /// Keeps why a project is not loaded.
+    fn receive_failure(&mut self, path: ProjectPath, error: LoadError) {
+        if self.saved.projects.contains(&path) {
+            self.projects.receive(path, Err(error));
+        }
+    }
+
     fn receive_files(
         &mut self,
         project: &ProjectPath,
@@ -1360,6 +1381,38 @@ impl GitkreeApp {
     }
 
     /// Tells what the rebase did, or lets the user start it with its conflicts.
+    /// Keeps the pull requests of a project. An error is not a report: the fetch or the push is done.
+    fn receive_pull_requests(
+        &mut self,
+        project: ProjectPath,
+        after: After,
+        result: Result<Option<PullRequests>, ReadError>,
+    ) {
+        let read = match result {
+            Err(error) => {
+                console::error(&format!(
+                    "cannot read the pull requests: {error} ({project})"
+                ));
+                return;
+            }
+            Ok(None) => return,
+            Ok(Some(read)) => read,
+        };
+        if !self.saved.projects.contains(&project) {
+            return;
+        }
+        let known = self
+            .saved
+            .pull_requests
+            .get(&project)
+            .filter(|_| return after == After::Push);
+        let kept = match known {
+            None => read,
+            Some(known) => read.with_known(known),
+        };
+        self.saved.pull_requests.insert(project, kept);
+    }
+
     fn receive_rebased(
         &mut self,
         project: &ProjectPath,
@@ -1653,6 +1706,7 @@ impl GitkreeApp {
         self.calculated.remove(path);
         self.commands.remove(path);
         self.projects.remove(path);
+        self.saved.pull_requests.remove(path);
         self.worker.send(Request::Forget(path.clone()));
         if self.saved.active.as_ref() == Some(path) {
             self.saved.active = self.saved.projects.first().cloned();
@@ -1771,6 +1825,7 @@ impl GitkreeApp {
                 }
                 self.saved.active = Some(path);
             }
+            ProjectAction::Browse(page) => self.browse(project, &page),
             ProjectAction::Fetch => {
                 self.fetching.insert(path.clone());
                 self.worker.send(Request::Fetch(path));
@@ -2057,10 +2112,11 @@ impl GitkreeApp {
                     continue;
                 }
                 let is_fetching = self.fetching.contains(project);
+                let pulls = self.saved.pull_requests.get(project);
                 // Its own ids: the titles below do not change with its rows
                 let card = list
                     .push_id(project, |inside| {
-                        return project_card(inside, project, state, is_fetching);
+                        return project_card(inside, project, state, pulls, is_fetching);
                     })
                     .inner;
                 action = card
@@ -2663,6 +2719,8 @@ struct Persisted {
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
     options: Options,
+    /// project -> its pull requests, as the last fetch or push saw them.
+    pull_requests: HashMap<ProjectPath, PullRequests>,
     /// The diffs show all the lines of the file.
     shows_file: bool,
     /// In the order of the sidebar.
@@ -3687,13 +3745,16 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
     });
 }
 
-/// Opens the folder in the file manager of the system, without waiting for it. Gives the
+/// Opens a folder or a page in the program that the system has for it, without waiting for it. Gives the
 /// report of an error.
-fn open_folder(project: &ProjectPath) -> Option<Report> {
-    match open::that_detached(project.as_path()) {
+fn open_outside<T>(target: T, kind: &str) -> Option<Report>
+where
+    T: AsRef<OsStr>,
+{
+    match open::that_detached(&target) {
         Err(error) => {
-            let text = format!("Cannot open the folder: {error}");
-            console::error(&format!("{text} ({project})"));
+            let text = format!("Cannot open the {kind}: {error}");
+            console::error(&format!("{text} ({})", target.as_ref().display()));
             return Some(Report::failed(text));
         }
         Ok(()) => return None,
@@ -3765,6 +3826,7 @@ fn person_text(person: &Person) -> String {
 fn project_body(
     ui: &mut egui::Ui,
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+    pulls: Option<&PullRequests>,
 ) -> Option<ProjectAction> {
     match state {
         None | Some(Loaded::Loading) => {
@@ -3786,7 +3848,7 @@ fn project_body(
             });
         }
         Some(Loaded::Ready(snap)) => {
-            return sidebar::project_items(ui, snap);
+            return sidebar::project_items(ui, snap, pulls);
         }
     }
 }
@@ -3796,6 +3858,7 @@ fn project_card(
     ui: &mut egui::Ui,
     project: &ProjectPath,
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+    pulls: Option<&PullRequests>,
     is_fetching: bool,
 ) -> ProjectCard {
     let shown = Frame::new()
@@ -3804,7 +3867,7 @@ fn project_card(
             card.spacing_mut().item_spacing.y = 0.0;
             let title = project_title(card, project, state, true, is_fetching);
             return ProjectCard {
-                action: project_body(card, state).or(title),
+                action: project_body(card, state, pulls).or(title),
                 drop_place: drop_place(card, state),
             };
         });
@@ -4168,6 +4231,7 @@ mod tests {
         LineKind,
         TextDiff,
     };
+    use gitkree_core::pull_request::GitHubRepository;
 
     use crate::commit_menu::tests::{
         branch_name,
@@ -4957,6 +5021,13 @@ mod tests {
         app.fetching.clear();
         assert!(app.send_answer(order(Some("origin"))));
         assert!(app.fetching.contains(&project));
+    }
+
+    /// The saved data, written then read as a restart does.
+    fn after_restart(saved: &Persisted) -> Persisted {
+        let mut storage = SavedText::default();
+        eframe::set_value(&mut storage, eframe::APP_KEY, saved);
+        return eframe::get_value(&storage, eframe::APP_KEY).unwrap();
     }
 
     #[test]
@@ -5973,6 +6044,41 @@ mod tests {
             });
             assert_eq!(counts, asked, "{change_set:?}");
         }
+    }
+
+    #[test]
+    fn receive_pull_requests_keeps_the_known_ones_after_a_push_only() {
+        let project = ProjectPath::new(SHOP);
+        let shop = GitHubRepository::parse("git@github.com:ann/shop.git").unwrap();
+        let read = |text: &str| return Ok(Some(PullRequests::parse(shop.clone(), text)));
+        let known = "1\trefs/heads/feat/cart\n1\trefs/pull/42/head";
+        let moved = "2\trefs/heads/feat/cart\n1\trefs/pull/42/head";
+        let mut app = empty_app();
+        app.saved.projects = vec![project.clone()];
+        let mut number = |after: After, result: Result<Option<PullRequests>, ReadError>| {
+            app.receive(Response::PullRequests(project.clone(), after, result));
+            let saved = after_restart(&app.saved);
+            return saved
+                .pull_requests
+                .get(&project)
+                .and_then(|found| return found.number(&branch_name("feat/cart")))
+                .map(|found| return found.to_string());
+        };
+        let cart = Some("42".to_owned());
+        assert_eq!(number(After::Fetch, read(known)), cart);
+        assert_eq!(number(After::Push, read(moved)), cart, "GitHub is late");
+        let failed = Err(ReadError::Failed("no network".to_owned()));
+        assert_eq!(number(After::Fetch, failed), cart);
+        assert_eq!(number(After::Fetch, Ok(None)), cart);
+        assert_eq!(number(After::Fetch, read(moved)), None);
+        app.receive(Response::PullRequests(
+            ProjectPath::new("/removed"),
+            After::Fetch,
+            read(known),
+        ));
+        assert_eq!(app.saved.pull_requests.len(), 1);
+        app.remove_project(&ProjectPath::new(SHOP));
+        assert!(app.saved.pull_requests.is_empty());
     }
 
     #[test]

@@ -20,7 +20,8 @@ pub(crate) const REMOTE_PREFIX: &str = "refs/remotes/";
 pub(crate) const TAG_PREFIX: &str = "refs/tags/";
 
 /// The short name of a branch, such as `feat/cart`: a local branch, or a branch of a remote.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[serde(into = "String", try_from = "String")]
 pub struct BranchName(String);
 
 impl BranchName {
@@ -50,6 +51,14 @@ impl BranchName {
 impl Display for BranchName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         return f.pad(&self.0);
+    }
+}
+
+impl TryFrom<String> for BranchName {
+    type Error = InvalidName;
+
+    fn try_from(name: String) -> Result<Self, InvalidName> {
+        return Self::new(&name);
     }
 }
 
@@ -263,6 +272,12 @@ impl WorktreeName {
 impl Display for WorktreeName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         return f.pad(&self.0);
+    }
+}
+
+impl From<BranchName> for String {
+    fn from(name: BranchName) -> Self {
+        return name.0;
     }
 }
 

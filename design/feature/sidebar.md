@@ -54,6 +54,7 @@ A row has a dot, its name, then its counts. In "branches", the icon takes the pl
 | Warning | The [conflicts](conflicts.md#sidebar-and-graph) to resolve. It takes the place of the pencil. |
 | `↑ 2` | The commits to push. A click [pushes](remotes.md#push). |
 | `↓ 5` | The commits to pull. A click [pulls](remotes.md#pull). |
+| `#42`, `PR` | The [pull request](remotes.md#pull-requests). It shows only under the pointer, on the left of the counts. |
 
 - The arrows compare the branch with its upstream, since the last fetch. A branch without an upstream has none.
 - The tooltip gives the folder, the counts in words, and the distance to the main worktree.

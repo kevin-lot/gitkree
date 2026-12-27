@@ -369,6 +369,7 @@ mod tests {
                 origin: Some(URL.to_owned()),
                 remotes: vec![remote_name("origin")],
                 upstreams: HashMap::from([(branch_name("main"), Upstream::new("origin/main"))]),
+                ..Settings::default()
             },
             stashes: Vec::new(),
             truncated: false,

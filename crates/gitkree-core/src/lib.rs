@@ -24,6 +24,7 @@ pub mod people;
 pub mod pick;
 pub mod positions;
 pub mod pull;
+pub mod pull_request;
 pub mod push;
 pub mod rebase;
 pub mod reset;

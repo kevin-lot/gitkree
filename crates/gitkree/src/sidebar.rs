@@ -19,6 +19,11 @@ use gitkree_core::git::{
     RepoSnapshot,
     WorktreeInfo,
 };
+use gitkree_core::names::BranchName;
+use gitkree_core::pull_request::{
+    PageUrl,
+    PullRequests,
+};
 use gitkree_core::resolve::Progress;
 use gitkree_core::stash::Stash;
 use gitkree_exit::OrNone as _;
@@ -209,6 +214,8 @@ struct RowLook {
     badges: Vec<Badge>,
     /// A worktree without a branch: its icon and its name have the warning color.
     is_warning: bool,
+    /// The pull request. It shows on the left of the badges, only under the pointer.
+    link: Option<Badge>,
     mark: Mark,
     name: String,
 }
@@ -271,19 +278,23 @@ pub(crate) fn folder_name(folder: &WorktreePath) -> String {
 
 /// Shows the worktrees, the stashes and the other branches of a project.
 /// A double-click asks for a switch, except on the branch of the main worktree.
-pub(crate) fn project_items(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectAction> {
+pub(crate) fn project_items(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    pulls: Option<&PullRequests>,
+) -> Option<ProjectAction> {
     let parts = parts(snap);
     // The background of the titles divides the sections
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut action = None;
     for slot in &parts.slots {
-        action = slot_content(ui, snap, slot).or(action);
+        action = slot_content(ui, snap, pulls, slot).or(action);
     }
     if !snap.stashes.is_empty() {
         action = stashes_content(ui, snap).or(action);
     }
     if !parts.branches.is_empty() || has_origin(snap) {
-        action = branches_content(ui, snap, &parts.branches).or(action);
+        action = branches_content(ui, snap, pulls, &parts.branches).or(action);
     }
     return action;
 }
@@ -376,6 +387,25 @@ fn branch_badges(snap: &RepoSnapshot, slot: &Slot<'_>) -> Vec<Badge> {
         .collect();
 }
 
+/// The branch of `origin` that a row shows, or the one that its local branch follows. None for a branch that is not
+/// pushed.
+fn branch_on_origin(snap: &RepoSnapshot, item: &Item) -> Option<BranchName> {
+    let full = match (item.kind, item.local_branch()) {
+        (ItemKind::RemoteBranch, _) => &item.name,
+        (_, None) => return None,
+        (_, Some(local)) => {
+            // An upstream that the server does not have any more gives no distance
+            item.divergence.or_none()?;
+            snap.settings.upstreams.get(&local).or_none()?.as_str()
+        }
+    };
+    let parts = remote_parts(snap, full);
+    if parts.remote != ORIGIN {
+        return None;
+    }
+    return BranchName::new(parts.branch).ok();
+}
+
 /// Draws the row of a branch, or of a detached HEAD, and gives what the user asks for with it. The user can
 /// drag a branch, and drop a thing on it.
 fn branch_row(
@@ -408,6 +438,7 @@ fn branch_row(
 fn branches_content(
     ui: &mut egui::Ui,
     snap: &RepoSnapshot,
+    pulls: Option<&PullRequests>,
     branches: &[&Item],
 ) -> Option<ProjectAction> {
     let title = section_title(ui, BRANCHES_TITLE);
@@ -418,7 +449,7 @@ fn branches_content(
     return rows(ui, |list| {
         let mut action = None;
         for item in branches {
-            action = free_row(list, snap, item).or_else(|| return action.take());
+            action = free_row(list, snap, pulls, item).or_else(|| return action.take());
         }
         return action;
     });
@@ -516,6 +547,7 @@ fn free_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLo
     return RowLook {
         badges: divergence_badges(snap, item),
         is_warning: false,
+        link: None,
         mark: Mark::Branch(icon, dot_color(visuals, snap, item.tip)),
         name: free_name(snap, item).to_owned(),
     };
@@ -536,13 +568,22 @@ fn free_name<'snap>(snap: &'snap RepoSnapshot, item: &'snap Item) -> &'snap str 
 }
 
 /// Draws a branch that no worktree has.
-fn free_row(ui: &mut egui::Ui, snap: &RepoSnapshot, item: &Item) -> Option<ProjectAction> {
+fn free_row(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    pulls: Option<&PullRequests>,
+    item: &Item,
+) -> Option<ProjectAction> {
     let kind = format!("{}: {}", icons::item_hint(item.kind), item.name);
     let hint = item.divergence.map_or_else(
         || return kind.clone(),
         |divergence| return format!("{kind}\n{}", divergence_hint(divergence)),
     );
-    return branch_row(ui, snap, item, &free_look(ui.visuals(), snap, item), &hint);
+    let look = RowLook {
+        link: pull_request_badge(snap, pulls, item),
+        ..free_look(ui.visuals(), snap, item)
+    };
+    return branch_row(ui, snap, item, &look, &hint);
 }
 
 fn has_origin(snap: &RepoSnapshot) -> bool {
@@ -607,7 +648,7 @@ fn item_row(ui: &mut egui::Ui, look: &RowLook, state: &RowDrag) -> RowResponse {
     let RowBadges {
         badges,
         color: badge_color,
-    } = row_badges(visuals, look, state);
+    } = row_badges(visuals, look, state, response.contains_pointer());
     for badge in badges.iter().rev() {
         let button = badge_button(ui, &response, badge, button_end);
         button_end -= text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
@@ -765,6 +806,50 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
     });
 }
 
+/// The link to the pull request of a branch, or to the page that creates it. None for a main branch, for a branch
+/// that is not on GitHub, and before the first read of the numbers.
+fn pull_request_badge(
+    snap: &RepoSnapshot,
+    pulls: Option<&PullRequests>,
+    item: &Item,
+) -> Option<Badge> {
+    let repository = snap.settings.github.as_ref().or_none()?;
+    let known = pulls
+        .filter(|found| return found.repository() == repository)
+        .or_none()?;
+    let branch = branch_on_origin(snap, item)
+        .filter(|name| return !snap.settings.main_branches.contains(name))
+        .or_none()?;
+    let badge = |text: String, word: &'static str, hint: &str, page: PageUrl| {
+        return Badge {
+            button: Some(BadgeButton {
+                action: ProjectAction::Browse(page),
+                color: ACTION_COLOR,
+                hint: hint.to_owned(),
+                word,
+            }),
+            is_warning: false,
+            text,
+        };
+    };
+    return Some(known.number(&branch).map_or_else(
+        || {
+            let page = repository.creation_page(&branch);
+            let hint = "Create the pull request on GitHub";
+            return badge("PR".to_owned(), "create", hint, page);
+        },
+        |number| {
+            let page = repository.page(number);
+            return badge(
+                format!("#{number}"),
+                "open",
+                "Open the pull request on GitHub",
+                page,
+            );
+        },
+    ));
+}
+
 /// The button of the commits to push. With commits to pull too, it pulls first, or replaces the commits
 /// that a rebase wrote again.
 fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
@@ -799,11 +884,22 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     });
 }
 
-fn row_badges(visuals: &egui::Visuals, look: &RowLook, state: &RowDrag) -> RowBadges {
+fn row_badges(
+    visuals: &egui::Visuals,
+    look: &RowLook,
+    state: &RowDrag,
+    is_under_pointer: bool,
+) -> RowBadges {
     match state {
         RowDrag::Idle => {
             return RowBadges {
-                badges: look.badges.clone(),
+                badges: look
+                    .link
+                    .iter()
+                    .filter(|_| return is_under_pointer)
+                    .chain(&look.badges)
+                    .cloned()
+                    .collect(),
                 color: visuals.weak_text_color(),
             };
         }
@@ -900,7 +996,12 @@ fn slot_color(visuals: &egui::Visuals, worktree: &WorktreeInfo) -> Color32 {
 
 /// The section of a worktree: its title with its badge, then its branch. A drop on the title switches the worktree, and
 /// the drag of the title of a linked worktree removes it. Without its folder, it has a message in place of the two.
-fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ProjectAction> {
+fn slot_content(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    pulls: Option<&PullRequests>,
+    slot: &Slot<'_>,
+) -> Option<ProjectAction> {
     let worktree = slot.worktree;
     let offer = drag::current(ui.ctx(), snap)
         .filter(|_| return !worktree.prunable)
@@ -937,7 +1038,7 @@ fn slot_content(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Opti
         if worktree.prunable {
             missing_row(list);
         }
-        return slot_item(list, snap, slot);
+        return slot_item(list, snap, pulls, slot);
     });
     return row.or(button.action).or(dropped);
 }
@@ -968,8 +1069,19 @@ fn slot_hint(slot: &Slot<'_>) -> String {
 }
 
 /// Draws the item of a slot, and gives what the user asks for with it.
-fn slot_item(ui: &mut egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> Option<ProjectAction> {
-    let look = slot_look(ui.visuals(), snap, slot);
+fn slot_item(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    pulls: Option<&PullRequests>,
+    slot: &Slot<'_>,
+) -> Option<ProjectAction> {
+    let link = slot
+        .item
+        .and_then(|item| return pull_request_badge(snap, pulls, item));
+    let look = RowLook {
+        link,
+        ..slot_look(ui.visuals(), snap, slot)
+    };
     let hint = slot_hint(slot);
     match slot.item {
         // Its message is enough
@@ -990,6 +1102,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
             return RowLook {
                 badges,
                 is_warning: false,
+                link: None,
                 mark: Mark::Empty,
                 name: "no commit".to_owned(),
             };
@@ -998,6 +1111,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
             return RowLook {
                 badges,
                 is_warning: false,
+                link: None,
                 mark: Mark::Dot(dot_color(visuals, snap, item.tip)),
                 name: item.name.clone(),
             };
@@ -1006,6 +1120,7 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
             return RowLook {
                 badges,
                 is_warning: true,
+                link: None,
                 mark: Mark::Icon(icons::DETACHED),
                 name: format!("detached at {}", git::short_id(item.tip)),
             };
@@ -1059,6 +1174,7 @@ fn stash_look(stash: &Stash, now: i64) -> RowLook {
             .map(Badge::text)
             .collect(),
         is_warning: false,
+        link: None,
         mark: Mark::Icon(icons::STASH),
         name: stash.name.clone(),
     };
@@ -1263,6 +1379,10 @@ mod tests {
         WorktreeStatus,
     };
     use gitkree_core::graph;
+    use gitkree_core::pull_request::{
+        GitHubRepository,
+        RequestNumber,
+    };
     use gitkree_core::settings::Settings;
     use gitkree_core::stash::Order;
 
@@ -1284,6 +1404,9 @@ mod tests {
         paint,
         show,
     };
+
+    /// The URL of the project of the tests.
+    const SHOP_URL: &str = "git@github.com:ann/shop.git";
 
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
@@ -1556,9 +1679,26 @@ mod tests {
         return paint(WINDOW, snap, |ui, shown| {
             let width = content_width(ui, shown);
             ui.allocate_ui(egui::vec2(width, 600.0), |list| {
-                project_items(list, shown);
+                project_items(list, shown, None);
             });
         });
+    }
+
+    /// A project of GitHub, whose branch `fix` has 2 commits to push.
+    fn on_github() -> RepoSnapshot {
+        let mut snap = snapshot();
+        snap.items[0].divergence = Some(Divergence {
+            ahead: 2,
+            behind: 0,
+        });
+        snap.settings = Settings {
+            github: GitHubRepository::parse(SHOP_URL),
+            main_branches: vec![branch_name("main")],
+            remotes: vec![remote_name("origin"), remote_name("fork")],
+            upstreams: HashMap::from([(branch_name("fix"), Upstream::new("origin/fix"))]),
+            ..Settings::default()
+        };
+        return snap;
     }
 
     #[test]
@@ -1648,6 +1788,72 @@ mod tests {
         let upstream = ref_name("refs/remotes/origin/main");
         assert_eq!(order(2, 5), Some(Some(upstream)));
         assert_eq!(pull_order(&snap, &snap.items[2]), None, "a remote branch");
+    }
+
+    #[test]
+    fn pull_request_badge_needs_a_branch_of_github() {
+        let mut snap = on_github();
+        let word = |shown: &RepoSnapshot, place: usize| {
+            let pulls = shown.settings.github.as_ref().map(pull_requests);
+            return pull_request_badge(shown, pulls.as_ref(), &shown.items[place])
+                .map(|badge| return format!("{} {}", badge.button.unwrap().word, badge.text));
+        };
+        let open = Some("open #42".to_owned());
+        assert_eq!(word(&snap, 0), open);
+        assert_eq!(word(&snap, 2), None, "the main branch");
+        snap.items[2].name = "origin/fix".to_owned();
+        assert_eq!(word(&snap, 2), open, "a branch of the remote");
+        snap.items[2].name = "origin/feat/cart".to_owned();
+        assert_eq!(word(&snap, 2), Some("create PR".to_owned()));
+        snap.items[2].name = "fork/fix".to_owned();
+        assert_eq!(word(&snap, 2), None, "a different remote");
+        snap.settings
+            .upstreams
+            .insert(branch_name("fix"), Upstream::new("origin/main"));
+        assert_eq!(word(&snap, 0), None, "it follows the main branch");
+        let mut gone = on_github();
+        gone.items[0].divergence = None;
+        assert_eq!(word(&gone, 0), None, "not on the server");
+        let item = &on_github().items[0];
+        assert_eq!(
+            pull_request_badge(&on_github(), None, item),
+            None,
+            "not read"
+        );
+        let other = pull_requests(&GitHubRepository::parse("github.com:bob/shop").unwrap());
+        assert_eq!(
+            pull_request_badge(&on_github(), Some(&other), item),
+            None,
+            "the numbers of a different repository"
+        );
+    }
+
+    #[test]
+    fn pull_request_shows_under_the_pointer_and_opens_its_page() {
+        let mut window = window(on_github());
+        let arrow = format!("{} 2", icons::AHEAD);
+        let (name, before) = (window.center("fix"), window.rect(&arrow));
+        assert!(!window.has_text("#42"), "only under the pointer");
+        window.move_to(name);
+        assert_eq!(window.rect(&arrow), before, "the arrow keeps its place");
+        let link = window.rect("#42");
+        assert!(link.right() < before.left());
+        window.move_to(link.center());
+        assert!(window.has_text("open #42") && !window.has_text("#42"));
+        window.click_at(link.center());
+        let shop = GitHubRepository::parse(SHOP_URL).unwrap();
+        let page = shop.page(RequestNumber::parse("42").unwrap());
+        assert_eq!(window.state_mut().answers(), [ProjectAction::Browse(page)]);
+        window.move_to(before.center());
+        assert!(window.has_text(&format!("push {arrow}")) && window.has_text("#42"));
+        window.move_to(window.center(MAIN_TITLE));
+        assert!(!window.has_text("#42"));
+    }
+
+    /// The pull request of the branch `fix`.
+    fn pull_requests(repository: &GitHubRepository) -> PullRequests {
+        let text = "1\trefs/heads/fix\n1\trefs/pull/42/head";
+        return PullRequests::parse(repository.clone(), text);
     }
 
     #[test]
@@ -1917,7 +2123,10 @@ mod tests {
     }
 
     fn window(snap: RepoSnapshot) -> Harness<'static, Tested<RepoSnapshot, ProjectAction>> {
-        return show(WINDOW, snap, |ui, shown| return project_items(ui, shown));
+        return show(WINDOW, snap, |ui, shown| {
+            let pulls = shown.settings.github.as_ref().map(pull_requests);
+            return project_items(ui, shown, pulls.as_ref());
+        });
     }
 
     fn worktree(name: &str, prunable: bool) -> WorktreeInfo {
