@@ -39,7 +39,7 @@ The release has a zip of `Gitkree.app`, for Apple Silicon only. A Homebrew cask 
 
 - There is no Apple account: the app has a local signature, which Apple Silicon needs to start a program, and Apple does
   not examine it. The cask removes the quarantine, or Gatekeeper stops the app.
-- `local:package-macos` uses only the tools of macOS: `iconutil`, `plutil`, `codesign` and `ditto`.
+- `local:package macos` uses only the tools of macOS: `iconutil`, `plutil`, `codesign` and `ditto`.
 - The CI installs the zip on a Mac, and starts the app.
 
 ### The order of the CI
@@ -79,7 +79,7 @@ installs the package from them. Only the real key and the publication come after
 - A tag can have no release, when a check fails. Run the failed jobs again, or merge a fix: the next
   commit gets a new tag.
 - The local signature changes with each version: macOS can ask again for the access to a folder such as Documents.
-- The CI gives `RELEASE_VERSION` to `local:package` and `local:package-macos`, through `local:version`, and to
+- The CI gives `RELEASE_VERSION` to `local:package`, through `local:version`, and to
   `local:sign-package-repos`, for the docs ref of the website. A package without it has the
   version `0.0.0`: a pull request, and a package built on a computer. A build from the sources
   with Cargo always gives `0.0.0`.

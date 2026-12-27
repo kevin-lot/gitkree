@@ -136,7 +136,7 @@ jobs:
           # Only create-tag chooses the version. Empty in a pull request: the version is 0.0.0.
           RELEASE_VERSION: ${{ inputs.version }}
         name: Package
-        run: mise run local:package-macos
+        run: mise run local:package macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           if-no-files-found: error
@@ -222,7 +222,7 @@ jobs:
       - env:
           MISE_TASK_RUN_AUTO_INSTALL: false
         name: Install and start
-        run: mise run local:test-install-macos
+        run: mise run local:test-install
     timeout-minutes: 10
 
   # The packages installed in a clean official image of their distribution, as a user gets them:

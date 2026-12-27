@@ -24,8 +24,8 @@ the packages recommend them.
 ## Build the app for macOS
 
 ```bash
-mise run local:package-macos  # on a Mac with Apple Silicon: the zip of Gitkree.app
+mise run local:package macos  # on a Mac with Apple Silicon: the zip of Gitkree.app
 ```
 
-`local:test-install-macos` installs this zip and starts the app. It runs only in the CI, because it replaces the
+On a Mac, `local:test-install` installs this zip and starts the app. It runs only in the CI, because it replaces the
 installed app.

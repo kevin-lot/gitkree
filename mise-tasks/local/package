@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Build the rpm or deb packages in a container (podman)"
-#USAGE arg "<format>" help="rpm (Fedora) or deb (Debian, Ubuntu)" { choices "deb" "rpm"; }
-# Builds the packages in containers (packaging/container), into dist.
-# The images and a Cargo volume stay, so the next build is fast.
+#MISE description="Build a package into dist: deb and rpm in a container (podman), macos on a Mac"
+#USAGE arg "<format>" help="deb (Debian, Ubuntu), macos (Apple Silicon) or rpm (Fedora)" { choices "deb" "macos" "rpm"; }
+# The deb and the RPM come from containers (packaging/container). Their images and a Cargo volume
+# stay, so the next build is fast.
 set -o errexit -o nounset -o pipefail
 
 cd "$(dirname "$0")/../.."
-# Gives `build_image`, `$debian_image` and `$fedora_image`.
-# shellcheck source=packaging/container/build-image.sh
-source packaging/container/build-image.sh
 
 # The version of this build: <version>-<release>. RELEASE_VERSION gives the version of a release.
 build=$(mise-tasks/local/version)
@@ -43,17 +40,26 @@ build_in() {
     bash "/packaging/container/$script"
 }
 
-# Builds the packages of the format: deb or rpm.
+# Builds the package of the format.
 build_packages() {
   case "$format" in
   deb)
+    load_images
+    pack_sources
     build_deb
     ;;
+  macos)
+    # shellcheck source=mise-tasks/local/lib/macos-app.sh
+    source mise-tasks/local/lib/macos-app.sh
+    build_macos "$build"
+    ;;
   rpm)
+    load_images
+    pack_sources
     build_rpm
     ;;
   *)
-    echo "Unknown format: $format (rpm or deb)" >&2
+    echo "Unknown format: $format (deb, macos or rpm)" >&2
     exit 2
     ;;
   esac
@@ -88,7 +94,15 @@ cargo_cache() {
 
 # Lists the files of dist.
 list_packages() {
-  ls --format=single-column "$out_path"
+  # The `ls` of macOS has no long options.
+  # options-check: keep
+  ls -1 "$out_path"
+}
+
+# Gives `build_image`, `$debian_image` and `$fedora_image`. The bash of macOS cannot read them.
+load_images() {
+  # shellcheck source=packaging/container/build-image.sh
+  source packaging/container/build-image.sh
 }
 
 # Packs the working tree, committed or not, without the build outputs: the sources of the build.
@@ -105,7 +119,6 @@ pack_sources() {
 }
 
 main() {
-  pack_sources
   build_packages
   list_packages
 }

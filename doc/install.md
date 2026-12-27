@@ -54,7 +54,7 @@ This installs only the program: the app menu has no entry. `gitkree --version` g
 On a Mac with Apple Silicon, to make `Gitkree.app` in `target/macos`:
 
 ```bash
-mise run local:package-macos
+mise run local:package macos
 ```
 
 The app has no signature from Apple: on another Mac, Gatekeeper stops it.

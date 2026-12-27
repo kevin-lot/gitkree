@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Install the packages built last as root and check them: in a container or the CI only"
+#MISE description="Install the package built last and check it: in a container or the CI only"
 # Finds what shows only after the install: dependencies, file places, menu entry.
-# It runs as root: only in a container or in the CI, never on a workstation.
+# It replaces the installed app: only in a container or in the CI, never on a workstation.
 set -o errexit -o nounset -o pipefail
 
 cd "$(dirname "$0")/../.."
@@ -13,7 +13,7 @@ failed=0
 # `dnf upgrade` does.
 from_repo=${FROM_REPO:-}
 out_path=dist
-repo_path=$(realpath --canonicalize-missing packaging/repo)
+repo_path=$PWD/packaging/repo
 
 # Adds the repository files of packaging/repo (FROM_REPO=1), with local addresses.
 add_repositories() {
@@ -149,6 +149,12 @@ same_version() {
 
 main() {
   local format
+  if [[ $OSTYPE == darwin* ]]; then
+    # shellcheck source=mise-tasks/local/lib/macos-app.sh
+    source mise-tasks/local/lib/macos-app.sh
+    test_install_macos
+    return
+  fi
   require_container
   format=$(package_format)
   add_repositories "$format"
