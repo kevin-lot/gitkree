@@ -60,9 +60,16 @@ impl<A> Zone<A> {
         self,
         ui: &mut egui::Ui,
         size: egui::Vec2,
+        id: egui::Id,
         button: egui::Button<'_>,
     ) -> Touched<A> {
-        let response = ui.add_sized(size, button.sense(self.sense()));
+        // Without this id, a widget that comes or goes before the button stops its drag
+        let scope = egui::UiBuilder::new().scope_id(id);
+        let response = ui
+            .scope_builder(scope, |inner| {
+                return inner.add_sized(size, button.sense(self.sense()));
+            })
+            .inner;
         return self.touched(response);
     }
 

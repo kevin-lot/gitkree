@@ -3911,13 +3911,9 @@ fn project_header(
         click: (!is_active).then_some(ProjectAction::Activate),
         is_movable: true,
     };
-    // Its own id: the words before it come and go
-    let touched = ui
-        .push_id("name", |name| {
-            let size = egui::vec2(name.available_width(), theme::TITLE_H);
-            return zone.button(name, size, button);
-        })
-        .inner;
+    let size = egui::vec2(ui.available_width(), theme::TITLE_H);
+    let id = ui.scope_id().with(("name", project));
+    let touched = zone.button(ui, size, id, button);
     project_order::start(&touched, &title, project);
     return touched.hint(project.to_string()).action;
 }
@@ -5832,6 +5828,10 @@ mod tests {
             open.move_to(place);
             assert_eq!(open.cursor(), CursorIcon::PointingHand);
         }
+        // "remove" goes away with the pointer: the drag must stay
+        open.drag(name, name + egui::vec2(0.0, 60.0));
+        assert_eq!(open.cursor(), CursorIcon::Grabbing);
+        assert!(egui::DragAndDrop::has_any_payload(&open.ctx));
     }
 
     #[test]
