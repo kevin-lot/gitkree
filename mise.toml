@@ -1,6 +1,6 @@
 # Tool versions for this project and the CI. Tasks: `mise tasks` (scripts in mise-tasks/).
 [env]
-# The Fedora releases that get an RPM. A new release comes with its images: see design/release.md.
+# The Fedora releases that get an RPM. Each one has its image in packaging/container/build-image.sh.
 FEDORA_RELEASES = "45"
 
 [tools]

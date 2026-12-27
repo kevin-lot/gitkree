@@ -29,12 +29,3 @@ mise run local:package-macos  # on a Mac with Apple Silicon: the zip of Gitkree.
 
 `local:test-install-macos` installs this zip and starts the app. It runs only in the CI, because it replaces the
 installed app.
-
-## Change the Fedora release
-
-Only one Fedora release gets an RPM: the one of the computer of the user. Before its upgrade, for example from 45 to 46:
-
-1. Write `45 46` in `FEDORA_RELEASES` in `mise.toml`.
-2. Add the image of 46, pinned by digest, to `fedora_image` in `packaging/container/build-image.sh`.
-3. Put the same image in the job `test-install-rpm` of `.github/workflows/ci.yml`.
-4. After the upgrade of the computer, remove 45 from `mise.toml` and from `fedora_image`.
