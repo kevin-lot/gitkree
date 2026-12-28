@@ -18,8 +18,6 @@ fedora_releases=${FEDORA_RELEASES:?}
 from_repo=${FROM_REPO:-}
 # The files of the release.
 out_path=dist
-# PACKAGE_CACHE=<folder>: keep the Cargo caches in this folder, not in volumes.
-package_cache_path=${PACKAGE_CACHE:-}
 repo_path=$PWD/packaging/repo
 # The sources of the build, which the containers read.
 sources_path=packaging/sources
@@ -46,12 +44,11 @@ build_deb() {
   build_in deb "$image" build-deb.sh "$build"
 }
 
-# Runs packaging/container/<script> in <image>, with the Cargo cache <cache> and the version <build>.
+# Runs packaging/container/<script> in <image>, with the Cargo volume <cache> and the version <build>.
 build_in() {
-  local build=$4 cache=$1 image=$2 script=$3 volume
-  volume=$(cargo_cache "$cache")
+  local build=$4 cache=$1 image=$2 script=$3
   podman run --env CARGO_HOME=/cache/cargo --env CARGO_TARGET_DIR=/cache/target \
-    --env GITKREE_BUILD="$build" --rm --volume "$volume:/cache:Z" \
+    --env GITKREE_BUILD="$build" --rm --volume "gitkree-build-$cache:/cache:Z" \
     --volume "$PWD/$out_path:/dist:Z" --volume "$PWD/packaging:/packaging:Z" "$image" \
     bash "/packaging/container/$script"
 }
@@ -78,18 +75,6 @@ build_rpm() {
     image=$(build_image build-rpm BASE="$base" RUST="$rust")
     build_in "rpm-$release" "$image" build-rpm.sh "$build"
   done
-}
-
-# Prints the Cargo cache <name>: a folder of PACKAGE_CACHE, else a volume.
-cargo_cache() {
-  local cache_path name=$1
-  if [[ -z $package_cache_path ]]; then
-    echo "gitkree-build-$name"
-    return
-  fi
-  cache_path="$package_cache_path/$name"
-  mkdir --parents "$cache_path"
-  realpath "$cache_path"
 }
 
 # Runs the command after <what>, then prints "ok" or "FAILED" with <what>.
@@ -169,7 +154,7 @@ pack_sources() {
   # The tarballs of other versions go first.
   rm --force --recursive "$sources_path"
   mkdir --parents "$out_path" "$sources_path"
-  tar --create --exclude=./.package-cache --exclude=./dist --exclude=./packaging/repo \
+  tar --create --exclude=./dist --exclude=./packaging/repo \
     --exclude="./$sources_path" --exclude=./target --exclude=.git \
     --file "$sources_path/gitkree-$version.tar.gz" --gzip \
     --transform "s,^\.,gitkree-$version," .

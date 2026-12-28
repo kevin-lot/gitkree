@@ -6,21 +6,16 @@ inputs:
   format:
     description: deb or rpm, as in the task local:package.
     required: true
-  release:
-    default: "false"
-    description: '"true" for a release: its packages come only from its commit, without a cache.'
-    required: false
   version:
-    default: ""
-    description: The version of the release, from create-tag. A pull request has none.
-    required: false
+    description: The version of the release, from create-tag.
+    required: true
 
 name: Package on Linux
 
 runs:
   steps:
-    # A release without the version of create-tag would publish files of version 0.0.0.
-    - if: github.event_name != 'pull_request' && inputs.version == ''
+    # GitHub does not check a required input. Without its version, the release would be 0.0.0.
+    - if: inputs.version == ''
       name: Stop a release without its version
       run: |
         echo "::error::No version: see the outputs of the job create-tag in release.yml."
@@ -29,23 +24,13 @@ runs:
     # Tasks only: the packages are built in a container, with the Rust of mise.toml.
     - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       with:
-        cache: ${{ inputs.release != 'true' }}
+        cache: false
         install: false
-    # The Cargo cache of the build container (downloads, compiled crates), kept between the runs
-    # of a pull request.
-    - if: inputs.release != 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        key: package-${{ inputs.format }}-${{ hashFiles('Cargo.lock', 'mise.toml') }}
-        path: .package-cache
-        restore-keys: package-${{ inputs.format }}-
     # Packages only: the check jobs run the tests.
     - env:
         FORMAT: ${{ inputs.format }}
         MISE_TASK_RUN_AUTO_INSTALL: false
-        # If empty, the cache is in a volume of this runner only.
-        PACKAGE_CACHE: ${{ inputs.release != 'true' && '.package-cache' || '' }}
-        # Only create-tag chooses the version. Empty in a pull request: the version is 0.0.0.
+        # Only create-tag chooses the version.
         RELEASE_VERSION: ${{ inputs.version }}
       name: Package
       run: mise run local:package "${FORMAT}"

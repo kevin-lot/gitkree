@@ -3,21 +3,16 @@
 description: Build the app for macOS, and upload its zip
 
 inputs:
-  release:
-    default: "false"
-    description: '"true" for a release: its packages come only from its commit, without a cache.'
-    required: false
   version:
-    default: ""
-    description: The version of the release, from create-tag. A pull request has none.
-    required: false
+    description: The version of the release, from create-tag.
+    required: true
 
 name: Package on macOS
 
 runs:
   steps:
-    # A release without the version of create-tag would publish files of version 0.0.0.
-    - if: github.event_name != 'pull_request' && inputs.version == ''
+    # GitHub does not check a required input. Without its version, the release would be 0.0.0.
+    - if: inputs.version == ''
       name: Stop a release without its version
       run: |
         echo "::error::No version: see the outputs of the job create-tag in release.yml."
@@ -28,22 +23,11 @@ runs:
         MISE_ENABLE_TOOLS: rust
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       with:
-        cache: ${{ inputs.release != 'true' }}
-    # The Cargo cache, kept between the runs of a pull request.
-    - if: inputs.release != 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        key: package-macos-${{ hashFiles('Cargo.lock', 'mise.toml') }}
-        path: |
-          ~/.cargo/git/db
-          ~/.cargo/registry/cache
-          ~/.cargo/registry/index
-          target
-        restore-keys: package-macos-
+        cache: false
     # Packages only: the check jobs run the tests.
     - env:
         MISE_ENABLE_TOOLS: rust
-        # Only create-tag chooses the version. Empty in a pull request: the version is 0.0.0.
+        # Only create-tag chooses the version.
         RELEASE_VERSION: ${{ inputs.version }}
       name: Package
       run: mise run local:package macos

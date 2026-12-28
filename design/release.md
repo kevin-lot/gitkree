@@ -3,10 +3,12 @@
 Each commit of `main` becomes a release: see [0069](decision/0069-release-for-each-commit.md). The workflows are in
 `.github/workflows`, and the tasks in `mise-tasks/local`.
 
+- A pull request makes no package: only the release does. To examine a change of a package before the merge, build it
+  on a computer.
 - GitHub writes the release notes from the titles of the pull requests: each title is a Conventional Commit that the
   user can understand.
 - Linux and macOS have the same files, with the same functions: `lib/linux.sh` and `lib/macos.sh` for the tasks,
-  `package-…` and `test-install-…` in `.github/actions` for the CI. A change of one can need the same change of the
+  `package-…` and `test-install-…` in `.github/actions` for the release. A change of one can need the same change of the
   other.
 - `RELEASE_VERSION` gives the version of a release. Without it, the version is `0.0.0`: no file contains the version.
 
@@ -30,5 +32,5 @@ the packages recommend them.
 mise run local:package macos  # on a Mac with Apple Silicon: the zip of Gitkree.app
 ```
 
-On a Mac, `local:test-install` installs this zip and starts the app. It runs only in the CI, because it replaces the
-installed app.
+On a Mac, `local:test-install` installs this zip and starts the app. It runs only in the release, because it
+replaces the installed app.

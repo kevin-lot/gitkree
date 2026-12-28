@@ -125,7 +125,7 @@ test_docs_ref() {
 
 test_empty_release_version() {
   new_repository
-  # A pull request gives the input version of ci.yml, which is empty.
+  # The same as no RELEASE_VERSION: a build on a computer.
   expect_version "empty RELEASE_VERSION" "0.0.0-1.1.g$(git rev-parse --short HEAD)" RELEASE_VERSION=
 }
 
