@@ -31,6 +31,10 @@ use crate::names::{
     BranchName,
     RefName,
 };
+use crate::new_commit::{
+    NewCommit,
+    WriteError,
+};
 use crate::paths::{
     self,
     ProjectPath,
@@ -66,9 +70,6 @@ pub enum Refusal {
     Moved,
     #[error(transparent)]
     Open(#[from] OpenError),
-    /// libgit2 does not sign: the new commits would lose their signature.
-    #[error("commit.gpgsign is on, and gitkree does not sign: rebase the branch with git")]
-    Signed,
     /// A commit of the rebase has a conflict.
     #[error("{} has a conflict in: {}", .0.commit, paths::list(&.0.files))]
     Stopped(Stop),
@@ -81,6 +82,8 @@ pub enum Refusal {
     Unsupported(&'static str),
     #[error("the branch already has all the commits of the other one")]
     UpToDate,
+    #[error(transparent)]
+    Write(#[from] WriteError),
 }
 
 /// What a rebase does. The user confirms it, then [`apply`] refuses to do something different.
@@ -141,16 +144,13 @@ pub fn apply(project: &ProjectPath, confirmed: &Plan) -> Result<Rebased, Refusal
     return Ok(rebased);
 }
 
-/// Refuses a branch whose commits gitkree cannot write again: it does not sign, and the worktree must
-/// have no change. `onto` is a commit whose files the worktree gets.
+/// Refuses a branch whose commits gitkree cannot write again: its worktree must have no change.
+/// `onto` is a commit whose files the worktree gets.
 pub(crate) fn check_branch(
     repo: &Repository,
     branch: &BranchName,
     onto: Oid,
 ) -> Result<(), Refusal> {
-    if signs(repo) {
-        return Err(Refusal::Signed);
-    }
     if settings::is_in_progress(repo, branch) {
         return Err(Refusal::InProgress("rebase or a bisect"));
     }
@@ -250,7 +250,7 @@ pub(crate) fn pick<'repo>(
         .map_err(Refusal::Git)
         .or_error()?;
     check_index(&index, commit).or_error()?;
-    return write(repo, commit, parent, committer, &mut index).map_err(Refusal::Git);
+    return write(repo, commit, parent, committer, &mut index);
 }
 
 /// Tells what the rebase of a local branch onto the full name of a branch does.
@@ -260,14 +260,6 @@ pub(crate) fn pick<'repo>(
 pub fn plan(project: &ProjectPath, branch: &BranchName, onto: &RefName) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     return make_plan(&repo, branch, onto);
-}
-
-/// True when git signs the commits of this repository.
-pub(crate) fn signs(repo: &Repository) -> bool {
-    return repo
-        .config()
-        .and_then(|config| return config.get_bool("commit.gpgsign"))
-        .unwrap_or(false);
 }
 
 /// Gives the place of the commit to a conflict.
@@ -333,10 +325,6 @@ fn make_plan(repo: &Repository, branch: &BranchName, onto: &RefName) -> Result<P
     let skipped = squash::skipped(repo, &commits, onto_tip);
     let left = commits.get(skipped.len()..).unwrap_or_default();
     let written = summaries(repo, left).map_err(Refusal::Git).or_error()?;
-    // A branch that only moves forward gets no new commit to sign
-    if !written.is_empty() && signs(repo) {
-        return Err(Refusal::Signed);
-    }
     if has_merge(repo, left).map_err(Refusal::Git).or_error()? {
         return Err(Refusal::Merges);
     }
@@ -419,25 +407,24 @@ fn write<'repo>(
     parent: &Commit<'_>,
     committer: &Signature<'_>,
     index: &mut Index,
-) -> Result<Option<Commit<'repo>>, git2::Error> {
-    let tree = repo
-        .find_tree(index.write_tree_to(repo).or_error()?)
-        .or_error()?;
-    let was_empty = commit.parent(0).or_error()?.tree_id() == commit.tree_id();
+) -> Result<Option<Commit<'repo>>, Refusal> {
+    let tree_id = index.write_tree_to(repo).map_err(Refusal::Git).or_error()?;
+    let tree = repo.find_tree(tree_id).map_err(Refusal::Git).or_error()?;
+    let old_parent = commit.parent(0).map_err(Refusal::Git).or_error()?;
+    let was_empty = old_parent.tree_id() == commit.tree_id();
     if tree.id() == parent.tree_id() && !was_empty {
         return Ok(None);
     }
-    let oid = repo
-        .commit(
-            None,
-            &commit.author(),
-            committer,
-            commit.message_raw().or_error()?,
-            &tree,
-            &[parent],
-        )
-        .or_error()?;
-    return repo.find_commit(oid).map(Some);
+    let new = NewCommit {
+        author: &commit.author(),
+        committer,
+        message: commit.message_raw().map_err(Refusal::Git).or_error()?,
+        parent,
+        tree: &tree,
+    }
+    .write(repo)
+    .or_error()?;
+    return Ok(Some(new));
 }
 
 #[cfg(test)]
@@ -456,7 +443,9 @@ mod tests {
         TestFile,
         TestRepository,
         branch_name,
+        is_signed,
         ref_name,
+        sign,
         text_file,
     };
 
@@ -709,6 +698,30 @@ mod tests {
     }
 
     #[test]
+    fn a_signature_goes_on_each_new_commit_or_nothing_changes() {
+        let TestRepository { dir, repo } = diverged();
+        sign(&repo);
+        let mut config = repo.config().unwrap();
+        let key = config.get_string("user.signingkey").unwrap();
+        config.set_str("user.signingkey", "/missing.pub").unwrap();
+        let before = tip(&repo, FEATURE);
+        let error = rebase(&dir, "feature", MAIN).unwrap_err();
+        assert!(
+            matches!(error, Refusal::Write(WriteError::Sign(_))),
+            "{error}"
+        );
+        assert_eq!(tip(&repo, FEATURE), before, "nothing changes");
+        config.set_str("user.signingkey", &key).unwrap();
+        assert_eq!(rebase(&dir, "feature", MAIN).unwrap(), 2);
+        assert_eq!(messages(&repo, FEATURE), ["f2", "f1", "main", "root"]);
+        let last = repo.find_commit(tip(&repo, FEATURE)).unwrap();
+        assert!(is_signed(&repo, last.id()));
+        assert!(is_signed(&repo, last.parent_id(0).unwrap()));
+        assert_eq!(last.author().name().unwrap(), "Ann");
+        assert_eq!(repo.statuses(None).unwrap().len(), 0);
+    }
+
+    #[test]
     fn a_squash_merge_of_the_first_commits_is_skipped() {
         let TestRepository { dir, repo } = squashed();
         let login = tip(&repo, FEATURE);
@@ -795,12 +808,6 @@ mod tests {
         );
         let merge = refused("merge", MAIN);
         assert!(matches!(merge, Refusal::Merges), "{merge}");
-        repo.config()
-            .unwrap()
-            .set_bool("commit.gpgsign", true)
-            .unwrap();
-        let signed = refused("feature", MAIN);
-        assert!(matches!(signed, Refusal::Signed), "{signed}");
     }
 
     #[test]

@@ -20,6 +20,10 @@ use crate::git::{
     OpenError,
 };
 use crate::names::BranchName;
+use crate::new_commit::{
+    NewCommit,
+    WriteError,
+};
 use crate::paths::ProjectPath;
 use crate::rebase::{
     self,
@@ -69,6 +73,8 @@ pub enum Refusal {
     /// The files of the branch would not be the same after the move.
     #[error("the two commits change the same lines")]
     SameLines,
+    #[error(transparent)]
+    Write(#[from] WriteError),
 }
 
 /// A change that the user asked for.
@@ -132,12 +138,15 @@ fn combine<'repo>(
     [author, files, parent]: [&Commit<'_>; 3],
     committer: &Signature<'_>,
     text: &str,
-) -> Result<Commit<'repo>, git2::Error> {
-    let tree = files.tree().or_error()?;
-    let oid = repo
-        .commit(None, &author.author(), committer, text, &tree, &[parent])
-        .or_error()?;
-    return repo.find_commit(oid);
+) -> Result<Commit<'repo>, Refusal> {
+    let new = NewCommit {
+        author: &author.author(),
+        committer,
+        message: text,
+        parent,
+        tree: &files.tree().map_err(Refusal::Git).or_error()?,
+    };
+    return new.write(repo).map_err(Refusal::Write);
 }
 
 /// The commits from `oldest` to `tip`. Each one must have one parent.
@@ -230,9 +239,14 @@ fn revert(repo: &Repository, tip: Oid, commit: Oid, text: &str) -> Result<Oid, R
     }
     let tree = repo.find_tree(tree_id).map_err(Refusal::Git).or_error()?;
     let user = repo.signature().map_err(Refusal::Git).or_error()?;
-    return repo
-        .commit(None, &user, &user, &message, &tree, &[&last])
-        .map_err(Refusal::Git);
+    let new = NewCommit {
+        author: &user,
+        committer: &user,
+        message: &message,
+        parent: &last,
+        tree: &tree,
+    };
+    return Ok(new.write(repo).or_error()?.id());
 }
 
 /// Makes one commit of the commits from `oldest` to `newest`, then writes the next ones again.
@@ -254,9 +268,7 @@ fn squash(
         (Some(first), Some(last)) => (first, last),
     };
     let committer = repo.signature().map_err(Refusal::Git).or_error()?;
-    let combined = combine(repo, [first, last, &base], &committer, &message)
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let combined = combine(repo, [first, last, &base], &committer, &message).or_error()?;
     let rest: Vec<&Commit<'_>> = commits.iter().skip(end.saturating_add(1)).collect();
     return replay(repo, combined, &rest, &committer);
 }
@@ -352,6 +364,8 @@ mod tests {
     use crate::fixture::{
         TestFile,
         branch_name,
+        is_signed,
+        sign,
         text_file,
     };
     use crate::undo;
@@ -398,6 +412,39 @@ mod tests {
         let text = "better  \n\nwhy\n\n".to_owned();
         run(&dir, three, Edit::Message { commit: two, text }).unwrap();
         assert_eq!(messages(&repo), ["three", "better\n\nwhy", "one", "root"]);
+    }
+
+    #[test]
+    fn a_revert_and_a_squash_are_signed() {
+        let History {
+            commits: [one, two, three],
+            dir,
+            repo,
+        } = history();
+        sign(&repo);
+        let revert = Edit::Revert {
+            commit: three,
+            text: "Revert \"three\"".to_owned(),
+        };
+        let reverted = run(&dir, three, revert).unwrap();
+        assert!(is_signed(&repo, reverted) && !is_signed(&repo, three));
+        let squash = Edit::Squash {
+            newest: two,
+            oldest: one,
+            text: "all".to_owned(),
+        };
+        let mut next = repo
+            .find_commit(run(&dir, reverted, squash).unwrap())
+            .unwrap();
+        for message in ["Revert \"three\"", "three", "all"] {
+            assert_eq!(next.message().unwrap().trim_end(), message);
+            assert!(is_signed(&repo, next.id()), "{message}");
+            next = next.parent(0).unwrap();
+        }
+        assert!(
+            !is_signed(&repo, next.id()),
+            "the root is not written again"
+        );
     }
 
     #[test]

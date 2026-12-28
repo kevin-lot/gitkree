@@ -7,6 +7,7 @@ use std::io::{
     BufReader,
     Read as _,
     Seek as _,
+    Write as _,
 };
 use std::process::{
     Command,
@@ -42,7 +43,7 @@ pub(crate) struct Ended {
     pub messages: String,
 }
 
-/// The end of a command that only reads.
+/// The end of a command whose output the app reads.
 pub(crate) struct Read {
     pub is_success: bool,
     /// The errors, and the warnings of ssh.
@@ -87,6 +88,14 @@ pub(crate) fn error_text(messages: &str, default: &str) -> String {
     return words.join(" ");
 }
 
+/// A text as a file, for the input of a command: `git` can end before it reads all of it.
+pub(crate) fn input(text: &str) -> Result<File, io::Error> {
+    let mut file = tempfile::tempfile().or_error()?;
+    file.write_all(text.as_bytes()).or_error()?;
+    file.rewind().or_error()?;
+    return Ok(file);
+}
+
 /// A `git` command that uses the network. The app has no terminal: `git` and `ssh` must fail and not ask.
 pub(crate) fn network_command(repo: &Repository) -> Command {
     let mut network = command(repo);
@@ -106,7 +115,7 @@ pub(crate) fn network_command(repo: &Repository) -> Command {
     return network;
 }
 
-/// Runs a command that only reads. The user does not see it as the last command.
+/// Runs a command whose output the app reads. The user does not see it as the last command.
 pub(crate) fn read(command: &mut Command) -> Result<Read, RunError> {
     // Not a pipe, as in `run_as`
     let output = tempfile::tempfile().map_err(RunError::Output).or_error()?;
@@ -146,6 +155,15 @@ pub(crate) fn run_as(command: &mut Command, words: Option<Vec<String>>) -> Resul
         is_success: status.success(),
         messages: written(messages).or_error()?,
     });
+}
+
+/// A `git` command that can sign. The app has no terminal: a key with a passphrase must fail, or ask in a window.
+pub(crate) fn signing_command(repo: &Repository) -> Command {
+    let mut signing = command(repo);
+    signing
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env_remove("GPG_TTY");
+    return signing;
 }
 
 /// Removes the user and the password of a URL.
