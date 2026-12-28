@@ -32,7 +32,7 @@ number of commits to load, and the folder of the new worktrees.
 ## Drag
 
 Each place that accepts the drop shows what it does. A gray button gives the reason under the pointer. Esc stops the
-drag.
+drag. In the sidebar, a grip under the pointer shows what you can drag.
 
 | Drag | Drop on | Result |
 |---|---|---|
@@ -55,7 +55,7 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 
 | Gesture | Result |
 |---|---|
-| Double-click a branch | The main worktree switches to it. A remote branch gives its local branch. |
+| Double-click a branch of the sidebar | The main worktree switches to it. A remote branch gives its local branch. |
 | Click `↑ 2` or `↓ 5` | A push or a pull. The word under the pointer tells what the click does. |
 | Click `#42` or `PR` | The pull request of the branch in the browser, or the page that creates it. |
 | Click "remove" on the title of the open project | The project leaves the list after a confirmation. Its folder stays. |

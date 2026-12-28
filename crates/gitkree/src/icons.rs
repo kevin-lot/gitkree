@@ -30,6 +30,8 @@ pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
+/// The user can drag the thing after it.
+pub(crate) const GRIP: &str = regular::DOTS_SIX_VERTICAL;
 /// The commits that change the file of a diff.
 pub(crate) const HISTORY: &str = regular::CLOCK_COUNTER_CLOCKWISE;
 pub(crate) const LOCAL_BRANCH: &str = regular::FOLDER;

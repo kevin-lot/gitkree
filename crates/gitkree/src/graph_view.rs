@@ -53,10 +53,7 @@ use gitkree_core::graph::{
     Row,
     edge_mask,
 };
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
+use gitkree_core::names::BranchName;
 use gitkree_core::resolve::Progress;
 
 use gitkree_exit::OrNone as _;
@@ -287,7 +284,7 @@ pub(crate) struct UncommittedRow<'view> {
 }
 
 pub(crate) struct ViewState<'view> {
-    /// What the user asks for: the menu of the commits, a double-click on a branch, or the drop of a commit on a button.
+    /// What the user asks for: the menu of the commits, or the drop of a commit on a button.
     pub action: &'view mut Option<ProjectAction>,
     pub calculated: &'view mut Calculated,
     /// The commits that the user selected together, the last one first. Empty for one commit.
@@ -1010,10 +1007,6 @@ pub(crate) fn show(ui: &mut egui::Ui, snap: &RepoSnapshot, state: ViewState<'_>)
                 let modifiers = list.input(|input| return input.modifiers);
                 click(snap, kind, modifiers, selected, marked);
             }
-            if response.double_clicked() {
-                *action = double_click(&scene, &painter, kind, &response)
-                    .or_else(|| return action.take());
-            }
             *action = row_menu(
                 &response,
                 snap,
@@ -1054,19 +1047,6 @@ fn acted_on(oid: Oid, marked: &[Oid]) -> Vec<Oid> {
         return marked.to_vec();
     }
     return vec![oid];
-}
-
-/// The full name of the branch whose label is at this distance from the left of the row: the first
-/// label. `width` is the width of this label.
-fn branch_at(branches: &[&RefLabel], width: f32, x: f32) -> Option<RefName> {
-    let first = branches.first().or_none()?;
-    if !(0.0..=width).contains(&x) {
-        return None;
-    }
-    match first.kind {
-        RefKind::LocalBranch | RefKind::RemoteBranch => return Some(first.name.clone()),
-        RefKind::Tag => return None,
-    }
 }
 
 /// The outline of a node.
@@ -1121,26 +1101,6 @@ fn current_commit(snap: &RepoSnapshot, selected: Option<&ChangeSet>) -> Option<C
 
 fn dashes(path: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
     return egui::Shape::dashed_line(path, stroke, DASH, DASH_GAP);
-}
-
-/// The switch to the branch of a double-click on its label.
-fn double_click(
-    scene: &Scene<'_>,
-    painter: &egui::Painter,
-    kind: RowKind<'_>,
-    response: &egui::Response,
-) -> Option<ProjectAction> {
-    let clicked_at = response.interact_pointer_pos().or_none()?;
-    match kind {
-        RowKind::Commit(commit) => {
-            let branches = split_refs(&commit.refs, &scene.active_branches).branches;
-            // Under the pointer, all the labels have the width of the widest one
-            let label_w = widest_w(painter, &branches);
-            return branch_at(&branches, label_w, clicked_at.x - response.rect.left())
-                .map(ProjectAction::Switch);
-        }
-        RowKind::Uncommitted(_) => return None,
-    }
 }
 
 /// The start of a text, on one line.
@@ -1535,24 +1495,6 @@ mod tests {
         };
         let actions = window.state_mut().answers();
         assert_eq!(actions, [ProjectAction::Rewrite(expected)]);
-    }
-
-    #[test]
-    fn branch_at_gives_the_full_name_of_the_first_label() {
-        let (local, remote) = (
-            label("refs/heads/main", RefKind::LocalBranch),
-            label("refs/remotes/origin/main", RefKind::RemoteBranch),
-        );
-        assert_eq!(
-            branch_at(&[&local, &remote], 50.0, 10.0),
-            Some(ref_name("refs/heads/main"))
-        );
-        assert_eq!(
-            branch_at(&[&remote], 50.0, 10.0),
-            Some(ref_name("refs/remotes/origin/main"))
-        );
-        assert_eq!(branch_at(&[&local], 50.0, 51.0), None, "after the label");
-        assert_eq!(branch_at(&[], 0.0, 10.0), None, "no branch");
     }
 
     #[test]

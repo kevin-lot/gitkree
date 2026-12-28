@@ -56,6 +56,8 @@ use gitkree_core::paths::{
 pub(crate) const BRANCHES_TITLE: &str = "branches";
 /// The size of the dot of a branch.
 pub(crate) const DOT_R: f32 = 4.0;
+/// The space on each side of a title: its name starts over the dots, under the name of the project.
+pub(crate) const TITLE_GAP: f32 = theme::MEDIUM;
 
 /// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
@@ -66,7 +68,7 @@ const BADGE_GAP: f32 = theme::SMALL;
 /// The word on the right of the thing that the user drags.
 const DRAGGED: &str = "dragged";
 /// The space on the right of a row.
-const END_GAP: f32 = theme::SMALL;
+const END_GAP: f32 = theme::SMALL + theme::TINY;
 /// The color of the word of a force push: it replaces commits.
 const FORCE_COLOR: Color32 = theme::AMBER;
 /// The size of the icon of a warning. It has the same center as the dots.
@@ -81,8 +83,8 @@ const MARK_W: f32 = theme::MEDIUM;
 const MISSING: &str = "folder is missing";
 /// The size of the text of a name.
 const NAME_FONT: f32 = 13.0;
-/// The space before the icon or the dot of a row.
-const NAME_LEFT: f32 = theme::SMALL;
+/// The space before the icon or the dot of a row: the grip shows there.
+const NAME_LEFT: f32 = theme::SMALL + theme::TINY;
 /// The remote whose branches show without its name.
 const ORIGIN: &str = "origin";
 /// The title of the stashes.
@@ -91,8 +93,6 @@ const STASHES_TITLE: &str = "stashes";
 const STASH_BRANCH_MAX: usize = 20;
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
-/// The space on each side of a title: its name starts over the dots, under the name of the project.
-const TITLE_GAP: f32 = theme::MEDIUM;
 
 /// The parts of a name such as `origin/feat/x`.
 pub(crate) struct RemoteParts<'name> {
@@ -263,6 +263,18 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
 /// The color of the dot of a branch, from its last commit. The main branch is gray, as in the graph.
 pub(crate) fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) -> Color32 {
     return tip_color(visuals, snap, tip).unwrap_or_else(|| return visuals.weak_text_color());
+}
+
+/// Shows on the right of a title that the user drags it. Gives the width that the name leaves for it.
+pub(crate) fn dragged_word(ui: &egui::Ui, title: egui::Rect) -> f32 {
+    let shown = ui.painter().text(
+        egui::pos2(title.right() - TITLE_GAP, title.center().y),
+        egui::Align2::RIGHT_CENTER,
+        DRAGGED,
+        egui::FontId::proportional(BADGE_FONT),
+        ui.visuals().weak_text_color(),
+    );
+    return title.right() - shown.left() + BADGE_GAP;
 }
 
 /// The name of the folder of a path, or the full path when it has none.
@@ -613,6 +625,7 @@ fn item_row(
             painter.rect_filled(rect, theme::RADIUS, fill);
         }
     }
+    touched.show_grip(ui, NAME_LEFT);
     let is_marked = touched.is_pointed || matches!(state, RowDrag::Moved);
     let text_color = row_color(visuals, look, is_marked);
     let middle = rect.center().y;
@@ -1241,7 +1254,7 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
     };
 }
 
-/// Lets the user drag the title of a section. Only the pointer shows it: a background is for a thing that a click or a
+/// Lets the user drag the title of a section. Only the pointer and the grip show it: a background is for a thing that a click or a
 /// double-click selects.
 fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, rect: egui::Rect) {
     let id = ui.scope_id().with(("title_drag", &kind));
@@ -1250,15 +1263,11 @@ fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, 
         click: None,
         is_movable: true,
     };
-    drag::start(&zone.interact(ui, rect, id).hint(hint), snap, kind);
+    let touched = zone.interact(ui, rect, id).hint(hint);
+    touched.show_grip(ui, TITLE_GAP);
+    drag::start(&touched, snap, kind);
     if is_moved {
-        ui.painter().text(
-            egui::pos2(rect.right() - TITLE_GAP, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            DRAGGED,
-            egui::FontId::proportional(BADGE_FONT),
-            ui.visuals().weak_text_color(),
-        );
+        dragged_word(ui, rect);
     }
 }
 
