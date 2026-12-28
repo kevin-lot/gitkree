@@ -20,14 +20,14 @@ use gitkree_core::paths::{
     WorktreePath,
 };
 
-pub(crate) struct RemoveDialog {
+pub(crate) struct RemoveWorktreeDialog {
     /// The text on the branch and on the files of the worktree.
     content_text: String,
     folder: WorktreePath,
     project: ProjectPath,
 }
 
-impl RemoveDialog {
+impl RemoveWorktreeDialog {
     pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, folder: WorktreePath) -> Self {
         return Self {
             content_text: content_text(snap, &folder),
@@ -37,10 +37,10 @@ impl RemoveDialog {
     }
 }
 
-impl Content for RemoveDialog {
+impl Content for RemoveWorktreeDialog {
     fn layout(&self) -> Layout {
         return Layout {
-            id: egui::Id::unique("remove"),
+            id: egui::Id::unique("remove_worktree"),
             main: "Remove".to_owned(),
             title: "Remove worktree".to_owned(),
             width: window::WIDTH,

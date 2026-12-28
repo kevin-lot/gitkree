@@ -58,6 +58,7 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 | Double-click a branch | The main worktree switches to it. A remote branch gives its local branch. |
 | Click `↑ 2` or `↓ 5` | A push or a pull. The word under the pointer tells what the click does. |
 | Click `#42` or `PR` | The pull request of the branch in the browser, or the page that creates it. |
+| Click "remove" on the title of the open project | The project leaves the list after a confirmation. Its folder stays. |
 | Click "fetch" | The new commits of all the remotes. |
 | Right-click a commit | Move it, revert it, or reset its branch to it. The files stay, as with `git reset --soft`. |
 | Ctrl+click or Shift+click commits | Select several commits: their common diff, and "Squash" with a right-click. |

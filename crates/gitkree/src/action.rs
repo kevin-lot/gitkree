@@ -32,7 +32,7 @@ pub(crate) enum ProjectAction {
     Pull(PullOrder),
     /// Send the new commits of a branch to its upstream.
     Push(BranchName),
-    /// Remove the project from the list. Its folder stays.
+    /// Ask before the project leaves the list. Its folder stays.
     Remove,
     /// Do a step of a rebase or of a stash that has a conflict.
     Resolve(resolve::Order),
