@@ -56,8 +56,8 @@ use gitkree_core::paths::{
 pub(crate) const BRANCHES_TITLE: &str = "branches";
 /// The size of the dot of a branch.
 pub(crate) const DOT_R: f32 = 4.0;
-/// The space on each side of a title: its name starts over the dots, under the name of the project.
-pub(crate) const TITLE_GAP: f32 = theme::MEDIUM;
+/// The space before a title: its name starts over the dots, under the name of the project. The grip shows there.
+pub(crate) const TITLE_LEFT: f32 = theme::MEDIUM + theme::TINY;
 
 /// The color of the word of a badge under the pointer, such as "pull".
 const ACTION_COLOR: Color32 = theme::BLUE;
@@ -84,7 +84,7 @@ const MISSING: &str = "folder is missing";
 /// The size of the text of a name.
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row: the grip shows there.
-const NAME_LEFT: f32 = theme::SMALL + theme::TINY;
+const NAME_LEFT: f32 = theme::MEDIUM;
 /// The remote whose branches show without its name.
 const ORIGIN: &str = "origin";
 /// The title of the stashes.
@@ -93,6 +93,8 @@ const STASHES_TITLE: &str = "stashes";
 const STASH_BRANCH_MAX: usize = 20;
 /// How strong the background of a drop target is under the pointer.
 const TARGET_STRENGTH: f32 = 0.3;
+/// The space on the right of a title.
+const TITLE_GAP: f32 = theme::MEDIUM;
 
 /// The parts of a name such as `origin/feat/x`.
 pub(crate) struct RemoteParts<'name> {
@@ -606,8 +608,8 @@ fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
     return drag::current(ui.ctx(), snap).is_some_and(|thing| return thing.kind == *kind);
 }
 
-/// Draws one row: the icon, the dot of the branch, the name, and the badges on the right. The name stops before the badges. During
-/// a drag, the name of the drop takes the place of the badges. Under the pointer, "↓ 5" becomes "pull ↓ 5".
+/// Draws one row: the icon, the dot of the branch, the name, and the badges on the right. The name stops before them.
+/// During a drag, the name of the drop takes their place. Under the pointer, "↓ 5" becomes "pull ↓ 5".
 fn item_row(
     ui: &mut egui::Ui,
     look: &RowLook,
@@ -1254,8 +1256,8 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
     };
 }
 
-/// Lets the user drag the title of a section. Only the pointer and the grip show it: a background is for a thing that a click or a
-/// double-click selects.
+/// Lets the user drag the title of a section. Only the pointer and the grip show it: a background is for a thing that a
+/// click or a double-click selects.
 fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, rect: egui::Rect) {
     let id = ui.scope_id().with(("title_drag", &kind));
     let is_moved = is_dragged(ui, snap, &kind);
@@ -1264,7 +1266,7 @@ fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, 
         is_movable: true,
     };
     let touched = zone.interact(ui, rect, id).hint(hint);
-    touched.show_grip(ui, TITLE_GAP);
+    touched.show_grip(ui, TITLE_LEFT);
     drag::start(&touched, snap, kind);
     if is_moved {
         dragged_word(ui, rect);
@@ -1317,7 +1319,7 @@ fn title_name(
 ) -> egui::Response {
     let rect = title.rect;
     let place = rect
-        .with_min_x(rect.left() + TITLE_GAP)
+        .with_min_x(rect.left() + TITLE_LEFT)
         .with_max_x(rect.right() - end);
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let mut line = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(layout));
@@ -1338,7 +1340,7 @@ fn title_place(ui: &mut egui::Ui) -> Title {
 /// The width that the title of a section needs, without the margins of the rows.
 fn title_width(ui: &egui::Ui, name: &str) -> f32 {
     let margins = rows_frame().total_margin().sum().x;
-    return text_width(ui, name, BADGE_FONT) + 2.0 * TITLE_GAP - margins;
+    return text_width(ui, name, BADGE_FONT) + TITLE_LEFT + TITLE_GAP - margins;
 }
 
 /// The tooltip of the distance of a worktree to the main worktree.
@@ -2063,7 +2065,7 @@ mod tests {
             starts.len() == 5 && names.len() == 4,
             "{starts:?} {names:?}"
         );
-        for (column, wanted) in [(starts, TITLE_GAP), (names, TITLE_GAP + MARK_W)] {
+        for (column, wanted) in [(starts, TITLE_LEFT), (names, TITLE_LEFT + MARK_W)] {
             // A letter does not start at the very left of its place
             assert!(
                 column.iter().all(|x| return (x - wanted).abs() < 1.5),

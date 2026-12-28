@@ -12,6 +12,7 @@ use eframe::egui::{
 use egui_kittest::Harness;
 
 use crate::theme;
+use crate::zone::GRIP_DOT;
 
 /// A window that is large enough for a dialog.
 pub(crate) const WINDOW: Vec2 = Vec2::new(800.0, 600.0);
@@ -39,6 +40,9 @@ pub(crate) trait Screen {
 
     /// Moves the pointer with the button down, from a place to a different one, and keeps the button down.
     fn drag(&mut self, from: Pos2, to: Pos2);
+
+    /// Whether the last frame shows the six dots of a grip.
+    fn has_grip(&self) -> bool;
 
     fn has_text(&self, wanted: &str) -> bool {
         return !self.rects(wanted).is_empty();
@@ -120,6 +124,22 @@ impl<State> Screen for Harness<'_, State> {
         self.hover_at(Pos2::new(from.x, from.y + 20.0));
         self.hover_at(to);
         self.run_ok();
+    }
+
+    fn has_grip(&self) -> bool {
+        let dots = self.output().shapes.iter().filter(|clipped| {
+            #[expect(clippy::wildcard_enum_match_arm, reason = "only a dot is a rectangle")]
+            match &clipped.shape {
+                egui::Shape::Rect(dot) => {
+                    let size = dot.rect.size();
+                    return [size.x, size.y]
+                        .iter()
+                        .all(|side| return (side - GRIP_DOT).abs() < 0.01);
+                }
+                _ => return false,
+            }
+        });
+        return dots.count() == 6;
     }
 
     fn move_to(&mut self, pos: Pos2) {
