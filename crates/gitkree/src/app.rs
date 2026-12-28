@@ -2192,6 +2192,8 @@ impl GitkreeApp {
         ui.horizontal(|line| {
             let color = line.visuals().weak_text_color();
             let text = format!("{} Add repository…", icons::ADD);
+            // The icon starts over the names of the projects
+            line.add_space(sidebar::TITLE_LEFT - line.spacing().button_padding.x);
             let add = line.add_enabled(!self.picker.is_open(), button::quiet(&text, color));
             if add.clicked() {
                 self.picker.open();
@@ -4037,8 +4039,9 @@ fn project_header(
     };
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let id = ui.scope_id().with(("name", project));
+    ui.spacing_mut().button_padding.x = sidebar::TITLE_LEFT;
     let touched = zone.button(ui, size, id, button);
-    touched.show_grip(ui, sidebar::TITLE_GAP);
+    touched.show_grip(ui, sidebar::TITLE_LEFT);
     project_order::start(&touched, &title, project);
     return touched.hint(project.to_string()).action;
 }
@@ -6042,7 +6045,7 @@ mod tests {
             let end = name + egui::vec2(0.0, 60.0);
             window.drag(name, end);
             assert_eq!(shown(&window), [false, false, false, true]);
-            assert!(window.has_text(icons::GRIP));
+            assert!(window.has_grip());
             window.release(end);
             window.move_to(name);
             assert_eq!(shown(&window), [is_active, is_active, is_active, false]);
