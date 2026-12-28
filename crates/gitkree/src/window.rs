@@ -58,6 +58,8 @@ pub(crate) enum Answer {
         project: ProjectPath,
         reason: InputError,
     },
+    /// Remove the project from the list.
+    RemoveProject(ProjectPath),
     Run(Request),
     Save(Options),
 }

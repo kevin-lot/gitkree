@@ -22,6 +22,11 @@ impl Projects {
         return self.loaded.get(path);
     }
 
+    /// The name of a project on the screen.
+    pub(crate) fn name(&self, path: &ProjectPath) -> String {
+        return name(path, self.get(path));
+    }
+
     /// Keeps the snapshot or the error of a load.
     pub(crate) fn receive(
         &mut self,
@@ -44,6 +49,22 @@ impl Projects {
     pub(crate) fn start(&mut self, path: ProjectPath) {
         self.loaded.entry(path).or_insert(Loaded::Loading);
     }
+}
+
+/// The name that the snapshot gives, or the folder of a project that has none.
+pub(crate) fn name(
+    path: &ProjectPath,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) -> String {
+    return state.and_then(Loaded::ready).map_or_else(
+        || {
+            return path
+                .as_path()
+                .file_name()
+                .map_or_default(|folder| return folder.to_string_lossy().into_owned());
+        },
+        |snap| return snap.name.clone(),
+    );
 }
 
 #[cfg(test)]

@@ -31,7 +31,8 @@ use crate::options_dialog::{
 };
 use crate::push_dialog::PushDialog;
 use crate::rebase_dialog::RebaseDialog;
-use crate::remove_dialog::RemoveDialog;
+use crate::remove_project_dialog::RemoveProjectDialog;
+use crate::remove_worktree_dialog::RemoveWorktreeDialog;
 use crate::reset_dialog::ResetDialog;
 use crate::rewrite_dialog::RewriteDialog;
 use crate::settings_dialog::{
@@ -63,7 +64,8 @@ pub(crate) enum Dialog {
     Options(Window<OptionsDialog>),
     Push(Window<PushDialog>),
     Rebase(Window<RebaseDialog>),
-    Remove(Window<RemoveDialog>),
+    RemoveProject(Window<RemoveProjectDialog>),
+    RemoveWorktree(Window<RemoveWorktreeDialog>),
     Reset(Window<ResetDialog>),
     Rewrite(Window<RewriteDialog>),
     Setting(Window<SettingsDialog>),
@@ -114,7 +116,9 @@ impl Dialog {
                 return Self::Rebase(Window::new(RebaseDialog::new(project, branch, onto)));
             }
             Topic::RemoveWorktree(folder) => {
-                return Self::Remove(Window::new(RemoveDialog::new(project, snap, folder)));
+                return Self::RemoveWorktree(Window::new(RemoveWorktreeDialog::new(
+                    project, snap, folder,
+                )));
             }
             Topic::Reset(order) => {
                 return Self::Reset(Window::new(ResetDialog::new(project, snap, order)));
@@ -140,7 +144,8 @@ impl Dialog {
             Self::Options(dialog) => return dialog.show(ctx),
             Self::Push(dialog) => return dialog.show(ctx),
             Self::Rebase(dialog) => return dialog.show(ctx),
-            Self::Remove(dialog) => return dialog.show(ctx),
+            Self::RemoveProject(dialog) => return dialog.show(ctx),
+            Self::RemoveWorktree(dialog) => return dialog.show(ctx),
             Self::Reset(dialog) => return dialog.show(ctx),
             Self::Rewrite(dialog) => return dialog.show(ctx),
             Self::Setting(dialog) => return dialog.show(ctx),
@@ -160,7 +165,8 @@ impl Dialog {
             | Self::DropStash(_)
             | Self::Push(_)
             | Self::Rebase(_)
-            | Self::Remove(_)
+            | Self::RemoveProject(_)
+            | Self::RemoveWorktree(_)
             | Self::Reset(_)
             | Self::Rewrite(_)
             | Self::Setting(_)
@@ -520,7 +526,8 @@ mod tests {
             | Dialog::Discard(_)
             | Dialog::DropStash(_)
             | Dialog::Options(_)
-            | Dialog::Remove(_)
+            | Dialog::RemoveProject(_)
+            | Dialog::RemoveWorktree(_)
             | Dialog::Reset(_)
             | Dialog::Rewrite(_)
             | Dialog::Setting(_)

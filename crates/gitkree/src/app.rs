@@ -114,8 +114,12 @@ use crate::options_dialog::{
     OptionsDialog,
 };
 use crate::project_order;
-use crate::projects::Projects;
+use crate::projects::{
+    self,
+    Projects,
+};
 use crate::rebase_dialog::commits_text;
+use crate::remove_project_dialog::RemoveProjectDialog;
 use crate::report::{
     self,
     Report,
@@ -1234,7 +1238,8 @@ impl GitkreeApp {
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
-                | Dialog::Remove(_)
+                | Dialog::RemoveProject(_)
+                | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
@@ -1332,7 +1337,8 @@ impl GitkreeApp {
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
-                | Dialog::Remove(_)
+                | Dialog::RemoveProject(_)
+                | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
@@ -1399,7 +1405,8 @@ impl GitkreeApp {
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
-                | Dialog::Remove(_)
+                | Dialog::RemoveProject(_)
+                | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
@@ -1479,7 +1486,8 @@ impl GitkreeApp {
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
-                | Dialog::Remove(_)
+                | Dialog::RemoveProject(_)
+                | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
                 | Dialog::Setting(_)
@@ -1877,7 +1885,11 @@ impl GitkreeApp {
             ProjectAction::Prune(folder) => self.worker.send(Request::Prune(path, folder)),
             ProjectAction::Pull(order) => self.pull(path, order),
             ProjectAction::Push(branch) => self.push(path, branch),
-            ProjectAction::Remove => self.remove_project(project),
+            // A project with an error has no snapshot, and the user can remove it
+            ProjectAction::Remove => {
+                let dialog = RemoveProjectDialog::new(project, self.projects.name(project));
+                self.dialog = Some(Dialog::RemoveProject(Window::new(dialog)));
+            }
             ProjectAction::Resolve(order) => {
                 self.resolve(path, order);
             }
@@ -2040,6 +2052,7 @@ impl GitkreeApp {
             Some(window::Answer::Refuse { project, reason }) => {
                 self.report(&project, Report::failed(reason.to_string()));
             }
+            Some(window::Answer::RemoveProject(project)) => self.remove_project(&project),
             Some(window::Answer::Run(request)) => {
                 if !self.send_answer(request) {
                     return;
@@ -3975,15 +3988,7 @@ fn project_header(
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
 ) -> Option<ProjectAction> {
-    let title = state.and_then(Loaded::ready).map_or_else(
-        || {
-            return project
-                .as_path()
-                .file_name()
-                .map_or_default(|folder| return folder.to_string_lossy().into_owned());
-        },
-        |snap| return snap.name.clone(),
-    );
+    let title = projects::name(project, state);
     // The same look when it is open: only the frame changes
     let mut text = theme::strong(&title).color(ui.visuals().strong_text_color());
     // The error itself shows only when the project is open
@@ -6287,6 +6292,27 @@ mod tests {
             branch: branch_name(branch),
             remote: remote_name("fork"),
         };
+    }
+
+    #[test]
+    fn remove_asks_before_the_project_leaves_the_list() {
+        let project = ProjectPath::new(SHOP);
+        let mut broken = shop_app(|_| {});
+        // Without a snapshot, the name is the one of the folder
+        broken.receive(Response::Failed(project.clone(), LoadError::NoMainWorktree));
+        for app in [shop_app(|_| {}), broken] {
+            let mut window = window(app);
+            let title = window.center("shop");
+            for (answer, kept) in [("Cancel", vec![project.clone()]), ("Remove", Vec::new())] {
+                window.move_to(title);
+                window.click_text("remove");
+                assert!(window.has_text("gitkree removes shop from the list."));
+                assert_eq!(window.state().data.saved.projects, slice::from_ref(&project));
+                window.click_text(answer);
+                assert!(window.state().data.dialog.is_none());
+                assert_eq!(window.state().data.saved.projects, kept);
+            }
+        }
     }
 
     #[test]
