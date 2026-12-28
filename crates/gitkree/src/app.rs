@@ -6307,7 +6307,10 @@ mod tests {
                 window.move_to(title);
                 window.click_text("remove");
                 assert!(window.has_text("gitkree removes shop from the list."));
-                assert_eq!(window.state().data.saved.projects, slice::from_ref(&project));
+                assert_eq!(
+                    window.state().data.saved.projects,
+                    slice::from_ref(&project)
+                );
                 window.click_text(answer);
                 assert!(window.state().data.dialog.is_none());
                 assert_eq!(window.state().data.saved.projects, kept);
