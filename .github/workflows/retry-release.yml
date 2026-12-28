@@ -1,0 +1,45 @@
+# Runs the failed jobs of a release again when GitHub had no free Mac: it cancels a job that gets no
+# runner in 15 minutes, and has no setting to wait longer. A real error stays for a person.
+# Keys are in alphabetical order, except: `jobs` is the last top-level key.
+
+name: Retry release
+
+on:
+  # This trigger has rights that a pull request of a fork must not get. Here it is safe: the release
+  # runs only on main, and this workflow reads no file of the repository.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    branches: [main]
+    types: [completed]
+    workflows: [Release]
+
+# Each job gets its own permissions.
+permissions: {}
+
+jobs:
+  retry:
+    # 8 attempts at most, thus about 2 hours. A release that a person cancels is not a failure.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt < 8
+    permissions:
+      # Starts the jobs again.
+      actions: write
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        name: Run the jobs without a runner again
+        run: |
+          # True when each job that did not pass is a canceled one that never had a runner.
+          had_no_runner="$(gh api "repos/${GH_REPO}/actions/runs/${RUN}/attempts/${ATTEMPT}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+              | length > 0 and all(.conclusion == "cancelled" and .runner_name == "")')"
+          if [[ "${had_no_runner}" != true ]]; then
+            echo "::notice::A job of the release has an error: a person must look at it."
+            exit 0
+          fi
+          gh run rerun "${RUN}" --failed
+    timeout-minutes: 5

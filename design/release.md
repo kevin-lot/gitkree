@@ -10,6 +10,8 @@ Each commit of `main` becomes a release: see [0069](decision/0069-release-for-ea
 - Linux and macOS have the same files, with the same functions: `lib/linux.sh` and `lib/macos.sh` for the tasks,
   `package-…` and `test-install-…` in `.github/actions` for the release. A change of one can need the same change of the
   other.
+- GitHub cancels a job that gets no Mac in 15 minutes. `retry-release.yml` then runs the failed jobs of the release
+  again, up to 8 attempts, about 2 hours. It does nothing when a job has a real error.
 - `RELEASE_VERSION` gives the version of a release. Without it, the version is `0.0.0`: no file contains the version.
 
 ## Build a package
