@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The app for macOS. mise-tasks/local/package and mise-tasks/local/test-install load this file.
+# The app for macOS: `build_package` and `test_install`, as in linux.sh.
 # The bash of macOS is 3.2: no associative array and no mapfile here.
 
 built_path=target/macos/Gitkree.app
@@ -15,9 +15,9 @@ start_seconds=15
 # The lines of `otool` that are not a library of another source.
 system_lines='^[^[:space:]]|^[[:space:]]+(/System/|/usr/lib/)'
 
-# Builds the app and its zip in dist, with the version <build>.
-build_macos() {
-  local build=$1 version
+# Builds the app and its zip in dist, with the version <build>. The format <format> is always macos.
+build_package() {
+  local build=$2 version
   version=${build%%-*}
   require_apple_silicon
   build_program "$build"
@@ -138,7 +138,7 @@ set_info() {
 }
 
 # Installs the zip of dist, checks the app and starts it. It replaces the installed app.
-test_install_macos() {
+test_install() {
   if [[ -z ${CI:-} ]]; then
     fail "on a Mac, this task runs only in the CI"
   fi

@@ -1,4 +1,5 @@
-# The steps that test-install-deb and test-install-rpm share. The job does the checkout first.
+# The steps of test-install-deb and test-install-rpm, as test-install-macos. The job does the
+# checkout first.
 # Keys are in alphabetical order. Steps keep their execution order.
 description: Install the package from the signed repositories in this container, and check it
 

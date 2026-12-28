@@ -1,126 +1,32 @@
 #!/usr/bin/env bash
 #MISE description="Build a package into dist: deb and rpm in a container (podman), macos on a Mac"
 #USAGE arg "<format>" help="deb (Debian, Ubuntu), macos (Apple Silicon) or rpm (Fedora)" { choices "deb" "macos" "rpm"; }
-# The deb and the RPM come from containers (packaging/container). Their images and a Cargo volume
-# stay, so the next build is fast.
 set -o errexit -o nounset -o pipefail
 
 cd "$(dirname "$0")/../.."
 
 # The version of this build: <version>-<release>. RELEASE_VERSION gives the version of a release.
 build=$(mise-tasks/local/version)
-# The Fedora releases that get an RPM, from mise.toml.
-fedora_releases=${FEDORA_RELEASES:?}
 # The <format> argument, from mise (#USAGE).
 format=${usage_format:?}
-# The files of the release.
-out_path=dist
-# PACKAGE_CACHE=<folder>: keep the Cargo caches in this folder, not in volumes.
-package_cache_path=${PACKAGE_CACHE:-}
-# The Rust version of mise.toml. A new version makes new images.
-rust=$(mise config get --file mise.toml tools.rust.version)
-# The sources of the build, which the containers read.
-sources_path=packaging/sources
 
-# Builds the deb package.
-build_deb() {
-  local image
-  rm --force "$out_path"/*.deb
-  image=$(build_image build-deb BASE="$debian_image" RUST="$rust")
-  build_in deb "$image" build-deb.sh
-}
+# Both files give `build_package`.
+case "$format" in
+deb | rpm)
+  # shellcheck source=mise-tasks/local/lib/linux.sh
+  source mise-tasks/local/lib/linux.sh
+  ;;
+macos)
+  # shellcheck source=mise-tasks/local/lib/macos.sh
+  source mise-tasks/local/lib/macos.sh
+  ;;
+*)
+  echo "Unknown format: $format (deb, macos or rpm)" >&2
+  exit 2
+  ;;
+esac
 
-# Runs packaging/container/<script> in <image>, with the Cargo cache <cache>.
-build_in() {
-  local cache=$1 image=$2 script=$3 volume
-  volume=$(cargo_cache "$cache")
-  podman run --env CARGO_HOME=/cache/cargo --env CARGO_TARGET_DIR=/cache/target \
-    --env GITKREE_BUILD="$build" --rm --volume "$volume:/cache:Z" \
-    --volume "$PWD/$out_path:/dist:Z" --volume "$PWD/packaging:/packaging:Z" "$image" \
-    bash "/packaging/container/$script"
-}
-
-# Builds the package of the format.
-build_packages() {
-  case "$format" in
-  deb)
-    load_images
-    pack_sources
-    build_deb
-    ;;
-  macos)
-    # shellcheck source=mise-tasks/local/lib/macos-app.sh
-    source mise-tasks/local/lib/macos-app.sh
-    build_macos "$build"
-    ;;
-  rpm)
-    load_images
-    pack_sources
-    build_rpm
-    ;;
-  *)
-    echo "Unknown format: $format (deb, macos or rpm)" >&2
-    exit 2
-    ;;
-  esac
-}
-
-# Builds one RPM for each Fedora release: each links to the libraries of its release.
-build_rpm() {
-  local base image release
-  rm --force "$out_path"/*.rpm
-  for release in $fedora_releases; do
-    base=${fedora_image[$release]:-}
-    if [[ -z "$base" ]]; then
-      echo "No pinned image for Fedora $release: add it to packaging/container/build-image.sh" >&2
-      exit 1
-    fi
-    image=$(build_image build-rpm BASE="$base" RUST="$rust")
-    build_in "rpm-$release" "$image" build-rpm.sh
-  done
-}
-
-# Prints the Cargo cache <name>: a folder of PACKAGE_CACHE, else a volume.
-cargo_cache() {
-  local cache_path name=$1
-  if [[ -z $package_cache_path ]]; then
-    echo "gitkree-build-$name"
-    return
-  fi
-  cache_path="$package_cache_path/$name"
-  mkdir --parents "$cache_path"
-  realpath "$cache_path"
-}
-
-# Lists the files of dist.
-list_packages() {
-  # The `ls` of macOS has no long options.
-  # options-check: keep
-  ls -1 "$out_path"
-}
-
-# Gives `build_image`, `$debian_image` and `$fedora_image`. The bash of macOS cannot read them.
-load_images() {
-  # shellcheck source=packaging/container/build-image.sh
-  source packaging/container/build-image.sh
-}
-
-# Packs the working tree, committed or not, without the build outputs: the sources of the build.
-pack_sources() {
-  local version=${build%%-*}
-  echo "Building $build" >&2
-  # The tarballs of other versions go first.
-  rm --force --recursive "$sources_path"
-  mkdir --parents "$out_path" "$sources_path"
-  tar --create --exclude=./.package-cache --exclude=./dist --exclude=./packaging/repo \
-    --exclude="./$sources_path" --exclude=./target --exclude=.git \
-    --file "$sources_path/gitkree-$version.tar.gz" --gzip \
-    --transform "s,^\.,gitkree-$version," .
-}
-
-main() {
-  build_packages
-  list_packages
-}
-
-main "$@"
+build_package "$format" "$build"
+# The `ls` of macOS has no long options.
+# options-check: keep
+ls -1 dist

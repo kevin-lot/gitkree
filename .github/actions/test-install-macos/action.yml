@@ -1,0 +1,22 @@
+# The steps of test-install-macos, as test-install-linux. The job does the checkout first.
+# Keys are in alphabetical order. Steps keep their execution order.
+description: Install the app from its zip on this Mac, and check it
+
+name: Test the install on macOS
+
+runs:
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: dist-macos
+        path: dist
+    # Tasks only: nothing is compiled here.
+    - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      with:
+        install: false
+    - env:
+        MISE_TASK_RUN_AUTO_INSTALL: false
+      name: Install and check
+      run: mise run local:test-install
+      shell: bash
+  using: composite

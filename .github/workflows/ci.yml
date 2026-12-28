@@ -93,55 +93,25 @@ jobs:
       - uses: ./.github/actions/package-linux # zizmor: ignore[self-repository]
         with:
           format: deb
-          name: deb
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
     # A release builds without a cache.
     timeout-minutes: 30
 
-  # The app for macOS. create-release takes its zip with the other `dist-*` artifacts.
+  # create-release takes the zip of the app with the other `dist-*` artifacts.
   package-macos:
     needs: [audit, check]
     # Apple Silicon.
     runs-on: macos-latest
     steps:
-      # A release without the version of create-tag would publish files of version 0.0.0.
-      - if: github.event_name != 'pull_request' && inputs.version == ''
-        name: Stop a release without its version
-        run: |
-          echo "::error::No version: see the outputs of the job create-tag in release.yml."
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - env:
-          # mise.lock has the other tools for Linux only.
-          MISE_ENABLE_TOOLS: rust
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/package-macos # zizmor: ignore[self-repository]
         with:
-          cache: ${{ !inputs.release }}
-      # A release has no cache: its packages come only from its commit.
-      - if: ${{ !inputs.release }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: package-macos-${{ hashFiles('Cargo.lock', 'mise.toml') }}
-          path: |
-            ~/.cargo/git/db
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-            target
-          restore-keys: package-macos-
-      - env:
-          MISE_ENABLE_TOOLS: rust
-          # Only create-tag chooses the version. Empty in a pull request: the version is 0.0.0.
-          RELEASE_VERSION: ${{ inputs.version }}
-        name: Package
-        run: mise run local:package macos
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          if-no-files-found: error
-          name: dist-macos
-          path: dist/*
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
     # A release builds without a cache.
     timeout-minutes: 30
 
@@ -156,7 +126,6 @@ jobs:
       - uses: ./.github/actions/package-linux # zizmor: ignore[self-repository]
         with:
           format: rpm
-          name: rpm
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
     # A release builds without a cache.
@@ -211,18 +180,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist-macos
-          path: dist
-      # Tasks only: nothing is compiled here.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          install: false
-      - env:
-          MISE_TASK_RUN_AUTO_INSTALL: false
-        name: Install and start
-        run: mise run local:test-install
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/test-install-macos # zizmor: ignore[self-repository]
     timeout-minutes: 10
 
   # The packages installed in a clean official image of their distribution, as a user gets them:
