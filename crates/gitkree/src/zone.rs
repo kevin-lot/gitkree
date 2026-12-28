@@ -8,10 +8,18 @@ use eframe::egui::{
     CursorIcon,
 };
 
+use crate::icons;
+use crate::theme;
+
+/// The size of the grip: it stays in the space before a name.
+const GRIP_FONT: f32 = 14.0;
+
 /// What the user does with a zone in a frame.
 pub(crate) struct Touched<A> {
     /// The action of the click.
     pub action: Option<A>,
+    /// The user can drag it.
+    pub is_movable: bool,
     /// The pointer is on a zone that has a click: its background tells it.
     pub is_pointed: bool,
     pub response: egui::Response,
@@ -37,6 +45,25 @@ impl<A> Touched<A> {
             response: self.response.on_hover_text(text),
             ..self
         };
+    }
+
+    /// Shows under the pointer, and during the drag, that the user can drag the zone. The grip is just before the name,
+    /// which starts at this distance from the left of the zone.
+    pub(crate) fn show_grip(&self, ui: &egui::Ui, name_left: f32) {
+        // During the drag of a different thing, the zone is only a place for the drop
+        let is_free =
+            self.response.contains_pointer() && !egui::DragAndDrop::has_any_payload(ui.ctx());
+        if !self.is_movable || !(is_free || self.response.dragged()) {
+            return;
+        }
+        let rect = self.response.rect;
+        ui.painter().text(
+            egui::pos2(rect.left() + name_left - theme::SMALL, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            icons::GRIP,
+            egui::FontId::proportional(GRIP_FONT),
+            ui.visuals().weak_text_color(),
+        );
     }
 }
 
@@ -108,6 +135,7 @@ impl<A> Zone<A> {
     fn touched(self, response: egui::Response) -> Touched<A> {
         let response = response.on_hover_cursor(self.cursor());
         return Touched {
+            is_movable: self.is_movable,
             is_pointed: self.click.is_some() && response.hovered(),
             action: self.click.filter(|_| return response.clicked()),
             response,
@@ -138,11 +166,14 @@ mod tests {
             let mut window = show(WINDOW, (), move |ui, ()| {
                 let zone = Zone { click, is_movable };
                 let touched = zone.interact(ui, PLACE, ui.scope_id().with("zone"));
+                touched.show_grip(ui, theme::MEDIUM);
                 touched.carry(|| return "carried");
                 return touched.action;
             });
             assert_eq!(window.cursor(), CursorIcon::Default);
+            assert!(!window.has_text(icons::GRIP), "only under the pointer");
             window.move_to(PLACE.center());
+            assert_eq!(window.has_text(icons::GRIP), is_movable);
             assert_eq!(window.cursor(), cursor);
             window.click_at(PLACE.center());
             let answers = window.state_mut().answers();
@@ -151,6 +182,7 @@ mod tests {
             let carried = egui::DragAndDrop::payload::<&str>(&window.ctx);
             assert_eq!(carried.is_some(), is_movable);
             assert_eq!(window.cursor() == CursorIcon::Grabbing, is_movable);
+            assert_eq!(window.has_text(icons::GRIP), is_movable, "during the drag");
         }
     }
 }

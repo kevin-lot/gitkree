@@ -16,7 +16,8 @@ become visible.
 - The open project has the button ["fetch"](remotes.md#fetch) on the right of its title. A project with an error has a
   title in the error color.
 - "Add repository…" and the gear are at the top, and stay there when the list scrolls.
-- A drag of the title of a project changes the order of the projects.
+- A drag of the title of a project changes the order of the projects. During the drag, "dragged" takes the place of
+  the buttons of its title.
 - The cursor tells what a place does: a finger for a click, an open hand for a drag alone, an arrow for nothing. Thus
   the title of the open project has an open hand, and its buttons have a finger.
 - The word "remove" shows on the title of the open project under the pointer. A confirmation tells that the project
@@ -65,6 +66,8 @@ A row has a dot, its name, then its counts. In "branches", the icon takes the pl
 
 ### Drag and drop
 The screen tells the result before the drop:
+- A grip shows on the left of each thing that the user can drag, under the pointer and during its drag. "main worktree"
+  and "stashes" have none.
 - Each place that accepts the drop shows the name of the action, from the start of the drag.
 - Buttons show under the branches. For a commit, they show over the graph, in the place of its titles.
 - A button that is off is gray. With the pointer on it, the reason is under the name that follows the pointer.

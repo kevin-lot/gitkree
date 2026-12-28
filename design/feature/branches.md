@@ -10,8 +10,8 @@ Each action gives a [notification](window.md#notifications) with its result, or 
 refusal changes nothing.
 
 ### Switch
-A double-click on a branch, in the sidebar or on its label in the graph, switches the main worktree. A drop on the title
-of a worktree switches this worktree.
+A double-click on a branch in the sidebar switches the main worktree. A drop on the title of a worktree switches this
+worktree. The graph makes no switch.
 
 | Branch | Result |
 |---|---|

@@ -3954,6 +3954,34 @@ fn project_body(
     }
 }
 
+/// Shows the buttons of the open project. "fetch" needs a remote, "add origin" shows when there is no `origin`, and
+/// "remove" shows under the pointer.
+fn project_buttons(
+    line: &mut egui::Ui,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+    is_fetching: bool,
+) -> Option<ProjectAction> {
+    let is_pointed = line.rect_contains_pointer(line.max_rect());
+    let remotes = state
+        .and_then(Loaded::ready)
+        .map(|snap| return &snap.settings.remotes);
+    let has_remote = remotes.is_some_and(|names| return !names.is_empty());
+    let fetch =
+        (has_remote && fetch_button(line, is_fetching)).then(|| return ProjectAction::Fetch);
+    let has_no_origin = remotes.is_some_and(|names| {
+        return !names.iter().any(|name| return name.as_str() == "origin");
+    });
+    let add =
+        (has_no_origin && title_word(line, "add origin", "Give the URL of origin")).then(|| {
+            let topic = Topic::Setting(Field::Origin);
+            return ProjectAction::Open(topic);
+        });
+    let hint = "Remove the project from the list: its folder stays";
+    let remove =
+        (is_pointed && title_word(line, "remove", hint)).then(|| return ProjectAction::Remove);
+    return fetch.or(add).or(remove);
+}
+
 /// Shows the open project on one background: its title, then its items.
 fn project_card(
     ui: &mut egui::Ui,
@@ -4010,12 +4038,13 @@ fn project_header(
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let id = ui.scope_id().with(("name", project));
     let touched = zone.button(ui, size, id, button);
+    touched.show_grip(ui, sidebar::TITLE_GAP);
     project_order::start(&touched, &title, project);
     return touched.hint(project.to_string()).action;
 }
 
-/// Shows the line of a project: its name, and the buttons of the open project. "fetch" needs a remote, "add origin"
-/// shows when there is no `origin`, and "remove" shows under the pointer.
+/// Shows the line of a project: its name, and the buttons of the open project. During its drag, a word takes their
+/// place.
 fn project_title(
     ui: &mut egui::Ui,
     project: &ProjectPath,
@@ -4023,10 +4052,6 @@ fn project_title(
     is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
-    let remotes = state
-        .and_then(Loaded::ready)
-        .filter(|_| return is_active)
-        .map(|snap| return &snap.settings.remotes);
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
     ui.painter()
@@ -4035,25 +4060,15 @@ fn project_title(
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     let action = ui
         .allocate_ui_with_layout(size, layout, |line| {
-            let is_pointed = line.rect_contains_pointer(line.max_rect());
-            let has_remote = remotes.is_some_and(|names| return !names.is_empty());
-            let fetch = (has_remote && fetch_button(line, is_fetching))
-                .then(|| return ProjectAction::Fetch);
-            let has_no_origin = remotes.is_some_and(|names| {
-                return !names.iter().any(|name| return name.as_str() == "origin");
-            });
-            let add = (has_no_origin && title_word(line, "add origin", "Give the URL of origin"))
-                .then(|| {
-                    let topic = Topic::Setting(Field::Origin);
-                    return ProjectAction::Open(topic);
-                });
-            let hint = "Remove the project from the list: its folder stays";
-            let remove = (is_active && is_pointed && title_word(line, "remove", hint))
-                .then(|| return ProjectAction::Remove);
-            return project_header(line, project, state, is_active)
-                .or(fetch)
-                .or(add)
-                .or(remove);
+            if project_order::is_dragged(line.ctx(), project) {
+                let word_w = sidebar::dragged_word(line, rect);
+                line.add_space(word_w);
+                return project_header(line, project, state, is_active);
+            }
+            let button = is_active
+                .then(|| return project_buttons(line, state, is_fetching))
+                .flatten();
+            return project_header(line, project, state, is_active).or(button);
         })
         .inner;
     // Two closed projects have the same background
@@ -4578,8 +4593,8 @@ mod tests {
     }
 
     #[test]
-    fn a_double_click_on_a_branch_switches_to_it() {
-        for place in ["the sidebar", "the graph"] {
+    fn a_double_click_switches_only_in_the_sidebar() {
+        for (place, is_switch) in [("the sidebar", true), ("the graph", false)] {
             // A new window: more clicks in the same one are a triple click
             let mut window = window(shop_app(|_| {}));
             // The sidebar is painted first, and the graph last: the details also show the branch
@@ -4592,7 +4607,7 @@ mod tests {
             let is_asked = is_answered(&window.state().data, |response| {
                 return matches!(response, Response::Switched(project, Err(_)) if project.as_path() == Path::new(SHOP));
             });
-            assert!(is_asked, "{place}");
+            assert_eq!(is_asked, is_switch, "{place}");
         }
     }
 
@@ -6005,6 +6020,33 @@ mod tests {
         open.click_text("remove");
         let actions = open.state_mut().answers();
         assert!(matches!(actions.as_slice(), [ProjectAction::Remove]));
+    }
+
+    #[test]
+    fn project_title_shows_only_dragged_during_its_drag() {
+        let project = ProjectPath::new("/project");
+        let name = egui::pos2(20.0, 20.0);
+        let words = ["fetch", "add origin", "remove", "dragged"];
+        let shown =
+            |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
+                let texts = window.painted();
+                return words.map(|word| {
+                    return texts.iter().any(|found| return found.text.contains(word));
+                });
+            };
+        for is_active in [true, false] {
+            // "fork" is a remote, but there is no origin: the open project has all its words
+            let mut window = title(&project, Some("fork"), is_active, false);
+            window.move_to(name);
+            assert_eq!(shown(&window), [is_active, is_active, is_active, false]);
+            let end = name + egui::vec2(0.0, 60.0);
+            window.drag(name, end);
+            assert_eq!(shown(&window), [false, false, false, true]);
+            assert!(window.has_text(icons::GRIP));
+            window.release(end);
+            window.move_to(name);
+            assert_eq!(shown(&window), [is_active, is_active, is_active, false]);
+        }
     }
 
     #[test]

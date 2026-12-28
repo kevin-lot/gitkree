@@ -48,7 +48,7 @@ pub(crate) const RADIUS_DIALOG: CornerRadius = CornerRadius::same(12);
 pub(crate) const RADIUS_MENU: CornerRadius = CornerRadius::same(4);
 pub(crate) const RED: Color32 = Color32::from_rgb(226, 75, 74);
 /// Around the rows of a section, under its title.
-pub(crate) const ROWS_MARGIN: Margin = Margin::symmetric(8, 4);
+pub(crate) const ROWS_MARGIN: Margin = Margin::same(4);
 /// The height of a row, of a button and of a field.
 pub(crate) const ROW_H: f32 = 28.0;
 /// The space around the content of a section of the sidebar.

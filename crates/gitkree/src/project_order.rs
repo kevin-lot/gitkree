@@ -29,6 +29,12 @@ pub(crate) struct Move {
     pub project: ProjectPath,
 }
 
+/// Whether the user drags this project.
+pub(crate) fn is_dragged(ctx: &egui::Context, project: &ProjectPath) -> bool {
+    return egui::DragAndDrop::payload::<Dragged>(ctx)
+        .is_some_and(|dragged| return dragged.project == *project);
+}
+
 /// Puts a project at a place of the list: the place 0 is before the first project.
 pub(crate) fn move_to(projects: &mut Vec<ProjectPath>, project: &ProjectPath, place: usize) {
     let from = match projects.iter().position(|path| return path == project) {
