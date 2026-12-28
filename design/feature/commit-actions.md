@@ -49,7 +49,7 @@ Nothing changes when:
 - the two commits of a move change the same lines;
 - the worktree has changes that are not committed;
 - the branch moved after the click;
-- `commit.gpgsign` is on: gitkree does not sign.
+- `commit.gpgsign` is on, and git cannot sign a new commit.
 
 ### Undo
 The notification of a rebase, of a cherry-pick, of a reset, of an amend and of the actions of the menu has the button

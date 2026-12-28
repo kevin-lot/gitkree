@@ -448,9 +448,9 @@ fn check_staged(worktree: &WorktreePath) -> Result<(), Refusal> {
     return Err(Refusal::NotStaged(left));
 }
 
-/// The app has no terminal and no editor: a signature must fail, or ask in a window.
+/// The app has no terminal and no editor: git must not ask.
 fn command(repo: &Repository) -> Command {
-    let mut command = git_program::command(repo);
+    let mut command = git_program::signing_command(repo);
     command
         // The errors are in English: `error_text` reads them
         .env("LANGUAGE", "C")
@@ -458,8 +458,6 @@ fn command(repo: &Repository) -> Command {
         .env("GIT_EDITOR", ":")
         .env("GIT_SEQUENCE_EDITOR", ":")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .env_remove("GPG_TTY")
         .stdin(Stdio::null());
     return command;
 }

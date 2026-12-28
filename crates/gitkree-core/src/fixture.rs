@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use git2::{
     Oid,
@@ -80,12 +81,39 @@ pub(crate) fn history() -> TestHistory {
     };
 }
 
+/// True for a commit with a signature of SSH.
+pub(crate) fn is_signed(repo: &Repository, commit: Oid) -> bool {
+    return repo
+        .extract_signature(&commit, None)
+        .is_ok_and(|parts| return parts.0.starts_with(b"-----BEGIN SSH SIGNATURE-----"));
+}
+
 pub(crate) fn ref_name(full: &str) -> RefName {
     return RefName::new(full).unwrap();
 }
 
 pub(crate) fn remote_name(name: &str) -> RemoteName {
     return RemoteName::new(name).unwrap();
+}
+
+/// Signs the next commits of the repository, with a new SSH key in its `.git` folder.
+pub(crate) fn sign(repo: &Repository) {
+    let key = repo.path().join("test-key");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut config = repo.config().unwrap();
+    for (name, value) in [
+        ("commit.gpgsign", "true"),
+        ("gpg.format", "ssh"),
+        ("gpg.ssh.program", "ssh-keygen"),
+        ("user.signingkey", key.to_str().unwrap()),
+    ] {
+        config.set_str(name, value).unwrap();
+    }
 }
 
 pub(crate) fn tag_name(name: &str) -> TagName {

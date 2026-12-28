@@ -78,7 +78,7 @@ Nothing changes after a refusal. The usual reasons:
   IDE, click ⊕ on each one, then click "Continue". "Abort" puts things back. For the other actions, use git.
 - **An operation in progress**: finish the merge, the rebase or the bisect with git.
 - **A branch in two worktrees**: git permits a branch in one worktree only.
-- **A signature**: with `commit.gpgsign`, gitkree does not write commits again. A new commit and an amend are signed.
+- **A signature**: with `commit.gpgsign`, git signs all the new commits, with GPG or SSH. It must find your key.
 - **A sparse checkout, or a filter such as Git LFS**: use git.
 
 The other limits are in [the limits](../design/limits.md).

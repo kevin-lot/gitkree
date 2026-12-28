@@ -7,7 +7,7 @@ A rebase, a cherry-pick, a revert or an apply with a conflict was refused, and n
 same action again in a terminal, only to resolve the conflict. Their IDE already compares the versions well.
 
 ## Decision
-- **The refusal stays the first answer**: the check in memory ([0054](0054-write-the-commits-again-in-memory.md)) finds
+- **The refusal stays the first answer**: the check in memory ([0070](0070-write-and-sign-the-commits-again.md)) finds
   the conflict before a file changes. The user can then start the action anyway.
 - **The app has the steps, not the editor**: the user resolves the files in their IDE, and the app does not open it. To
   stage a file marks it as resolved.

@@ -1,11 +1,6 @@
 //! Commits the staged files of a worktree with the `git` program: it runs the hooks and signs.
 
-use std::fs::File;
-use std::io::{
-    self,
-    Seek as _,
-    Write as _,
-};
+use std::io;
 
 use git2::{
     Oid,
@@ -146,16 +141,8 @@ fn last_commit(repo: &Repository) -> Result<Oid, Refusal> {
     return repo.refname_to_id("HEAD").map_err(Refusal::Git);
 }
 
-/// The message as a file, for the input of `git`.
-fn message_file(message: &str) -> Result<File, io::Error> {
-    let mut file = tempfile::tempfile().or_error()?;
-    file.write_all(message.as_bytes()).or_error()?;
-    file.rewind().or_error()?;
-    return Ok(file);
-}
-
 fn run(repo: &Repository, order: &Order) -> Result<(), Refusal> {
-    let input = message_file(&order.message)
+    let input = git_program::input(&order.message)
         .map_err(Refusal::Message)
         .or_error()?;
     let mut words = vec!["commit"];
@@ -163,14 +150,8 @@ fn run(repo: &Repository, order: &Order) -> Result<(), Refusal> {
         words.push("--amend");
     }
     words.push("--quiet");
-    let mut command = git_program::command(repo);
-    command
-        .args(&words)
-        .arg("--file=-")
-        // The app has no terminal: a key with a passphrase must fail, or ask in a window
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .env_remove("GPG_TTY")
-        .stdin(input);
+    let mut command = git_program::signing_command(repo);
+    command.args(&words).arg("--file=-").stdin(input);
     // The message goes through the input: the user sees it in the command
     words.extend(["--message", &order.message]);
     let shown = words.into_iter().map(str::to_owned).collect();
