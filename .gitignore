@@ -1,7 +1,6 @@
 /target
 # The packages, their sources and their signed repositories (mise run local:package,
-# local:sign-package-repos), and the Cargo cache of the CI
-/.package-cache/
+# local:sign-package-repos)
 /dist/
 /packaging/repo/
 /packaging/sources/

@@ -2,7 +2,6 @@
 
 - [architecture.md](architecture.md)
 - [decision/0001-rust-egui-libgit2.md](decision/0001-rust-egui-libgit2.md)
-- [decision/0002-release-for-each-commit.md](decision/0002-release-for-each-commit.md)
 - [decision/0044-egui-kittest-for-the-tests-of-the-ui.md](decision/0044-egui-kittest-for-the-tests-of-the-ui.md)
 - [decision/0052-run-git-for-the-network-and-the-commit.md](decision/0052-run-git-for-the-network-and-the-commit.md)
 - [decision/0054-write-the-commits-again-in-memory.md](decision/0054-write-the-commits-again-in-memory.md)
@@ -18,6 +17,7 @@
 - [decision/0066-syntect-for-the-colors-of-the-code.md](decision/0066-syntect-for-the-colors-of-the-code.md)
 - [decision/0067-read-the-theme-of-the-system.md](decision/0067-read-the-theme-of-the-system.md)
 - [decision/0068-the-cursor-comes-from-the-action.md](decision/0068-the-cursor-comes-from-the-action.md)
+- [decision/0069-release-for-each-commit.md](decision/0069-release-for-each-commit.md)
 - [feature/branches.md](feature/branches.md)
 - [feature/commit-actions.md](feature/commit-actions.md)
 - [feature/commit-details.md](feature/commit-details.md)

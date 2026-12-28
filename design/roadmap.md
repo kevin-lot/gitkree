@@ -13,6 +13,5 @@ The next steps. A new kind of write in the repository needs a decision record fi
   - No Apple account: the app is not notarized. The cask removes the quarantine, or Gatekeeper stops the app.
   - The cask is in its own repository, `kevin-lot/homebrew-tap`, with one file for each app. In this repository, each
     update of its version would be a commit on `main`, thus a new release.
-  - The CI makes `Gitkree.app` on a macOS runner, installs it and starts it. Each release adds the zip, then writes its
-    version and its checksum in the cask.
-  - To choose first: Apple Silicon only, or Intel too.
+  - Done: each release has the zip of `Gitkree.app`, for Apple Silicon only.
+  - Next: each release writes the version and the checksum of the zip in the cask.

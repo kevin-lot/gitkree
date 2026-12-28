@@ -1,7 +1,7 @@
-# Each commit of main is a release. This workflow gives it a tag, runs the full CI, then creates the
-# GitHub release. A tag or a release made with the token of a workflow starts no other workflow:
-# thus all the steps are here. The last job publishes the signed dnf and apt repositories on GitHub
-# Pages.
+# Each commit of main is a release. This workflow gives it a tag, runs the checks, makes and tests
+# the packages, then creates the GitHub release. A tag or a release made with the token of a
+# workflow starts no other workflow: thus all the steps are here. The last job publishes the signed
+# dnf and apt repositories on GitHub Pages.
 # Keys are in alphabetical order, except: `jobs` is the last top-level key, and a job comes after
 # the jobs in its needs. Steps keep their execution order.
 
@@ -13,6 +13,9 @@ concurrency:
   queue: max
 
 env:
+  # Incremental builds only help a developer.
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
   # Install only the files of mise.lock, with their checksums.
   MISE_LOCKED: "1"
 
@@ -55,21 +58,142 @@ jobs:
         run: mise run generated:hardening:create-tag
     timeout-minutes: 5
 
-  # The same checks and packages as in the pull request, on the tagged commit.
+  # The same checks as in the pull request, on the tagged commit.
   ci:
     needs: create-tag
-    # Without `inherit`, the key of the `signing` environment is empty in sign-package-repos. The
-    # called workflow is in this repository, at the same commit: no other code gets the secrets.
-    secrets: inherit
     # actionlint does not know the form `$/` yet, and this call is always in this repository.
-    uses: ./.github/workflows/ci.yml # zizmor: ignore[secrets-inherit,self-repository]
-    # Only create-tag chooses the version: the packages get it from here.
-    with:
-      release: true
-      version: ${{ needs.create-tag.outputs.version }}
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+
+  # The installable packages, one job for each format. They start after the checks: only
+  # local:check runs the tests. They use no cache: a package comes only from its commit.
+  package-deb:
+    needs: [ci, create-tag]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/package-linux # zizmor: ignore[self-repository]
+        with:
+          format: deb
+          version: ${{ needs.create-tag.outputs.version }}
+    timeout-minutes: 30
+
+  # create-release takes the zip of the app with the other `dist-*` artifacts.
+  package-macos:
+    needs: [ci, create-tag]
+    # Apple Silicon.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/package-macos # zizmor: ignore[self-repository]
+        with:
+          version: ${{ needs.create-tag.outputs.version }}
+    timeout-minutes: 30
+
+  package-rpm:
+    needs: [ci, create-tag]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/package-linux # zizmor: ignore[self-repository]
+        with:
+          format: rpm
+          version: ${{ needs.create-tag.outputs.version }}
+    timeout-minutes: 30
+
+  # Makes the dnf and apt repositories of the packages. The jobs test-install test the same
+  # repositories that publish-package-repos publishes.
+  sign-package-repos:
+    environment: signing
+    needs: [create-tag, package-deb, package-rpm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: dist
+          pattern: dist-*
+      # The tasks only: a container builds the repositories. No cache: this job has the signing key.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+          install: false
+      - env:
+          MISE_TASK_RUN_AUTO_INSTALL: false
+          # The website links the docs of the release tag, from create-tag.
+          RELEASE_VERSION: ${{ needs.create-tag.outputs.version }}
+          REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+        name: Repositories
+        run: mise run local:sign-package-repos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-repos
+          path: packaging/repo
+      # The website that publish-package-repos publishes on GitHub Pages.
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: packaging/repo
+    timeout-minutes: 10
+
+  # The app installed from its zip, and started.
+  test-install-macos:
+    needs: [package-macos]
+    # Apple Silicon.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/test-install-macos # zizmor: ignore[self-repository]
+    timeout-minutes: 10
+
+  # The packages installed in a clean official image of their distribution, as a user gets them:
+  # from the signed repositories, with dnf or apt checking the signatures.
+  test-install-deb:
+    container: docker.io/library/debian:stable@sha256:a32b8984739287d78c4783b0825bdaaad187d157b16a98e0c0c5e5f2675d81fa # 2026-11-23
+    needs: [sign-package-repos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: System packages
+        run: |
+          apt-get --quiet=2 update
+          apt-get --quiet=2 install --yes ca-certificates curl
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/test-install-linux # zizmor: ignore[self-repository]
+    timeout-minutes: 10
+
+  # The newest release of FEDORA_RELEASES in mise.toml.
+  test-install-rpm:
+    container: registry.fedoraproject.org/fedora:45@sha256:e61010c2e5b14f0805903f20f7f91d336c1a9fd9ecd064b9bc0821a4f2e968e3 # 2026-12-03
+    needs: [sign-package-repos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: System packages
+        run: dnf --assumeyes --quiet install curl
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - uses: ./.github/actions/test-install-linux # zizmor: ignore[self-repository]
+    timeout-minutes: 10
 
   create-release:
-    needs: [ci, create-tag]
+    needs: [create-tag, test-install-deb, test-install-macos, test-install-rpm]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -94,7 +218,7 @@ jobs:
         run: mise run generated:hardening:create-release "${TAG}"
     timeout-minutes: 10
 
-  # Publishes the repositories that the CI signed with the real key. This job cannot read the key.
+  # Publishes the repositories that sign-package-repos signed. This job cannot read the key.
   publish-package-repos:
     environment:
       name: github-pages

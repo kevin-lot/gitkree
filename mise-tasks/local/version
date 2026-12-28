@@ -8,8 +8,7 @@ cd "$(dirname "$0")/../.."
 # Gives `require_release_version_form`.
 # shellcheck source=mise-tasks/local/lib/release-version.sh
 source mise-tasks/local/lib/release-version.sh
-# The version of the release, from create-tag through ci.yml. Empty in a pull request and on a
-# computer.
+# The version of the release, from create-tag through release.yml. Empty on a computer.
 release_version=${RELEASE_VERSION:-}
 
 # Prints the release field of a build without RELEASE_VERSION. On a full clone, a later commit of

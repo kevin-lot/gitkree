@@ -73,11 +73,3 @@ recommends = """\
 libegl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, \
 libxkbcommon0, libxkbcommon-x11-0, xdg-utils"""
 section = "vcs"
-
-# The app for macOS (cargo install cargo-packager --locked; cargo packager --release)
-[package.metadata.packager]
-before-packaging-command = "cargo build --release"
-category = "DeveloperTool"
-icons = ["icons/*.png"]
-identifier = "me.kevinlot.gitkree"
-product-name = "Gitkree"
