@@ -3,12 +3,10 @@
 
 use std::mem;
 
-use eframe::egui::{
-    self,
-    Pos2,
-    Rect,
-    Vec2,
-};
+use eframe::egui;
+use eframe::egui::Pos2;
+use eframe::egui::Rect;
+use eframe::egui::Vec2;
 use egui_kittest::Harness;
 
 use crate::theme;

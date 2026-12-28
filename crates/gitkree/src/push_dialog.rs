@@ -1,27 +1,21 @@
 //! The confirmation of a force push: it tells the commits that the remote loses. It writes nothing: the worker
 //! does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
-use gitkree_core::push::{
-    ForcePlan,
-    Refusal,
-};
+use gitkree_core::push::ForcePlan;
+use gitkree_core::push::Refusal;
 
 use crate::planned::Planned;
 use crate::rebase_dialog::commits_text;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 use gitkree_core::paths::ProjectPath;
 
@@ -110,10 +104,8 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        remote_name,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::remote_name;
 
     fn plan() -> ForcePlan {
         return ForcePlan {

@@ -1,26 +1,20 @@
 //! The dialog of a new tag: its name, and the remote that gets it. It writes nothing: the worker does it.
 
 use crate::name_field::NameField;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    InputError,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::InputError;
+use crate::window::Layout;
 use crate::worker::Request;
 use eframe::egui;
 use git2::Oid;
-use gitkree_core::git::{
-    self,
-    RepoSnapshot,
-};
-use gitkree_core::names::{
-    RemoteName,
-    TagName,
-};
+use gitkree_core::git;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::names::RemoteName;
+use gitkree_core::names::TagName;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::tag::Order;
 
@@ -99,11 +93,9 @@ mod tests {
     use gitkree_core::names::InvalidName;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        oid,
-        remote_name,
-        snapshot,
-    };
+    use crate::commit_menu::tests::oid;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::snapshot;
 
     #[test]
     fn order_needs_a_name() {

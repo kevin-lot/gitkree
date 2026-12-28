@@ -1,16 +1,12 @@
 //! A commit on one line: the color of its branch, its title, then some texts on the right.
 
-use eframe::egui::{
-    self,
-    Color32,
-    FontId,
-    Rect,
-    RichText,
-};
-use gitkree_core::git::{
-    CommitRow,
-    RepoSnapshot,
-};
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::FontId;
+use eframe::egui::Rect;
+use eframe::egui::RichText;
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::RepoSnapshot;
 
 use crate::graph_view::branch_color;
 use crate::theme;

@@ -5,64 +5,46 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use eframe::egui;
+use eframe::egui::Align;
+use eframe::egui::Align2;
+use eframe::egui::Color32;
+use eframe::egui::FontId;
+use eframe::egui::Pos2;
+use eframe::egui::Rect;
+use eframe::egui::RichText;
+use eframe::egui::ScrollArea;
+use eframe::egui::Sense;
+use eframe::egui::Vec2;
 use eframe::egui::scroll_area::ScrollAreaOutput;
-use eframe::egui::text::{
-    LayoutJob,
-    TextFormat,
-};
-use eframe::egui::{
-    self,
-    Align,
-    Align2,
-    Color32,
-    FontId,
-    Pos2,
-    Rect,
-    RichText,
-    ScrollArea,
-    Sense,
-    Vec2,
-};
+use eframe::egui::text::LayoutJob;
+use eframe::egui::text::TextFormat;
 use gitkree_core::changes::ChangeKind;
-use gitkree_core::file_diff::{
-    FileDiff,
-    Line,
-    LineKind,
-    TextDiff,
-};
+use gitkree_core::file_diff::FileDiff;
+use gitkree_core::file_diff::Line;
+use gitkree_core::file_diff::LineKind;
+use gitkree_core::file_diff::TextDiff;
 use gitkree_core::file_history::Version;
 use gitkree_core::git::RepoSnapshot;
-use gitkree_core::syntax::{
-    Syntax,
-    Word,
-};
+use gitkree_core::syntax::Syntax;
+use gitkree_core::syntax::Word;
 use gitkree_exit::OrNone as _;
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
+use serde::Serialize;
 
-use crate::blame_column::{
-    self,
-    Column,
-    FileBlame,
-};
-use crate::change_marks::{
-    self,
-    ChangeMarks,
-};
-use crate::diff_rows::{
-    self,
-    LINE_H,
-    LongLines,
-    Rows,
-    Wrap,
-};
+use crate::blame_column;
+use crate::blame_column::Column;
+use crate::blame_column::FileBlame;
+use crate::change_marks;
+use crate::change_marks::ChangeMarks;
+use crate::code_colors;
+use crate::diff_rows;
+use crate::diff_rows::LINE_H;
+use crate::diff_rows::LongLines;
+use crate::diff_rows::Rows;
+use crate::diff_rows::Wrap;
 use crate::ide::LineNumber;
-use crate::{
-    code_colors,
-    theme,
-};
+use crate::theme;
 
 pub(crate) const ADDED: Color32 = Color32::from_rgb(0x5c, 0xb8, 0x5c);
 pub(crate) const DELETED: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
@@ -847,11 +829,9 @@ mod tests {
 
     use super::*;
     use crate::commit_menu;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        paint,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
 
     #[test]
     fn a_click_on_a_mark_shows_its_change_and_a_new_file_has_no_mark() {

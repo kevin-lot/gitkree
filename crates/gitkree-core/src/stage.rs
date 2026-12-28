@@ -3,28 +3,20 @@
 
 use std::path::Path;
 
-use git2::{
-    AttrCheckFlags,
-    AttrValue,
-    ErrorCode,
-    Index,
-    Repository,
-};
+use git2::AttrCheckFlags;
+use git2::AttrValue;
+use git2::ErrorCode;
+use git2::Index;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::changes::{
-    self,
-    ChangedFile,
-    FilesError,
-};
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::paths::{
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::changes;
+use crate::changes::ChangedFile;
+use crate::changes::FilesError;
+use crate::git;
+use crate::git::OpenError;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// What the index gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,10 +241,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::{
-        ChangeKind,
-        WorktreeStatus,
-    };
+    use crate::changes::ChangeKind;
+    use crate::changes::WorktreeStatus;
     use crate::fixture::TestRepository;
 
     #[test]

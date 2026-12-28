@@ -1,26 +1,18 @@
 //! The selection of more than one commit in the graph, and the menu of the selected commits. The menu has the
 //! actions of `main`, then a submenu for each other checked out branch that has the commits.
 
-use eframe::egui::{
-    self,
-    Modifiers,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::Modifiers;
+use eframe::egui::RichText;
 use git2::Oid;
 use gitkree_core::changes::CommitRange;
-use gitkree_core::git::{
-    CommitRow,
-    Item,
-    RepoSnapshot,
-};
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::Item;
+use gitkree_core::git::RepoSnapshot;
 use gitkree_core::names::BranchName;
-use gitkree_core::{
-    reset,
-    rewrite::{
-        self,
-        Edit,
-    },
-};
+use gitkree_core::reset;
+use gitkree_core::rewrite;
+use gitkree_core::rewrite::Edit;
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
@@ -379,31 +371,23 @@ fn squash_action(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use gitkree_core::paths::{
-        GitFolder,
-        ProjectPath,
-        WorktreePath,
-    };
-    use gitkree_core::positions::{
-        CommitIndex,
-        WorktreeIndex,
-    };
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::ProjectPath;
+    use gitkree_core::paths::WorktreePath;
+    use gitkree_core::positions::CommitIndex;
+    use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
-    use gitkree_core::git::{
-        self,
-        ItemKey,
-        ItemKind,
-        WorktreeInfo,
-    };
+    use gitkree_core::git;
+    use gitkree_core::git::ItemKey;
+    use gitkree_core::git::ItemKind;
+    use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph::Layout;
-    use gitkree_core::names::{
-        RefName,
-        RemoteName,
-        TagName,
-        WorktreeName,
-    };
+    use gitkree_core::names::RefName;
+    use gitkree_core::names::RemoteName;
+    use gitkree_core::names::TagName;
+    use gitkree_core::names::WorktreeName;
     use gitkree_core::people::Person;
     use gitkree_core::settings::Settings;
     use gitkree_core::stash::Stash;

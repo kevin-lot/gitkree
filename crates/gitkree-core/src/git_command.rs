@@ -2,64 +2,44 @@
 //! Build an equivalent before the action: the action changes what it reads.
 
 use std::cell::RefCell;
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
-use git2::{
-    BranchType,
-    Oid,
-    Repository,
-};
+use git2::BranchType;
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrNone as _;
 
-use crate::checkout::{
-    self,
-    Start,
-    Target,
-};
-use crate::discard::{
-    self,
-    Effect,
-};
+use crate::checkout;
+use crate::checkout::Start;
+use crate::checkout::Target;
+use crate::discard;
+use crate::discard::Effect;
 use crate::git;
 use crate::git_program::without_password;
-use crate::names::{
-    BranchName,
-    LOCAL_PREFIX,
-    REMOTE_PREFIX,
-    RefName,
-    RemoteName,
-    TAG_PREFIX,
-    Upstream,
-};
-use crate::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::names::BranchName;
+use crate::names::LOCAL_PREFIX;
+use crate::names::REMOTE_PREFIX;
+use crate::names::RefName;
+use crate::names::RemoteName;
+use crate::names::TAG_PREFIX;
+use crate::names::Upstream;
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 use crate::rebase::Plan;
 use crate::reset;
-use crate::rewrite::{
-    self,
-    Edit,
-};
-use crate::settings::{
-    self,
-    Change,
-    UpstreamName,
-};
-use crate::stage::{
-    self,
-    Action,
-    Files,
-};
-use crate::stash::{
-    self,
-    Stash,
-};
+use crate::rewrite;
+use crate::rewrite::Edit;
+use crate::settings;
+use crate::settings::Change;
+use crate::settings::UpstreamName;
+use crate::stage;
+use crate::stage::Action;
+use crate::stage::Files;
+use crate::stash;
+use crate::stash::Stash;
 use crate::tag;
 use crate::undo;
 
@@ -629,15 +609,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::{
-        ChangeKind,
-        ChangedFile,
-    };
-    use crate::fixture::{
-        branch_name,
-        ref_name,
-        tag_name,
-    };
+    use crate::changes::ChangeKind;
+    use crate::changes::ChangedFile;
+    use crate::fixture::branch_name;
+    use crate::fixture::ref_name;
+    use crate::fixture::tag_name;
     use crate::squash::Skipped;
 
     const COMMIT_TEXT: &str = "0101010101010101010101010101010101010101";

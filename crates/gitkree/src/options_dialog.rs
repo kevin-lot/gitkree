@@ -1,41 +1,29 @@
 //! The options of the app, and their dialog.
 
-use eframe::egui::text::{
-    CCursor,
-    CharIndex,
-};
+use eframe::egui;
+use eframe::egui::Button;
+use eframe::egui::RichText;
+use eframe::egui::ThemePreference;
+use eframe::egui::text::CCursor;
+use eframe::egui::text::CharIndex;
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::text_selection::text_cursor_state::byte_index_from_char_index;
-use eframe::egui::{
-    self,
-    Button,
-    RichText,
-    ThemePreference,
-};
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
+use serde::Serialize;
 
 use crate::history_limit::HistoryLimit;
 use crate::name_field::NameField;
-use crate::theme::{
-    self,
-    Choice,
-};
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
-use crate::worktree_pattern::{
-    self,
-    WorktreePattern,
-};
+use crate::theme;
+use crate::theme::Choice;
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
+use crate::worktree_pattern;
+use crate::worktree_pattern::WorktreePattern;
 
 /// The contrasts of the themes: true for the ones with more contrast.
 const CONTRASTS: [ListChoice<bool>; 2] = [
@@ -270,11 +258,9 @@ mod tests {
     use eframe::egui::Key;
 
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        show,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
     use crate::window::Window;
 
     #[test]

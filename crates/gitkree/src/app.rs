@@ -1,15 +1,11 @@
 //! Application state and panels: projects/worktrees, graph, commit details.
 
-use gitkree_core::positions::{
-    RowIndex,
-    WorktreeIndex,
-};
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-    HashMap,
-    HashSet,
-};
+use gitkree_core::positions::RowIndex;
+use gitkree_core::positions::WorktreeIndex;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::iter;
@@ -18,232 +14,156 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use eframe::egui::text::{
-    LayoutJob,
-    TextFormat,
-};
-use eframe::egui::{
-    self,
-    Color32,
-    CursorIcon,
-    Frame,
-    Galley,
-    Margin,
-    Rangef,
-    RichText,
-    Stroke,
-};
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::CursorIcon;
+use eframe::egui::Frame;
+use eframe::egui::Galley;
+use eframe::egui::Margin;
+use eframe::egui::Rangef;
+use eframe::egui::RichText;
+use eframe::egui::Stroke;
+use eframe::egui::text::LayoutJob;
+use eframe::egui::text::TextFormat;
 use git2::Oid;
-use jiff::{
-    Timestamp,
-    tz::TimeZone,
-};
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use serde::Deserialize;
+use serde::Serialize;
 
-use crate::action::{
-    ProjectAction,
-    PullOrder,
-};
-use crate::blame_column::{
-    self,
-    FileBlame,
-};
-use crate::button::{
-    self,
-    CopyText,
-    Hint,
-    Link,
-    WorkButton,
-};
-use crate::commit_form::{
-    Asked,
-    Draft,
-    Last,
-    Place,
-};
+use crate::action::ProjectAction;
+use crate::action::PullOrder;
+use crate::blame_column;
+use crate::blame_column::FileBlame;
+use crate::button;
+use crate::button::CopyText;
+use crate::button::Hint;
+use crate::button::Link;
+use crate::button::WorkButton;
+use crate::commit_form::Asked;
+use crate::commit_form::Draft;
+use crate::commit_form::Last;
+use crate::commit_form::Place;
 use crate::commit_menu;
 use crate::conflict_dialog::Conflict;
 use crate::console;
-use crate::dialog::{
-    Dialog,
-    Topic,
-};
+use crate::dialog::Dialog;
+use crate::dialog::Topic;
 use crate::diff_rows::LongLines;
-use crate::diff_view::{
-    DiffLook,
-    DiffMode,
-    DiffText,
-    Seen,
-};
+use crate::diff_view::DiffLook;
+use crate::diff_view::DiffMode;
+use crate::diff_view::DiffText;
+use crate::diff_view::Seen;
 use crate::drag;
 use crate::drop_zones;
 use crate::folder_picker::FolderPicker;
-use crate::graph_view::{
-    self,
-    ACTIVE,
-    Calculated,
-};
+use crate::graph_view;
+use crate::graph_view::ACTIVE;
+use crate::graph_view::Calculated;
 use crate::history_list::FileHistory;
 use crate::icons;
-use crate::ide::{
-    self,
-    Ide,
-    LineNumber,
-};
-use crate::line_counts::{
-    self,
-    ShownCounts,
-};
+use crate::ide;
+use crate::ide::Ide;
+use crate::ide::LineNumber;
+use crate::line_counts;
+use crate::line_counts::ShownCounts;
 use crate::loaded::Loaded;
-use crate::message_edit::{
-    self,
-    Answer,
-    Follow,
-    MessageEdit,
-    Target,
-};
-use crate::notifications::{
-    Notification,
-    Notifications,
-};
-use crate::options_dialog::{
-    Options,
-    OptionsDialog,
-};
+use crate::message_edit;
+use crate::message_edit::Answer;
+use crate::message_edit::Follow;
+use crate::message_edit::MessageEdit;
+use crate::message_edit::Target;
+use crate::notifications::Notification;
+use crate::notifications::Notifications;
+use crate::options_dialog::Options;
+use crate::options_dialog::OptionsDialog;
 use crate::project_order;
-use crate::projects::{
-    self,
-    Projects,
-};
+use crate::projects;
+use crate::projects::Projects;
 use crate::rebase_dialog::commits_text;
 use crate::remove_project_dialog::RemoveProjectDialog;
-use crate::report::{
-    self,
-    Report,
-};
-use crate::resolve_panel::{
-    Cause,
-    ResolvePanel,
-    Step as ResolveStep,
-};
-use crate::search::{
-    self,
-    Marker,
-    Query,
-    Search,
-    Step,
-};
+use crate::report;
+use crate::report::Report;
+use crate::resolve_panel::Cause;
+use crate::resolve_panel::ResolvePanel;
+use crate::resolve_panel::Step as ResolveStep;
+use crate::search;
+use crate::search::Marker;
+use crate::search::Query;
+use crate::search::Search;
+use crate::search::Step;
 use crate::settings_dialog::Field;
 use crate::side_panel::SidePanel;
 use crate::sidebar;
 use crate::system_theme::SystemTheme;
 use crate::theme;
 use crate::touchpad::Touchpad;
-use crate::window::{
-    self,
-    Window,
-};
-use crate::worker::{
-    Request,
-    Response,
-    SpawnError,
-    Worker,
-};
+use crate::window;
+use crate::window::Window;
+use crate::worker::Request;
+use crate::worker::Response;
+use crate::worker::SpawnError;
+use crate::worker::Worker;
 use crate::zone::Zone;
-use gitkree_core::blame::{
-    self,
-    Blame,
-};
-use gitkree_core::changes::{
-    ChangeKind,
-    ChangeSet,
-    ChangedFile,
-    CommitRange,
-    FilesError,
-    WorktreeStatus,
-};
+use gitkree_core::blame;
+use gitkree_core::blame::Blame;
+use gitkree_core::changes::ChangeKind;
+use gitkree_core::changes::ChangeSet;
+use gitkree_core::changes::ChangedFile;
+use gitkree_core::changes::CommitRange;
+use gitkree_core::changes::FilesError;
+use gitkree_core::changes::WorktreeStatus;
 use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::delete_remote_branch;
 use gitkree_core::discard;
-use gitkree_core::file_diff::{
-    Context,
-    DiffError,
-    FileDiff,
-    View,
-    Whitespace,
-};
-use gitkree_core::file_history::{
-    Start as HistoryStart,
-    Version,
-};
-use gitkree_core::git::{
-    self,
-    CommitRow,
-    Item,
-    LoadError,
-    RepoSnapshot,
-    WorktreeInfo,
-};
+use gitkree_core::file_diff::Context;
+use gitkree_core::file_diff::DiffError;
+use gitkree_core::file_diff::FileDiff;
+use gitkree_core::file_diff::View;
+use gitkree_core::file_diff::Whitespace;
+use gitkree_core::file_history::Start as HistoryStart;
+use gitkree_core::file_history::Version;
+use gitkree_core::git;
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::Item;
+use gitkree_core::git::LoadError;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::git::WorktreeInfo;
 use gitkree_core::git_command::GitCommand;
 use gitkree_core::line_counts::LineCounts;
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
-use gitkree_core::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::RepoFilePath;
+use gitkree_core::paths::WorktreePath;
 use gitkree_core::people::Person;
-use gitkree_core::pick::{
-    self,
-    Picked,
-};
+use gitkree_core::pick;
+use gitkree_core::pick::Picked;
 use gitkree_core::pull;
-use gitkree_core::pull_request::{
-    After,
-    PageUrl,
-    PullRequests,
-    ReadError,
-};
-use gitkree_core::push::{
-    self,
-    ForcePlan,
-};
-use gitkree_core::rebase::{
-    self,
-    Plan,
-    Rebased,
-};
-use gitkree_core::resolve::{
-    self,
-    Outcome,
-};
-use gitkree_core::rewrite::{
-    self,
-    Edit,
-};
-use gitkree_core::stage::{
-    self,
-    Action,
-    Files,
-};
-use gitkree_core::stash::{
-    self,
-    Stash,
-};
+use gitkree_core::pull_request::After;
+use gitkree_core::pull_request::PageUrl;
+use gitkree_core::pull_request::PullRequests;
+use gitkree_core::pull_request::ReadError;
+use gitkree_core::push;
+use gitkree_core::push::ForcePlan;
+use gitkree_core::rebase;
+use gitkree_core::rebase::Plan;
+use gitkree_core::rebase::Rebased;
+use gitkree_core::resolve;
+use gitkree_core::resolve::Outcome;
+use gitkree_core::rewrite;
+use gitkree_core::rewrite::Edit;
+use gitkree_core::stage;
+use gitkree_core::stage::Action;
+use gitkree_core::stage::Files;
+use gitkree_core::stash;
+use gitkree_core::stash::Stash;
 use gitkree_core::syntax::Syntax;
 use gitkree_core::tag;
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
 /// The space for the number of the other co-authors.
 const COUNTER_W: f32 = 40.0;
@@ -4290,24 +4210,18 @@ const fn wrap_hint(lines: LongLines) -> &'static str {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::{
-        GitFolder,
-        RepoFilePath,
-    };
-    use gitkree_core::positions::{
-        ColorIndex,
-        CommitIndex,
-        ItemIndex,
-        RowIndex,
-        WorktreeIndex,
-    };
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::RepoFilePath;
+    use gitkree_core::positions::ColorIndex;
+    use gitkree_core::positions::CommitIndex;
+    use gitkree_core::positions::ItemIndex;
+    use gitkree_core::positions::RowIndex;
+    use gitkree_core::positions::WorktreeIndex;
     use std::path::Path;
     use std::path::PathBuf;
     use std::thread;
-    use std::time::{
-        Duration,
-        Instant,
-    };
+    use std::time::Duration;
+    use std::time::Instant;
 
     use eframe::App as _;
     use eframe::egui::accesskit::Role;
@@ -4315,21 +4229,17 @@ mod tests {
     use egui_kittest::kittest::Queryable as _;
 
     use crate::graph_view::branch_color;
-    use gitkree_core::git::{
-        Divergence,
-        ItemKind,
-        LoadError,
-        RefKind,
-        RefLabel,
-        Uncommitted,
-        WorktreeInfo,
-    };
+    use gitkree_core::git::Divergence;
+    use gitkree_core::git::ItemKind;
+    use gitkree_core::git::LoadError;
+    use gitkree_core::git::RefKind;
+    use gitkree_core::git::RefLabel;
+    use gitkree_core::git::Uncommitted;
+    use gitkree_core::git::WorktreeInfo;
     use gitkree_core::git_command;
     use gitkree_core::graph;
-    use gitkree_core::line_counts::{
-        FileCount,
-        LineCount,
-    };
+    use gitkree_core::line_counts::FileCount;
+    use gitkree_core::line_counts::LineCount;
     use gitkree_core::people::Person;
     use gitkree_core::reset::Order;
     use gitkree_core::settings::Settings;
@@ -4337,36 +4247,28 @@ mod tests {
 
     use std::slice;
 
-    use gitkree_core::resolve::{
-        Operation,
-        Progress,
-    };
+    use gitkree_core::resolve::Operation;
+    use gitkree_core::resolve::Progress;
 
     use super::*;
-    use gitkree_core::file_diff::{
-        Line,
-        LineKind,
-        TextDiff,
-    };
+    use gitkree_core::file_diff::Line;
+    use gitkree_core::file_diff::LineKind;
+    use gitkree_core::file_diff::TextDiff;
     use gitkree_core::pull_request::GitHubRepository;
 
-    use crate::commit_menu::tests::{
-        branch_name,
-        item_key,
-        oid,
-        ref_name,
-        remote_name,
-        stash,
-        tag_name,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::item_key;
+    use crate::commit_menu::tests::oid;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::stash;
+    use crate::commit_menu::tests::tag_name;
     use crate::history_limit::HistoryLimit;
-    use crate::screen::{
-        Screen,
-        Tested,
-        WINDOW,
-        paint,
-        show,
-    };
+    use crate::screen::Screen;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
+    use crate::screen::show;
 
     /// The project of [`shop_app`].
     const SHOP: &str = "/wt/shop";

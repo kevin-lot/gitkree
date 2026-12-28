@@ -2,10 +2,8 @@
 //! knows the project.
 
 use git2::Oid;
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
 use gitkree_core::pull_request::PageUrl;
 use gitkree_core::resolve;
 use gitkree_core::rewrite;

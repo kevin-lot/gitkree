@@ -3,10 +3,8 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gitkree_core::git::{
-    LoadError,
-    RepoSnapshot,
-};
+use gitkree_core::git::LoadError;
+use gitkree_core::git::RepoSnapshot;
 
 use crate::loaded::Loaded;
 use gitkree_core::paths::ProjectPath;

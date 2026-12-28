@@ -2,23 +2,17 @@
 
 use std::env;
 use std::fs::File;
-use std::io::{
-    self,
-    BufReader,
-    Read as _,
-    Seek as _,
-    Write as _,
-};
-use std::process::{
-    Command,
-    Stdio,
-};
+use std::io;
+use std::io::BufReader;
+use std::io::Read as _;
+use std::io::Seek as _;
+use std::io::Write as _;
+use std::process::Command;
+use std::process::Stdio;
 
 use git2::Repository;
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
 use crate::git_command;
 

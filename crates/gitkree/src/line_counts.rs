@@ -3,30 +3,22 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::FontId;
+use eframe::egui::Galley;
+use eframe::egui::TextFormat;
 use eframe::egui::text::LayoutJob;
-use eframe::egui::{
-    self,
-    Color32,
-    FontId,
-    Galley,
-    TextFormat,
-};
-use gitkree_core::changes::{
-    ChangeSet,
-    FilesError,
-};
-use gitkree_core::line_counts::{
-    FileCount,
-    LineCount,
-    LineCounts,
-};
+use gitkree_core::changes::ChangeSet;
+use gitkree_core::changes::FilesError;
+use gitkree_core::line_counts::FileCount;
+use gitkree_core::line_counts::LineCount;
+use gitkree_core::line_counts::LineCounts;
 use gitkree_core::paths::ProjectPath;
 
 use crate::theme;
-use crate::worker::{
-    Request,
-    Worker,
-};
+use crate::worker::Request;
+use crate::worker::Worker;
 
 const FONT: FontId = FontId::proportional(12.0);
 

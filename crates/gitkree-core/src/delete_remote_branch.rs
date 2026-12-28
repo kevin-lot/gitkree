@@ -1,34 +1,24 @@
 //! Deletes a branch of a remote, with the `git` program, after a confirmation: the branch goes away for
 //! all the people who use it.
 
-use std::fmt::{
-    self,
-    Display,
-    Formatter,
-};
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
 
-use git2::{
-    BranchType,
-    ErrorCode,
-    Oid,
-    Repository,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::BranchType;
+use git2::ErrorCode;
+use git2::Oid;
+use git2::Repository;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
 use crate::fetch;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::names::{
-    BranchName,
-    REMOTE_PREFIX,
-    RefName,
-    RemoteName,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::names::BranchName;
+use crate::names::REMOTE_PREFIX;
+use crate::names::RefName;
+use crate::names::RemoteName;
 use crate::paths::ProjectPath;
 use crate::push;
 use crate::settings;
@@ -197,20 +187,16 @@ fn lost(repo: &Repository, target: &Target, tip: Oid) -> Result<usize, git2::Err
 #[cfg(test)]
 mod tests {
 
-    use git2::{
-        Commit,
-        Signature,
-        Time,
-    };
+    use git2::Commit;
+    use git2::Signature;
+    use git2::Time;
     use tempfile::TempDir;
 
     use super::*;
     use crate::fetch;
-    use crate::fixture::{
-        TestRemote,
-        branch_name,
-        remote_name,
-    };
+    use crate::fixture::TestRemote;
+    use crate::fixture::branch_name;
+    use crate::fixture::remote_name;
 
     const FEATURE: &str = "refs/heads/feature";
     const ORIGIN: &str = "origin";

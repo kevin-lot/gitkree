@@ -1,26 +1,20 @@
 //! The confirmation of a soft reset: the branch, the commit, and what happens to the files. It
 //! writes nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
-use gitkree_core::git::{
-    self,
-    RepoSnapshot,
-};
+use eframe::egui;
+use eframe::egui::RichText;
+use gitkree_core::git;
+use gitkree_core::git::RepoSnapshot;
 use gitkree_core::names::BranchName;
 use gitkree_core::reset::Order;
 
 use crate::rebase_dialog::pushed_warning;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 use gitkree_core::paths::ProjectPath;
 
@@ -95,10 +89,8 @@ fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::{
-        GitFolder,
-        WorktreePath,
-    };
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::WorktreePath;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;

@@ -1,24 +1,18 @@
 //! The confirmation of a discard. It writes nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
-use gitkree_core::discard::{
-    Effect,
-    Order,
-};
+use eframe::egui;
+use eframe::egui::RichText;
+use gitkree_core::discard::Effect;
+use gitkree_core::discard::Order;
 use gitkree_core::paths::ProjectPath;
 
 use crate::button::Tone;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 
 pub(crate) struct DiscardDialog {
@@ -99,17 +93,13 @@ const fn texts(effect: Effect) -> Texts {
 
 #[cfg(test)]
 mod tests {
-    use gitkree_core::paths::{
-        RepoFilePath,
-        WorktreePath,
-    };
+    use gitkree_core::paths::RepoFilePath;
+    use gitkree_core::paths::WorktreePath;
 
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        show,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
     use crate::window::Window;
 
     #[test]

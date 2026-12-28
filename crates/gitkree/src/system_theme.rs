@@ -1,32 +1,31 @@
 //! The theme of the system. winit does not read it on Linux: the XDG portal gives it, on D-Bus.
 
+#[cfg(target_os = "linux")]
+use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 #[cfg(target_os = "linux")]
-use std::sync::mpsc::{
-    self,
-    Sender,
-};
+use std::sync::mpsc::Sender;
 #[cfg(target_os = "linux")]
 use std::thread;
 use std::time::Duration;
 
-use eframe::egui::{
-    self,
-    Theme,
-};
+use eframe::egui;
+use eframe::egui::Theme;
 
 #[cfg(target_os = "linux")]
 use gitkree_exit::OrError as _;
 #[cfg(target_os = "linux")]
 use ordered_stream::OrderedStreamExt as _;
 #[cfg(target_os = "linux")]
-use zbus::{
-    Connection,
-    OwnedVariant,
-    Proxy,
-    Structure,
-    Variant,
-};
+use zbus::Connection;
+#[cfg(target_os = "linux")]
+use zbus::OwnedVariant;
+#[cfg(target_os = "linux")]
+use zbus::Proxy;
+#[cfg(target_os = "linux")]
+use zbus::Structure;
+#[cfg(target_os = "linux")]
+use zbus::Variant;
 
 #[cfg(target_os = "linux")]
 use crate::console;

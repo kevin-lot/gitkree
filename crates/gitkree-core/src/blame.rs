@@ -1,28 +1,20 @@
 //! The commit that wrote each line of a file, as `git blame`. It reads all the history of the file: it runs in a
 //! thread of its own.
 
-use git2::{
-    BlameOptions,
-    Oid,
-};
+use git2::BlameOptions;
+use git2::Oid;
 use gitkree_exit::OrError as _;
 
 use crate::changes::FilesError;
-use crate::file_diff::{
-    Line,
-    LineKind,
-};
-use crate::file_history::{
-    self,
-    Start,
-    Version,
-};
+use crate::file_diff::Line;
+use crate::file_diff::LineKind;
+use crate::file_history;
+use crate::file_history::Start;
+use crate::file_history::Version;
 use crate::git;
-use crate::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// Who wrote a line of a diff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,16 +175,12 @@ mod tests {
     use git2::Repository;
 
     use super::*;
-    use crate::changes::{
-        ChangeKind,
-        ChangeSet,
-        ChangedFile,
-    };
-    use crate::file_diff::{
-        self,
-        FileDiff,
-        View,
-    };
+    use crate::changes::ChangeKind;
+    use crate::changes::ChangeSet;
+    use crate::changes::ChangedFile;
+    use crate::file_diff;
+    use crate::file_diff::FileDiff;
+    use crate::file_diff::View;
     use crate::file_history::tests::TestProject;
 
     const TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\n";

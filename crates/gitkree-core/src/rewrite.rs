@@ -1,34 +1,24 @@
 //! Writes the commits of a local branch again, or reverts a commit.
 //! The new commits are made in memory: a conflict changes nothing.
 
-use git2::{
-    Commit,
-    Oid,
-    Repository,
-    Signature,
-    message_prettify,
-};
+use git2::Commit;
+use git2::Oid;
+use git2::Repository;
+use git2::Signature;
+use git2::message_prettify;
 use gitkree_exit::OrError as _;
 
-use crate::branch_move::{
-    self,
-    BranchMove,
-};
+use crate::branch_move;
+use crate::branch_move::BranchMove;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
+use crate::git;
+use crate::git::OpenError;
 use crate::names::BranchName;
-use crate::new_commit::{
-    NewCommit,
-    WriteError,
-};
+use crate::new_commit::NewCommit;
+use crate::new_commit::WriteError;
 use crate::paths::ProjectPath;
-use crate::rebase::{
-    self,
-    Refusal as RebaseRefusal,
-};
+use crate::rebase;
+use crate::rebase::Refusal as RebaseRefusal;
 
 /// What the user changes in the history of a branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -361,13 +351,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestFile,
-        branch_name,
-        is_signed,
-        sign,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::branch_name;
+    use crate::fixture::is_signed;
+    use crate::fixture::sign;
+    use crate::fixture::text_file;
     use crate::undo;
 
     const MAIN: &str = "refs/heads/main";

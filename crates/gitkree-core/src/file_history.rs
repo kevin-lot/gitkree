@@ -1,35 +1,25 @@
 //! The commits that change a file, as `git log --follow` without the copies. It reads the trees of the commits, not
 //! their texts.
 
-use std::collections::{
-    BinaryHeap,
-    HashSet,
-};
-use std::sync::atomic::{
-    AtomicBool,
-    Ordering,
-};
+use std::collections::BinaryHeap;
+use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
-use git2::{
-    Commit,
-    ObjectType,
-    Oid,
-    Repository,
-};
+use git2::Commit;
+use git2::ObjectType;
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::changes::{
-    self,
-    ChangeKind,
-    ChangedFile,
-    CommitRange,
-    FilesError,
-};
+use crate::changes;
+use crate::changes::ChangeKind;
+use crate::changes::ChangedFile;
+use crate::changes::CommitRange;
+use crate::changes::FilesError;
 use crate::git;
-use crate::paths::{
-    ProjectPath,
-    RepoFilePath,
-};
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
 
 /// The file at a commit: where the history starts.
 #[derive(Clone, Debug, PartialEq, Eq)]

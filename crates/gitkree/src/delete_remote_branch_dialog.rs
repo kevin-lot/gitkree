@@ -2,23 +2,19 @@
 //! worker does it.
 
 use eframe::egui;
-use gitkree_core::delete_remote_branch::{
-    Plan,
-    Refusal,
-    Target,
-};
+use gitkree_core::delete_remote_branch::Plan;
+use gitkree_core::delete_remote_branch::Refusal;
+use gitkree_core::delete_remote_branch::Target;
 
 use crate::name_field::NameField;
 use crate::planned::Planned;
 use crate::rebase_dialog::commits_text;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 use gitkree_core::paths::ProjectPath;
 
@@ -120,15 +116,11 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        remote_name,
-    };
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
     use crate::window::Window;
 
     #[test]

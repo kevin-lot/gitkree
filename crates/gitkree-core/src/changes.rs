@@ -5,32 +5,26 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use git2::{
-    Commit,
-    Delta,
-    Diff,
-    DiffFindOptions,
-    DiffOptions,
-    ErrorCode,
-    FileMode,
-    Index,
-    IndexEntryExtendedFlag,
-    Oid,
-    Repository,
-    Tree,
-};
+use git2::Commit;
+use git2::Delta;
+use git2::Diff;
+use git2::DiffFindOptions;
+use git2::DiffOptions;
+use git2::ErrorCode;
+use git2::FileMode;
+use git2::Index;
+use git2::IndexEntryExtendedFlag;
+use git2::Oid;
+use git2::Repository;
+use git2::Tree;
 use gitkree_exit::OrError as _;
 
-use crate::git::{
-    self,
-    OpenError,
-};
+use crate::git;
+use crate::git::OpenError;
 use crate::git_program::RunError;
-use crate::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// The most pairs of an added and a deleted file to compare, as the default of git
 /// (`diff.renameLimit` is 1000 files on each side).
@@ -493,18 +487,14 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use git2::{
-        ResetType,
-        Signature,
-    };
+    use git2::ResetType;
+    use git2::Signature;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestFile,
-        TestRepository,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::TestRepository;
+    use crate::fixture::text_file;
 
     #[test]
     fn a_commit_gives_its_added_deleted_modified_and_renamed_files() {

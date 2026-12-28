@@ -4,19 +4,15 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use git2::{
-    Oid,
-    Repository,
-    Signature,
-};
+use git2::Oid;
+use git2::Repository;
+use git2::Signature;
 use tempfile::TempDir;
 
-use crate::names::{
-    BranchName,
-    RefName,
-    RemoteName,
-    TagName,
-};
+use crate::names::BranchName;
+use crate::names::RefName;
+use crate::names::RemoteName;
+use crate::names::TagName;
 
 /// A file of a commit.
 pub(crate) struct TestFile<'text> {

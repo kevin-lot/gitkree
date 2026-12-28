@@ -3,28 +3,20 @@
 
 use std::collections::BTreeMap;
 
-use git2::{
-    Config,
-    Direction,
-    ErrorCode,
-    Oid,
-    Remote,
-    Repository,
-};
+use git2::Config;
+use git2::Direction;
+use git2::ErrorCode;
+use git2::Oid;
+use git2::Remote;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::git_program::{
-    self,
-    RunError,
-};
-use crate::names::{
-    InvalidName,
-    RemoteName,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::git_program;
+use crate::git_program::RunError;
+use crate::names::InvalidName;
+use crate::names::RemoteName;
 use crate::paths::ProjectPath;
 
 /// Why a fetch fails.
@@ -210,17 +202,13 @@ fn writes_local_branches(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use git2::{
-        Signature,
-        Time,
-    };
+    use git2::Signature;
+    use git2::Time;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestRemote,
-        remote_name,
-    };
+    use crate::fixture::TestRemote;
+    use crate::fixture::remote_name;
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";

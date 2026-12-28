@@ -1,16 +1,12 @@
 //! The pattern of the folder of a new worktree: a path with the names `{branch}` and `{project}`.
 
 use std::env;
-use std::path::{
-    Component,
-    Path,
-    PathBuf,
-};
+use std::path::Component;
+use std::path::Path;
+use std::path::PathBuf;
 
-use gitkree_core::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::WorktreePath;
 use gitkree_exit::OrError as _;
 
 pub(crate) const BRANCH: &str = "{branch}";

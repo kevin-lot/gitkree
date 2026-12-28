@@ -1,26 +1,18 @@
 //! Moves a local branch to a commit, as `git reset --soft`: the index and the files stay.
 //! So no file is lost, and the reflog of the branch keeps the old commit.
 
-use git2::{
-    Oid,
-    Repository,
-};
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::branch_move::{
-    self,
-    BranchMove,
-};
+use crate::branch_move;
+use crate::branch_move::BranchMove;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
+use crate::git;
+use crate::git::OpenError;
 use crate::names::BranchName;
-use crate::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use crate::paths::ProjectPath;
+use crate::paths::WorktreePath;
 
 /// Why a reset is refused.
 #[derive(Debug, thiserror::Error)]
@@ -92,15 +84,11 @@ mod tests {
     use git2::WorktreeAddOptions;
 
     use super::*;
-    use crate::changes::{
-        self,
-        ChangedFile,
-    };
-    use crate::fixture::{
-        TestHistory,
-        branch_name,
-        history,
-    };
+    use crate::changes;
+    use crate::changes::ChangedFile;
+    use crate::fixture::TestHistory;
+    use crate::fixture::branch_name;
+    use crate::fixture::history;
 
     #[test]
     fn a_branch_in_no_worktree_only_moves() {

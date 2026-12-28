@@ -1,79 +1,51 @@
 //! Reads a git repository: its worktrees, its branches and its history.
 //! The worker thread runs it: a read in the render loop would stop the window.
 
-use std::collections::{
-    HashMap,
-    HashSet,
-};
-use std::fmt::{
-    self,
-    Display,
-    Formatter,
-};
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
 use std::hash::BuildHasher;
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::Path;
+use std::path::PathBuf;
 
-use git2::{
-    BranchType,
-    Oid,
-    Reference,
-    Repository,
-    Sort,
-    Worktree,
-    WorktreeLockStatus,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::BranchType;
+use git2::Oid;
+use git2::Reference;
+use git2::Repository;
+use git2::Sort;
+use git2::Worktree;
+use git2::WorktreeLockStatus;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
-use crate::changes::{
-    self,
-    WorktreeStatus,
-};
+use crate::changes;
+use crate::changes::WorktreeStatus;
 use crate::colors;
-use crate::graph::{
-    self,
-    Layout,
-    Node,
-};
-use crate::names::{
-    BranchName,
-    RefName,
-    WorktreeName,
-};
-use crate::paths::{
-    GitFolder,
-    ProjectPath,
-    WorktreePath,
-};
-use crate::people::{
-    self,
-    Person,
-};
-use crate::positions::{
-    ColorIndex,
-    CommitIndex,
-    ItemIndex,
-    RowIndex,
-    WorktreeIndex,
-};
+use crate::graph;
+use crate::graph::Layout;
+use crate::graph::Node;
+use crate::names::BranchName;
+use crate::names::RefName;
+use crate::names::WorktreeName;
+use crate::paths::GitFolder;
+use crate::paths::ProjectPath;
+use crate::paths::WorktreePath;
+use crate::people;
+use crate::people::Person;
+use crate::positions::ColorIndex;
+use crate::positions::CommitIndex;
+use crate::positions::ItemIndex;
+use crate::positions::RowIndex;
+use crate::positions::WorktreeIndex;
 use crate::push;
-use crate::resolve::{
-    self,
-    Progress,
-};
-use crate::settings::{
-    self,
-    Settings,
-};
-use crate::stash::{
-    self,
-    Stash,
-};
+use crate::resolve;
+use crate::resolve::Progress;
+use crate::settings;
+use crate::settings::Settings;
+use crate::stash;
+use crate::stash::Stash;
 
 /// The names of the main branch, after the default branch of `origin`.
 pub(crate) const MAIN_NAMES: [&str; 2] = ["main", "master"];
@@ -1060,14 +1032,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::changes::{
-        ChangeKind,
-        ChangedFile,
-    };
-    use crate::fixture::{
-        branch_name,
-        ref_name,
-    };
+    use crate::changes::ChangeKind;
+    use crate::changes::ChangedFile;
+    use crate::fixture::branch_name;
+    use crate::fixture::ref_name;
     use crate::resolve::Operation;
 
     fn branch(full: &str, tip: u8) -> Branch {

@@ -1,9 +1,7 @@
 //! The colors of the code: the ones of GitHub, from the package `@primer/primitives` 11.10.
 
-use eframe::egui::{
-    Color32,
-    Visuals,
-};
+use eframe::egui::Color32;
+use eframe::egui::Visuals;
 use gitkree_core::syntax::WordKind;
 
 use crate::theme;

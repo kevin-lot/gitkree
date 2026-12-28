@@ -3,54 +3,40 @@
 
 use gitkree_core::positions::WorktreeIndex;
 
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::RichText;
 use eframe::egui::layers::ShapeIdx;
-use eframe::egui::{
-    self,
-    Color32,
-    RichText,
-};
 use git2::Oid;
-use gitkree_core::git::{
-    self,
-    Divergence,
-    Item,
-    ItemKind,
-    RepoSnapshot,
-    WorktreeInfo,
-};
+use gitkree_core::git;
+use gitkree_core::git::Divergence;
+use gitkree_core::git::Item;
+use gitkree_core::git::ItemKind;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::git::WorktreeInfo;
 use gitkree_core::names::BranchName;
-use gitkree_core::pull_request::{
-    PageUrl,
-    PullRequests,
-};
+use gitkree_core::pull_request::PageUrl;
+use gitkree_core::pull_request::PullRequests;
 use gitkree_core::resolve::Progress;
 use gitkree_core::stash::Stash;
 use gitkree_exit::OrNone as _;
 use jiff::Timestamp;
 
-use crate::action::{
-    ProjectAction,
-    PullOrder,
-};
+use crate::action::ProjectAction;
+use crate::action::PullOrder;
 use crate::dialog::Topic;
-use crate::drag::{
-    self,
-    DragKind,
-    Offer,
-};
+use crate::drag;
+use crate::drag::DragKind;
+use crate::drag::Offer;
 use crate::graph_view::branch_color;
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::theme;
 use crate::time_marks;
-use crate::zone::{
-    Touched,
-    Zone,
-};
-use gitkree_core::paths::{
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::zone::Touched;
+use crate::zone::Zone;
+use gitkree_core::paths::RepoFilePath;
+use gitkree_core::paths::WorktreePath;
 
 /// The title of the branches that no worktree has, also the ones of the remotes.
 pub(crate) const BRANCHES_TITLE: &str = "branches";
@@ -1357,14 +1343,10 @@ fn versus_main_hint(divergence: Divergence) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gitkree_core::names::{
-        Upstream,
-        WorktreeName,
-    };
-    use gitkree_core::paths::{
-        GitFolder,
-        ProjectPath,
-    };
+    use gitkree_core::names::Upstream;
+    use gitkree_core::names::WorktreeName;
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::ProjectPath;
     use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
@@ -1372,16 +1354,12 @@ mod tests {
 
     use eframe::egui::CursorIcon;
     use egui_kittest::Harness;
-    use gitkree_core::changes::{
-        ChangeKind,
-        ChangedFile,
-        WorktreeStatus,
-    };
+    use gitkree_core::changes::ChangeKind;
+    use gitkree_core::changes::ChangedFile;
+    use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::graph;
-    use gitkree_core::pull_request::{
-        GitHubRepository,
-        RequestNumber,
-    };
+    use gitkree_core::pull_request::GitHubRepository;
+    use gitkree_core::pull_request::RequestNumber;
     use gitkree_core::settings::Settings;
     use gitkree_core::stash::Order;
 
@@ -1389,20 +1367,16 @@ mod tests {
 
     use super::*;
     use crate::commit_menu;
-    use crate::commit_menu::tests::{
-        branch_name,
-        item_key,
-        ref_name,
-        remote_name,
-        stash,
-    };
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        paint,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::item_key;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::stash;
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
+    use crate::screen::show;
 
     /// The URL of the project of the tests.
     const SHOP_URL: &str = "git@github.com:ann/shop.git";

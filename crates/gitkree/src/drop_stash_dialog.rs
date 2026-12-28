@@ -1,23 +1,17 @@
 //! The confirmation of the deletion of a stash. It writes nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use gitkree_core::paths::ProjectPath;
-use gitkree_core::stash::{
-    Order,
-    Stash,
-};
+use gitkree_core::stash::Order;
+use gitkree_core::stash::Stash;
 
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 
 pub(crate) struct DropStashDialog {

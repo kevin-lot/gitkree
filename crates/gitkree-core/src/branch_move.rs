@@ -1,21 +1,15 @@
 //! Moves a local branch from one commit to another one, with a line in its reflog. A branch that is not at its old
 //! commit any more, or that a different process locks, stays where it is.
 
-use git2::{
-    Oid,
-    Repository,
-    Transaction,
-};
+use git2::Oid;
+use git2::Repository;
+use git2::Transaction;
 use gitkree_exit::OrError as _;
 
-use crate::checkout::{
-    self,
-    SwitchError,
-};
-use crate::git::{
-    self,
-    OpenError,
-};
+use crate::checkout;
+use crate::checkout::SwitchError;
+use crate::git;
+use crate::git::OpenError;
 use crate::names::BranchName;
 use crate::paths::WorktreePath;
 
@@ -104,11 +98,9 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::fixture::{
-        TestHistory,
-        branch_name,
-        history,
-    };
+    use crate::fixture::TestHistory;
+    use crate::fixture::branch_name;
+    use crate::fixture::history;
 
     type Run = fn(&BranchMove<'_>, &Repository) -> Result<(), Refusal>;
 

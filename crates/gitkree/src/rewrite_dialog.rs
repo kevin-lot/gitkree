@@ -3,30 +3,22 @@
 
 use std::mem;
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use git2::Oid;
-use gitkree_core::git::{
-    self,
-    RepoSnapshot,
-};
-use gitkree_core::rewrite::{
-    Edit,
-    Order,
-};
+use gitkree_core::git;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::rewrite::Edit;
+use gitkree_core::rewrite::Order;
 use gitkree_exit::OrNone as _;
 
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
-use crate::window::{
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 use gitkree_core::paths::ProjectPath;
 
@@ -152,16 +144,12 @@ mod tests {
     use egui_kittest::Harness;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        oid,
-        snapshot,
-    };
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::oid;
+    use crate::commit_menu::tests::snapshot;
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::show;
     use crate::window::Window;
 
     #[test]

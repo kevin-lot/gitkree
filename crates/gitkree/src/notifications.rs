@@ -3,20 +3,16 @@
 
 use std::collections::VecDeque;
 
-use eframe::egui::{
-    self,
-    Align2,
-    Frame,
-    Order,
-    ProgressBar,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::Align2;
+use eframe::egui::Frame;
+use eframe::egui::Order;
+use eframe::egui::ProgressBar;
+use eframe::egui::RichText;
 
 use crate::button;
-use crate::report::{
-    Kind,
-    Report,
-};
+use crate::report::Kind;
+use crate::report::Report;
 use crate::theme;
 use crate::worker::Request;
 use gitkree_core::paths::ProjectPath;
@@ -223,12 +219,10 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        show,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
 
     #[test]
     fn an_error_stays_longer_than_an_information() {

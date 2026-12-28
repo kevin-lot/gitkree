@@ -15,44 +15,28 @@ use gitkree_core::git;
 use gitkree_core::git_command;
 use gitkree_core::names::BranchName;
 use gitkree_core::paths::WorktreePath;
-use gitkree_core::pick::{
-    self,
-    Picked,
-};
+use gitkree_core::pick;
+use gitkree_core::pick::Picked;
 use gitkree_core::pull;
-use gitkree_core::push::{
-    self,
-    ForcePlan,
-};
-use gitkree_core::rebase::{
-    Plan,
-    Rebased,
-    Refusal,
-};
-use gitkree_core::reset::{
-    self,
-    Order,
-};
-use gitkree_core::resolve::{
-    self,
-    Moved,
-    Operation,
-    Outcome,
-};
-use gitkree_core::rewrite::{
-    self,
-    Edit,
-};
-use gitkree_core::settings::{
-    Change,
-    WriteError,
-};
-use gitkree_core::{
-    stash,
-    tag,
-    undo,
-    worktree,
-};
+use gitkree_core::push;
+use gitkree_core::push::ForcePlan;
+use gitkree_core::rebase::Plan;
+use gitkree_core::rebase::Rebased;
+use gitkree_core::rebase::Refusal;
+use gitkree_core::reset;
+use gitkree_core::reset::Order;
+use gitkree_core::resolve;
+use gitkree_core::resolve::Moved;
+use gitkree_core::resolve::Operation;
+use gitkree_core::resolve::Outcome;
+use gitkree_core::rewrite;
+use gitkree_core::rewrite::Edit;
+use gitkree_core::settings::Change;
+use gitkree_core::settings::WriteError;
+use gitkree_core::stash;
+use gitkree_core::tag;
+use gitkree_core::undo;
+use gitkree_core::worktree;
 
 pub(crate) enum Kind {
     Error,
@@ -478,13 +462,11 @@ mod tests {
     use gitkree_core::resolve::Progress;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        ref_name,
-        remote_name,
-        stash,
-        tag_name,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::stash;
+    use crate::commit_menu::tests::tag_name;
 
     #[test]
     fn committed_gives_the_last_line_of_a_hook() {

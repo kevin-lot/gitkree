@@ -7,43 +7,33 @@ use std::io;
 use std::iter;
 use std::path::PathBuf;
 
+use git2::Branch;
+use git2::BranchType;
+use git2::CheckoutNotificationType;
+use git2::Commit;
+use git2::Diff;
+use git2::ObjectType;
+use git2::Oid;
+use git2::Repository;
+use git2::RepositoryState;
+use git2::Tree;
+use git2::TreeWalkMode;
+use git2::TreeWalkResult;
+use git2::WorktreeAddOptions;
 use git2::build::CheckoutBuilder;
-use git2::{
-    Branch,
-    BranchType,
-    CheckoutNotificationType,
-    Commit,
-    Diff,
-    ObjectType,
-    Oid,
-    Repository,
-    RepositoryState,
-    Tree,
-    TreeWalkMode,
-    TreeWalkResult,
-    WorktreeAddOptions,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::names::{
-    BranchName,
-    RefName,
-    Upstream,
-    WorktreeName,
-};
-use crate::paths::{
-    self,
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::names::BranchName;
+use crate::names::RefName;
+use crate::names::Upstream;
+use crate::names::WorktreeName;
+use crate::paths;
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// Where a new worktree starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -599,20 +589,16 @@ fn start_target(repo: &Repository, start: &Start) -> Result<Target, SwitchError>
 
 #[cfg(test)]
 mod tests {
-    use git2::{
-        Oid,
-        Signature,
-    };
+    use git2::Oid;
+    use git2::Signature;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestFile,
-        TestRepository,
-        branch_name,
-        ref_name,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::TestRepository;
+    use crate::fixture::branch_name;
+    use crate::fixture::ref_name;
+    use crate::fixture::text_file;
 
     #[test]
     fn a_branch_gets_a_new_worktree_in_the_folder() {

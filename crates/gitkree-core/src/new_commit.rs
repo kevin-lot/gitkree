@@ -2,20 +2,16 @@
 
 use std::io;
 
-use git2::{
-    Commit,
-    Oid,
-    Repository,
-    Signature,
-    Time,
-    Tree,
-};
+use git2::Commit;
+use git2::Oid;
+use git2::Repository;
+use git2::Signature;
+use git2::Time;
+use git2::Tree;
 use gitkree_exit::OrError as _;
 
-use crate::git_program::{
-    self,
-    RunError,
-};
+use crate::git_program;
+use crate::git_program::RunError;
 
 /// Why a commit is not written.
 #[derive(Debug, thiserror::Error)]
@@ -131,12 +127,10 @@ fn signs(repo: &Repository) -> Signing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::{
-        TestHistory,
-        history,
-        is_signed,
-        sign,
-    };
+    use crate::fixture::TestHistory;
+    use crate::fixture::history;
+    use crate::fixture::is_signed;
+    use crate::fixture::sign;
 
     #[test]
     fn a_missing_key_gives_the_message_of_git() {

@@ -1,29 +1,21 @@
 //! Deletes a local branch, as `git branch -D`, after a confirmation: the plan tells the commits that no
 //! other place has.
 
-use git2::{
-    BranchType,
-    Oid,
-    Repository,
-};
+use git2::BranchType;
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
+use crate::git;
+use crate::git::OpenError;
 use crate::names::BranchName;
-use crate::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use crate::paths::ProjectPath;
+use crate::paths::WorktreePath;
 use crate::rebase;
 use crate::settings;
-use crate::squash::{
-    self,
-    Skipped,
-};
+use crate::squash;
+use crate::squash::Skipped;
 
 /// Why a branch stays.
 #[derive(Debug, thiserror::Error)]
@@ -144,22 +136,18 @@ fn unmerged(repo: &Repository, branch: &BranchName, tip: Oid) -> Result<Unmerged
 mod tests {
     use std::fs;
 
+    use git2::Commit;
+    use git2::Signature;
+    use git2::Time;
+    use git2::WorktreeAddOptions;
     use git2::build::CheckoutBuilder;
-    use git2::{
-        Commit,
-        Signature,
-        Time,
-        WorktreeAddOptions,
-    };
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestFile,
-        TestRepository,
-        branch_name,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::TestRepository;
+    use crate::fixture::branch_name;
+    use crate::fixture::text_file;
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";

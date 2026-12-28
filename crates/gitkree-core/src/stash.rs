@@ -5,49 +5,35 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::process::{
-    Command,
-    Stdio,
-};
+use std::process::Command;
+use std::process::Stdio;
 
-use git2::{
-    Commit,
-    Delta,
-    DiffOptions,
-    ErrorCode,
-    Index,
-    ObjectType,
-    Oid,
-    ReflogEntry,
-    Repository,
-    TreeWalkMode,
-    TreeWalkResult,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::Commit;
+use git2::Delta;
+use git2::DiffOptions;
+use git2::ErrorCode;
+use git2::Index;
+use git2::ObjectType;
+use git2::Oid;
+use git2::ReflogEntry;
+use git2::Repository;
+use git2::TreeWalkMode;
+use git2::TreeWalkResult;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
-use crate::changes::{
-    self,
-    FilesError,
-};
+use crate::changes;
+use crate::changes::FilesError;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::git_program::{
-    self,
-    RunError,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::git_program;
+use crate::git_program::RunError;
 use crate::names::BranchName;
-use crate::paths::{
-    self,
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::paths;
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 use crate::rebase;
 use crate::stage;
 
@@ -549,11 +535,9 @@ mod tests {
     use std::slice::from_ref;
 
     use super::*;
-    use crate::fixture::{
-        TestHistory,
-        branch_name,
-        history,
-    };
+    use crate::fixture::TestHistory;
+    use crate::fixture::branch_name;
+    use crate::fixture::history;
     use crate::git_command;
 
     #[test]

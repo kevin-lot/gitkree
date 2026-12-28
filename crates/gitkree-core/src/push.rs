@@ -1,36 +1,24 @@
 //! Pushes a local branch to its upstream, with the `git` program. A branch whose pushed commits
 //! were written again needs a force push, which the user confirms.
 
-use git2::{
-    ErrorCode,
-    Oid,
-    Repository,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::ErrorCode;
+use git2::Oid;
+use git2::Repository;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::git_program::{
-    self,
-    RunError,
-};
-use crate::names::{
-    BranchName,
-    LOCAL_PREFIX,
-    RefName,
-    RemoteName,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::git_program;
+use crate::git_program::RunError;
+use crate::names::BranchName;
+use crate::names::LOCAL_PREFIX;
+use crate::names::RefName;
+use crate::names::RemoteName;
 use crate::paths::ProjectPath;
-use crate::settings::{
-    self,
-    UpstreamRemote,
-};
+use crate::settings;
+use crate::settings::UpstreamRemote;
 
 /// Why a push is refused.
 #[derive(Debug, thiserror::Error)]
@@ -312,22 +300,18 @@ mod tests {
     use std::env;
     use std::fs;
 
-    use git2::{
-        BranchType,
-        Commit,
-        Signature,
-        Time,
-        WorktreeAddOptions,
-    };
+    use git2::BranchType;
+    use git2::Commit;
+    use git2::Signature;
+    use git2::Time;
+    use git2::WorktreeAddOptions;
     use tempfile::TempDir;
 
     use super::*;
     use crate::fetch;
-    use crate::fixture::{
-        TestRemote,
-        branch_name,
-        remote_name,
-    };
+    use crate::fixture::TestRemote;
+    use crate::fixture::branch_name;
+    use crate::fixture::remote_name;
 
     const FEATURE: &str = "refs/heads/feature";
     const ORIGIN: &str = "origin";

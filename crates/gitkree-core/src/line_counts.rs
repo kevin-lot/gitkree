@@ -2,34 +2,26 @@
 //! thread of its own.
 
 use std::collections::HashMap;
-use std::sync::atomic::{
-    AtomicBool,
-    Ordering,
-};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
-use git2::{
-    Delta,
-    Diff,
-    DiffOptions,
-    Patch,
-    Repository,
-};
+use git2::Delta;
+use git2::Diff;
+use git2::DiffOptions;
+use git2::Patch;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::changes::{
-    self,
-    ChangeSet,
-    ChangedFile,
-    CommitRange,
-    FilesError,
-};
+use crate::changes;
+use crate::changes::ChangeSet;
+use crate::changes::ChangedFile;
+use crate::changes::CommitRange;
+use crate::changes::FilesError;
 use crate::file_diff;
 use crate::git;
-use crate::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// What the changes of a file count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,10 +179,8 @@ mod tests {
 
     use super::*;
     use crate::changes::uncommitted_files;
-    use crate::fixture::{
-        TestHistory,
-        history,
-    };
+    use crate::fixture::TestHistory;
+    use crate::fixture::history;
 
     fn commit(test: &TestHistory) -> CommitRange {
         let repo = &test.repo;

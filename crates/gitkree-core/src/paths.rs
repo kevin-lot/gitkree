@@ -1,15 +1,11 @@
 //! The folders and the files that identify something, each kind with its type: the compiler refuses one in the
 //! place of another. A path of git or of the user can be anything: the types check nothing.
 
-use std::fmt::{
-    self,
-    Display,
-    Formatter,
-};
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::path::Path;
+use std::path::PathBuf;
 
 /// A folder where git keeps its data: the common `.git` folder of a project, or the one of a linked
 /// worktree.

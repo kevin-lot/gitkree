@@ -6,10 +6,8 @@ use std::ops::Range;
 
 use gitkree_exit::OrNone as _;
 
-use crate::file_diff::{
-    Line,
-    LineKind,
-};
+use crate::file_diff::Line;
+use crate::file_diff::LineKind;
 
 /// A longer line can be cut: the end of its text is not known.
 const MAX_LINE_BYTES: usize = 2000;
@@ -205,10 +203,8 @@ fn is_shifted(candidates: &[Candidate<'_>], block: &Block) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{
-        Duration,
-        Instant,
-    };
+    use std::time::Duration;
+    use std::time::Instant;
 
     use super::*;
 

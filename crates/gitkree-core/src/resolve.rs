@@ -4,56 +4,36 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::process::{
-    Command,
-    Stdio,
-};
+use std::process::Command;
+use std::process::Stdio;
 use std::slice;
 
-use git2::{
-    Oid,
-    Repository,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::Oid;
+use git2::Repository;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
-use crate::changes::{
-    self,
-    ChangeKind,
-    FilesError,
-};
+use crate::changes;
+use crate::changes::ChangeKind;
+use crate::changes::FilesError;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::git_program::{
-    self,
-    RunError,
-};
-use crate::names::{
-    BranchName,
-    RefName,
-};
-use crate::paths::{
-    self,
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::git_program;
+use crate::git_program::RunError;
+use crate::names::BranchName;
+use crate::names::RefName;
+use crate::paths;
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 use crate::pick;
-use crate::rebase::{
-    self,
-    Plan,
-};
+use crate::rebase;
+use crate::rebase::Plan;
 use crate::sequence::Sequence;
 use crate::squash;
-use crate::stash::{
-    self,
-    Stash,
-};
+use crate::stash;
+use crate::stash::Stash;
 
 /// The characters that can start a comment in a message, as `core.commentChar=auto`.
 const COMMENT_MARKS: [char; 10] = ['#', ';', '@', '!', '$', '%', '^', '&', '|', ':'];
@@ -861,17 +841,13 @@ mod tests {
 
     use super::*;
     use crate::changes::ChangedFile;
-    use crate::fixture::{
-        TestHistory,
-        branch_name,
-        history,
-        ref_name,
-    };
-    use crate::stage::{
-        self,
-        Action,
-        Files,
-    };
+    use crate::fixture::TestHistory;
+    use crate::fixture::branch_name;
+    use crate::fixture::history;
+    use crate::fixture::ref_name;
+    use crate::stage;
+    use crate::stage::Action;
+    use crate::stage::Files;
 
     /// A project whose branch `cart` is in its own worktree. Its second commit of three has a conflict with `main`.
     struct Shop {

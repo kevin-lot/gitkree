@@ -1,21 +1,15 @@
 //! The panel of a rebase or of a stash that has a conflict: it takes the place of the commit form. The user resolves the
 //! files in their IDE.
 
-use eframe::egui::{
-    self,
-    Color32,
-    RichText,
-};
-use gitkree_core::resolve::{
-    Operation,
-    Progress,
-};
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::RichText;
+use gitkree_core::resolve::Operation;
+use gitkree_core::resolve::Progress;
 use gitkree_core::stash::Stash;
 
-use crate::{
-    button,
-    theme,
-};
+use crate::button;
+use crate::theme;
 
 /// What put the conflicts in the files.
 #[derive(Clone, Copy, Debug)]
@@ -166,16 +160,12 @@ mod tests {
     use egui_kittest::Harness;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        stash,
-    };
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::stash;
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
 
     #[test]
     fn a_rebase_continues_only_when_all_is_staged() {

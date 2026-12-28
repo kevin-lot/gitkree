@@ -3,27 +3,19 @@
 
 use std::ops::Range;
 
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::Rangef;
+use eframe::egui::Rect;
+use eframe::egui::ScrollArea;
 use eframe::egui::scroll_area::ScrollAreaOutput;
-use eframe::egui::{
-    self,
-    Color32,
-    Rangef,
-    Rect,
-    ScrollArea,
-};
-use gitkree_core::file_diff::{
-    Line,
-    LineKind,
-};
+use gitkree_core::file_diff::Line;
+use gitkree_core::file_diff::LineKind;
 
-use crate::diff_rows::{
-    self,
-    Rows,
-};
-use crate::diff_view::{
-    ADDED,
-    DELETED,
-};
+use crate::diff_rows;
+use crate::diff_rows::Rows;
+use crate::diff_view::ADDED;
+use crate::diff_view::DELETED;
 use crate::theme;
 
 /// The width of the scroll bar: a mark on each side, and the same space between them.

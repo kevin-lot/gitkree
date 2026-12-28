@@ -2,29 +2,21 @@
 
 use std::mem;
 
-use eframe::egui::{
-    self,
-    Key,
-};
+use eframe::egui;
+use eframe::egui::Key;
 
-use crate::button::{
-    EndButtons,
-    EndChoice,
-    Tone,
-};
+use crate::button::EndButtons;
+use crate::button::EndChoice;
+use crate::button::Tone;
 use crate::options_dialog::Options;
 use crate::theme;
 use crate::worker::Request;
 use gitkree_core::checkout::SwitchError;
-use gitkree_core::names::{
-    InvalidName,
-    InvalidUrl,
-};
+use gitkree_core::names::InvalidName;
+use gitkree_core::names::InvalidUrl;
 use gitkree_core::paths::ProjectPath;
-use gitkree_core::{
-    settings,
-    tag,
-};
+use gitkree_core::settings;
+use gitkree_core::tag;
 
 /// The width of most of the dialogs.
 pub(crate) const WIDTH: f32 = 420.0;
