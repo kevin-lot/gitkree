@@ -3,10 +3,8 @@
 use git2::Oid;
 use gitkree_exit::OrError as _;
 
-use crate::branch_move::{
-    self,
-    BranchMove,
-};
+use crate::branch_move;
+use crate::branch_move::BranchMove;
 use crate::checkout;
 use crate::git;
 use crate::git::OpenError;
@@ -77,11 +75,9 @@ pub fn apply(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
 mod tests {
     use std::fs;
 
+    use git2::Repository;
+    use git2::Signature;
     use git2::build::CheckoutBuilder;
-    use git2::{
-        Repository,
-        Signature,
-    };
     use tempfile::TempDir;
 
     use super::*;

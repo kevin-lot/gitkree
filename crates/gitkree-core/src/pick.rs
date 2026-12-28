@@ -1,27 +1,19 @@
 //! Applies commits on a local branch, as `git cherry-pick`. The new commits are made in memory, as a
 //! rebase: the branch and its files change only when they all apply. A conflict changes nothing.
 
-use git2::{
-    Commit,
-    Oid,
-    Repository,
-};
+use git2::Commit;
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::branch_move::{
-    self,
-    BranchMove,
-};
-use crate::git::{
-    self,
-    OpenError,
-};
+use crate::branch_move;
+use crate::branch_move::BranchMove;
+use crate::git;
+use crate::git::OpenError;
 use crate::names::BranchName;
 use crate::paths::ProjectPath;
-use crate::rebase::{
-    self,
-    Refusal as RebaseRefusal,
-};
+use crate::rebase;
+use crate::rebase::Refusal as RebaseRefusal;
 
 /// Why a cherry-pick is refused.
 #[derive(Debug, thiserror::Error)]
@@ -121,20 +113,16 @@ mod tests {
     use crate::paths::RepoFilePath;
     use std::fs;
 
+    use git2::Signature;
+    use git2::Time;
     use git2::build::CheckoutBuilder;
-    use git2::{
-        Signature,
-        Time,
-    };
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestFile,
-        TestRepository,
-        branch_name,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::TestRepository;
+    use crate::fixture::branch_name;
+    use crate::fixture::text_file;
     use crate::rebase::Stop;
 
     const FEATURE: &str = "refs/heads/feature";

@@ -71,11 +71,9 @@ mod tests {
     use egui_kittest::kittest::Queryable as _;
 
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        show,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
 
     /// The text that the data shows.
     struct Case {

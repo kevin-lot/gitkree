@@ -1,39 +1,27 @@
 //! The history of the file of the diff: the list of the commits that change it, above the diff.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
-use gitkree_core::changes::{
-    ChangeSet,
-    ChangedFile,
-    FilesError,
-};
-use gitkree_core::file_history::{
-    Start,
-    Version,
-};
-use gitkree_core::git::{
-    CommitRow,
-    RepoSnapshot,
-};
+use eframe::egui;
+use eframe::egui::RichText;
+use gitkree_core::changes::ChangeSet;
+use gitkree_core::changes::ChangedFile;
+use gitkree_core::changes::FilesError;
+use gitkree_core::file_history::Start;
+use gitkree_core::file_history::Version;
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::RepoSnapshot;
 use gitkree_core::paths::ProjectPath;
 use gitkree_exit::OrNone as _;
 use jiff::Timestamp;
 
-use crate::graph_view::{
-    self,
-    selected_commit,
-};
+use crate::commit_line;
+use crate::drag;
+use crate::graph_view;
+use crate::graph_view::selected_commit;
 use crate::loaded::Loaded;
 use crate::search::Step;
+use crate::theme;
+use crate::time_marks;
 use crate::zone::Zone;
-use crate::{
-    commit_line,
-    drag,
-    theme,
-    time_marks,
-};
 
 /// The most characters of an author: the title of the commit needs the space.
 const AUTHOR_MAX: usize = 24;

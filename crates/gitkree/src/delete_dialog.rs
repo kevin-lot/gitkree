@@ -1,31 +1,23 @@
 //! The confirmation of the deletion of a branch: it tells the commits that no other place has. It writes
 //! nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use git2::Oid;
-use gitkree_core::delete::{
-    Refusal,
-    Unmerged,
-};
+use gitkree_core::delete::Refusal;
+use gitkree_core::delete::Unmerged;
 use gitkree_core::git;
 use gitkree_core::names::BranchName;
 
 use crate::planned::Planned;
-use crate::rebase_dialog::{
-    changes_places,
-    commits_text,
-};
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::rebase_dialog::changes_places;
+use crate::rebase_dialog::commits_text;
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 use gitkree_core::paths::ProjectPath;
 
@@ -146,11 +138,9 @@ mod tests {
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::screen::{
-        Tested,
-        WINDOW,
-        show,
-    };
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
     use crate::window::Window;
 
     #[test]

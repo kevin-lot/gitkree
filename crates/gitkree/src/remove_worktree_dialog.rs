@@ -1,24 +1,18 @@
 //! The confirmation of the removal of a linked worktree: its folder, and its branch that stays. It
 //! writes nothing: the worker does it.
 
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use gitkree_core::git::RepoSnapshot;
-use gitkree_core::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::WorktreePath;
 
 pub(crate) struct RemoveWorktreeDialog {
     /// The text on the branch and on the files of the worktree.
@@ -84,17 +78,13 @@ fn content_text(snap: &RepoSnapshot, folder: &WorktreePath) -> String {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::{
-        GitFolder,
-        RepoFilePath,
-    };
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::RepoFilePath;
     use std::collections::HashMap;
 
-    use gitkree_core::changes::{
-        ChangeKind,
-        ChangedFile,
-        WorktreeStatus,
-    };
+    use gitkree_core::changes::ChangeKind;
+    use gitkree_core::changes::ChangedFile;
+    use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph;
     use gitkree_core::settings::Settings;

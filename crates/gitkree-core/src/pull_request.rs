@@ -1,35 +1,23 @@
 //! The pull requests of the project on GitHub. `git` gives their numbers with the access of the fetch: no token.
 
 use std::collections::HashMap;
-use std::fmt::{
-    self,
-    Display,
-    Formatter,
-};
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
 use std::num::NonZeroU32;
 
 use git2::Repository;
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
+use serde::Deserialize;
+use serde::Serialize;
 
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::git_program::{
-    self,
-    RunError,
-};
-use crate::names::{
-    BranchName,
-    LOCAL_PREFIX,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::git_program;
+use crate::git_program::RunError;
+use crate::names::BranchName;
+use crate::names::LOCAL_PREFIX;
 use crate::paths::ProjectPath;
 
 /// The servers of GitHub. The one of SSH is for a network that closes the port 22.
@@ -269,10 +257,8 @@ fn percent_encoded(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::{
-        branch_name,
-        history,
-    };
+    use crate::fixture::branch_name;
+    use crate::fixture::history;
 
     const SHOP: &str = "ann/shop";
 

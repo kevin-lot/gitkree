@@ -4,20 +4,14 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use git2::{
-    Oid,
-    Repository,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::Oid;
+use git2::Repository;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
 use crate::git;
-use crate::resolve::{
-    Operation,
-    Progress,
-};
+use crate::resolve::Operation;
+use crate::resolve::Progress;
 use crate::squash;
 
 /// The operations that `git` does with the same files.

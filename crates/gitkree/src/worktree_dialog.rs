@@ -1,39 +1,29 @@
 //! The dialog of a new worktree. A branch asks for the name of the folder, and a commit for the name of the new
 //! branch. It writes nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 
 use git2::Oid;
 use gitkree_core::checkout::Start;
 use gitkree_core::git;
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
 
 use crate::drag::local_name;
 use crate::name_field::NameField;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    InputError,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::InputError;
+use crate::window::Layout;
 use crate::worker::Request;
-use crate::worktree_pattern::{
-    self,
-    WorktreePattern,
-};
-use gitkree_core::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use crate::worktree_pattern;
+use crate::worktree_pattern::WorktreePattern;
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::WorktreePath;
 
 /// What the new worktree has.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,10 +132,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        ref_name,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::ref_name;
 
     #[test]
     fn a_commit_asks_for_the_branch_and_gives_the_folder() {

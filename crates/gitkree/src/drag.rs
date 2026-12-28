@@ -3,45 +3,31 @@
 
 use std::sync::Arc;
 
-use eframe::egui::text::{
-    LayoutJob,
-    TextFormat,
-};
-use eframe::egui::{
-    self,
-    Color32,
-};
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::text::LayoutJob;
+use eframe::egui::text::TextFormat;
 use git2::Oid;
-use gitkree_core::git::{
-    self,
-    Item,
-    RepoSnapshot,
-    WorktreeInfo,
-};
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
-use gitkree_core::stash::{
-    Order,
-    Stash,
-};
+use gitkree_core::git;
+use gitkree_core::git::Item;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::git::WorktreeInfo;
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
+use gitkree_core::stash::Order;
+use gitkree_core::stash::Stash;
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
 use crate::dialog::Topic;
 use crate::project_order;
 use crate::rebase_dialog::commits_text;
-use crate::sidebar::{
-    BRANCHES_TITLE,
-    folder_name,
-};
+use crate::sidebar::BRANCHES_TITLE;
+use crate::sidebar::folder_name;
 use crate::theme;
 use crate::zone::Touched;
-use gitkree_core::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::WorktreePath;
 
 const APPLY_COLOR: Color32 = theme::BLUE;
 /// The most characters of the message of a stash that follows the pointer.
@@ -339,12 +325,10 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        item_key,
-        ref_name,
-        stash,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::item_key;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::stash;
 
     #[test]
     fn a_commit_goes_on_a_local_branch_that_does_not_have_it() {

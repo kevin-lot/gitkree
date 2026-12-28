@@ -4,40 +4,30 @@
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
-use std::sync::atomic::{
-    AtomicBool,
-    Ordering,
-};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::thread;
 
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
-use syntect::parsing::{
-    ParseState,
-    Scope,
-    ScopeStack,
-    SyntaxReference,
-    SyntaxSet,
-};
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
+use syntect::parsing::ParseState;
+use syntect::parsing::Scope;
+use syntect::parsing::ScopeStack;
+use syntect::parsing::SyntaxReference;
+use syntect::parsing::SyntaxSet;
 use two_face::syntax;
 
-use crate::changes::{
-    ChangeSet,
-    ChangedFile,
-};
-use crate::file_diff::{
-    self,
-    Context,
-    DiffError,
-    FileDiff,
-    Line,
-    LineKind,
-    MAX_LINE_CHARS,
-    View,
-    Whitespace,
-};
+use crate::changes::ChangeSet;
+use crate::changes::ChangedFile;
+use crate::file_diff;
+use crate::file_diff::Context;
+use crate::file_diff::DiffError;
+use crate::file_diff::FileDiff;
+use crate::file_diff::Line;
+use crate::file_diff::LineKind;
+use crate::file_diff::MAX_LINE_CHARS;
+use crate::file_diff::View;
+use crate::file_diff::Whitespace;
 use crate::paths::ProjectPath;
 
 static GRAMMARS: LazyLock<SyntaxSet> = LazyLock::new(syntax::extra_newlines);

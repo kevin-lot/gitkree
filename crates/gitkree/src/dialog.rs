@@ -3,56 +3,40 @@
 use eframe::egui;
 use git2::Oid;
 use gitkree_core::delete_remote_branch::Target;
+use gitkree_core::discard;
 use gitkree_core::git::RepoSnapshot;
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
+use gitkree_core::reset;
+use gitkree_core::resolve;
+use gitkree_core::rewrite;
 use gitkree_core::stash::Stash;
-use gitkree_core::{
-    discard,
-    reset,
-    resolve,
-    rewrite,
-};
 
 use crate::abort_dialog::AbortDialog;
-use crate::conflict_dialog::{
-    Conflict,
-    ConflictDialog,
-};
+use crate::conflict_dialog::Conflict;
+use crate::conflict_dialog::ConflictDialog;
 use crate::delete_dialog::DeleteDialog;
 use crate::delete_remote_branch_dialog::DeleteRemoteBranchDialog;
 use crate::discard_dialog::DiscardDialog;
 use crate::drop_stash_dialog::DropStashDialog;
-use crate::options_dialog::{
-    Options,
-    OptionsDialog,
-};
+use crate::options_dialog::Options;
+use crate::options_dialog::OptionsDialog;
 use crate::push_dialog::PushDialog;
 use crate::rebase_dialog::RebaseDialog;
 use crate::remove_project_dialog::RemoveProjectDialog;
 use crate::remove_worktree_dialog::RemoveWorktreeDialog;
 use crate::reset_dialog::ResetDialog;
 use crate::rewrite_dialog::RewriteDialog;
-use crate::settings_dialog::{
-    Field,
-    SettingsDialog,
-};
+use crate::settings_dialog::Field;
+use crate::settings_dialog::SettingsDialog;
 use crate::tag_dialog::TagDialog;
 use crate::theme;
-use crate::window::{
-    Answer,
-    Window,
-};
-use crate::worktree_dialog::{
-    Place,
-    WorktreeDialog,
-};
-use gitkree_core::paths::{
-    ProjectPath,
-    WorktreePath,
-};
+use crate::window::Answer;
+use crate::window::Window;
+use crate::worktree_dialog::Place;
+use crate::worktree_dialog::WorktreeDialog;
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::WorktreePath;
 
 pub(crate) enum Dialog {
     Abort(Window<AbortDialog>),
@@ -223,39 +207,31 @@ mod tests {
     use egui_kittest::Harness;
     use gitkree_core::checkout::Start;
     use gitkree_core::delete::Unmerged;
+    use gitkree_core::delete_remote_branch;
     use gitkree_core::names::InvalidName;
     use gitkree_core::paths::RepoFilePath;
     use gitkree_core::push::ForcePlan;
-    use gitkree_core::rebase::{
-        Plan,
-        Stop,
-    };
+    use gitkree_core::rebase::Plan;
+    use gitkree_core::rebase::Stop;
     use gitkree_core::rewrite::Edit;
     use gitkree_core::settings::Change;
     use gitkree_core::stash::Order;
-    use gitkree_core::{
-        delete_remote_branch,
-        tag,
-    };
+    use gitkree_core::tag;
 
     use gitkree_core::resolve::Operation;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        oid,
-        ref_name,
-        remote_name,
-        snapshot,
-        stash,
-        tag_name,
-    };
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::oid;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::snapshot;
+    use crate::commit_menu::tests::stash;
+    use crate::commit_menu::tests::tag_name;
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
     use crate::window::InputError;
     use crate::worker::Request;
 

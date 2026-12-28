@@ -1,19 +1,15 @@
 //! The confirmation of the removal of a project from the list. It writes nothing: the app does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use gitkree_core::paths::ProjectPath;
 
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 
 pub(crate) struct RemoveProjectDialog {
     name: String,

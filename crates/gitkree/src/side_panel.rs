@@ -57,11 +57,9 @@ mod tests {
     use egui_kittest::Harness;
 
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        paint,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::paint;
 
     #[derive(Clone, Copy)]
     struct Panel {

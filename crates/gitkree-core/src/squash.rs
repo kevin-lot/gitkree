@@ -5,14 +5,12 @@ use crate::paths::RepoFilePath;
 use std::collections::BTreeSet;
 use std::slice;
 
-use git2::{
-    Commit,
-    ErrorCode,
-    Oid,
-    Repository,
-    Sort,
-    Tree,
-};
+use git2::Commit;
+use git2::ErrorCode;
+use git2::Oid;
+use git2::Repository;
+use git2::Sort;
+use git2::Tree;
 use gitkree_exit::OrError as _;
 
 /// More than the one of the files of the project: git2 writes in the backend with the highest priority.

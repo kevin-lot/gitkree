@@ -2,35 +2,27 @@
 
 use std::ops::Range;
 
-use git2::{
-    Delta,
-    Diff,
-    DiffDelta,
-    DiffFindOptions,
-    DiffLineType,
-    DiffOptions,
-    Patch,
-    Repository,
-};
+use git2::Delta;
+use git2::Diff;
+use git2::DiffDelta;
+use git2::DiffFindOptions;
+use git2::DiffLineType;
+use git2::DiffOptions;
+use git2::Patch;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::changes::{
-    self,
-    ChangeSet,
-    ChangedFile,
-    CommitRange,
-    FilesError,
-};
-use crate::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
-use crate::{
-    changed_parts,
-    git,
-    moved_lines,
-};
+use crate::changed_parts;
+use crate::changes;
+use crate::changes::ChangeSet;
+use crate::changes::ChangedFile;
+use crate::changes::CommitRange;
+use crate::changes::FilesError;
+use crate::git;
+use crate::moved_lines;
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// A comparison of the files of a worktree: [`changes::staged_diff`], [`changes::unstaged_diff`] or
 /// [`changes::worktree_diff`].
@@ -452,11 +444,9 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use git2::{
-        Oid,
-        ResetType,
-        Signature,
-    };
+    use git2::Oid;
+    use git2::ResetType;
+    use git2::Signature;
     use tempfile::TempDir;
 
     use super::*;

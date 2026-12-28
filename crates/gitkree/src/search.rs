@@ -2,35 +2,27 @@
 
 use std::ops::Range;
 
-use eframe::egui::{
-    self,
-    Color32,
-    Key,
-    Modifiers,
-    RichText,
-    text::{
-        CCursor,
-        CCursorRange,
-        LayoutJob,
-        TextFormat,
-    },
-    text_edit::TextEditState,
-};
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::Key;
+use eframe::egui::Modifiers;
+use eframe::egui::RichText;
+use eframe::egui::text::CCursor;
+use eframe::egui::text::CCursorRange;
+use eframe::egui::text::LayoutJob;
+use eframe::egui::text::TextFormat;
+use eframe::egui::text_edit::TextEditState;
 use git2::Oid;
-use gitkree_core::git::{
-    CommitRow,
-    RepoSnapshot,
-};
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::RepoSnapshot;
 use gitkree_core::positions::CommitIndex;
 
 use gitkree_exit::OrNone as _;
 
+use crate::button;
+use crate::icons;
 use crate::name_field::NameField;
-use crate::{
-    button,
-    icons,
-    theme,
-};
+use crate::theme;
 
 /// The name of the search for the user. It is also the tooltip of its button.
 pub(crate) const HINT: &str = "Search (Ctrl+F)";
@@ -393,10 +385,8 @@ fn step_key(ctx: &egui::Context) -> Option<Step> {
 #[cfg(test)]
 mod tests {
     use eframe::egui::epaint::text::ByteRangeExt as _;
-    use gitkree_core::git::{
-        RefKind,
-        RefLabel,
-    };
+    use gitkree_core::git::RefKind;
+    use gitkree_core::git::RefLabel;
     use gitkree_core::people::Person;
 
     use super::*;

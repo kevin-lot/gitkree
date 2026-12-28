@@ -1,32 +1,24 @@
 //! The column of a diff that shows the commit of each line.
 
-use eframe::egui::{
-    self,
-    FontId,
-    Rect,
-};
-use gitkree_core::blame::{
-    Author,
-    Blame,
-    Order,
-};
+use eframe::egui;
+use eframe::egui::FontId;
+use eframe::egui::Rect;
+use gitkree_core::blame::Author;
+use gitkree_core::blame::Blame;
+use gitkree_core::blame::Order;
 use gitkree_core::changes::FilesError;
 use gitkree_core::file_diff::Line;
 use gitkree_core::file_history::Version;
 use gitkree_core::git::RepoSnapshot;
 use jiff::Timestamp;
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
+use serde::Serialize;
 
+use crate::commit_line;
 use crate::loaded::Loaded;
+use crate::theme;
+use crate::time_marks;
 use crate::zone::Zone;
-use crate::{
-    commit_line,
-    theme,
-    time_marks,
-};
 
 pub(crate) const WIDTH: f32 = 208.0;
 

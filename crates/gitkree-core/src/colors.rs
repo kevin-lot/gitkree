@@ -1,22 +1,16 @@
 //! Gives each branch the number of its color. A local branch and its branch on a remote share it, and two
 //! branches have different numbers as long as there are enough.
 
-use std::collections::{
-    HashMap,
-    HashSet,
-};
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use gitkree_exit::OrNone as _;
 
-use crate::git::{
-    Item,
-    ItemKey,
-};
+use crate::git::Item;
+use crate::git::ItemKey;
 use crate::names::RemoteName;
-use crate::positions::{
-    ColorIndex,
-    ItemIndex,
-};
+use crate::positions::ColorIndex;
+use crate::positions::ItemIndex;
 use crate::settings::Settings;
 
 /// The number of the colors of the branches.
@@ -111,11 +105,9 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::fixture::{
-        branch_name,
-        ref_name,
-        remote_name,
-    };
+    use crate::fixture::branch_name;
+    use crate::fixture::ref_name;
+    use crate::fixture::remote_name;
     use crate::git::ItemKind;
 
     #[test]

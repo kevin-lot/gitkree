@@ -2,17 +2,13 @@
 
 use std::ops::Range;
 
+use eframe::egui;
+use eframe::egui::FontId;
+use eframe::egui::Rect;
+use eframe::egui::ScrollArea;
 use eframe::egui::scroll_area::ScrollAreaOutput;
-use eframe::egui::{
-    self,
-    FontId,
-    Rect,
-    ScrollArea,
-};
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
+use serde::Serialize;
 
 /// The height of a line on the screen.
 pub(crate) const LINE_H: f32 = 19.0;
@@ -217,10 +213,8 @@ fn lines_height(lines: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::{
-        WINDOW,
-        paint,
-    };
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
 
     fn assert_near(one: f32, other: f32) {
         assert!((one - other).abs() < 0.1, "{one} {other}");

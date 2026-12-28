@@ -2,10 +2,8 @@
 
 use std::mem;
 
-use eframe::egui::{
-    self,
-    TextEdit,
-};
+use eframe::egui;
+use eframe::egui::TextEdit;
 
 pub(crate) struct NameField {
     /// The next frame gives the focus to the field: the first one, or after a click in the dialog.
@@ -60,11 +58,9 @@ impl NameField {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        paint,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
 
     #[test]
     fn the_text_is_in_the_middle_of_the_field() {

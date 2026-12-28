@@ -1,20 +1,14 @@
 //! Creates a tag on a commit, and pushes it to a remote with the `git` program.
 
-use git2::{
-    ObjectType,
-    Oid,
-    Tag,
-};
+use git2::ObjectType;
+use git2::Oid;
+use git2::Tag;
 use gitkree_exit::OrError as _;
 
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::names::{
-    RemoteName,
-    TagName,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::names::RemoteName;
+use crate::names::TagName;
 use crate::paths::ProjectPath;
 use crate::push;
 
@@ -81,17 +75,13 @@ pub fn push(project: &ProjectPath, name: &TagName, remote: &RemoteName) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use git2::{
-        Repository,
-        Signature,
-    };
+    use git2::Repository;
+    use git2::Signature;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        remote_name,
-        tag_name,
-    };
+    use crate::fixture::remote_name;
+    use crate::fixture::tag_name;
 
     #[test]
     fn a_tag_is_created_then_pushed_and_never_moved() {

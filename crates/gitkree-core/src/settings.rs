@@ -1,46 +1,32 @@
 //! Reads and writes the settings of the branches and of the remote `origin`.
 //! A setting changes no commit and no file of a worktree, and it never uses the network.
 
-use std::collections::{
-    BTreeSet,
-    HashMap,
-};
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::fs;
 
-use git2::{
-    Branch,
-    BranchType,
-    Config,
-    ConfigLevel,
-    ErrorCode,
-    Oid,
-    Repository,
-};
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use git2::Branch;
+use git2::BranchType;
+use git2::Config;
+use git2::ConfigLevel;
+use git2::ErrorCode;
+use git2::Oid;
+use git2::Repository;
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::names::{
-    BranchName,
-    InvalidName,
-    LOCAL_PREFIX,
-    RemoteName,
-    RemoteUrl,
-    Upstream,
-};
-use crate::paths::{
-    GitFolder,
-    ProjectPath,
-};
-use crate::pull_request::{
-    self,
-    GitHubRepository,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::names::BranchName;
+use crate::names::InvalidName;
+use crate::names::LOCAL_PREFIX;
+use crate::names::RemoteName;
+use crate::names::RemoteUrl;
+use crate::names::Upstream;
+use crate::paths::GitFolder;
+use crate::paths::ProjectPath;
+use crate::pull_request;
+use crate::pull_request::GitHubRepository;
 use crate::push;
 
 /// The name that git gives to the remote of an upstream that is a local branch.
@@ -494,11 +480,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestRepository,
-        branch_name,
-        remote_name,
-    };
+    use crate::fixture::TestRepository;
+    use crate::fixture::branch_name;
+    use crate::fixture::remote_name;
 
     const URL: &str = "git@example.invalid:me/repo.git";
 

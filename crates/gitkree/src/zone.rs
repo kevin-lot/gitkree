@@ -3,10 +3,8 @@
 
 use std::any::Any;
 
-use eframe::egui::{
-    self,
-    CursorIcon,
-};
+use eframe::egui;
+use eframe::egui::CursorIcon;
 
 /// The side of a dot of the grip, and the space between two dots.
 pub(crate) const GRIP_DOT: f32 = 2.0;
@@ -161,11 +159,9 @@ fn grip_dots(end: egui::Pos2, pixels_per_point: f32) -> Vec<egui::Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        show,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
 
     const PLACE: egui::Rect =
         egui::Rect::from_min_max(egui::pos2(20.0, 20.0), egui::pos2(120.0, 60.0));

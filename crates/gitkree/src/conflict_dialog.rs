@@ -1,38 +1,28 @@
 //! The dialog of an action that has a conflict: nothing has changed, and the user can start it anyway. It
 //! writes nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
-use gitkree_core::paths::{
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
-use gitkree_core::rebase::{
-    Plan,
-    Stop,
-};
-use gitkree_core::resolve::{
-    Order,
-    Pick,
-    Revert,
-};
+use eframe::egui;
+use eframe::egui::RichText;
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::RepoFilePath;
+use gitkree_core::paths::WorktreePath;
+use gitkree_core::rebase::Plan;
+use gitkree_core::rebase::Stop;
+use gitkree_core::resolve::Order;
+use gitkree_core::resolve::Pick;
+use gitkree_core::resolve::Revert;
 use gitkree_core::stash::Stash;
 
 use crate::icons;
 use crate::rebase_dialog::commits_text;
 use crate::sidebar::folder_name;
 use crate::theme;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 
 /// The most height of the list of the files: a longer one scrolls.

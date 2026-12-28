@@ -1,15 +1,11 @@
 //! The model of a repository as a text, for `gitkree --dump`.
 
 use gitkree_core::positions::LaneIndex;
-use std::fmt::{
-    self,
-    Write as _,
-};
+use std::fmt;
+use std::fmt::Write as _;
 
-use gitkree_core::git::{
-    CommitRow,
-    RepoSnapshot,
-};
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::RepoSnapshot;
 use gitkree_core::graph::Row;
 use gitkree_exit::OrError as _;
 

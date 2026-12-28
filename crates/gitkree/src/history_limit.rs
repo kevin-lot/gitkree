@@ -1,9 +1,7 @@
 //! The largest number of commits that a project loads. The user chooses it in the options.
 
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
+use serde::Serialize;
 
 /// The names are in the saved options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

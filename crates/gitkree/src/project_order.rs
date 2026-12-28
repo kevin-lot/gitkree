@@ -1,10 +1,8 @@
 //! The order of the projects in the sidebar: the user drags the title of a project between two others.
 
-use eframe::egui::{
-    self,
-    Rangef,
-    Stroke,
-};
+use eframe::egui;
+use eframe::egui::Rangef;
+use eframe::egui::Stroke;
 
 use crate::theme;
 use crate::zone::Touched;

@@ -1,30 +1,20 @@
 //! `IntelliJ` IDEA: how the app finds it, and opens a file in it.
 
-use std::fmt::{
-    self,
-    Display,
-    Formatter,
-};
+use std::env;
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::fs;
+use std::io;
 use std::os::unix::process::CommandExt as _;
-use std::path::{
-    Path,
-    PathBuf,
-};
-use std::process::{
-    Command,
-    Stdio,
-};
-use std::{
-    env,
-    fs,
-    io,
-    thread,
-};
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Stdio;
+use std::thread;
 
-use gitkree_exit::{
-    OrError as _,
-    OrNone as _,
-};
+use gitkree_exit::OrError as _;
+use gitkree_exit::OrNone as _;
 
 pub(crate) const NAME: &str = "IntelliJ IDEA";
 
@@ -135,10 +125,8 @@ impl Display for LineNumber {
 pub(crate) mod tests {
     use std::ffi::OsStr;
     use std::os::unix::fs::PermissionsExt as _;
-    use std::time::{
-        Duration,
-        Instant,
-    };
+    use std::time::Duration;
+    use std::time::Instant;
 
     use super::*;
 

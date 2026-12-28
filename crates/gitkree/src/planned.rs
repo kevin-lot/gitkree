@@ -3,10 +3,8 @@
 use std::fmt::Display;
 use std::mem;
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 
 use crate::loaded::Loaded;
 
@@ -58,11 +56,9 @@ impl<T, E: Display> Planned<T, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        WINDOW,
-        paint,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
 
     #[test]
     fn it_starts_one_time() {

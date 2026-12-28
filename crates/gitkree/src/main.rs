@@ -64,20 +64,14 @@ mod worktree_pattern;
 mod zone;
 
 use std::env;
+use std::fmt;
+use std::io;
 use std::process::ExitCode;
-use std::{
-    fmt,
-    io,
-};
 
-use eframe::{
-    egui,
-    icon_data,
-};
-use gitkree_core::git::{
-    self,
-    LoadError,
-};
+use eframe::egui;
+use eframe::icon_data;
+use gitkree_core::git;
+use gitkree_core::git::LoadError;
 use gitkree_core::paths::ProjectPath;
 use gitkree_exit::OrError as _;
 

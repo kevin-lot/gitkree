@@ -2,28 +2,20 @@
 
 use std::mem;
 
+use eframe::egui;
+use eframe::egui::RichText;
 use eframe::egui::containers::menu::MenuButton;
-use eframe::egui::{
-    self,
-    RichText,
-};
 use git2::Oid;
-use gitkree_core::git::{
-    CommitRow,
-    RepoSnapshot,
-};
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::RepoSnapshot;
 use gitkree_core::names::BranchName;
-use gitkree_core::rewrite::{
-    Edit,
-    Order,
-};
+use gitkree_core::rewrite::Edit;
+use gitkree_core::rewrite::Order;
 use gitkree_exit::OrNone as _;
 
-use crate::button::{
-    self,
-    EndButtons,
-    EndChoice,
-};
+use crate::button;
+use crate::button::EndButtons;
+use crate::button::EndChoice;
 use crate::commit_menu;
 use crate::icons;
 use crate::message_field::MessageField;
@@ -263,24 +255,18 @@ fn branch_choice(
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{
-        Key,
-        Modifiers,
-    };
+    use eframe::egui::Key;
+    use eframe::egui::Modifiers;
     use egui_kittest::Harness;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        commit,
-        oid,
-        snapshot,
-    };
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::commit;
+    use crate::commit_menu::tests::oid;
+    use crate::commit_menu::tests::snapshot;
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::show;
 
     #[test]
     fn a_long_name_keeps_the_arrow_and_shows_in_a_tooltip() {

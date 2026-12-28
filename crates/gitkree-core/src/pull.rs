@@ -1,35 +1,23 @@
 //! Pulls a local branch: a fetch of the remote of its upstream, then the branch moves forward to its upstream. A branch with
 //! commits of its own needs a rebase, which the user confirms: see [`rebase`].
 
-use git2::{
-    Oid,
-    Repository,
-};
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::branch_move::{
-    self,
-    BranchMove,
-};
+use crate::branch_move;
+use crate::branch_move::BranchMove;
 use crate::checkout;
 use crate::fetch;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::names::{
-    BranchName,
-    RefName,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::names::BranchName;
+use crate::names::RefName;
 use crate::paths::ProjectPath;
-use crate::rebase::{
-    self,
-    Plan,
-};
-use crate::settings::{
-    self,
-    UpstreamRemote,
-};
+use crate::rebase;
+use crate::rebase::Plan;
+use crate::settings;
+use crate::settings::UpstreamRemote;
 
 /// Why a pull is refused.
 #[derive(Debug, thiserror::Error)]
@@ -152,25 +140,21 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use git2::BranchType;
+    use git2::Commit;
+    use git2::Signature;
+    use git2::Time;
     use git2::build::CheckoutBuilder;
-    use git2::{
-        BranchType,
-        Commit,
-        Signature,
-        Time,
-    };
     use tempfile::TempDir;
 
     use super::*;
     use crate::checkout::SwitchError;
-    use crate::fixture::{
-        TestFile,
-        TestRemote,
-        branch_name,
-        ref_name,
-        remote_name,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::TestRemote;
+    use crate::fixture::branch_name;
+    use crate::fixture::ref_name;
+    use crate::fixture::remote_name;
+    use crate::fixture::text_file;
 
     const MAIN: &str = "refs/heads/main";
     const ORIGIN: &str = "origin";

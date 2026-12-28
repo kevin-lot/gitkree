@@ -1,21 +1,17 @@
 //! The confirmation of an abort: the files that the user resolved are lost. It writes nothing: the worker does it.
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::resolve::Order;
 
 use crate::sidebar::folder_name;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
 
 pub(crate) struct AbortDialog {

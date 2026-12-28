@@ -1,36 +1,28 @@
 //! Main view: virtualized history with a hand-drawn graph. The lanes have the colors of the
 //! branches: the commits of the main branch are gray.
 
-use eframe::egui::{
-    self,
-    Align2,
-    Color32,
-    CornerRadius,
-    FontId,
-    Pos2,
-    Rangef,
-    Rect,
-    Stroke,
-    StrokeKind,
-    Vec2,
-    epaint::CubicBezierShape,
-    text::{
-        LayoutJob,
-        TextFormat,
-        TextWrapping,
-    },
-};
-use gitkree_core::positions::{
-    ColorIndex,
-    CommitIndex,
-    LaneIndex,
-    RowIndex,
-};
-use std::collections::{
-    BTreeMap,
-    HashMap,
-    HashSet,
-};
+use eframe::egui;
+use eframe::egui::Align2;
+use eframe::egui::Color32;
+use eframe::egui::CornerRadius;
+use eframe::egui::FontId;
+use eframe::egui::Pos2;
+use eframe::egui::Rangef;
+use eframe::egui::Rect;
+use eframe::egui::Stroke;
+use eframe::egui::StrokeKind;
+use eframe::egui::Vec2;
+use eframe::egui::epaint::CubicBezierShape;
+use eframe::egui::text::LayoutJob;
+use eframe::egui::text::TextFormat;
+use eframe::egui::text::TextWrapping;
+use gitkree_core::positions::ColorIndex;
+use gitkree_core::positions::CommitIndex;
+use gitkree_core::positions::LaneIndex;
+use gitkree_core::positions::RowIndex;
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::Duration;
@@ -40,45 +32,35 @@ use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
 use gitkree_core::colors::COLOR_COUNT;
-use gitkree_core::git::{
-    CommitRow,
-    ItemKind,
-    RefKind,
-    RefLabel,
-    RepoSnapshot,
-    WorktreeInfo,
-};
-use gitkree_core::graph::{
-    self,
-    Row,
-    edge_mask,
-};
+use gitkree_core::git::CommitRow;
+use gitkree_core::git::ItemKind;
+use gitkree_core::git::RefKind;
+use gitkree_core::git::RefLabel;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::git::WorktreeInfo;
+use gitkree_core::graph;
+use gitkree_core::graph::Row;
+use gitkree_core::graph::edge_mask;
 use gitkree_core::names::BranchName;
 use gitkree_core::resolve::Progress;
 
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
+use crate::button;
+use crate::commit_menu;
 use crate::commit_menu::MenuBlocks;
-use crate::drag::{
-    self,
-    DragKind,
-};
-use crate::search::{
-    self,
-    Marker,
-    Query,
-    Search,
-};
+use crate::drag;
+use crate::drag::DragKind;
+use crate::drop_zones;
+use crate::icons;
+use crate::search;
+use crate::search::Marker;
+use crate::search::Query;
+use crate::search::Search;
+use crate::theme;
+use crate::time_marks;
 use crate::zone::Zone;
-use crate::{
-    button,
-    commit_menu,
-    drop_zones,
-    icons,
-    theme,
-    time_marks,
-};
 use gitkree_core::paths::WorktreePath;
 
 /// The bit of a mask for the commits of a branch that a worktree has. The bits of the colors are before it.
@@ -1394,28 +1376,22 @@ fn widest_w(painter: &egui::Painter, refs: &[&RefLabel]) -> f32 {
 mod tests {
     use egui_kittest::Harness;
     use gitkree_core::positions::CommitIndex;
-    use gitkree_core::rewrite::{
-        self,
-        Edit,
-    };
+    use gitkree_core::rewrite;
+    use gitkree_core::rewrite::Edit;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        commit,
-        item_key,
-        oid,
-        ref_name,
-        snapshot,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::commit;
+    use crate::commit_menu::tests::item_key;
+    use crate::commit_menu::tests::oid;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::snapshot;
     use crate::dialog::Topic;
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        paint,
-        show as show_window,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
+    use crate::screen::show as show_window;
     use crate::theme::Choice;
     use crate::theme::tests::ThemeCase;
 

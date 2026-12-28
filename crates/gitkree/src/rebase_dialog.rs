@@ -2,24 +2,18 @@
 //! confirms it. The worker calculates the plan and does the rebase.
 
 use crate::planned::Planned;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::Layout;
 use crate::worker::Request;
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use gitkree_core::git;
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
@@ -194,10 +188,8 @@ mod tests {
     use git2::Oid;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        ref_name,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::ref_name;
 
     const MAIN: &str = "refs/heads/main";
 

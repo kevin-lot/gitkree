@@ -3,27 +3,23 @@
 
 use std::sync::Arc;
 
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::CornerRadius;
+use eframe::egui::CursorIcon;
+use eframe::egui::FontData;
+use eframe::egui::FontDefinitions;
+use eframe::egui::FontFamily;
+use eframe::egui::FontId;
+use eframe::egui::Margin;
+use eframe::egui::RichText;
+use eframe::egui::Stroke;
+use eframe::egui::Theme;
+use eframe::egui::ThemePreference;
 use eframe::egui::style::ScrollStyle;
-use eframe::egui::{
-    self,
-    Color32,
-    CornerRadius,
-    CursorIcon,
-    FontData,
-    FontDefinitions,
-    FontFamily,
-    FontId,
-    Margin,
-    RichText,
-    Stroke,
-    Theme,
-    ThemePreference,
-};
 use egui_phosphor::Variant;
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
+use serde::Serialize;
 
 pub(crate) const AMBER: Color32 = Color32::from_rgb(239, 159, 39);
 pub(crate) const BLUE: Color32 = Color32::from_rgb(55, 138, 221);
@@ -369,10 +365,8 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
 pub(crate) mod tests {
     use super::*;
     use crate::icons;
-    use crate::screen::{
-        WINDOW,
-        paint,
-    };
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
 
     pub(crate) struct ThemeCase {
         pub choice: Choice,

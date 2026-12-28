@@ -4,17 +4,13 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use git2::{
-    DiffOptions,
-    Patch,
-};
+use git2::DiffOptions;
+use git2::Patch;
 use gitkree_exit::OrError as _;
 
-use crate::file_diff::{
-    Line,
-    LineKind,
-    Whitespace,
-};
+use crate::file_diff::Line;
+use crate::file_diff::LineKind;
+use crate::file_diff::Whitespace;
 
 /// Gives the parts of each line that change. A line that replaces no other line, that only moves, or that has almost
 /// nothing in common with the other one has none.

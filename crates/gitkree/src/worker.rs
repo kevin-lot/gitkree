@@ -1,143 +1,97 @@
 //! Background thread: loads the repositories, so that the UI never blocks.
 //! It reads the followed project at an interval: nothing watches the files of its worktrees.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-    HashMap,
-};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::io;
 use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{
-    AtomicBool,
-    Ordering,
-};
-use std::sync::mpsc::{
-    self,
-    Receiver,
-    RecvTimeoutError,
-    Sender,
-};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{
-    Duration,
-    Instant,
-};
+use std::time::Duration;
+use std::time::Instant;
 
 use eframe::egui;
-use notify::{
-    Config,
-    EventKindMask,
-    RecommendedWatcher,
-    RecursiveMode,
-    Watcher as _,
-};
+use notify::Config;
+use notify::EventKindMask;
+use notify::RecommendedWatcher;
+use notify::RecursiveMode;
+use notify::Watcher as _;
 
 use git2::Oid;
-use gitkree_core::blame::{
-    self,
-    Blame,
-};
-use gitkree_core::changes::{
-    self,
-    ChangeSet,
-    ChangedFile,
-    CommitRange,
-    FilesError,
-    WorktreeStatus,
-};
-use gitkree_core::checkout::{
-    self,
-    Start,
-    SwitchError,
-};
+use gitkree_core::blame;
+use gitkree_core::blame::Blame;
+use gitkree_core::changes;
+use gitkree_core::changes::ChangeSet;
+use gitkree_core::changes::ChangedFile;
+use gitkree_core::changes::CommitRange;
+use gitkree_core::changes::FilesError;
+use gitkree_core::changes::WorktreeStatus;
+use gitkree_core::checkout;
+use gitkree_core::checkout::Start;
+use gitkree_core::checkout::SwitchError;
 use gitkree_core::commit;
 use gitkree_core::delete;
 use gitkree_core::delete_remote_branch;
 use gitkree_core::discard;
 use gitkree_core::fetch;
-use gitkree_core::file_diff::{
-    self,
-    DiffError,
-    FileDiff,
-    View,
-};
-use gitkree_core::file_history::{
-    self,
-    Version,
-};
-use gitkree_core::git::{
-    self,
-    LoadError,
-    RepoSnapshot,
-};
-use gitkree_core::git_command::{
-    self,
-    GitCommand,
-};
+use gitkree_core::file_diff;
+use gitkree_core::file_diff::DiffError;
+use gitkree_core::file_diff::FileDiff;
+use gitkree_core::file_diff::View;
+use gitkree_core::file_history;
+use gitkree_core::file_history::Version;
+use gitkree_core::git;
+use gitkree_core::git::LoadError;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::git_command;
+use gitkree_core::git_command::GitCommand;
 use gitkree_core::git_program::RunError;
-use gitkree_core::line_counts::{
-    self,
-    LineCounts,
-};
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
-use gitkree_core::pick::{
-    self,
-    Picked,
-};
+use gitkree_core::line_counts;
+use gitkree_core::line_counts::LineCounts;
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
+use gitkree_core::pick;
+use gitkree_core::pick::Picked;
 use gitkree_core::pull;
-use gitkree_core::pull_request::{
-    self,
-    After,
-    PullRequests,
-    ReadError,
-};
-use gitkree_core::push::{
-    self,
-    ForcePlan,
-};
-use gitkree_core::rebase::{
-    self,
-    Plan,
-    Rebased,
-    Refusal,
-};
-use gitkree_core::reset::{
-    self,
-    Order,
-};
-use gitkree_core::settings::{
-    self,
-    Change,
-    WriteError,
-};
-use gitkree_core::syntax::{
-    self,
-    Syntax,
-};
-use gitkree_core::{
-    resolve,
-    rewrite,
-    stage,
-    stash,
-    tag,
-    undo,
-    worktree,
-};
+use gitkree_core::pull_request;
+use gitkree_core::pull_request::After;
+use gitkree_core::pull_request::PullRequests;
+use gitkree_core::pull_request::ReadError;
+use gitkree_core::push;
+use gitkree_core::push::ForcePlan;
+use gitkree_core::rebase;
+use gitkree_core::rebase::Plan;
+use gitkree_core::rebase::Rebased;
+use gitkree_core::rebase::Refusal;
+use gitkree_core::reset;
+use gitkree_core::reset::Order;
+use gitkree_core::resolve;
+use gitkree_core::rewrite;
+use gitkree_core::settings;
+use gitkree_core::settings::Change;
+use gitkree_core::settings::WriteError;
+use gitkree_core::stage;
+use gitkree_core::stash;
+use gitkree_core::syntax;
+use gitkree_core::syntax::Syntax;
+use gitkree_core::tag;
+use gitkree_core::undo;
+use gitkree_core::worktree;
 use gitkree_exit::OrError as _;
 
 use crate::console;
-use gitkree_core::paths::{
-    GitFolder,
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use gitkree_core::paths::GitFolder;
+use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::RepoFilePath;
+use gitkree_core::paths::WorktreePath;
 
 /// The time between two reads of the worktrees of the followed project.
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
@@ -1393,10 +1347,8 @@ fn unwatch(watcher: &mut RecommendedWatcher, folder: &GitFolder) {
 
 #[cfg(test)]
 mod tests {
-    use git2::{
-        Repository,
-        Signature,
-    };
+    use git2::Repository;
+    use git2::Signature;
     use gitkree_core::changes::ChangeKind;
     use gitkree_core::paths::RepoFilePath;
     use std::collections::HashSet;
@@ -1408,12 +1360,10 @@ mod tests {
     use gitkree_core::resolve::Operation;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        ref_name,
-        remote_name,
-        tag_name,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::tag_name;
 
     /// Long enough for a reload: the debounce, then the load.
     const QUIET: Duration = Duration::from_secs(2);

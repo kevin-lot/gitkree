@@ -1,32 +1,24 @@
 //! The buttons of a drag: what the user can do with the branch, the commit or the worktree.
 //! The ones of a commit replace the titles of the graph. The others are under the sidebar items.
 
-use eframe::egui::{
-    self,
-    Color32,
-};
+use eframe::egui;
+use eframe::egui::Color32;
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::RepoSnapshot;
-use gitkree_core::names::{
-    BranchName,
-    RefName,
-};
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RefName;
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
 use crate::button;
 use crate::dialog::Topic;
-use crate::drag::{
-    self,
-    DragKind,
-    DropRefusal,
-    Offer,
-};
+use crate::drag;
+use crate::drag::DragKind;
+use crate::drag::DropRefusal;
+use crate::drag::Offer;
 use crate::settings_dialog::Field;
-use crate::sidebar::{
-    RemoteParts,
-    remote_parts,
-};
+use crate::sidebar::RemoteParts;
+use crate::sidebar::remote_parts;
 use crate::theme;
 use crate::worktree_dialog::Place;
 
@@ -267,39 +259,31 @@ fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
-    use gitkree_core::paths::{
-        GitFolder,
-        ProjectPath,
-        WorktreePath,
-    };
+    use gitkree_core::paths::GitFolder;
+    use gitkree_core::paths::ProjectPath;
+    use gitkree_core::paths::WorktreePath;
     use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 
     use egui_kittest::Harness;
     use git2::Oid;
     use gitkree_core::changes::WorktreeStatus;
-    use gitkree_core::git::{
-        Item,
-        ItemKind,
-        WorktreeInfo,
-    };
+    use gitkree_core::git::Item;
+    use gitkree_core::git::ItemKind;
+    use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph::Layout;
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        item_key,
-        ref_name,
-        remote_name,
-        stash,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::item_key;
+    use crate::commit_menu::tests::ref_name;
+    use crate::commit_menu::tests::remote_name;
+    use crate::commit_menu::tests::stash;
     use crate::drag::Dragged;
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        show as show_window,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::show as show_window;
 
     #[test]
     fn a_button_alone_is_in_the_middle() {

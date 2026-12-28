@@ -4,32 +4,24 @@
 use std::fs;
 use std::io;
 
+use git2::AttrCheckFlags;
+use git2::AttrValue;
+use git2::Index;
+use git2::IndexEntryExtendedFlag;
+use git2::Repository;
 use git2::build::CheckoutBuilder;
-use git2::{
-    AttrCheckFlags,
-    AttrValue,
-    Index,
-    IndexEntryExtendedFlag,
-    Repository,
-};
 use gitkree_exit::OrError as _;
 
-use crate::changes::{
-    self,
-    ChangeKind,
-    ChangedFile,
-    FilesError,
-    WorktreeStatus,
-};
+use crate::changes;
+use crate::changes::ChangeKind;
+use crate::changes::ChangedFile;
+use crate::changes::FilesError;
+use crate::changes::WorktreeStatus;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::paths::{
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 use crate::stage;
 
 /// The settings of a driver that writes a file on the disk, or that reads it.
@@ -241,10 +233,8 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::fixture::{
-        self,
-        TestHistory,
-    };
+    use crate::fixture;
+    use crate::fixture::TestHistory;
 
     #[test]
     fn a_change_goes_back_to_the_last_commit_and_the_other_files_stay() {

@@ -8,10 +8,8 @@ use std::slice;
 
 use git2::Oid;
 
-use crate::positions::{
-    LaneIndex,
-    RowIndex,
-};
+use crate::positions::LaneIndex;
+use crate::positions::RowIndex;
 
 /// The lane of the main branch.
 const MAIN_LANE: LaneIndex = LaneIndex::new(0);

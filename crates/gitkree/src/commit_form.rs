@@ -2,20 +2,16 @@
 
 use std::mem;
 
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use git2::Oid;
 use gitkree_core::commit::Order;
 use gitkree_core::names::BranchName;
 
-use crate::button::{
-    self,
-    EndButtons,
-    EndChoice,
-    OtherButton,
-};
+use crate::button;
+use crate::button::EndButtons;
+use crate::button::EndChoice;
+use crate::button::OtherButton;
 use crate::message_field::MessageField;
 use crate::rebase_dialog::pushed_warning;
 use crate::theme;
@@ -280,22 +276,18 @@ const fn button_texts(is_amend: bool) -> ButtonTexts {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{
-        Key,
-        Modifiers,
-    };
+    use eframe::egui::Key;
+    use eframe::egui::Modifiers;
     use egui_kittest::Harness;
     use std::path::Path;
 
     use super::*;
     use crate::commit_menu::tests::branch_name;
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        paint,
-        show,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
+    use crate::screen::show;
 
     /// What the form shows.
     struct Form<'place> {

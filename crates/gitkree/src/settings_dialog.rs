@@ -2,31 +2,23 @@
 //! `origin`. It writes nothing: the worker does it.
 
 use crate::name_field::NameField;
-use crate::window::{
-    self,
-    Answer,
-    Body,
-    Content,
-    Enter,
-    InputError,
-    Layout,
-};
+use crate::window;
+use crate::window::Answer;
+use crate::window::Body;
+use crate::window::Content;
+use crate::window::Enter;
+use crate::window::InputError;
+use crate::window::Layout;
 use crate::worker::Request;
-use eframe::egui::{
-    self,
-    RichText,
-};
+use eframe::egui;
+use eframe::egui::RichText;
 use git2::Oid;
-use gitkree_core::git::{
-    self,
-    ItemKind,
-    RepoSnapshot,
-};
-use gitkree_core::names::{
-    BranchName,
-    RemoteUrl,
-    Upstream,
-};
+use gitkree_core::git;
+use gitkree_core::git::ItemKind;
+use gitkree_core::git::RepoSnapshot;
+use gitkree_core::names::BranchName;
+use gitkree_core::names::RemoteUrl;
+use gitkree_core::names::Upstream;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::settings::Change;
 
@@ -244,11 +236,9 @@ fn with_name(
 
 #[cfg(test)]
 mod tests {
-    use gitkree_core::names::{
-        InvalidName,
-        InvalidUrl,
-        Upstream,
-    };
+    use gitkree_core::names::InvalidName;
+    use gitkree_core::names::InvalidUrl;
+    use gitkree_core::names::Upstream;
     use gitkree_core::paths::GitFolder;
     use std::collections::HashMap;
 
@@ -263,17 +253,13 @@ mod tests {
     use gitkree_core::settings::Settings;
 
     use super::*;
-    use crate::commit_menu::tests::{
-        branch_name,
-        item_key,
-        remote_name,
-    };
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        show,
-    };
+    use crate::commit_menu::tests::branch_name;
+    use crate::commit_menu::tests::item_key;
+    use crate::commit_menu::tests::remote_name;
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::show;
     use crate::window::Window;
 
     const URL: &str = "git@example.invalid:me/repo.git";

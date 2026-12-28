@@ -1,17 +1,13 @@
 //! The buttons of the app, with one height and one size of text. A new button comes from here.
 
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::RichText;
 use eframe::egui::text::LayoutJob;
-use eframe::egui::{
-    self,
-    Color32,
-    RichText,
-};
 
+use crate::icons;
+use crate::theme;
 use crate::zone::Zone;
-use crate::{
-    icons,
-    theme,
-};
 
 /// The size of the text of a button.
 pub(crate) const FONT: f32 = 12.0;
@@ -433,12 +429,10 @@ mod tests {
     use egui_kittest::kittest::Queryable as _;
 
     use super::*;
-    use crate::screen::{
-        Screen as _,
-        Tested,
-        WINDOW,
-        paint,
-    };
+    use crate::screen::Screen as _;
+    use crate::screen::Tested;
+    use crate::screen::WINDOW;
+    use crate::screen::paint;
 
     #[test]
     fn copy_hint_cuts_a_very_long_text() {

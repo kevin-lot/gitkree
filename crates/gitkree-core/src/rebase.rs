@@ -3,49 +3,33 @@
 
 use std::collections::BTreeSet;
 
-use git2::{
-    Commit,
-    ErrorCode,
-    Index,
-    Oid,
-    Repository,
-    Signature,
-    Sort,
-};
+use git2::Commit;
+use git2::ErrorCode;
+use git2::Index;
+use git2::Oid;
+use git2::Repository;
+use git2::Signature;
+use git2::Sort;
 use gitkree_exit::OrError as _;
 
-use crate::branch_move::{
-    self,
-    BranchMove,
-};
-use crate::changes::{
-    self,
-    FilesError,
-};
+use crate::branch_move;
+use crate::branch_move::BranchMove;
+use crate::changes;
+use crate::changes::FilesError;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::names::{
-    BranchName,
-    RefName,
-};
-use crate::new_commit::{
-    NewCommit,
-    WriteError,
-};
-use crate::paths::{
-    self,
-    ProjectPath,
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::names::BranchName;
+use crate::names::RefName;
+use crate::new_commit::NewCommit;
+use crate::new_commit::WriteError;
+use crate::paths;
+use crate::paths::ProjectPath;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 use crate::settings;
-use crate::squash::{
-    self,
-    Skipped,
-};
+use crate::squash;
+use crate::squash::Skipped;
 
 /// Why a rebase is refused.
 #[derive(Debug, thiserror::Error)]
@@ -431,23 +415,19 @@ fn write<'repo>(
 mod tests {
     use std::fs;
 
+    use git2::BranchType;
+    use git2::Time;
     use git2::build::CheckoutBuilder;
-    use git2::{
-        BranchType,
-        Time,
-    };
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestFile,
-        TestRepository,
-        branch_name,
-        is_signed,
-        ref_name,
-        sign,
-        text_file,
-    };
+    use crate::fixture::TestFile;
+    use crate::fixture::TestRepository;
+    use crate::fixture::branch_name;
+    use crate::fixture::is_signed;
+    use crate::fixture::ref_name;
+    use crate::fixture::sign;
+    use crate::fixture::text_file;
 
     const FEATURE: &str = "refs/heads/feature";
     const MAIN: &str = "refs/heads/main";

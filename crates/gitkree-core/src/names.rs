@@ -1,16 +1,12 @@
 //! The names of git, each kind with its type: the compiler refuses one in the place of another.
 //! A type accepts each name that git can store.
 
-use std::fmt::{
-    self,
-    Display,
-    Formatter,
-};
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
 
-use git2::{
-    Reference,
-    Remote,
-};
+use git2::Reference;
+use git2::Remote;
 
 /// The start of the full name of a local branch.
 pub(crate) const LOCAL_PREFIX: &str = "refs/heads/";

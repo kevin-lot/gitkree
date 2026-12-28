@@ -4,17 +4,15 @@
 use std::mem;
 use std::time::Duration;
 
-use eframe::egui::{
-    Context,
-    Event,
-    Modifiers,
-    MouseWheelSource,
-    MouseWheelUnit,
-    Pos2,
-    RawInput,
-    TouchPhase,
-    Vec2,
-};
+use eframe::egui::Context;
+use eframe::egui::Event;
+use eframe::egui::Modifiers;
+use eframe::egui::MouseWheelSource;
+use eframe::egui::MouseWheelUnit;
+use eframe::egui::Pos2;
+use eframe::egui::RawInput;
+use eframe::egui::TouchPhase;
+use eframe::egui::Vec2;
 
 /// The time constant of the glide, in seconds: its speed is divided by e in this time.
 const DECAY_TIME: f32 = 0.325;

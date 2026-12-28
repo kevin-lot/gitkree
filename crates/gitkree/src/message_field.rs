@@ -1,14 +1,12 @@
 //! The text field of the message of a commit: the form of a new commit, the change of a message, and the dialog of a
 //! squash or of a revert have the same one.
 
-use eframe::egui::{
-    self,
-    Frame,
-    Key,
-    Modifiers,
-    Stroke,
-    TextEdit,
-};
+use eframe::egui;
+use eframe::egui::Frame;
+use eframe::egui::Key;
+use eframe::egui::Modifiers;
+use eframe::egui::Stroke;
+use eframe::egui::TextEdit;
 
 use crate::theme;
 

@@ -2,33 +2,21 @@
 
 use std::io;
 
-use git2::{
-    Oid,
-    Repository,
-};
+use git2::Oid;
+use git2::Repository;
 use gitkree_exit::OrError as _;
 
-use crate::changes::{
-    self,
-    FilesError,
-};
+use crate::changes;
+use crate::changes::FilesError;
 use crate::checkout;
-use crate::git::{
-    self,
-    OpenError,
-};
-use crate::git_program::{
-    self,
-    RunError,
-};
-use crate::names::{
-    BranchName,
-    RefName,
-};
-use crate::paths::{
-    RepoFilePath,
-    WorktreePath,
-};
+use crate::git;
+use crate::git::OpenError;
+use crate::git_program;
+use crate::git_program::RunError;
+use crate::names::BranchName;
+use crate::names::RefName;
+use crate::paths::RepoFilePath;
+use crate::paths::WorktreePath;
 
 /// Why there is no commit.
 #[derive(Debug, thiserror::Error)]
@@ -177,10 +165,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::fixture::{
-        TestRepository,
-        branch_name,
-    };
+    use crate::fixture::TestRepository;
+    use crate::fixture::branch_name;
     use crate::reset;
 
     const MESSAGE: &str = "feat: add a\n\n#12 is \"done\"\n";
