@@ -611,7 +611,8 @@ mod tests {
         for (topic, main, request) in cases {
             let mut window = window(topic);
             receive_plan(&mut window.state_mut().data);
-            // Only the deletion on a remote has a field
+            // Only the deletion on a remote has a field, and it comes with the plan
+            window.run();
             write(&mut window, "shop-cart");
             for _ in 0..2_u8 {
                 window.press(Key::Enter);

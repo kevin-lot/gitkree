@@ -11,6 +11,14 @@ pub(crate) enum Loaded<T, E> {
 }
 
 impl<T, E> Loaded<T, E> {
+    /// Why the worker has no data.
+    pub(crate) const fn error(&self) -> Option<&E> {
+        match self {
+            Self::Error(error) => return Some(error),
+            Self::Loading | Self::Ready(_) => return None,
+        }
+    }
+
     pub(crate) const fn is_error(&self) -> bool {
         return matches!(self, Self::Error(_));
     }
