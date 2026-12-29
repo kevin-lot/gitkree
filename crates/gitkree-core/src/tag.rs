@@ -119,6 +119,8 @@ fn delete_on(
     fetch::remote(project, remote).or_error()?;
     match target(repo, &order.name).or_error()? {
         None => return Ok(()),
+        // The remote does not have it: a fetch that does not prune keeps the copy
+        Some(found) if found == old => return Ok(()),
         Some(_) => return Err(Refusal::Moved(remote.clone())),
     }
 }
@@ -255,6 +257,14 @@ mod tests {
         shop.create("v1", one).unwrap();
         shop.server.find_reference(V1).unwrap().delete().unwrap();
         assert_eq!(shop.delete("v1").unwrap(), one, "origin deleted it before");
+        assert_eq!(shop.tag(), [None, None]);
+        // With this refspec, the fetch does not prune
+        shop.repo
+            .remote_add_fetch(ORIGIN, "+refs/notes/*:refs/notes/*")
+            .unwrap();
+        shop.create("v1", one).unwrap();
+        shop.server.find_reference(V1).unwrap().delete().unwrap();
+        assert_eq!(shop.delete("v1").unwrap(), one, "without a prune");
         assert_eq!(shop.tag(), [None, None]);
         shop.create("v2", two).unwrap();
         shop.create("v1", one).unwrap();

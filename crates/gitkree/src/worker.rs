@@ -1997,7 +1997,8 @@ mod tests {
             shown,
             [
                 (
-                    "git fetch --prune --prune-tags --force origin".to_owned(),
+                    "git fetch --prune --prune-tags --force --no-recurse-submodules origin"
+                        .to_owned(),
                     true
                 ),
                 ("git fetch . origin/dev:dev".to_owned(), false),

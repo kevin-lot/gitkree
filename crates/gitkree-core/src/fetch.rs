@@ -192,11 +192,19 @@ fn is_skipped(config: &Config, name: &str) -> bool {
 }
 
 /// The options of a fetch: the tags are the ones of `origin`. Without `origin`, git does as in a terminal.
+/// git also gives these options to the submodules: their local tags must stay.
 fn options(repo: &Repository, remote: &RemoteName, prunes: bool) -> &'static [&'static str] {
     let has_origin = repo.find_remote(ORIGIN).is_ok();
     match (remote.is_origin(), prunes) {
-        (true, true) => return &["--prune", "--prune-tags", "--force"],
-        (true, false) => return &["--tags", "--force"],
+        (true, true) => {
+            return &[
+                "--prune",
+                "--prune-tags",
+                "--force",
+                "--no-recurse-submodules",
+            ];
+        }
+        (true, false) => return &["--tags", "--force", "--no-recurse-submodules"],
         (false, true) if has_origin => return &["--prune", "--no-tags"],
         (false, false) if has_origin => return &["--no-tags"],
         (false, true) => return &["--prune"],
@@ -261,6 +269,8 @@ fn writes_local_branches(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use git2::Signature;
     use git2::Time;
     use tempfile::TempDir;
@@ -342,6 +352,30 @@ mod tests {
             "{failed}"
         );
         drop(server);
+    }
+
+    #[test]
+    fn remote_keeps_the_tags_of_a_submodule() {
+        let TestRemote {
+            clone: repo,
+            dir,
+            server,
+        } = repositories();
+        let url = server.path().to_str().unwrap();
+        let mut link = repo.submodule(url, Path::new("lib"), true).unwrap();
+        let lib = link.open().unwrap();
+        commit(&lib, "HEAD", &[]);
+        link.add_finalize().unwrap();
+        let draft = commit(&lib, "refs/tags/draft", &[]);
+        // git goes into each submodule, also without a new commit
+        let mut config = repo.config().unwrap();
+        config.set_bool("fetch.recurseSubmodules", true).unwrap();
+        remote(
+            &ProjectPath::new(dir.path().join("clone")),
+            &remote_name(ORIGIN),
+        )
+        .unwrap();
+        assert_eq!(lib.refname_to_id("refs/tags/draft").unwrap(), draft);
     }
 
     #[test]

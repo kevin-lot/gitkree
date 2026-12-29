@@ -13,7 +13,8 @@ a tag that was deleted only in the repository came back at the next fetch.
 - **`origin` has the tags. The local tags are a copy.** The app never makes a tag that is only local.
 - **A new tag and a deletion write on `origin` first**, then on the copy. When `origin` refuses, nothing changes.
 - **Each fetch of `origin` makes the copy again**, with `--prune --prune-tags --force`: the tags that `origin` does not
-  have are deleted, and the others are at the commit of `origin`.
+  have are deleted, and the others are at the commit of `origin`. The fetch does not go into the submodules
+  (`--no-recurse-submodules`): git would also delete their local tags.
 - **The tags of the other remotes do not come** (`--no-tags`): the next fetch of `origin` would delete them.
 - **The app never does a checkout of a tag.** A new branch or a new worktree starts at its commit.
 - A deletion gives the commit that the copy had, as for [a branch](0056-pull-push-and-delete-on-a-remote.md): `origin`
