@@ -10,6 +10,8 @@ use git2::Remote;
 
 /// The start of the full name of a local branch.
 pub(crate) const LOCAL_PREFIX: &str = "refs/heads/";
+/// The remote that is the reference for the tags and for the pull requests.
+pub const ORIGIN: &str = "origin";
 /// The start of the full name of a branch of a remote.
 pub(crate) const REMOTE_PREFIX: &str = "refs/remotes/";
 /// The start of the full name of a tag.
@@ -141,6 +143,12 @@ impl RemoteName {
         return &self.0;
     }
 
+    /// True for the remote that has the tags of the project.
+    #[must_use]
+    pub fn is_origin(&self) -> bool {
+        return self.0 == ORIGIN;
+    }
+
     /// Checks a name.
     ///
     /// # Errors
@@ -190,6 +198,15 @@ impl TagName {
     #[must_use]
     pub fn as_str(&self) -> &str {
         return &self.0;
+    }
+
+    /// The tag with this full name. None for the name of another kind.
+    #[must_use]
+    pub fn from_full(full: &RefName) -> Option<Self> {
+        return full
+            .as_str()
+            .strip_prefix(TAG_PREFIX)
+            .map(|name| return Self(name.to_owned()));
     }
 
     /// The full name of the tag.

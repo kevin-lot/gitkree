@@ -57,6 +57,7 @@ use gitkree_core::git_program::RunError;
 use gitkree_core::line_counts;
 use gitkree_core::line_counts::LineCounts;
 use gitkree_core::names::BranchName;
+use gitkree_core::names::ORIGIN;
 use gitkree_core::names::RefName;
 use gitkree_core::pick;
 use gitkree_core::pick::Picked;
@@ -111,6 +112,8 @@ pub(crate) enum Request {
     DeleteBranch(ProjectPath, BranchName, Oid),
     /// Do the deletion of a branch of a remote that the user confirmed.
     DeleteOnRemote(ProjectPath, delete_remote_branch::Plan),
+    /// Delete a tag of this repository, on its remote first.
+    DeleteTag(ProjectPath, tag::Deletion),
     /// Read the diff of a file of a change set of this repository.
     Diff(ProjectPath, ChangeSet, ChangedFile, View),
     /// Discard the changes of a file of a worktree of this repository.
@@ -217,6 +220,8 @@ pub(crate) enum Response {
         delete_remote_branch::Plan,
         Result<(), delete_remote_branch::Refusal>,
     ),
+    /// The deletion of a tag, and the object that it had or the refusal.
+    DeletedTag(ProjectPath, tag::Deletion, Result<Oid, tag::Refusal>),
     /// The diff of a file of a change set of this repository, or the error.
     Diff(
         ProjectPath,
@@ -230,7 +235,7 @@ pub(crate) enum Response {
     Failed(ProjectPath, LoadError),
     /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
-    Fetched(ProjectPath, Result<usize, fetch::Refusal>),
+    Fetched(ProjectPath, Result<fetch::Changed, fetch::Refusal>),
     /// The commits that change a file of this repository, the last one first, or the error.
     FileHistory(
         ProjectPath,
@@ -409,9 +414,11 @@ enum Msg {
         delete_remote_branch::Plan,
         Result<(), delete_remote_branch::Refusal>,
     ),
+    /// The deletion of a tag on its remote is at its end: the project, the tag, and its object or the refusal.
+    DeletedTag(ProjectPath, tag::Deletion, Result<Oid, tag::Refusal>),
     EventsLost,
     /// A fetch is at its end: the project and the result.
-    Fetched(ProjectPath, Result<usize, fetch::Refusal>),
+    Fetched(ProjectPath, Result<fetch::Changed, fetch::Refusal>),
     /// The history of a file is read: the project, where it starts, its commits, and if a later request
     /// stopped the read.
     FileHistory(
@@ -525,6 +532,7 @@ impl State {
                 self.reply(Response::Deleted(project, branch, result));
             }
             Request::DeleteOnRemote(project, plan) => self.delete_on_remote(project, plan),
+            Request::DeleteTag(project, order) => self.delete_tag(project, order, commands),
             Request::Diff(project, change_set, file, view) => {
                 let diff = file_diff::read(&project, &change_set, &file, view);
                 self.reply(Response::Diff(project, change_set, file, view, diff));
@@ -698,6 +706,34 @@ impl State {
         );
     }
 
+    /// Deletes a tag. Its remote is first, in a thread of its own, as [`State::push`].
+    fn delete_tag(
+        &mut self,
+        project: ProjectPath,
+        order: tag::Deletion,
+        commands: Vec<GitCommand>,
+    ) {
+        if order.remote.is_none() {
+            let result = tag::delete(&project, &order);
+            self.finish(&project, result.is_ok(), commands);
+            self.reply(Response::DeletedTag(project, order, result));
+            return;
+        }
+        let (folder, wanted) = (project.clone(), order.clone());
+        self.start(
+            project.clone(),
+            "gitkree-delete",
+            move || {
+                let result = tag::delete(&folder, &wanted);
+                return Msg::DeletedTag(folder, wanted, result);
+            },
+            |error| {
+                let refusal = push::Refusal::from(error).into();
+                return Response::DeletedTag(project, order, Err(refusal));
+            },
+        );
+    }
+
     fn discard(&mut self, project: ProjectPath, order: discard::Order, commands: Vec<GitCommand>) {
         let result = discard::apply(&order);
         self.finish(&project, result.is_ok(), commands);
@@ -837,6 +873,10 @@ impl State {
             Msg::DeletedOnRemote(project, plan, result) => {
                 self.request_known_load(&project);
                 self.reply(Response::DeletedOnRemote(project, plan, result));
+            }
+            Msg::DeletedTag(project, order, result) => {
+                self.request_known_load(&project);
+                self.reply(Response::DeletedTag(project, order, result));
             }
             Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
             Msg::Fetched(project, result) => {
@@ -1114,26 +1154,21 @@ impl State {
         );
     }
 
-    /// Creates a tag, then pushes it in a thread of its own, as [`State::push`].
+    /// Creates a tag. Its remote is first, in a thread of its own, as [`State::push`].
     fn tag(&mut self, project: ProjectPath, order: tag::Order, commands: Vec<GitCommand>) {
-        let created = tag::create(&project, &order);
-        let remote = match (&created, &order.remote) {
-            (Err(_), _) | (Ok(()), None) => {
-                self.finish(&project, created.is_ok(), commands);
-                self.reply(Response::Tagged(project, order, created));
-                return;
-            }
-            (Ok(()), Some(remote)) => remote.clone(),
-        };
-        self.request_load(project.clone());
-        let (folder, pushed) = (project.clone(), order.clone());
+        if order.remote.is_none() {
+            let result = tag::create(&project, &order);
+            self.finish(&project, result.is_ok(), commands);
+            self.reply(Response::Tagged(project, order, result));
+            return;
+        }
+        let (folder, wanted) = (project.clone(), order.clone());
         self.start(
             project.clone(),
             "gitkree-push",
             move || {
-                git_command::keep(commands);
-                let result = tag::push(&folder, &pushed.name, &remote);
-                return Msg::Tagged(folder, pushed, result);
+                let result = tag::create(&folder, &wanted);
+                return Msg::Tagged(folder, wanted, result);
             },
             |error| {
                 let refusal = push::Refusal::from(error).into();
@@ -1207,6 +1242,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         Request::DeleteBranch(project, branch, _) => {
             return git_command::delete_branch(project, branch);
         }
+        Request::DeleteTag(project, order) => return git_command::delete_tag(project, order),
         Request::Discard(_, order) => return git_command::discard(order),
         Request::Pick(project, commits, branch) => {
             return git_command::pick(project, commits, branch);
@@ -1230,12 +1266,10 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
 
 /// Waits for a message. With no time left, a message that is ready must not delay the load.
 /// True when the branches of `origin` are up to date. The error of a different remote does not count.
-fn has_fetched_origin(result: &Result<usize, fetch::Refusal>) -> bool {
+fn has_fetched_origin(result: &Result<fetch::Changed, fetch::Refusal>) -> bool {
     match result {
         Err(fetch::Refusal::Remotes(failures)) => {
-            return failures
-                .iter()
-                .all(|failure| return failure.name != "origin");
+            return failures.iter().all(|failure| return failure.name != ORIGIN);
         }
         Err(_) => return false,
         Ok(_) => return true,
@@ -1422,6 +1456,7 @@ mod tests {
                     | Response::DeletePlannedOnRemote(..)
                     | Response::Deleted(..)
                     | Response::DeletedOnRemote(..)
+                    | Response::DeletedTag(..)
                     | Response::Diff(..)
                     | Response::Discarded(..)
                     | Response::Failed(..)
@@ -1481,6 +1516,7 @@ mod tests {
                         | Response::DeletePlannedOnRemote(..)
                         | Response::Deleted(..)
                         | Response::DeletedOnRemote(..)
+                        | Response::DeletedTag(..)
                         | Response::Diff(..)
                         | Response::Discarded(..)
                         | Response::Fetched(..)
@@ -1627,6 +1663,7 @@ mod tests {
                 | Response::DeletePlannedOnRemote(..)
                 | Response::Deleted(..)
                 | Response::DeletedOnRemote(..)
+                | Response::DeletedTag(..)
                 | Response::Diff(..)
                 | Response::Discarded(..)
                 | Response::Failed(..)
@@ -1739,7 +1776,9 @@ mod tests {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         })
         .find(|response| return matches!(response, Response::Fetched(..)));
-        assert!(matches!(fetched, Some(Response::Fetched(_, Ok(1)))));
+        assert!(
+            matches!(fetched, Some(Response::Fetched(_, Ok(changed))) if changed.branches == 1)
+        );
         let read = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         })
@@ -1957,7 +1996,10 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("git fetch --prune origin".to_owned(), true),
+                (
+                    "git fetch --prune --prune-tags --force origin".to_owned(),
+                    true
+                ),
                 ("git fetch . origin/dev:dev".to_owned(), false),
             ]
         );
@@ -2038,6 +2080,7 @@ mod tests {
             | Response::DeletePlannedOnRemote(..)
             | Response::Deleted(..)
             | Response::DeletedOnRemote(..)
+            | Response::DeletedTag(..)
             | Response::Diff(..)
             | Response::Discarded(..)
             | Response::Failed(..)
@@ -2240,7 +2283,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_goes_on_its_remote() {
+    fn a_tag_goes_on_its_remote_then_away() {
         let project = Project::loaded();
         let server = TempDir::new().unwrap();
         let bare = Repository::init_bare(server.path()).unwrap();
@@ -2262,6 +2305,19 @@ mod tests {
         .find(|response| return matches!(response, Response::Tagged(..)));
         assert!(matches!(tagged, Some(Response::Tagged(_, found, Ok(()))) if found == order));
         assert_eq!(bare.refname_to_id("refs/tags/v1").unwrap(), at);
+        let deletion = tag::Deletion {
+            name: tag_name("v1"),
+            remote: order.remote,
+        };
+        project
+            .worker
+            .send(Request::DeleteTag(project.path(), deletion));
+        let deleted = iter::repeat_with(|| {
+            return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+        })
+        .find(|response| return matches!(response, Response::DeletedTag(..)));
+        assert!(matches!(deleted, Some(Response::DeletedTag(_, _, Ok(old))) if old == at));
+        assert!(bare.find_reference("refs/tags/v1").is_err());
     }
 
     #[test]
@@ -2325,6 +2381,7 @@ mod tests {
                     | Response::DeletePlannedOnRemote(..)
                     | Response::Deleted(..)
                     | Response::DeletedOnRemote(..)
+                    | Response::DeletedTag(..)
                     | Response::Discarded(..)
                     | Response::Failed(..)
                     | Response::Fetched(..)

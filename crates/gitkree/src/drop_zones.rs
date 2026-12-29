@@ -3,10 +3,12 @@
 
 use eframe::egui;
 use eframe::egui::Color32;
+use git2::Oid;
 use gitkree_core::delete_remote_branch::Target;
 use gitkree_core::git::RepoSnapshot;
 use gitkree_core::names::BranchName;
 use gitkree_core::names::RefName;
+use gitkree_core::names::TagName;
 use gitkree_exit::OrNone as _;
 
 use crate::action::ProjectAction;
@@ -27,15 +29,18 @@ const GAP: f32 = theme::SMALL;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
 
-/// The buttons for a dragged commit. More than one commit has none: only a branch gets them.
-pub(crate) fn commit_offers(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<[Offer; 3]> {
+/// The buttons for a dragged commit: the last one shows when it has a tag. More than one commit has none: only a branch gets them.
+pub(crate) fn commit_offers(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Vec<Offer>> {
     let dragged = drag::current(ctx, snap).or_none()?;
     match &dragged.kind {
         DragKind::Commits(commits) if commits.len() == 1 => {
             let at = commits.first().copied().or_none()?;
             let [branch, worktree] = new_offers(Field::Create(at, None), Ok(Place::Commit(at)));
             let tag = Offer::open("new tag", NEUTRAL, Topic::Tag(at));
-            return Some([branch, worktree, tag]);
+            let tags = tags_at(snap, at);
+            let delete = (!tags.is_empty())
+                .then(|| return Offer::open("delete tag", theme::RED, Topic::DeleteTag(tags)));
+            return Some([branch, worktree, tag].into_iter().chain(delete).collect());
         }
         DragKind::Branch(_)
         | DragKind::Commits(_)
@@ -94,7 +99,7 @@ pub(crate) fn show(
 pub(crate) fn show_line(
     ui: &mut egui::Ui,
     place: egui::Rect,
-    offers: [Offer; 3],
+    offers: Vec<Offer>,
 ) -> Option<ProjectAction> {
     let mut found = None;
     let mut start = place.min;
@@ -256,6 +261,17 @@ fn offers(snap: &RepoSnapshot, kind: &DragKind) -> Option<Vec<Vec<Offer>>> {
     }
 }
 
+/// The tags of a commit.
+fn tags_at(snap: &RepoSnapshot, at: Oid) -> Vec<TagName> {
+    return snap
+        .commits
+        .iter()
+        .filter(|commit| return commit.oid == at)
+        .flat_map(|commit| return &commit.refs)
+        .filter_map(|label| return TagName::from_full(&label.name))
+        .collect();
+}
+
 #[cfg(test)]
 mod tests {
     use gitkree_core::names::WorktreeName;
@@ -270,16 +286,20 @@ mod tests {
     use gitkree_core::changes::WorktreeStatus;
     use gitkree_core::git::Item;
     use gitkree_core::git::ItemKind;
+    use gitkree_core::git::RefKind;
+    use gitkree_core::git::RefLabel;
     use gitkree_core::git::WorktreeInfo;
     use gitkree_core::graph::Layout;
     use gitkree_core::settings::Settings;
 
     use super::*;
+    use crate::commit_menu;
     use crate::commit_menu::tests::branch_name;
     use crate::commit_menu::tests::item_key;
     use crate::commit_menu::tests::ref_name;
     use crate::commit_menu::tests::remote_name;
     use crate::commit_menu::tests::stash;
+    use crate::commit_menu::tests::tag_name;
     use crate::drag::Dragged;
     use crate::screen::Screen as _;
     use crate::screen::Tested;
@@ -390,6 +410,38 @@ mod tests {
             },
         );
         assert!(commit_offers(&ctx, &snapshot()).is_none());
+    }
+
+    #[test]
+    fn buttons_of_a_commit_with_tags_delete_one() {
+        let mut snap = commit_menu::tests::snapshot();
+        let row = &mut snap.commits[1];
+        let at = row.oid;
+        row.refs = [
+            ("refs/heads/v1", RefKind::LocalBranch),
+            ("refs/tags/meteok-v0.4.0", RefKind::Tag),
+            ("refs/tags/podkast-v1.10.0", RefKind::Tag),
+        ]
+        .map(|(name, kind)| {
+            return RefLabel {
+                kind,
+                name: ref_name(name),
+            };
+        })
+        .to_vec();
+        let ctx = theme::tests::context();
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Commits(vec![at]),
+                project: snap.path.clone(),
+            },
+        );
+        let delete = commit_offers(&ctx, &snap).unwrap().pop().unwrap();
+        assert_eq!(delete.label, "delete tag");
+        let tags = ["meteok-v0.4.0", "podkast-v1.10.0"].map(tag_name).to_vec();
+        assert_eq!(delete.action.ok(), opens(Topic::DeleteTag(tags)));
     }
 
     #[test]

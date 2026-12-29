@@ -37,10 +37,17 @@ A move has a dialog only when a remote has the commits, for the warning.
 Commits dropped on a local branch are applied on it, the oldest first, also when no worktree has it. All of them
 apply, or none.
 
-### Tag
-"new tag" shows over the graph during the drag of one commit. The dialog has the name, and can push the tag to one
-remote. The tag is lightweight. A name that a tag has is refused. When the push fails, the tag stays in the
-repository.
+### Tags
+`origin` has the tags, and the local ones are [a copy](../decision/0071-the-tags-are-the-ones-of-origin.md). During the
+drag of one commit, two buttons show over the graph:
+
+- "new tag" asks for the name, and creates the tag on `origin`, then here. The tag is lightweight. A name that `origin`
+  has at a different commit is refused.
+- "delete tag" shows only when the commit has a tag. The user types the name of the tag, then clicks "Delete on origin".
+  Enter does not delete. With more than one tag, the dialog gives their names: the typed one goes away.
+
+When `origin` refuses, or without the network, nothing changes. The notification of a deletion gives the command that
+brings the tag back. A project without `origin` has only local tags.
 
 ### Refusals
 Nothing changes when:

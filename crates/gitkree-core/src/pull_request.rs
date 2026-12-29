@@ -18,12 +18,11 @@ use crate::git_program;
 use crate::git_program::RunError;
 use crate::names::BranchName;
 use crate::names::LOCAL_PREFIX;
+use crate::names::ORIGIN;
 use crate::paths::ProjectPath;
 
 /// The servers of GitHub. The one of SSH is for a network that closes the port 22.
 const HOSTS: [&str; 3] = ["github.com", "ssh.github.com", "www.github.com"];
-/// The remote that has the pull requests.
-const ORIGIN: &str = "origin";
 /// The start of the names that GitHub gives to the last commits of the pull requests.
 const PULL_PREFIX: &str = "refs/pull/";
 

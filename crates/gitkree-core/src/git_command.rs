@@ -143,6 +143,19 @@ pub fn delete_branch(project: &ProjectPath, branch: &BranchName) -> Vec<GitComma
     );
 }
 
+/// The equivalent of [`tag::delete`]. The deletion on a remote runs `git`.
+#[must_use]
+pub fn delete_tag(project: &ProjectPath, order: &tag::Deletion) -> Vec<GitCommand> {
+    if order.remote.is_some() {
+        return Vec::new();
+    }
+    return equivalent(
+        &project.main_worktree(),
+        &["tag", "--delete"],
+        &[order.name.as_str()],
+    );
+}
+
 /// The equivalent of [`discard::apply`].
 #[must_use]
 pub fn discard(order: &discard::Order) -> Vec<GitCommand> {
@@ -168,11 +181,6 @@ pub fn forward(project: &ProjectPath, branch: &BranchName) -> Vec<GitCommand> {
             Some(folder) => equivalent(&folder, &["merge", "--ff-only"], &[onto.short()]),
         };
     });
-}
-
-/// Keeps equivalents for [`take`], before the commands that this thread runs next.
-pub fn keep(commands: Vec<GitCommand>) {
-    RAN.with_borrow_mut(|ran| ran.extend(commands));
 }
 
 /// The equivalent of [`crate::pick::apply`]. `git` needs a worktree on the branch: without one, it switches
@@ -371,9 +379,12 @@ pub fn switch(project: &ProjectPath, worktree: &WorktreePath, full: &RefName) ->
     });
 }
 
-/// The equivalent of [`tag::create`].
+/// The equivalent of [`tag::create`]. The creation on a remote runs `git`.
 #[must_use]
 pub fn tag(project: &ProjectPath, order: &tag::Order) -> Vec<GitCommand> {
+    if order.remote.is_some() {
+        return Vec::new();
+    }
     return equivalent(
         &project.main_worktree(),
         &["tag"],
@@ -553,10 +564,7 @@ fn short_word(word: &str) -> String {
         None | Some(_) => {}
     }
     match word.split_once(':') {
-        Some((source, name)) if name.starts_with(TAG_PREFIX) && source == name => {
-            return short_ref(name).to_owned();
-        }
-        // A push of a commit to a branch
+        // A push of a commit to a branch, or to a tag
         Some((source, name)) if is_id(source) => return short_ref(name).to_owned(),
         Some((source, name)) if name.starts_with(LOCAL_PREFIX) => {
             return format!("{}:{}", short_ref(source), short_ref(name));
@@ -903,7 +911,15 @@ mod tests {
             shorts(&tag(&ProjectPath::new(&shop), &order)),
             ["git tag v1 01010101"]
         );
-        assert_eq!(short_word("refs/tags/v1:refs/tags/v1"), "v1");
+        let deletion = tag::Deletion {
+            name: tag_name("v1"),
+            remote: None,
+        };
+        assert_eq!(
+            shorts(&delete_tag(&ProjectPath::new(&shop), &deletion)),
+            ["git tag --delete v1"]
+        );
+        assert_eq!(short_word(&format!("{}:refs/tags/v1", id())), "v1");
         let back = |branch: &str, is_soft: bool| {
             return shorts(&undo(
                 &ProjectPath::new(&shop),

@@ -15,6 +15,8 @@ use gitkree_core::git::ItemKind;
 use gitkree_core::git::RepoSnapshot;
 use gitkree_core::git::WorktreeInfo;
 use gitkree_core::names::BranchName;
+use gitkree_core::names::ORIGIN;
+use gitkree_core::names::RemoteName;
 use gitkree_core::pull_request::PageUrl;
 use gitkree_core::pull_request::PullRequests;
 use gitkree_core::resolve::Progress;
@@ -71,8 +73,6 @@ const MISSING: &str = "folder is missing";
 const NAME_FONT: f32 = 13.0;
 /// The space before the icon or the dot of a row: the grip shows there.
 const NAME_LEFT: f32 = theme::MEDIUM;
-/// The remote whose branches show without its name.
-const ORIGIN: &str = "origin";
 /// The title of the stashes.
 const STASHES_TITLE: &str = "stashes";
 /// The most characters of the branch of a stash: its message needs the space.
@@ -597,11 +597,7 @@ fn free_row(
 }
 
 fn has_origin(snap: &RepoSnapshot) -> bool {
-    return snap
-        .settings
-        .remotes
-        .iter()
-        .any(|remote| return remote.as_str() == ORIGIN);
+    return snap.settings.remotes.iter().any(RemoteName::is_origin);
 }
 
 fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
