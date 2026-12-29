@@ -1,4 +1,4 @@
-//! The dialog of a new tag: its name, and the remote that gets it. It writes nothing: the worker does it.
+//! The dialog of a new tag: its name. The tag goes on `origin`. It writes nothing: the worker does it.
 
 use crate::name_field::NameField;
 use crate::window;
@@ -24,7 +24,6 @@ pub(crate) struct TagDialog {
     project: ProjectPath,
     /// The remote that gets the tag.
     remote: Option<RemoteName>,
-    remotes: Vec<RemoteName>,
 }
 
 impl TagDialog {
@@ -33,8 +32,7 @@ impl TagDialog {
             at,
             name: NameField::new(String::new()),
             project: project.clone(),
-            remote: None,
-            remotes: snap.settings.remotes.clone(),
+            remote: snap.settings.tags_remote().cloned(),
         };
     }
 
@@ -59,7 +57,10 @@ impl Content for TagDialog {
     fn layout(&self) -> Layout {
         return Layout {
             id: egui::Id::unique("tag"),
-            main: "Create".to_owned(),
+            main: self.remote.as_ref().map_or_else(
+                || return "Create".to_owned(),
+                |remote| return format!("Create on {remote}"),
+            ),
             title: format!("New tag at {}", git::short_id(self.at)),
             width: window::WIDTH,
         };
@@ -68,15 +69,6 @@ impl Content for TagDialog {
     fn show(&mut self, ui: &mut egui::Ui) -> Body {
         let label = ui.label("Tag name");
         let field = self.name.show(ui).labelled_by(label.id);
-        for remote in &self.remotes {
-            let mut is_chosen = self.remote.as_ref() == Some(remote);
-            if ui
-                .checkbox(&mut is_chosen, format!("Push it to {remote}"))
-                .changed()
-            {
-                self.remote = is_chosen.then(|| return remote.clone());
-            }
-        }
         let answer = self.order().map(|order| {
             let request = order.map(|valid| return Request::Tag(self.project.clone(), valid));
             return Answer::of(&self.project, request);
@@ -99,10 +91,12 @@ mod tests {
 
     #[test]
     fn order_needs_a_name() {
-        let mut shown = TagDialog::new(&ProjectPath::new("/wt/shop"), &snapshot(), oid(4));
+        let mut snap = snapshot();
+        snap.settings.remotes = vec![remote_name("fork"), remote_name("origin")];
+        let mut shown = TagDialog::new(&ProjectPath::new("/wt/shop"), &snap, oid(4));
+        assert_eq!(shown.layout().main, "Create on origin");
         assert_eq!(shown.order(), None);
         " v1.0 ".clone_into(shown.name.text_mut());
-        shown.remote = Some(remote_name("origin"));
         let expected = Order {
             at: oid(4),
             name: TagName::new("v1.0").unwrap(),

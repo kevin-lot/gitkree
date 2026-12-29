@@ -11,6 +11,8 @@ The fetch, the pull and the push needed a terminal, in the folder of each branch
 "fetch" on the title of the open project fetches each remote, and removes the branches that a server does not have any
 more. A remote that fails does not stop the others. The app never fetches by itself.
 
+A fetch of `origin` makes the local tags the same as the ones of `origin`: see [the tags](commit-actions.md#tags).
+
 During a fetch, a pull, a push or a deletion, a spinner replaces the cloud of the button, and the word "fetch" stays.
 The user can continue to work, but a second one of these actions is not possible before the end.
 

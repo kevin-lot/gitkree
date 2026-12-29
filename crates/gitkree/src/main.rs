@@ -14,6 +14,7 @@ mod conflict_dialog;
 mod console;
 mod delete_dialog;
 mod delete_remote_branch_dialog;
+mod delete_tag_dialog;
 mod dialog;
 mod diff_rows;
 mod diff_view;

@@ -92,6 +92,14 @@ pub struct Settings {
     pub upstreams: HashMap<BranchName, Upstream>,
 }
 
+impl Settings {
+    /// The remote that has the tags: `origin`. None in a project without it: its tags are only local.
+    #[must_use]
+    pub fn tags_remote(&self) -> Option<&RemoteName> {
+        return self.remotes.iter().find(|remote| return remote.is_origin());
+    }
+}
+
 /// The remote and the branch of a name such as `origin/feat/x`.
 pub(crate) struct UpstreamName<'name> {
     /// The user can write a name that is not valid.

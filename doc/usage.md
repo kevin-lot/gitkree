@@ -42,7 +42,8 @@ drag. In the sidebar, a grip under the pointer shows what you can drag.
 | A local branch | "rename", "set upstream" | A new name, or a new upstream. |
 | A branch | "delete branch" | The deletion of the branch, also on its remote. |
 | Commits of the graph | A local branch | A cherry-pick, the oldest commit first. |
-| One commit of the graph | "new branch", "new worktree", "new tag" | A new branch, worktree or tag at this commit. |
+| One commit of the graph | "new branch", "new worktree", "new tag" | A new branch, worktree or tag at this commit. The tag goes on `origin`. |
+| One commit that has a tag | "delete tag" | The deletion of the tag, also on `origin`. |
 | The title of a linked worktree | "remove worktree" | The worktree goes away, and its branch stays. |
 | A stash | The title of a worktree | The worktree gets the changes, and the stash stays. |
 | A stash | "drop stash" | The deletion of the stash. |
@@ -59,7 +60,7 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 | Click `↑ 2` or `↓ 5` | A push or a pull. The word under the pointer tells what the click does. |
 | Click `#42` or `PR` | The pull request of the branch in the browser, or the page that creates it. |
 | Click "remove" on the title of the open project | The project leaves the list after a confirmation. Its folder stays. |
-| Click "fetch" | The new commits of all the remotes. |
+| Click "fetch" | The new commits of all the remotes, and the tags of `origin`. A local tag that `origin` does not have is deleted. |
 | Right-click a commit | Move it, revert it, or reset its branch to it. The files stay, as with `git reset --soft`. |
 | Ctrl+click or Shift+click commits | Select several commits: their common diff, and "Squash" with a right-click. |
 | Click the title of a commit | Change its message. Ctrl+Enter saves it. |

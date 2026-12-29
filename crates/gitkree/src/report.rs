@@ -148,13 +148,47 @@ pub(crate) fn deleted_on_remote(
     }
 }
 
-pub(crate) fn fetched(result: &Result<usize, fetch::Refusal>) -> Report {
-    match result {
-        Err(refusal) => return Report::failed(format!("Fetch failed: {refusal}")),
-        Ok(0) => return Report::done("Fetched: nothing new".to_owned()),
-        Ok(1) => return Report::done("Fetched: 1 branch changed".to_owned()),
-        Ok(count) => return Report::done(format!("Fetched: {count} branches changed")),
+pub(crate) fn deleted_tag(order: &tag::Deletion, result: &Result<Oid, tag::Refusal>) -> Report {
+    let name = &order.name;
+    match (result, &order.remote) {
+        (Err(refusal), _) => {
+            return Report::failed(format!("No deletion of the tag {name}: {refusal}"));
+        }
+        (Ok(old), None) => {
+            let id = git::short_id(*old);
+            return Report::done(format!(
+                "Deleted the tag {name}. git tag {name} {id} brings it back"
+            ));
+        }
+        (Ok(old), Some(remote)) => {
+            let id = git::short_id(*old);
+            return Report::done(format!(
+                "Deleted the tag {name} on {remote}. git push {remote} {id}:refs/tags/{name} brings it back"
+            ));
+        }
     }
+}
+
+pub(crate) fn fetched(result: &Result<fetch::Changed, fetch::Refusal>) -> Report {
+    let changed = match result {
+        Err(refusal) => return Report::failed(format!("Fetch failed: {refusal}")),
+        Ok(changed) => *changed,
+    };
+    let branches = match changed.branches {
+        0 => None,
+        1 => Some("1 branch".to_owned()),
+        count => Some(format!("{count} branches")),
+    };
+    let tags = match changed.tags {
+        0 => None,
+        1 => Some("1 tag".to_owned()),
+        count => Some(format!("{count} tags")),
+    };
+    let parts: Vec<String> = branches.into_iter().chain(tags).collect();
+    if parts.is_empty() {
+        return Report::done("Fetched: nothing new".to_owned());
+    }
+    return Report::done(format!("Fetched: {} changed", parts.join(" and ")));
 }
 
 pub(crate) fn forced(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> Report {
@@ -404,7 +438,7 @@ pub(crate) fn tagged(order: &tag::Order, result: &Result<(), tag::Refusal>) -> R
             return Report::done(format!("Created the tag {name} at {id}"));
         }
         (Ok(()), Some(remote)) => {
-            return Report::done(format!("Created the tag {name}, and pushed it to {remote}"));
+            return Report::done(format!("Created the tag {name} on {remote}"));
         }
     }
 }
@@ -536,10 +570,36 @@ mod tests {
     }
 
     #[test]
-    fn fetched_gives_the_number_of_the_branches() {
-        assert_eq!(fetched(&Ok(0)).text, "Fetched: nothing new");
-        assert_eq!(fetched(&Ok(1)).text, "Fetched: 1 branch changed");
-        assert_eq!(fetched(&Ok(3)).text, "Fetched: 3 branches changed");
+    fn deleted_tag_gives_the_command_that_brings_the_tag_back() {
+        let old = Oid::from_bytes(&[1; 20]).unwrap();
+        let mut order = tag::Deletion {
+            name: tag_name("v1"),
+            remote: None,
+        };
+        assert_eq!(
+            deleted_tag(&order, &Ok(old)).text,
+            "Deleted the tag v1. git tag v1 01010101 brings it back"
+        );
+        order.remote = Some(remote_name("origin"));
+        assert_eq!(
+            deleted_tag(&order, &Ok(old)).text,
+            "Deleted the tag v1 on origin. git push origin 01010101:refs/tags/v1 brings it back"
+        );
+        assert_eq!(
+            deleted_tag(&order, &Err(tag::Refusal::Moved(remote_name("origin")))).text,
+            "No deletion of the tag v1: the tag moved on origin: look at its new commit, then try again"
+        );
+    }
+
+    #[test]
+    fn fetched_gives_the_number_of_the_branches_and_of_the_tags() {
+        let text = |branches: usize, tags: usize| {
+            return fetched(&Ok(fetch::Changed { branches, tags })).text;
+        };
+        assert_eq!(text(0, 0), "Fetched: nothing new");
+        assert_eq!(text(1, 0), "Fetched: 1 branch changed");
+        assert_eq!(text(0, 2), "Fetched: 2 tags changed");
+        assert_eq!(text(3, 1), "Fetched: 3 branches and 1 tag changed");
         assert_eq!(
             fetched(&Err(fetch::Refusal::NoRemote)).text,
             "Fetch failed: the project has no remote"
@@ -794,7 +854,7 @@ mod tests {
     }
 
     #[test]
-    fn tagged_tells_if_the_tag_is_pushed() {
+    fn tagged_tells_if_the_tag_is_on_a_remote() {
         let mut order = tag::Order {
             at: Oid::from_bytes(&[1; 20]).unwrap(),
             name: tag_name("v1"),
@@ -805,9 +865,6 @@ mod tests {
             "Created the tag v1 at 01010101"
         );
         order.remote = Some(remote_name("origin"));
-        assert_eq!(
-            tagged(&order, &Ok(())).text,
-            "Created the tag v1, and pushed it to origin"
-        );
+        assert_eq!(tagged(&order, &Ok(())).text, "Created the tag v1 on origin");
     }
 }

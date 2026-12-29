@@ -135,6 +135,7 @@ use gitkree_core::git_command::GitCommand;
 use gitkree_core::line_counts::LineCounts;
 use gitkree_core::names::BranchName;
 use gitkree_core::names::RefName;
+use gitkree_core::names::RemoteName;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::paths::RepoFilePath;
 use gitkree_core::paths::WorktreePath;
@@ -1014,7 +1015,6 @@ impl GitkreeApp {
                 self.receive_delete_plan(&project, &branch, plan);
             }
             Response::DeletePlannedOnRemote(project, target, plan) => {
-                self.fetching.remove(&project);
                 self.receive_remote_plan(&project, &target, plan);
             }
             Response::Deleted(project, branch, result) => {
@@ -1023,6 +1023,7 @@ impl GitkreeApp {
             Response::DeletedOnRemote(project, plan, result) => {
                 self.report_remote(&project, report::deleted_on_remote(&plan, &result));
             }
+            Response::DeletedTag(path, order, end) => self.receive_deleted_tag(&path, &order, &end),
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, &file, shown_view, result);
             }
@@ -1153,6 +1154,7 @@ impl GitkreeApp {
                 Dialog::Abort(_)
                 | Dialog::Conflict(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
@@ -1168,6 +1170,19 @@ impl GitkreeApp {
             ) => {}
             Some(Dialog::Delete(shown)) => shown.content_mut().receive(project, branch, plan),
         }
+    }
+
+    fn receive_deleted_tag(
+        &mut self,
+        project: &ProjectPath,
+        order: &tag::Deletion,
+        result: &Result<Oid, tag::Refusal>,
+    ) {
+        self.report_tag(
+            project,
+            order.remote.as_ref(),
+            report::deleted_tag(order, result),
+        );
     }
 
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
@@ -1253,6 +1268,7 @@ impl GitkreeApp {
                 | Dialog::Conflict(_)
                 | Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
@@ -1321,6 +1337,7 @@ impl GitkreeApp {
                 | Dialog::Conflict(_)
                 | Dialog::Delete(_)
                 | Dialog::DeleteOnRemote(_)
+                | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
@@ -1388,19 +1405,21 @@ impl GitkreeApp {
         }
     }
 
-    /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
+    /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it. Its fetch is at its end.
     fn receive_remote_plan(
         &mut self,
         project: &ProjectPath,
         target: &delete_remote_branch::Target,
         plan: Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ) {
+        self.fetching.remove(project);
         match &mut self.dialog {
             None
             | Some(
                 Dialog::Abort(_)
                 | Dialog::Conflict(_)
                 | Dialog::Delete(_)
+                | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
                 | Dialog::Options(_)
@@ -1582,10 +1601,11 @@ impl GitkreeApp {
         order: &tag::Order,
         result: &Result<(), tag::Refusal>,
     ) {
-        if order.remote.is_some() {
-            self.fetching.remove(project);
-        }
-        self.report(project, report::tagged(order, result));
+        self.report_tag(
+            project,
+            order.remote.as_ref(),
+            report::tagged(order, result),
+        );
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
@@ -1685,6 +1705,14 @@ impl GitkreeApp {
     fn report_remote(&mut self, project: &ProjectPath, report: Report) {
         self.fetching.remove(project);
         self.report(project, report);
+    }
+
+    /// Shows the end of a change of a tag. With a remote, the project can fetch again.
+    fn report_tag(&mut self, project: &ProjectPath, remote: Option<&RemoteName>, report: Report) {
+        match remote {
+            None => self.report(project, report),
+            Some(_) => self.report_remote(project, report),
+        }
     }
 
     /// Asks the worker for the files of the commits, one time.
@@ -1923,6 +1951,17 @@ impl GitkreeApp {
             Request::DeleteOnRemote(project, plan) => {
                 self.fetching.insert(project.clone());
                 self.worker.send(Request::DeleteOnRemote(project, plan));
+            }
+            // One fetch or push of a project at a time
+            Request::DeleteTag(project, order)
+                if order.remote.is_some() && !self.fetching.insert(project.clone()) =>
+            {
+                let text = format!(
+                    "No deletion of the tag {}: wait for the end of the fetch or push",
+                    order.name
+                );
+                self.report(&project, Report::failed(text));
+                return false;
             }
             Request::ForcePush(project, plan) => {
                 self.fetching.insert(project.clone());
@@ -3891,7 +3930,7 @@ fn project_buttons(
     let fetch =
         (has_remote && fetch_button(line, is_fetching)).then(|| return ProjectAction::Fetch);
     let has_no_origin = remotes.is_some_and(|names| {
-        return !names.iter().any(|name| return name.as_str() == "origin");
+        return !names.iter().any(RemoteName::is_origin);
     });
     let add =
         (has_no_origin && title_word(line, "add origin", "Give the URL of origin")).then(|| {
@@ -5043,6 +5082,23 @@ mod tests {
         app.fetching.clear();
         assert!(app.send_answer(order(Some("origin"))));
         assert!(app.fetching.contains(&project));
+        let deletion = || {
+            let tag = tag::Deletion {
+                name: tag_name("v1"),
+                remote: Some(remote_name("origin")),
+            };
+            return Request::DeleteTag(project.clone(), tag);
+        };
+        assert!(!app.send_answer(deletion()), "the push is not at its end");
+        app.receive(Response::DeletedTag(
+            project.clone(),
+            tag::Deletion {
+                name: tag_name("v0"),
+                remote: Some(remote_name("origin")),
+            },
+            Err(tag::Refusal::Gone),
+        ));
+        assert!(app.send_answer(deletion()), "also after a refusal");
     }
 
     /// The saved data, written then read as a restart does.

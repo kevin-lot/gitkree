@@ -7,6 +7,7 @@ use gitkree_core::discard;
 use gitkree_core::git::RepoSnapshot;
 use gitkree_core::names::BranchName;
 use gitkree_core::names::RefName;
+use gitkree_core::names::TagName;
 use gitkree_core::reset;
 use gitkree_core::resolve;
 use gitkree_core::rewrite;
@@ -17,6 +18,7 @@ use crate::conflict_dialog::Conflict;
 use crate::conflict_dialog::ConflictDialog;
 use crate::delete_dialog::DeleteDialog;
 use crate::delete_remote_branch_dialog::DeleteRemoteBranchDialog;
+use crate::delete_tag_dialog::DeleteTagDialog;
 use crate::discard_dialog::DiscardDialog;
 use crate::drop_stash_dialog::DropStashDialog;
 use crate::options_dialog::Options;
@@ -43,6 +45,7 @@ pub(crate) enum Dialog {
     Conflict(Window<ConflictDialog>),
     Delete(Window<DeleteDialog>),
     DeleteOnRemote(Window<DeleteRemoteBranchDialog>),
+    DeleteTag(Window<DeleteTagDialog>),
     Discard(Window<DiscardDialog>),
     DropStash(Window<DropStashDialog>),
     Options(Window<OptionsDialog>),
@@ -79,6 +82,9 @@ impl Dialog {
                 return Self::DeleteOnRemote(Window::new(DeleteRemoteBranchDialog::new(
                     project, target,
                 )));
+            }
+            Topic::DeleteTag(tags) => {
+                return Self::DeleteTag(Window::new(DeleteTagDialog::new(project, snap, tags)));
             }
             Topic::Discard(order) => {
                 return Self::Discard(Window::new(DiscardDialog::new(project, order)));
@@ -123,6 +129,7 @@ impl Dialog {
             Self::Conflict(dialog) => return dialog.show(ctx),
             Self::Delete(dialog) => return dialog.show(ctx),
             Self::DeleteOnRemote(dialog) => return dialog.show(ctx),
+            Self::DeleteTag(dialog) => return dialog.show(ctx),
             Self::Discard(dialog) => return dialog.show(ctx),
             Self::DropStash(dialog) => return dialog.show(ctx),
             Self::Options(dialog) => return dialog.show(ctx),
@@ -145,6 +152,7 @@ impl Dialog {
             | Self::Conflict(_)
             | Self::Delete(_)
             | Self::DeleteOnRemote(_)
+            | Self::DeleteTag(_)
             | Self::Discard(_)
             | Self::DropStash(_)
             | Self::Push(_)
@@ -172,6 +180,8 @@ pub(crate) enum Topic {
     DeleteBranch(BranchName),
     /// The deletion of a branch of a remote.
     DeleteOnRemote(Target),
+    /// The deletion of one of these tags, which are at one commit.
+    DeleteTag(Vec<TagName>),
     /// The end of the changes of a file that are not staged.
     Discard(discard::Order),
     /// The deletion of a stash.
@@ -274,6 +284,7 @@ mod tests {
         let request = match topic {
             Topic::Abort(_)
             | Topic::Conflict(_)
+            | Topic::DeleteTag(_)
             | Topic::Discard(_)
             | Topic::DropStash(_)
             | Topic::NewWorktree(_)
@@ -411,6 +422,7 @@ mod tests {
         let topics = [
             Topic::DeleteBranch(branch_name("shop-cart")),
             Topic::DeleteOnRemote(target()),
+            Topic::DeleteTag(vec![tag_name("shop-cart")]),
             Topic::Discard(discard_order()),
             Topic::DropStash(stash("form")),
             Topic::ForcePush(branch_name("shop-cart")),
@@ -499,6 +511,7 @@ mod tests {
         match dialog {
             Dialog::Abort(_)
             | Dialog::Conflict(_)
+            | Dialog::DeleteTag(_)
             | Dialog::Discard(_)
             | Dialog::DropStash(_)
             | Dialog::Options(_)
@@ -590,6 +603,17 @@ mod tests {
                 Request::DeleteOnRemote(project(), remote_plan()),
             ),
             (
+                Topic::DeleteTag(vec![tag_name("shop-cart")]),
+                "Delete",
+                Request::DeleteTag(
+                    project(),
+                    tag::Deletion {
+                        name: tag_name("shop-cart"),
+                        remote: None,
+                    },
+                ),
+            ),
+            (
                 Topic::ForcePush(branch_name("shop-cart")),
                 "Force push",
                 Request::ForcePush(project(), push_plan()),
@@ -611,7 +635,7 @@ mod tests {
         for (topic, main, request) in cases {
             let mut window = window(topic);
             receive_plan(&mut window.state_mut().data);
-            // Only the deletion on a remote has a field, and it comes with the plan
+            // Only the deletions of a tag and on a remote have a field: the second one comes with the plan
             window.run();
             write(&mut window, "shop-cart");
             for _ in 0..2_u8 {

@@ -85,6 +85,7 @@ The screen tells the result before the drop:
 | The title "branches" | "edit url" | The dialog of the [URL](remotes.md#url-of-origin). |
 | Commits of the graph | A local branch that does not have them | A [cherry-pick](commit-actions.md#cherry-pick). |
 | One commit of the graph | "new branch", "new worktree", "new tag" | The dialog of the name, empty. |
+| One commit that has a tag | "delete tag" | A confirmation, with the [name](commit-actions.md#tags). |
 
 A remote branch counts as its local branch: when a worktree has `feat/cart`, `origin/feat/cart` cannot go into a
 worktree.
