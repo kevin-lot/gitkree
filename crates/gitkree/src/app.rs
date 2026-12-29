@@ -3961,7 +3961,10 @@ fn project_header(
     let id = ui.scope_id().with(("name", project));
     ui.spacing_mut().button_padding.x = sidebar::TITLE_LEFT;
     let touched = zone.button(ui, size, id, button);
-    touched.show_grip(ui, sidebar::TITLE_LEFT);
+    let rect = touched.response.rect;
+    let font = theme::strong_font(ui.style());
+    let letters = sidebar::letters_middle(ui, font, rect.center().y);
+    touched.show_grip(ui, egui::pos2(rect.left() + sidebar::TITLE_LEFT, letters));
     project_order::start(&touched, &title, project);
     return touched.hint(project.to_string()).action;
 }
@@ -5905,6 +5908,22 @@ mod tests {
     }
 
     #[test]
+    fn project_title_has_its_grip_at_the_middle_of_its_letters() {
+        let project = ProjectPath::new("/project");
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let mut window = title(&project, Some("origin"), true, false);
+            window.set_pixels_per_point(scale);
+            window.move_to(egui::pos2(40.0, 20.0));
+            let (grip, name) = (window.grip().unwrap(), window.rect("shop"));
+            let above = (grip.top() - name.top()) * scale;
+            assert!((-1.1..1.1).contains(&above), "{scale}: {above}");
+            // The tail of the "p" has 3 pixels at least: the grip ends over the line of the letters
+            let below = (name.bottom() - grip.bottom()) * scale;
+            assert!(below > 3.9, "{scale}: {below}");
+        }
+    }
+
+    #[test]
     fn project_title_shows_its_words_when_they_are_useful() {
         let project = ProjectPath::new("/project");
         let words =
@@ -5947,7 +5966,7 @@ mod tests {
             let end = name + egui::vec2(0.0, 60.0);
             window.drag(name, end);
             assert_eq!(shown(&window), [false, false, false, true]);
-            assert!(window.has_grip());
+            assert!(window.grip().is_some());
             window.release(end);
             window.move_to(name);
             assert_eq!(shown(&window), [is_active, is_active, is_active, false]);

@@ -273,6 +273,19 @@ pub(crate) fn folder_name(folder: &WorktreePath) -> String {
     );
 }
 
+/// The middle of the letters of a text that is centered on `middle`. It is not `middle`: a line of text also has a place
+/// for the accents and for the tails.
+pub(crate) fn letters_middle(ui: &egui::Ui, font: egui::FontId, middle: f32) -> f32 {
+    // Its letter goes from the line of the text to the top
+    let galley = ui
+        .painter()
+        .layout_no_wrap("h".to_owned(), font, Color32::PLACEHOLDER);
+    // As egui, which paints a text on full pixels
+    let top =
+        ((middle - galley.size().y / 2.0) * ui.pixels_per_point()).round() / ui.pixels_per_point();
+    return top + galley.mesh_bounds.center().y;
+}
+
 /// Shows the worktrees, the stashes and the other branches of a project.
 /// A double-click asks for a switch, except on the branch of the main worktree.
 pub(crate) fn project_items(
@@ -437,10 +450,11 @@ fn branches_content(
     pulls: Option<&PullRequests>,
     branches: &[&Item],
 ) -> Option<ProjectAction> {
-    let title = section_title(ui, BRANCHES_TITLE);
+    let title = title_place(ui);
+    let name = section_title(ui, &title, BRANCHES_TITLE);
     if has_origin(snap) {
         let hint = "Drag it to change the URL of origin".to_owned();
-        title_drag(ui, snap, DragKind::Origin, hint, title.rect);
+        title_drag(ui, snap, DragKind::Origin, hint, &title, name.rect);
     }
     return rows(ui, |list| {
         let mut action = None;
@@ -613,10 +627,12 @@ fn item_row(
             painter.rect_filled(rect, theme::RADIUS, fill);
         }
     }
-    touched.show_grip(ui, NAME_LEFT);
     let is_marked = touched.is_pointed || matches!(state, RowDrag::Moved);
     let text_color = row_color(visuals, look, is_marked);
     let middle = rect.center().y;
+    // The icon is a little lower than the letters: the grip stays between the two
+    let letters = letters_middle(ui, egui::FontId::proportional(NAME_FONT), middle).max(middle);
+    touched.show_grip(ui, egui::pos2(rect.left() + NAME_LEFT, letters));
     let mark = egui::pos2(rect.left() + NAME_LEFT + DOT_R, middle);
     let icon = |text: &str, color: Color32| {
         let font = egui::FontId::proportional(ICON_FONT);
@@ -957,12 +973,10 @@ fn rows_frame() -> egui::Frame {
     return egui::Frame::new().inner_margin(theme::ROWS_MARGIN);
 }
 
-/// The title of a section of branches. Gives its place.
-fn section_title(ui: &mut egui::Ui, name: &str) -> Title {
-    let title = title_place(ui);
+/// The title of a section of branches or of stashes.
+fn section_title(ui: &mut egui::Ui, title: &Title, name: &str) -> egui::Response {
     let color = ui.visuals().weak_text_color();
-    title_name(ui, &title, name, color, TITLE_GAP);
-    return title;
+    return title_name(ui, title, name, color, TITLE_GAP);
 }
 
 /// The color of the title of a worktree.
@@ -1004,12 +1018,12 @@ fn slot_content(
     );
     let hint = format!("Worktree: {folder}{}", missing_hint(worktree));
     let color = slot_color(ui.visuals(), worktree);
-    title_name(ui, &title, &slot_title(slot), color, end).on_hover_text(&hint);
+    let name = title_name(ui, &title, &slot_title(slot), color, end).on_hover_text(&hint);
     match kind {
         None => {}
         Some(kind) => {
             let drag_hint = format!("{hint}\nDrag it to remove the worktree");
-            title_drag(ui, snap, kind, drag_hint, title.rect);
+            title_drag(ui, snap, kind, drag_hint, &title, name.rect);
         }
     }
     let dropped = title_drop(ui, &worktree.path, offer, &title);
@@ -1181,7 +1195,8 @@ fn stash_row(ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) -> Option<Pr
 
 /// The section of the stashes, the last one first.
 fn stashes_content(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectAction> {
-    section_title(ui, STASHES_TITLE);
+    let title = title_place(ui);
+    section_title(ui, &title, STASHES_TITLE);
     return rows(ui, |list| {
         let mut action = None;
         for stash in &snap.stashes {
@@ -1243,8 +1258,16 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
 }
 
 /// Lets the user drag the title of a section. Only the pointer and the grip show it: a background is for a thing that a
-/// click or a double-click selects.
-fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, rect: egui::Rect) {
+/// click or a double-click selects. `name` is the place of its text.
+fn title_drag(
+    ui: &egui::Ui,
+    snap: &RepoSnapshot,
+    kind: DragKind,
+    hint: String,
+    title: &Title,
+    name: egui::Rect,
+) {
+    let rect = title.rect;
     let id = ui.scope_id().with(("title_drag", &kind));
     let is_moved = is_dragged(ui, snap, &kind);
     let zone: Zone<ProjectAction> = Zone {
@@ -1252,7 +1275,8 @@ fn title_drag(ui: &egui::Ui, snap: &RepoSnapshot, kind: DragKind, hint: String, 
         is_movable: true,
     };
     let touched = zone.interact(ui, rect, id).hint(hint);
-    touched.show_grip(ui, TITLE_LEFT);
+    let letters = letters_middle(ui, egui::FontId::proportional(BADGE_FONT), name.center().y);
+    touched.show_grip(ui, egui::pos2(rect.left() + TITLE_LEFT, letters));
     drag::start(&touched, snap, kind);
     if is_moved {
         dragged_word(ui, rect);
@@ -2009,6 +2033,24 @@ mod tests {
         let folder = WorktreePath::new("/wt/spike");
         let applied = ProjectAction::Stash(Order::Apply(folder, stash("form")));
         assert_eq!(window.state_mut().answers(), [applied]);
+    }
+
+    #[test]
+    fn the_grip_is_at_the_middle_of_the_letters() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for name in ["fix", "spike"] {
+                let mut window = window(snapshot());
+                window.set_pixels_per_point(scale);
+                window.move_to(window.center(name));
+                let (grip, letters) = (window.grip().unwrap(), window.rect(name));
+                let above = (grip.top() - letters.top()) * scale;
+                let below = (letters.bottom() - grip.bottom()) * scale;
+                assert!(
+                    (-1.1..2.6).contains(&above) && below > -0.6,
+                    "{name} {scale}: {above} {below}"
+                );
+            }
+        }
     }
 
     #[test]
