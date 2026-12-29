@@ -221,7 +221,7 @@ pub(crate) struct WorkButton<'text> {
     pub color: Color32,
     pub height: f32,
     pub icon: &'static str,
-    /// The work is in progress: a click does nothing.
+    /// The work is in progress. A click asks for it again.
     pub is_busy: bool,
     pub text: &'text str,
 }
@@ -241,28 +241,20 @@ impl WorkButton<'_> {
         let button = egui::Button::new((egui::Atom::custom(place, icon_size), words))
             .frame_when_inactive(false)
             .min_size(egui::vec2(0.0, height));
-        if !is_busy {
-            let shown = button.atom_ui(ui);
-            let rect = shown.rect(place).unwrap_or(shown.response.rect);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                icon,
-                egui::FontId::proportional(LINK_ICON_FONT),
-                color,
-            );
+        let shown = button.atom_ui(ui);
+        let rect = shown.rect(place).unwrap_or(shown.response.rect);
+        if is_busy {
+            ui.new_child(egui::UiBuilder::new().max_rect(rect))
+                .add(egui::Spinner::new().size(ICON_FONT).color(color));
             return shown.response;
         }
-        // Without a click, egui gives it the frame of a text: hidden, with its width, so that the text does not move
-        let line_w = ui.visuals().widgets.noninteractive.bg_stroke.width;
-        let shown = button
-            .fill(Color32::TRANSPARENT)
-            .sense(egui::Sense::hover())
-            .stroke(egui::Stroke::new(line_w, Color32::TRANSPARENT))
-            .atom_ui(ui);
-        let rect = shown.rect(place).unwrap_or(shown.response.rect);
-        ui.new_child(egui::UiBuilder::new().max_rect(rect))
-            .add(egui::Spinner::new().size(ICON_FONT).color(color));
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            egui::FontId::proportional(LINK_ICON_FONT),
+            color,
+        );
         return shown.response;
     }
 }

@@ -162,7 +162,6 @@ use gitkree_core::stage::Files;
 use gitkree_core::stash;
 use gitkree_core::stash::Stash;
 use gitkree_core::syntax::Syntax;
-use gitkree_core::tag;
 use gitkree_exit::OrError as _;
 use gitkree_exit::OrNone as _;
 
@@ -222,8 +221,8 @@ pub(crate) struct GitkreeApp {
     drafts: BTreeMap<WorktreePath, Draft>,
     /// The message that the user changes in the details.
     edit: Option<MessageEdit>,
-    /// The projects whose fetch is in progress.
-    fetching: BTreeSet<ProjectPath>,
+    /// The project of each operation that uses the network and is not at its end: see [`Request::network_project`].
+    fetching: Vec<ProjectPath>,
     /// The files of the last commits that the details showed.
     files: Option<CommitFiles>,
     /// The selected commit after a change of its message, until the graph has its new id.
@@ -305,7 +304,7 @@ impl GitkreeApp {
             marked_shown: None,
             drafts: BTreeMap::new(),
             edit: None,
-            fetching: BTreeSet::new(),
+            fetching: Vec::new(),
             files: None,
             follow: None,
             followed: None,
@@ -970,23 +969,12 @@ impl GitkreeApp {
         }
     }
 
-    /// Pulls a branch: the worker moves it forward, or a dialog asks to confirm the rebase. One fetch of a
-    /// project at a time.
+    /// Pulls a branch: the worker moves it forward, or a dialog asks to confirm the rebase.
     fn pull(&mut self, project: ProjectPath, order: PullOrder) {
-        if !self.fetching.insert(project.clone()) {
-            return;
-        }
         let branch = order.branch;
         match order.rebase_onto {
-            None => self.worker.send(Request::Pull(project, branch)),
+            None => self.send(Request::Pull(project, branch)),
             Some(onto) => self.open_dialog(&project, Topic::Pull { branch, onto }),
-        }
-    }
-
-    /// Pushes a branch, when no fetch and no push of the project is in progress.
-    fn push(&mut self, project: ProjectPath, branch: BranchName) {
-        if self.fetching.insert(project.clone()) {
-            self.worker.send(Request::Push(project, branch));
         }
     }
 
@@ -1021,16 +1009,18 @@ impl GitkreeApp {
                 self.report(&project, report::deleted(&branch, &result));
             }
             Response::DeletedOnRemote(project, plan, result) => {
-                self.report_remote(&project, report::deleted_on_remote(&plan, &result));
+                self.report(&project, report::deleted_on_remote(&plan, &result));
             }
-            Response::DeletedTag(path, order, end) => self.receive_deleted_tag(&path, &order, &end),
+            Response::DeletedTag(project, order, result) => {
+                self.report(&project, report::deleted_tag(&order, &result));
+            }
             Response::Diff(project, change_set, file, shown_view, result) => {
                 self.receive_diff(&project, &change_set, &file, shown_view, result);
             }
             Response::Discarded(project, path, end) => self.receive_discard(&project, &path, &end),
             Response::Failed(path, error) => self.receive_failure(path, error),
             Response::Fetched(project, result) => {
-                self.report_remote(&project, report::fetched(&result));
+                self.report(&project, report::fetched(&result));
             }
             Response::FileHistory(project, at, end) => self.receive_history(&project, &at, end),
             Response::Files(project, range, end) => self.receive_files(&project, range, end),
@@ -1038,7 +1028,7 @@ impl GitkreeApp {
                 self.receive_force_plan(&project, &branch, plan);
             }
             Response::Forced(project, plan, result) => {
-                self.report_remote(&project, report::forced(&plan, &result));
+                self.report(&project, report::forced(&plan, &result));
             }
             Response::LineCounts(sets, result) => self.counts.receive(&sets, result),
             Response::Loaded(requested, snap) => {
@@ -1046,6 +1036,7 @@ impl GitkreeApp {
                     self.receive_snapshot(&requested, snap);
                 }
             }
+            Response::NetworkEnded(project) => self.receive_network_end(&project),
             Response::Picked(project, commits, branch, result) => {
                 self.receive_picked(&project, resolve::Pick { branch, commits }, &result);
             }
@@ -1057,17 +1048,14 @@ impl GitkreeApp {
                 self.report(&project, report::pruned(&folder, &result));
             }
             Response::PullPlanned(project, branch, onto, plan) => {
-                self.fetching.remove(&project);
                 self.receive_plan(&project, &branch, &onto, plan);
             }
-            Response::PullRequests(project, after, result) => {
-                self.receive_pull_requests(project, after, result);
-            }
+            Response::PullRequests(project, after, end) => self.receive_pulls(project, after, end),
             Response::Pulled(project, branch, result) => {
-                self.report_remote(&project, report::pulled(&branch, &result));
+                self.report(&project, report::pulled(&branch, &result));
             }
             Response::Pushed(project, branch, result) => {
-                self.report_remote(&project, report::pushed(&branch, &result));
+                self.report(&project, report::pushed(&branch, &result));
             }
             Response::Ran(project, commands) => {
                 if self.saved.projects.contains(&project) {
@@ -1098,7 +1086,7 @@ impl GitkreeApp {
             Response::Syntax(project, change_set, file, result) => {
                 self.receive_syntax(&project, &change_set, &file, result);
             }
-            Response::Tagged(project, order, end) => self.receive_tagged(&project, &order, &end),
+            Response::Tagged(path, order, end) => self.report(&path, report::tagged(&order, &end)),
             Response::Undone(project, order, result) => {
                 self.report(&project, report::undone(&order, &result));
             }
@@ -1170,19 +1158,6 @@ impl GitkreeApp {
             ) => {}
             Some(Dialog::Delete(shown)) => shown.content_mut().receive(project, branch, plan),
         }
-    }
-
-    fn receive_deleted_tag(
-        &mut self,
-        project: &ProjectPath,
-        order: &tag::Deletion,
-        result: &Result<Oid, tag::Refusal>,
-    ) {
-        self.report_tag(
-            project,
-            order.remote.as_ref(),
-            report::deleted_tag(order, result),
-        );
     }
 
     /// Keeps the diff of a file, if the center still shows it with this whitespace.
@@ -1303,6 +1278,16 @@ impl GitkreeApp {
         }
     }
 
+    /// One operation of the project is at its end: the others keep the spinner.
+    fn receive_network_end(&mut self, project: &ProjectPath) {
+        match self.fetching.iter().position(|path| return path == project) {
+            None => {}
+            Some(ended) => {
+                self.fetching.swap_remove(ended);
+            }
+        }
+    }
+
     /// Tells what the cherry-pick did, or lets the user start it with its conflicts.
     fn receive_picked(
         &mut self,
@@ -1356,7 +1341,7 @@ impl GitkreeApp {
 
     /// Tells what the rebase did, or lets the user start it with its conflicts.
     /// Keeps the pull requests of a project. An error is not a report: the fetch or the push is done.
-    fn receive_pull_requests(
+    fn receive_pulls(
         &mut self,
         project: ProjectPath,
         after: After,
@@ -1405,14 +1390,13 @@ impl GitkreeApp {
         }
     }
 
-    /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it. Its fetch is at its end.
+    /// Gives the plan of a deletion on a remote to its dialog, if the user did not close it.
     fn receive_remote_plan(
         &mut self,
         project: &ProjectPath,
         target: &delete_remote_branch::Target,
         plan: Result<delete_remote_branch::Plan, delete_remote_branch::Refusal>,
     ) {
-        self.fetching.remove(project);
         match &mut self.dialog {
             None
             | Some(
@@ -1595,19 +1579,6 @@ impl GitkreeApp {
         }
     }
 
-    fn receive_tagged(
-        &mut self,
-        project: &ProjectPath,
-        order: &tag::Order,
-        result: &Result<(), tag::Refusal>,
-    ) {
-        self.report_tag(
-            project,
-            order.remote.as_ref(),
-            report::tagged(order, result),
-        );
-    }
-
     /// Reads the open diff again when its file is not committed: its text can be different.
     fn refresh_diff(&self, project: &ProjectPath) {
         match &self.diff {
@@ -1699,20 +1670,6 @@ impl GitkreeApp {
         );
         self.notifications
             .push(Notification::new(name, project, report));
-    }
-
-    /// Shows what a fetch or a push did: the project can start the next one.
-    fn report_remote(&mut self, project: &ProjectPath, report: Report) {
-        self.fetching.remove(project);
-        self.report(project, report);
-    }
-
-    /// Shows the end of a change of a tag. With a remote, the project can fetch again.
-    fn report_tag(&mut self, project: &ProjectPath, remote: Option<&RemoteName>, report: Report) {
-        match remote {
-            None => self.report(project, report),
-            Some(_) => self.report_remote(project, report),
-        }
     }
 
     /// Asks the worker for the files of the commits, one time.
@@ -1812,27 +1769,14 @@ impl GitkreeApp {
                 self.saved.active = Some(path);
             }
             ProjectAction::Browse(page) => self.browse(project, &page),
-            ProjectAction::Fetch => {
-                self.fetching.insert(path.clone());
-                self.worker.send(Request::Fetch(path));
-            }
-            // One fetch or push of a project at a time
-            ProjectAction::Open(Topic::ForcePush(_)) if self.fetching.contains(project) => {}
-            // This dialog starts with a fetch
-            ProjectAction::Open(Topic::DeleteOnRemote(target))
-                if !self.fetching.insert(project.clone()) =>
-            {
-                let text =
-                    format!("No deletion of {target}: wait for the end of the fetch or push");
-                self.report(project, Report::failed(text));
-            }
+            ProjectAction::Fetch => self.send(Request::Fetch(path)),
             ProjectAction::Open(topic) => self.open_dialog(project, topic),
             ProjectAction::Pick(commits, branch) => {
                 self.worker.send(Request::Pick(path, commits, branch));
             }
             ProjectAction::Prune(folder) => self.worker.send(Request::Prune(path, folder)),
             ProjectAction::Pull(order) => self.pull(path, order),
-            ProjectAction::Push(branch) => self.push(path, branch),
+            ProjectAction::Push(branch) => self.send(Request::Push(path, branch)),
             // A project with an error has no snapshot, and the user can remove it
             ProjectAction::Remove => {
                 let dialog = RemoveProjectDialog::new(project, self.projects.name(project));
@@ -1941,6 +1885,12 @@ impl GitkreeApp {
         }
     }
 
+    /// Sends a request to the worker. The spinner of the project turns until the end of an operation that uses the network.
+    fn send(&mut self, request: Request) {
+        self.fetching.extend(request.network_project().cloned());
+        self.worker.send(request);
+    }
+
     /// Sends the request of a dialog. False when it must wait: the dialog then stays open.
     fn send_answer(&mut self, request: Request) -> bool {
         #[expect(
@@ -1948,38 +1898,8 @@ impl GitkreeApp {
             reason = "the app has nothing to do for the other requests"
         )]
         match request {
-            Request::DeleteOnRemote(project, plan) => {
-                self.fetching.insert(project.clone());
-                self.worker.send(Request::DeleteOnRemote(project, plan));
-            }
-            // One fetch or push of a project at a time
-            Request::DeleteTag(project, order)
-                if order.remote.is_some() && !self.fetching.insert(project.clone()) =>
-            {
-                let text = format!(
-                    "No deletion of the tag {}: wait for the end of the fetch or push",
-                    order.name
-                );
-                self.report(&project, Report::failed(text));
-                return false;
-            }
-            Request::ForcePush(project, plan) => {
-                self.fetching.insert(project.clone());
-                self.worker.send(Request::ForcePush(project, plan));
-            }
             Request::Resolve(project, order) => return self.resolve(project, order),
-            // One fetch or push of a project at a time
-            Request::Tag(project, order)
-                if order.remote.is_some() && !self.fetching.insert(project.clone()) =>
-            {
-                let text = format!(
-                    "No tag {}: wait for the end of the fetch or push",
-                    order.name
-                );
-                self.report(&project, Report::failed(text));
-                return false;
-            }
-            other => self.worker.send(other),
+            other => self.send(other),
         }
         return true;
     }
@@ -2004,7 +1924,7 @@ impl GitkreeApp {
         match answer {
             None => return,
             Some(window::Answer::Ask(request)) => {
-                self.worker.send(request);
+                self.send(request);
                 return;
             }
             Some(window::Answer::Close) => {}
@@ -3356,15 +3276,8 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
     };
     return fetch
         .show(ui)
-        .on_hover_text(fetch_hint(is_fetching))
+        .on_hover_text("git fetch --all --prune")
         .clicked();
-}
-
-const fn fetch_hint(is_fetching: bool) -> &'static str {
-    if is_fetching {
-        return "git fetch is in progress";
-    }
-    return "git fetch --all --prune";
 }
 
 /// Shows the files of a change set, and gives the one that the user clicks. Only the visible rows are
@@ -4304,7 +4217,6 @@ mod tests {
     use crate::commit_menu::tests::ref_name;
     use crate::commit_menu::tests::remote_name;
     use crate::commit_menu::tests::stash;
-    use crate::commit_menu::tests::tag_name;
     use crate::history_limit::HistoryLimit;
     use crate::screen::Screen;
     use crate::screen::Tested;
@@ -4559,25 +4471,17 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_on_delete_branch_waits_for_the_end_of_the_fetch() {
+    fn a_drop_on_delete_branch_opens_the_dialog_also_during_a_fetch() {
         let mut window = window(shop_app(|_| {}));
         let project = ProjectPath::new(SHOP);
-        let mut drop_it = |is_fetching: bool| {
-            let fetching = is_fetching.then(|| return project.clone());
-            window.state_mut().data.fetching = fetching.into_iter().collect();
-            window.drag(window.center("new"), egui::pos2(600.0, 300.0));
-            let target = window.center("delete branch");
-            window.move_to(target);
-            window.release(target);
-            let app = &window.state().data;
-            return (
-                matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))),
-                app.notifications.texts().len(),
-                app.fetching.contains(&project),
-            );
-        };
-        assert_eq!(drop_it(true), (false, 1, true), "a text tells why");
-        assert_eq!(drop_it(false), (true, 1, true), "the plan does a fetch");
+        window.state_mut().data.fetching = vec![project.clone()];
+        window.drag(window.center("new"), egui::pos2(600.0, 300.0));
+        let target = window.center("delete branch");
+        window.move_to(target);
+        window.release(target);
+        let app = &window.state().data;
+        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
+        assert_eq!(app.fetching, [project.clone(), project], "its plan waits");
     }
 
     #[test]
@@ -4652,7 +4556,7 @@ mod tests {
     }
 
     #[test]
-    fn a_force_push_waits_for_the_end_of_the_fetch() {
+    fn a_force_push_opens_its_dialog_also_during_a_fetch() {
         let mut window = window(shop_app(|snap| {
             snap.items[0].divergence = Some(Divergence {
                 ahead: 2,
@@ -4662,16 +4566,9 @@ mod tests {
         }));
         let ahead = format!("{} 2", icons::AHEAD);
         let arrow = window.center(&ahead);
-        window
-            .state_mut()
-            .data
-            .fetching
-            .insert(ProjectPath::new(SHOP));
+        window.state_mut().data.fetching = vec![ProjectPath::new(SHOP)];
         window.move_to(arrow);
         assert!(window.has_text(&format!("force push… {ahead}")));
-        window.click_at(arrow);
-        assert!(window.state().data.dialog.is_none());
-        window.state_mut().data.fetching.clear();
         window.click_at(arrow);
         assert!(matches!(window.state().data.dialog, Some(Dialog::Push(_))));
     }
@@ -5064,43 +4961,6 @@ mod tests {
         assert_eq!(window.state().data.stashing, BTreeMap::new());
     }
 
-    #[test]
-    fn a_tag_push_waits_for_the_end_of_the_fetch() {
-        let mut app = empty_app();
-        let project = ProjectPath::new("/repo");
-        let order = |remote: Option<&str>| {
-            let tag = tag::Order {
-                at: Oid::from_bytes(&[1; 20]).unwrap(),
-                name: tag_name("v1"),
-                remote: remote.map(remote_name),
-            };
-            return Request::Tag(project.clone(), tag);
-        };
-        app.fetching.insert(project.clone());
-        assert!(!app.send_answer(order(Some("origin"))), "the dialog stays");
-        assert!(app.send_answer(order(None)), "no network");
-        app.fetching.clear();
-        assert!(app.send_answer(order(Some("origin"))));
-        assert!(app.fetching.contains(&project));
-        let deletion = || {
-            let tag = tag::Deletion {
-                name: tag_name("v1"),
-                remote: Some(remote_name("origin")),
-            };
-            return Request::DeleteTag(project.clone(), tag);
-        };
-        assert!(!app.send_answer(deletion()), "the push is not at its end");
-        app.receive(Response::DeletedTag(
-            project.clone(),
-            tag::Deletion {
-                name: tag_name("v0"),
-                remote: Some(remote_name("origin")),
-            },
-            Err(tag::Refusal::Gone),
-        ));
-        assert!(app.send_answer(deletion()), "also after a refusal");
-    }
-
     /// The saved data, written then read as a restart does.
     fn after_restart(saved: &Persisted) -> Persisted {
         let mut storage = SavedText::default();
@@ -5297,7 +5157,7 @@ mod tests {
             ide: None,
             drafts: BTreeMap::new(),
             edit: None,
-            fetching: BTreeSet::new(),
+            fetching: Vec::new(),
             files: None,
             follow: None,
             followed: None,
@@ -5920,14 +5780,18 @@ mod tests {
     }
 
     #[test]
-    fn project_title_has_a_fetch_button_only_with_a_remote_and_no_fetch() {
+    fn project_title_has_a_fetch_button_only_with_a_remote() {
         let project = ProjectPath::new("/project");
         let local = title(&project, None, true, false);
         assert!(find_fetch(&local).is_none(), "no remote");
         let mut fetching = title(&project, Some("fork"), true, true);
         let place = find_fetch(&fetching).unwrap();
         fetching.click_at(place);
-        assert!(fetching.state_mut().answers().is_empty(), "in progress");
+        let waiting = fetching.state_mut().answers();
+        assert!(
+            matches!(waiting.as_slice(), [ProjectAction::Fetch]),
+            "a click waits for its turn"
+        );
         let mut window = title(&project, Some("fork"), true, false);
         assert_eq!(find_fetch(&window), Some(place), "the word does not move");
         window.click_at(place);
@@ -6030,7 +5894,7 @@ mod tests {
     }
 
     #[test]
-    fn pull_asks_the_worker_or_opens_the_dialog_and_waits_for_the_fetch() {
+    fn pull_asks_the_worker_or_opens_the_dialog() {
         let mut app = empty_app();
         let project = ProjectPath::new("/repo");
         let ready = Ok(empty_snapshot(&project));
@@ -6043,52 +5907,13 @@ mod tests {
         };
         app.pull(project.clone(), order(None));
         assert!(app.dialog.is_none(), "no question to move forward");
-        assert!(app.fetching.contains(&project));
-        let upstream = "refs/remotes/origin/feature";
-        app.pull(project.clone(), order(Some(upstream)));
-        assert!(app.dialog.is_none(), "a fetch is in progress");
-        app.receive(Response::Pulled(
-            project.clone(),
-            branch_name("feature"),
-            Err(pull::Refusal::OwnCommits),
-        ));
-        assert!(app.fetching.is_empty());
-        app.pull(project.clone(), order(Some(upstream)));
+        app.pull(project, order(Some("refs/remotes/origin/feature")));
         assert!(matches!(app.dialog, Some(Dialog::Rebase(_))));
-        assert!(app.fetching.contains(&project));
-        app.receive(Response::PullPlanned(
-            project,
-            branch_name("feature"),
-            ref_name(upstream),
-            Err(pull::Refusal::NoUpstream),
-        ));
-        assert!(app.fetching.is_empty(), "also after a refusal");
-    }
-
-    #[test]
-    fn push_waits_for_the_end_of_the_fetch() {
-        let mut app = empty_app();
-        let project = ProjectPath::new("/repo");
-        app.push(project.clone(), branch_name("feature"));
-        assert!(app.fetching.contains(&project));
-        app.receive(Response::Pushed(
-            project.clone(),
-            branch_name("feature"),
-            Err(push::Refusal::Rejected),
-        ));
-        assert!(app.fetching.is_empty(), "also after a refusal");
-        let oid = Oid::from_bytes(&[1; 20]).unwrap();
-        let plan = ForcePlan {
-            branch: branch_name("feature"),
-            commits: 2,
-            lost: 1,
-            old: oid,
-            remote: remote_name("origin"),
-            tip: oid,
-        };
-        app.fetching.insert(project.clone());
-        app.receive(Response::Forced(project, plan, Ok(())));
-        assert!(app.fetching.is_empty());
+        assert_eq!(
+            app.fetching.len(),
+            1,
+            "the dialog asks for its plan when it shows"
+        );
     }
 
     fn rebase_plan() -> Plan {
@@ -6309,13 +6134,6 @@ mod tests {
         );
     }
 
-    fn remote_branch(branch: &str) -> delete_remote_branch::Target {
-        return delete_remote_branch::Target {
-            branch: branch_name(branch),
-            remote: remote_name("fork"),
-        };
-    }
-
     #[test]
     fn remove_asks_before_the_project_leaves_the_list() {
         let project = ProjectPath::new(SHOP);
@@ -6353,28 +6171,6 @@ mod tests {
             .map(|(commit, _)| return commit.oid)
             .collect();
         assert_eq!(active, [6, 2, 1].map(commit_menu::tests::oid));
-    }
-
-    #[test]
-    fn run_deletes_on_remote_only_after_the_fetch() {
-        let mut app = empty_app();
-        let project = &ProjectPath::new("/project");
-        app.projects
-            .receive(project.clone(), Ok(changed_snapshot(project, Vec::new())));
-        let action = || return ProjectAction::Open(Topic::DeleteOnRemote(remote_branch("fix")));
-        app.fetching.insert(project.clone());
-        app.run(project, action());
-        assert!(app.dialog.is_none());
-        app.fetching.clear();
-        app.run(project, action());
-        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
-        assert!(app.fetching.contains(project), "the plan does a fetch");
-        app.receive(Response::DeletePlannedOnRemote(
-            project.clone(),
-            remote_branch("fix"),
-            Err(delete_remote_branch::Refusal::Gone),
-        ));
-        assert!(app.fetching.is_empty(), "also after a refusal");
     }
 
     /// The app with one project that has commits, and with what `change` puts in it.
@@ -7120,6 +6916,23 @@ mod tests {
                 "{wanted}: {lists:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_spinner_turns_until_the_end_of_the_last_operation() {
+        let mut app = empty_app();
+        let [shop, other] = ["/wt/shop", "/wt/other"].map(ProjectPath::new);
+        for project in [&shop, &other, &shop] {
+            app.run(project, ProjectAction::Fetch);
+        }
+        app.run(&shop, ProjectAction::Push(branch_name("feat/login")));
+        for _ in 0..3_u8 {
+            assert!(app.fetching.contains(&shop));
+            app.receive(Response::NetworkEnded(shop.clone()));
+        }
+        assert_eq!(app.fetching, [other]);
+        app.receive(Response::NetworkEnded(shop));
+        assert_eq!(app.fetching.len(), 1, "an unknown end changes nothing");
     }
 
     /// The title of a project with this remote.
