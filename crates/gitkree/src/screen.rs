@@ -39,8 +39,8 @@ pub(crate) trait Screen {
     /// Moves the pointer with the button down, from a place to a different one, and keeps the button down.
     fn drag(&mut self, from: Pos2, to: Pos2);
 
-    /// Whether the last frame shows the six dots of a grip.
-    fn has_grip(&self) -> bool;
+    /// The place of the six dots of a grip in the last frame.
+    fn grip(&self) -> Option<Rect>;
 
     fn has_text(&self, wanted: &str) -> bool {
         return !self.rects(wanted).is_empty();
@@ -124,20 +124,30 @@ impl<State> Screen for Harness<'_, State> {
         self.run_ok();
     }
 
-    fn has_grip(&self) -> bool {
-        let dots = self.output().shapes.iter().filter(|clipped| {
-            #[expect(clippy::wildcard_enum_match_arm, reason = "only a dot is a rectangle")]
-            match &clipped.shape {
-                egui::Shape::Rect(dot) => {
-                    let size = dot.rect.size();
-                    return [size.x, size.y]
-                        .iter()
-                        .all(|side| return (side - GRIP_DOT).abs() < 0.01);
+    fn grip(&self) -> Option<Rect> {
+        let side = (GRIP_DOT * self.ctx.pixels_per_point()).floor() / self.ctx.pixels_per_point();
+        let dots: Vec<Rect> = self
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| {
+                #[expect(clippy::wildcard_enum_match_arm, reason = "only a dot is a rectangle")]
+                match &clipped.shape {
+                    egui::Shape::Rect(dot) => return Some(dot.rect),
+                    _ => return None,
                 }
-                _ => return false,
-            }
+            })
+            .filter(|dot| {
+                return [dot.width(), dot.height()]
+                    .iter()
+                    .all(|length| return (length - side).abs() < 0.01);
+            })
+            .collect();
+        return (dots.len() == 6).then(|| {
+            return dots
+                .iter()
+                .fold(Rect::NOTHING, |all, dot| return all.union(*dot));
         });
-        return dots.count() == 6;
     }
 
     fn move_to(&mut self, pos: Pos2) {

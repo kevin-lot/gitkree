@@ -276,6 +276,12 @@ pub(crate) fn strong(text: impl Into<String>) -> RichText {
         .strong();
 }
 
+/// The font of `strong` in a button.
+pub(crate) fn strong_font(style: &egui::Style) -> FontId {
+    let size = egui::TextStyle::Button.resolve(style).size;
+    return FontId::new(size, FontFamily::Name(STRONG.into()));
+}
+
 /// The soft background of a thing that has this color.
 pub(crate) fn tint(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return visuals.panel_fill.lerp_to_gamma(color, TINT);
