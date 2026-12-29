@@ -28,6 +28,11 @@ pub(crate) trait Content {
         return None;
     }
 
+    /// False when the main button only closes the dialog.
+    fn has_cancel(&self) -> bool {
+        return true;
+    }
+
     fn layout(&self) -> Layout;
 
     /// Draws the content between the title and the buttons.
@@ -154,6 +159,7 @@ impl<C: Content> Window<C> {
         let Body { answer, enter } = self.content.show(ui);
         let is_entered = self.is_entered(ui, &enter, answer.is_some());
         let buttons = EndButtons {
+            has_cancel: self.content.has_cancel(),
             tone: self.content.tone(),
             ..EndButtons::new(main, answer.is_some())
         };

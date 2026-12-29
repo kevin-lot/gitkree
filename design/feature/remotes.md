@@ -57,6 +57,9 @@ the pointer on the link, a word tells what the click does. The page opens in the
 ### Delete a branch
 - The dialog fetches the remote, then gives the number of the commits that are lost, and the local branch that keeps
   them.
+- When the remote does not have the branch any more, for example after the merge of its pull request, the dialog tells it
+  and has only the button "Close". The branch leaves the list.
+- The field for the name shows after the fetch, when there is a branch to delete.
 - The user types the name of the branch, then clicks "Delete on origin". Enter does not delete.
 - The local branch stays. The main branch cannot be deleted.
 - When a person pushed on the branch since the fetch of the dialog, the deletion is refused.

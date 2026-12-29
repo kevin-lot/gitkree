@@ -31,6 +31,11 @@ impl<T, E: Display> Planned<T, E> {
         self.plan = Loaded::of(result);
     }
 
+    /// Why the action is refused.
+    pub(crate) const fn refusal(&self) -> Option<&E> {
+        return self.plan.error();
+    }
+
     /// Shows the text to wait, the refusal, or the plan.
     pub(crate) fn show(
         &self,
