@@ -13,8 +13,16 @@ more. A remote that fails does not stop the others. The app never fetches by its
 
 A fetch of `origin` makes the local tags the same as the ones of `origin`: see [the tags](commit-actions.md#tags).
 
-During a fetch, a pull, a push or a deletion, a spinner replaces the cloud of the button, and the word "fetch" stays.
-The user can continue to work, but a second one of these actions is not possible before the end.
+### Queue
+The fetch, the pull, the push, and the actions on a branch or a tag of a remote use the network. A click on one of them is
+never refused:
+
+- Each project has one queue. The actions run one at a time, in the order of the clicks.
+- The projects do not wait for each other.
+- Two clicks on "fetch" are two fetches. An action that fails does not stop the next ones.
+- A spinner replaces the cloud of "fetch" until the end of the last action. The word stays, and the user can click it.
+- A dialog that starts with a fetch opens at once, and its fetch waits for its turn.
+- The actions that wait are lost when the user closes the app.
 
 ### Pull
 `↓ 5` is a button. It fetches the remote of the upstream first.
@@ -71,6 +79,9 @@ the pointer on the link, a word tells what the click does. The page opens in the
 word "add origin". The app does not test the URL, and no text shows it: it can have a password.
 
 ## Examples
+Good: during a long fetch, the user clicks `↑ 2` on `feat/login`, then `↓ 5` on `shop`. The push starts at the end of the
+fetch, and the pull at the end of the push.
+
 Good: the user rebases `feat/login`, which is already pushed. The row shows `↑ 3 ↓ 1`, and the button is `force push…`.
 
 Bad: a colleague pushed a commit on `feat/cart`, and the button is `force push…`: the push would lose this commit. The

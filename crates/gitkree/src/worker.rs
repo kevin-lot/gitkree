@@ -89,6 +89,7 @@ use gitkree_core::worktree;
 use gitkree_exit::OrError as _;
 
 use crate::console;
+use crate::network_queues::NetworkQueues;
 use gitkree_core::paths::GitFolder;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::paths::RepoFilePath;
@@ -185,6 +186,38 @@ pub(crate) enum Request {
     Undo(ProjectPath, undo::Order),
 }
 
+impl Request {
+    /// The project of an operation that waits for its turn, because it uses the network. None for the other requests.
+    pub(crate) const fn network_project(&self) -> Option<&ProjectPath> {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "the other requests do not use the network"
+        )]
+        match self {
+            Self::DeleteOnRemote(project, _)
+            | Self::DeleteTag(
+                project,
+                tag::Deletion {
+                    remote: Some(_), ..
+                },
+            )
+            | Self::Fetch(project)
+            | Self::ForcePush(project, _)
+            | Self::PlanDeleteOnRemote(project, _)
+            | Self::PlanPull(project, ..)
+            | Self::Pull(project, _)
+            | Self::Push(project, _)
+            | Self::Tag(
+                project,
+                tag::Order {
+                    remote: Some(_), ..
+                },
+            ) => return Some(project),
+            _ => return None,
+        }
+    }
+}
+
 pub(crate) enum Response {
     /// The new worktree of this repository, or the error.
     Added(ProjectPath, Result<AddedWorktree, SwitchError>),
@@ -259,6 +292,8 @@ pub(crate) enum Response {
     ),
     /// The requested path, and the result.
     Loaded(ProjectPath, Box<RepoSnapshot>),
+    /// An operation that uses the network is at its end, after its response: see [`Request::network_project`].
+    NetworkEnded(ProjectPath),
     /// The cherry-pick of commits of this repository on a branch: its short name, and the result.
     Picked(
         ProjectPath,
@@ -367,6 +402,7 @@ impl Worker {
             load_by: None,
             max_commits,
             messages: tx.clone(),
+            network: NetworkQueues::default(),
             pending: BTreeSet::new(),
             syntax_stop: Arc::default(),
             tx: response_tx,
@@ -436,6 +472,8 @@ enum Msg {
         Result<HashMap<ChangeSet, LineCounts>, FilesError>,
         Arc<AtomicBool>,
     ),
+    /// An operation that uses the network is at its end: the next one of the project can start.
+    NetworkEnded(ProjectPath),
     /// The fetch of a pull is at its end: the project, the branch, its commands and the result.
     PullFetched(
         ProjectPath,
@@ -503,6 +541,7 @@ struct State {
     max_commits: usize,
     /// The channel of the worker, for the threads that it starts.
     messages: Sender<Msg>,
+    network: NetworkQueues,
     /// The projects to load at the end of the debounce window.
     pending: BTreeSet<ProjectPath>,
     /// Stops the last read of the words of a file.
@@ -514,8 +553,152 @@ struct State {
 }
 
 impl State {
-    /// Does a request of the UI.
+    /// Does a request of the UI. An operation that uses the network waits for its turn.
     fn answer(&mut self, request: Request) {
+        let ready = match request.network_project().cloned() {
+            None => Some(request),
+            Some(project) => self.network.add(project, request),
+        };
+        match ready {
+            None => {}
+            Some(next) => self.execute(next),
+        }
+    }
+
+    /// Starts the next blame in a thread of its own, when no other one is running. A new one takes the place of the
+    /// one that waits.
+    fn blame(&mut self, new: Option<BlameJob>) {
+        self.blame_next = new.or_else(|| return self.blame_next.take());
+        let job = match self.blame_next.take_if(|_| return !self.is_blaming) {
+            None => return,
+            Some(job) => job,
+        };
+        let BlameJob { order, project } = job;
+        let (folder, wanted) = (project.clone(), order.clone());
+        self.is_blaming = self.start(
+            project.clone(),
+            "gitkree-blame",
+            move || {
+                let result = blame::read(&folder, &wanted);
+                return Msg::Blamed(folder, wanted, result);
+            },
+            |error| {
+                return Response::Blame(project, order, Err(FilesError::Start(error)));
+            },
+        );
+    }
+
+    /// Reads the worktrees of the followed project, and loads the project when a change is new.
+    fn check(&mut self) {
+        self.check_at = None;
+        let project = match &self.followed {
+            None => return,
+            Some(followed) => followed.clone(),
+        };
+        let has_new_change = self.changes.get(&project).is_some_and(|worktrees| {
+            // The main worktree is the first one: without its folder, the project has an error
+            let has_new_folder = worktrees.iter().skip(1).any(|worktree| {
+                return worktree.is_missing == worktree.folder.as_path().exists();
+            });
+            return has_new_folder
+                || worktrees.iter().any(|worktree| {
+                    let found = changes::uncommitted_files(&worktree.folder).unwrap_or_default();
+                    return found != worktree.status;
+                });
+        });
+        if has_new_change {
+            self.pending.insert(project.clone());
+        }
+        self.reply(Response::Checked(project));
+        self.check_at = Instant::now().checked_add(CHECK_INTERVAL);
+    }
+
+    /// Commits in a thread of its own: a hook can take minutes, and the worker must not wait.
+    fn commit(&self, project: ProjectPath, worktree: WorktreePath, order: commit::Order) {
+        let (owner, folder) = (project.clone(), worktree.clone());
+        self.start(
+            project.clone(),
+            "gitkree-commit",
+            move || {
+                let result = commit::create(&folder, &order);
+                return Msg::Committed(owner, folder, result);
+            },
+            |error| {
+                return Response::Committed(project, worktree, Err(error.into()));
+            },
+        );
+    }
+
+    /// The time to wait for the next message before the load of the pending projects.
+    fn delay(&self) -> Duration {
+        return self.load_by.map_or(DEBOUNCE, |end| {
+            return end.saturating_duration_since(Instant::now());
+        });
+    }
+
+    /// Deletes a branch of a remote in a thread of its own, as [`State::push`].
+    fn delete_on_remote(&self, project: ProjectPath, plan: delete_remote_branch::Plan) {
+        let (folder, confirmed) = (project.clone(), plan.clone());
+        self.start_network(
+            project.clone(),
+            "gitkree-delete",
+            move || {
+                let result = delete_remote_branch::branch(&folder, &confirmed);
+                return Msg::DeletedOnRemote(folder, confirmed, result);
+            },
+            |error| {
+                let refusal = push::Refusal::from(error).into();
+                return Response::DeletedOnRemote(project, plan, Err(refusal));
+            },
+        );
+    }
+
+    /// Deletes a tag. Its remote is first, in a thread of its own, as [`State::push`].
+    fn delete_tag(
+        &mut self,
+        project: ProjectPath,
+        order: tag::Deletion,
+        commands: Vec<GitCommand>,
+    ) {
+        if order.remote.is_none() {
+            let result = tag::delete(&project, &order);
+            self.finish(&project, result.is_ok(), commands);
+            self.reply(Response::DeletedTag(project, order, result));
+            return;
+        }
+        let (folder, wanted) = (project.clone(), order.clone());
+        self.start_network(
+            project.clone(),
+            "gitkree-delete",
+            move || {
+                let result = tag::delete(&folder, &wanted);
+                return Msg::DeletedTag(folder, wanted, result);
+            },
+            |error| {
+                let refusal = push::Refusal::from(error).into();
+                return Response::DeletedTag(project, order, Err(refusal));
+            },
+        );
+    }
+
+    fn discard(&mut self, project: ProjectPath, order: discard::Order, commands: Vec<GitCommand>) {
+        let result = discard::apply(&order);
+        self.finish(&project, result.is_ok(), commands);
+        self.reply(Response::Discarded(project, order.path, result));
+    }
+
+    /// Ends an operation that uses the network, and starts the next one of the project.
+    fn end_network(&mut self, project: ProjectPath) {
+        let next = self.network.end(&project);
+        self.reply(Response::NetworkEnded(project));
+        match next {
+            None => {}
+            Some(request) => self.execute(request),
+        }
+    }
+
+    /// Does a request now.
+    fn execute(&mut self, request: Request) {
         let commands = equivalents(&request);
         match request {
             Request::AddWorktree(project, start, folder) => {
@@ -618,132 +801,10 @@ impl State {
         }
     }
 
-    /// Starts the next blame in a thread of its own, when no other one is running. A new one takes the place of the
-    /// one that waits.
-    fn blame(&mut self, new: Option<BlameJob>) {
-        self.blame_next = new.or_else(|| return self.blame_next.take());
-        let job = match self.blame_next.take_if(|_| return !self.is_blaming) {
-            None => return,
-            Some(job) => job,
-        };
-        let BlameJob { order, project } = job;
-        let (folder, wanted) = (project.clone(), order.clone());
-        self.is_blaming = self.start(
-            project.clone(),
-            "gitkree-blame",
-            move || {
-                let result = blame::read(&folder, &wanted);
-                return Msg::Blamed(folder, wanted, result);
-            },
-            |error| {
-                return Response::Blame(project, order, Err(FilesError::Start(error)));
-            },
-        );
-    }
-
-    /// Reads the worktrees of the followed project, and loads the project when a change is new.
-    fn check(&mut self) {
-        self.check_at = None;
-        let project = match &self.followed {
-            None => return,
-            Some(followed) => followed.clone(),
-        };
-        let has_new_change = self.changes.get(&project).is_some_and(|worktrees| {
-            // The main worktree is the first one: without its folder, the project has an error
-            let has_new_folder = worktrees.iter().skip(1).any(|worktree| {
-                return worktree.is_missing == worktree.folder.as_path().exists();
-            });
-            return has_new_folder
-                || worktrees.iter().any(|worktree| {
-                    let found = changes::uncommitted_files(&worktree.folder).unwrap_or_default();
-                    return found != worktree.status;
-                });
-        });
-        if has_new_change {
-            self.pending.insert(project.clone());
-        }
-        self.reply(Response::Checked(project));
-        self.check_at = Instant::now().checked_add(CHECK_INTERVAL);
-    }
-
-    /// Commits in a thread of its own: a hook can take minutes, and the worker must not wait.
-    fn commit(&self, project: ProjectPath, worktree: WorktreePath, order: commit::Order) {
-        let (owner, folder) = (project.clone(), worktree.clone());
-        self.start(
-            project.clone(),
-            "gitkree-commit",
-            move || {
-                let result = commit::create(&folder, &order);
-                return Msg::Committed(owner, folder, result);
-            },
-            |error| {
-                return Response::Committed(project, worktree, Err(error.into()));
-            },
-        );
-    }
-
-    /// The time to wait for the next message before the load of the pending projects.
-    fn delay(&self) -> Duration {
-        return self.load_by.map_or(DEBOUNCE, |end| {
-            return end.saturating_duration_since(Instant::now());
-        });
-    }
-
-    /// Deletes a branch of a remote in a thread of its own, as [`State::push`].
-    fn delete_on_remote(&self, project: ProjectPath, plan: delete_remote_branch::Plan) {
-        let (folder, confirmed) = (project.clone(), plan.clone());
-        self.start(
-            project.clone(),
-            "gitkree-delete",
-            move || {
-                let result = delete_remote_branch::branch(&folder, &confirmed);
-                return Msg::DeletedOnRemote(folder, confirmed, result);
-            },
-            |error| {
-                let refusal = push::Refusal::from(error).into();
-                return Response::DeletedOnRemote(project, plan, Err(refusal));
-            },
-        );
-    }
-
-    /// Deletes a tag. Its remote is first, in a thread of its own, as [`State::push`].
-    fn delete_tag(
-        &mut self,
-        project: ProjectPath,
-        order: tag::Deletion,
-        commands: Vec<GitCommand>,
-    ) {
-        if order.remote.is_none() {
-            let result = tag::delete(&project, &order);
-            self.finish(&project, result.is_ok(), commands);
-            self.reply(Response::DeletedTag(project, order, result));
-            return;
-        }
-        let (folder, wanted) = (project.clone(), order.clone());
-        self.start(
-            project.clone(),
-            "gitkree-delete",
-            move || {
-                let result = tag::delete(&folder, &wanted);
-                return Msg::DeletedTag(folder, wanted, result);
-            },
-            |error| {
-                let refusal = push::Refusal::from(error).into();
-                return Response::DeletedTag(project, order, Err(refusal));
-            },
-        );
-    }
-
-    fn discard(&mut self, project: ProjectPath, order: discard::Order, commands: Vec<GitCommand>) {
-        let result = discard::apply(&order);
-        self.finish(&project, result.is_ok(), commands);
-        self.reply(Response::Discarded(project, order.path, result));
-    }
-
     /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
     fn fetch(&self, project: ProjectPath) {
         let folder = project.clone();
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-fetch",
             move || {
@@ -759,7 +820,7 @@ impl State {
     /// Reads the plan of a pull in the thread of its fetch: it writes only the remote branches.
     fn fetch_and_plan(&self, project: ProjectPath, branch: BranchName, onto: RefName) {
         let (folder, name, upstream) = (project.clone(), branch.clone(), onto.clone());
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-pull",
             move || {
@@ -777,7 +838,7 @@ impl State {
     /// writes, one after the other.
     fn fetch_for_pull(&self, project: ProjectPath, branch: BranchName) {
         let (folder, name) = (project.clone(), branch.clone());
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-pull",
             move || {
@@ -821,7 +882,7 @@ impl State {
     /// Pushes in a thread of its own, as [`State::push`].
     fn force_push(&self, project: ProjectPath, plan: ForcePlan) {
         let (folder, confirmed) = (project.clone(), plan.clone());
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-push",
             move || {
@@ -910,6 +971,7 @@ impl State {
                     self.reply(Response::LineCounts(sets, result));
                 }
             }
+            Msg::NetworkEnded(project) => self.end_network(project),
             Msg::PullFetched(project, branch, mut commands, fetched) => {
                 self.read_pull_requests(&project, After::Fetch, fetched.is_ok());
                 let forward = git_command::forward(&project, &branch);
@@ -997,7 +1059,7 @@ impl State {
     /// Fetches, then makes the plan of a deletion on a remote, in a thread of its own.
     fn plan_delete_on_remote(&self, project: ProjectPath, target: delete_remote_branch::Target) {
         let (folder, asked) = (project.clone(), target.clone());
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-plan",
             move || {
@@ -1014,7 +1076,7 @@ impl State {
     /// Pushes in a thread of its own: the network and the hooks can take minutes.
     fn push(&self, project: ProjectPath, branch: BranchName) {
         let (folder, name) = (project.clone(), branch.clone());
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-push",
             move || {
@@ -1129,6 +1191,24 @@ impl State {
         }
     }
 
+    /// Runs an operation that uses the network, as [`State::start`]. Its end starts the next one of the project, also
+    /// when the thread does not start.
+    fn start_network<F, R>(&self, project: ProjectPath, name: &str, job: F, refused: R)
+    where
+        F: FnOnce() -> Msg + Send + 'static,
+        R: FnOnce(RunError) -> Response,
+    {
+        let (messages, ended) = (self.messages.clone(), project.clone());
+        let operation = move || {
+            // An error is possible only when the worker is stopped
+            drop(messages.send(job()));
+            return Msg::NetworkEnded(ended);
+        };
+        if !self.start(project.clone(), name, operation, refused) {
+            drop(self.messages.send(Msg::NetworkEnded(project)));
+        }
+    }
+
     fn stash(&mut self, project: ProjectPath, order: stash::Order, mut commands: Vec<GitCommand>) {
         let result = stash::run(&project, &order);
         commands.extend(git_command::take());
@@ -1163,7 +1243,7 @@ impl State {
             return;
         }
         let (folder, wanted) = (project.clone(), order.clone());
-        self.start(
+        self.start_network(
             project.clone(),
             "gitkree-push",
             move || {
@@ -1467,6 +1547,7 @@ mod tests {
                     | Response::Forced(..)
                     | Response::LineCounts(..)
                     | Response::Loaded(..)
+                    | Response::NetworkEnded(..)
                     | Response::Picked(..)
                     | Response::Planned(..)
                     | Response::Pruned(..)
@@ -1526,6 +1607,7 @@ mod tests {
                         | Response::Forced(..)
                         | Response::LineCounts(..)
                         | Response::Loaded(..)
+                        | Response::NetworkEnded(..)
                         | Response::Picked(..)
                         | Response::Planned(..)
                         | Response::Pruned(..)
@@ -1673,6 +1755,7 @@ mod tests {
                 | Response::ForcePlanned(..)
                 | Response::Forced(..)
                 | Response::LineCounts(..)
+                | Response::NetworkEnded(..)
                 | Response::Picked(..)
                 | Response::Planned(..)
                 | Response::Pruned(..)
@@ -2092,6 +2175,7 @@ mod tests {
             | Response::Forced(..)
             | Response::LineCounts(..)
             | Response::Loaded(..)
+            | Response::NetworkEnded(..)
             | Response::Picked(..)
             | Response::Planned(..)
             | Response::Pruned(..)
@@ -2392,6 +2476,7 @@ mod tests {
                     | Response::Forced(..)
                     | Response::LineCounts(..)
                     | Response::Loaded(..)
+                    | Response::NetworkEnded(..)
                     | Response::Picked(..)
                     | Response::Planned(..)
                     | Response::Pruned(..)
@@ -2448,5 +2533,54 @@ mod tests {
         let project = Project::loaded();
         project.worker.tx.send(Msg::EventsLost).unwrap();
         project.wait_for(|snap| return snap.commits.len() == 1);
+    }
+
+    #[test]
+    fn the_operations_of_the_network_wait_for_their_turn() {
+        let project = Project::loaded();
+        let server = TempDir::new().unwrap();
+        Repository::init_bare(server.path()).unwrap();
+        let url = server.path().to_str().unwrap();
+        project.repo.remote("origin", url).unwrap();
+        let at = project.repo.head().unwrap().target().unwrap();
+        project.wait_until_quiet();
+        let create = || {
+            let order = tag::Order {
+                at,
+                name: tag_name("v1"),
+                remote: Some(remote_name("origin")),
+            };
+            return Request::Tag(project.path(), order);
+        };
+        let delete = || {
+            let order = tag::Deletion {
+                name: tag_name("v1"),
+                remote: Some(remote_name("origin")),
+            };
+            return Request::DeleteTag(project.path(), order);
+        };
+        let fetch = Request::Fetch(project.path());
+        // Each one needs the end of the one before: the second deletion has no tag, and does not stop the queue
+        for request in [create(), delete(), delete(), create(), fetch] {
+            project.worker.send(request);
+        }
+        let mut ends = Vec::new();
+        while ends.len() < 10 {
+            let response = project.worker.rx.recv_timeout(TIMEOUT).unwrap();
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "the loads come between the operations"
+            )]
+            match response {
+                Response::DeletedTag(_, _, Err(tag::Refusal::Gone)) => ends.push("gone"),
+                Response::DeletedTag(_, _, Ok(_)) => ends.push("deleted"),
+                Response::Fetched(_, Ok(changed)) if changed.tags == 0 => ends.push("fetched"),
+                Response::NetworkEnded(_) => ends.push("end"),
+                Response::Tagged(_, _, Ok(())) => ends.push("created"),
+                _ => {}
+            }
+        }
+        let expected = ["created", "deleted", "gone", "created", "fetched"];
+        assert_eq!(ends, expected.map(|text| return [text, "end"]).concat());
     }
 }

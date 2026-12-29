@@ -34,6 +34,7 @@ mod loaded;
 mod message_edit;
 mod message_field;
 mod name_field;
+mod network_queues;
 mod notifications;
 mod options_dialog;
 mod planned;
