@@ -12,6 +12,9 @@ gitkree --version            # no UI: writes the version
 You can also click "Add repository…", or drag a folder into the window. The gear opens the options: the theme, the
 number of commits to load, and the folder of the new worktrees.
 
+The menu "view" changes the size of all the window: Ctrl+Plus, Ctrl+Minus and Ctrl+0 (Cmd on macOS). The menu "file"
+quits the app: Ctrl+Q.
+
 ## Read the window
 
 - `↑ 2` is the number of commits to push, and `↓ 5` the number to pull, since the last fetch. A pencil gives the number

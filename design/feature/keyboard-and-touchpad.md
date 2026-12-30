@@ -16,6 +16,7 @@ leave the touchpad.
 | Enter | Shows the diff of the selected file, or hides it. Without a selected file, selects the first one. |
 | Esc | Hides the diff. The file stays selected. Without a diff, closes the search. |
 | Ctrl+F (Cmd on macOS) | Opens the [search](graph.md#search) in place of the diff. In an open search, selects its text. |
+| Ctrl+Q, Ctrl+Plus, Ctrl+Minus, Ctrl+0 (Cmd on macOS) | The commands of [the menus](window.md#menus). |
 | Enter or ↓, Shift+Enter or ↑ | In the field of the search: the commit after or before that has the text. |
 
 - The selection does not go round: ↓ on the last row does nothing.

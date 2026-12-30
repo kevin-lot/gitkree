@@ -70,6 +70,7 @@ use crate::ide::LineNumber;
 use crate::line_counts;
 use crate::line_counts::ShownCounts;
 use crate::loaded::Loaded;
+use crate::menu_bar;
 use crate::message_edit;
 use crate::message_edit::Answer;
 use crate::message_edit::Follow;
@@ -2422,6 +2423,7 @@ impl eframe::App for GitkreeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        menu_bar::show(ui);
         // An open dialog keeps the keys
         if self.dialog.is_none() {
             self.take_keys(ui.ctx());

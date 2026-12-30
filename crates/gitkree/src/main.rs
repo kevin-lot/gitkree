@@ -31,6 +31,7 @@ mod icons;
 mod ide;
 mod line_counts;
 mod loaded;
+mod menu_bar;
 mod message_edit;
 mod message_field;
 mod name_field;
