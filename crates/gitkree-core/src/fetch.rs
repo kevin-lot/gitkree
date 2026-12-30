@@ -235,7 +235,8 @@ fn refs(repo: &Repository, pattern: &str) -> Result<BTreeMap<String, Oid>, git2:
 fn run(repo: &Repository, remote: &RemoteName, options: &[&str]) -> Result<(), Refusal> {
     let mut command = git_program::network_command(repo);
     command
-        .args(["fetch", "--quiet"])
+        // FETCH_HEAD stays the one of the last fetch in a terminal: the app also fetches by itself
+        .args(["fetch", "--quiet", "--no-write-fetch-head"])
         .args(options)
         // The name cannot be read as an option
         .args(["--", remote.as_str()]);
@@ -269,6 +270,7 @@ fn writes_local_branches(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
     use git2::Signature;
@@ -352,6 +354,16 @@ mod tests {
             "{failed}"
         );
         drop(server);
+    }
+
+    #[test]
+    fn remote_keeps_the_fetch_head_of_the_user() {
+        let TestRemote { clone, dir, .. } = repositories();
+        let file = clone.path().join("FETCH_HEAD");
+        fs::write(&file, "the fetch of the user").unwrap();
+        let project = ProjectPath::new(dir.path().join("clone"));
+        remote(&project, &remote_name(ORIGIN)).unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), "the fetch of the user");
     }
 
     #[test]

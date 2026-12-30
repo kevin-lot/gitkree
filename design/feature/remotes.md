@@ -24,7 +24,8 @@ The app also fetches the open project by itself, with the same result as a click
 | A project that is not open | None. |
 
 It is silent: only the spinner shows it. It gives no notification, also when it fails, for example without the network. The
-footer keeps the last command of the user. The errors show only after a click.
+footer keeps the last command of the user. The errors show only after a click. No fetch of the app writes `FETCH_HEAD`: it
+stays the one of the last fetch in a terminal.
 
 ### Queue
 The fetch, the pull, the push, and the actions on a branch or a tag of a remote use the network. A click on one of them is
