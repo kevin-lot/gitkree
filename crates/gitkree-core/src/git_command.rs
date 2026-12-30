@@ -83,7 +83,7 @@ impl GitCommand {
                 "-c" if self.is_run => {
                     words.next();
                 }
-                "--" | "--quiet" if self.is_run => {}
+                "--" | "--no-write-fetch-head" | "--quiet" if self.is_run => {}
                 _ => shown.push(quoted(&short_word(word))),
             }
         }

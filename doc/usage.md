@@ -87,6 +87,9 @@ The other limits are in [the limits](../design/limits.md).
 
 ## Remotes and hooks
 
+gitkree fetches the open project by itself, when it opens and then every 5 minutes, while its window has the focus. An
+error of this fetch does not show: click "fetch" to see it.
+
 The fetch, the push, the commit and the stash use the `git` program, with your SSH config, your credentials, your
 hooks and your signature. gitkree cannot ask for a password:
 

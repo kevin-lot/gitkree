@@ -9,9 +9,23 @@ The fetch, the pull and the push needed a terminal, in the folder of each branch
 
 ### Fetch
 "fetch" on the title of the open project fetches each remote, and removes the branches that a server does not have any
-more. A remote that fails does not stop the others. The app never fetches by itself.
+more. A remote that fails does not stop the others.
 
 A fetch of `origin` makes the local tags the same as the ones of `origin`: see [the tags](commit-actions.md#tags).
+
+### Automatic fetch
+The app also fetches the open project by itself, with the same result as a click on "fetch":
+
+| Case | Fetch |
+|---|---|
+| The user opens a project, or starts the app | At once, if the last fetch of the project started 5 minutes ago or more. |
+| The project stays open | Every 5 minutes. |
+| The window does not have the focus | None. It starts when the user comes back, if the 5 minutes are over. |
+| A project that is not open | None. |
+
+It is silent: only the spinner shows it. It gives no notification, also when it fails, for example without the network. The
+footer keeps the last command of the user. The errors show only after a click. No fetch of the app writes `FETCH_HEAD`: it
+stays the one of the last fetch in a terminal.
 
 ### Queue
 The fetch, the pull, the push, and the actions on a branch or a tag of a remote use the network. A click on one of them is
@@ -81,6 +95,10 @@ word "add origin". The app does not test the URL, and no text shows it: it can h
 ## Examples
 Good: during a long fetch, the user clicks `↑ 2` on `feat/login`, then `↓ 5` on `shop`. The push starts at the end of the
 fetch, and the pull at the end of the push.
+
+Good: the user goes from `shop` to an other project, then back after 1 minute: no new fetch.
+
+Bad: the user works in the train, and a notification tells every 5 minutes that the network is not there.
 
 Good: the user rebases `feat/login`, which is already pushed. The row shows `↑ 3 ↓ 1`, and the button is `force push…`.
 
