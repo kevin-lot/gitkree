@@ -7,6 +7,21 @@ The user must know which project is active, what the last action did, and how to
 
 ## Feature
 
+### Menus
+A thin bar at the top has the menus, with the same form on Linux and on macOS.
+
+| Menu | Command | Shortcut (Cmd on macOS) |
+|---|---|---|
+| file | quit | Ctrl+Q |
+| view | zoom in | Ctrl+Plus |
+| view | zoom out | Ctrl+Minus |
+| view | reset zoom | Ctrl+0 |
+
+- The zoom changes the size of all the window by 10 %: the texts, the icons and the rows. A change of the font alone
+  would cut the texts, because the rows have a fixed height.
+- "reset zoom" always goes back to 100 %. The app keeps the zoom when it starts again.
+- "quit" does the same as the button that closes the window.
+
 ### Footer
 A thin line at the bottom shows the active project.
 
