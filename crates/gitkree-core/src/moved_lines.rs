@@ -268,8 +268,9 @@ mod tests {
         let diff = format!("{} x\n{}", part("-"), part("+"));
         let start = Instant::now();
         assert!(!moved(diff.trim_end()).contains('m'));
+        // Without the refused blocks, it takes minutes. A busy computer can need 15 seconds with them
         assert!(
-            start.elapsed() < Duration::from_secs(5),
+            start.elapsed() < Duration::from_secs(30),
             "{:?}",
             start.elapsed()
         );
