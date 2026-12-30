@@ -127,6 +127,7 @@ mod tests {
         let roots = [dev.join("shop/.git"), dev.join("website")].map(ProjectPath::new);
         assert_eq!(found, roots);
         for project in &found {
+            assert!(ScannedFolder::new(dev.clone()).has(project));
             assert_eq!(git::load(project, 1).unwrap().path, *project);
         }
     }

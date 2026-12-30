@@ -100,10 +100,15 @@ impl ScannedFolder {
         return &self.0;
     }
 
-    /// True for a project that is directly in the folder.
+    /// True for a project that is directly in the folder. Without a main worktree, the root of a project is its `.git`.
     #[must_use]
     pub fn has(&self, project: &ProjectPath) -> bool {
-        return project.as_path().parent() == Some(&self.0);
+        let root = project.as_path();
+        let folder = root
+            .parent()
+            .filter(|_| return root.ends_with(".git"))
+            .unwrap_or(root);
+        return folder.parent() == Some(&self.0);
     }
 
     pub fn new<P>(path: P) -> Self
