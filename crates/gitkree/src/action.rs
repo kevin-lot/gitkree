@@ -20,6 +20,8 @@ pub(crate) enum ProjectAction {
     Browse(PageUrl),
     /// Fetch the remotes.
     Fetch,
+    /// Put the project in the hidden ones.
+    Hide,
     /// Open a dialog.
     Open(Topic),
     /// Apply commits on a local branch, the oldest first.
@@ -30,8 +32,6 @@ pub(crate) enum ProjectAction {
     Pull(PullOrder),
     /// Send the new commits of a branch to its upstream.
     Push(BranchName),
-    /// Ask before the project leaves the list. Its folder stays.
-    Remove,
     /// Do a step of a rebase or of a stash that has a conflict.
     Resolve(resolve::Order),
     /// Load the project again after an error.
@@ -46,6 +46,8 @@ pub(crate) enum ProjectAction {
     Switch(RefName),
     /// Switch a worktree to a branch: the folder of the worktree, and the full name of the branch.
     SwitchIn(WorktreePath, RefName),
+    /// Put a hidden project back in the list.
+    Unhide,
 }
 
 /// The pull of a local branch.

@@ -21,7 +21,8 @@ The UI thread never does git I/O. It sends requests to the worker, and shows the
   the repository again.
 - Nothing watches the files of the worktrees. The worker reads the ones of the active project every 5 seconds, when the
   window has the focus ([refresh](feature/commit.md#refresh)).
-- The dialog "Add repository…" is a future of `rfd`. The UI polls it at each frame: no async runtime is necessary.
+- The dialog of the system that chooses a folder is a future of `rfd`. The UI polls it at each frame: no async runtime
+  is necessary.
 
 ## Errors
 

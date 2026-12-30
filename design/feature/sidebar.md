@@ -15,15 +15,43 @@ become visible.
   have none, so that a project stands out more than a worktree.
 - The open project has the button ["fetch"](remotes.md#fetch) on the right of its title. A project with an error has a
   title in the error color.
-- "Add repository…" and the gear are at the top, and stay there when the list scrolls.
+- "Folders…" and the gear are at the top, and stay there when the list scrolls.
 - A drag of the title of a project changes the order of the projects. During the drag, "dragged" takes the place of
   the buttons of its title.
 - The cursor tells what a place does: a finger for a click, an open hand for a drag alone, an arrow for nothing. Thus
   the title of the open project has an open hand, and its buttons have a finger.
-- The word "remove" shows on the title of the open project under the pointer. A confirmation tells that the project
-  leaves the list, and that its folder stays. A project with an error has it too.
+- The word "hide" shows on the title under the pointer. See [Hidden projects](#hidden-projects).
 - The sidebar is wide enough for the names of the open project, up to a limit. The width that the user chose stays after
   a restart.
+
+### Folders
+The projects are the git repositories of the folders that the user chose. "Folders…" opens the list of these folders.
+The user cannot add a repository alone.
+
+| Case | Result |
+|---|---|
+| `~/dev/shop` is a repository, and `~/dev` is in the list | `shop` is in the sidebar. |
+| `~/dev/old/kata` is a repository | It is not in the sidebar: the scan reads one level only. The user adds `~/dev/old`. |
+| The user adds `~/dev/shop` | An error tells to choose its parent folder. "Save" is off. |
+| A linked worktree, a submodule or a symbolic link is in the folder | It is not a project. |
+| The main worktree of a repository is in another folder (`core.worktree`) | It is not a project. |
+| A new repository in a folder | It comes at the end of the sidebar. |
+| A repository leaves its folder | It leaves the sidebar. |
+| The app cannot read a folder, for example on a disk that is not there | Its projects stay. |
+
+- The dialog shows the number of repositories of each folder. A cross removes a folder from the list: the folder stays
+  on the disk.
+- The app reads the folders when it starts, after "Save", and each time that the window gets the focus.
+- A drop of a folder on the window, or `gitkree <folder>`, opens the dialog with this folder: "Save" adds it. For a
+  project of the sidebar, it opens the project. For a repository of a folder of the list, it opens it too, also when it
+  is new or hidden.
+- "Save" waits until the app has read each folder.
+
+### Hidden projects
+- "hide" removes the project from the list, without a confirmation. A project with an error has it too.
+- The line "2 hidden" is at the end of the list, only when a project is hidden. A click shows their names in gray.
+- "show" on a name puts the project back, at the end of the list.
+- A hidden project stays hidden after a restart. The app does not load it, and does not fetch it.
 
 ### Sections
 The open project shows these sections, in this order. In a section, the branches have the order of their names.

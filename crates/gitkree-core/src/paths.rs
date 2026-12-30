@@ -32,7 +32,7 @@ impl Display for GitFolder {
     }
 }
 
-/// The folder of a project: the root of its main worktree, or the folder that the user chose.
+/// The folder of a project: the root of its main worktree, as a scan or git gives it.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, serde::Serialize,
 )]
@@ -84,6 +84,42 @@ impl RepoFilePath {
 }
 
 impl Display for RepoFilePath {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        return self.0.display().fmt(f);
+    }
+}
+
+/// A folder of the user that has repositories.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(transparent)]
+pub struct ScannedFolder(PathBuf);
+
+impl ScannedFolder {
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        return &self.0;
+    }
+
+    /// True for a project that is directly in the folder. Without a main worktree, the root of a project is its `.git`.
+    #[must_use]
+    pub fn has(&self, project: &ProjectPath) -> bool {
+        let root = project.as_path();
+        let folder = root
+            .parent()
+            .filter(|_| return root.ends_with(".git"))
+            .unwrap_or(root);
+        return folder.parent() == Some(&self.0);
+    }
+
+    pub fn new<P>(path: P) -> Self
+    where
+        P: Into<PathBuf>,
+    {
+        return Self(path.into());
+    }
+}
+
+impl Display for ScannedFolder {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         return self.0.display().fmt(f);
     }

@@ -31,6 +31,7 @@ pub mod rebase;
 pub mod reset;
 pub mod resolve;
 pub mod rewrite;
+pub mod scan;
 pub mod settings;
 pub mod squash;
 pub mod stage;
