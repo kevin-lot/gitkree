@@ -541,6 +541,16 @@ pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, L
     });
 }
 
+/// The folder of the main worktree. Without one, the folder of git.
+pub(crate) fn main_root(main: &Repository) -> PathBuf {
+    // The components remove the '/' that libgit2 puts at the end
+    return main
+        .workdir()
+        .unwrap_or_else(|| return main.path())
+        .components()
+        .collect();
+}
+
 /// The bit of a tip in a mask. A position after the 64 bits has no bit.
 #[must_use]
 pub fn mask_bit(position: usize) -> u64 {
@@ -721,13 +731,7 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
 
 fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error> {
     let names = main.worktrees().or_error()?;
-    // The components remove the '/' that libgit2 puts at the end
-    let main_path = WorktreePath::new(
-        main.workdir()
-            .unwrap_or_else(|| return main.path())
-            .components()
-            .collect::<PathBuf>(),
-    );
+    let main_path = WorktreePath::new(main_root(main));
     let main_head = head_info(main);
     let mut out = vec![WorktreeInfo {
         name: WorktreeName::main(),

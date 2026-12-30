@@ -977,11 +977,21 @@ impl GitkreeApp {
         }
     }
 
-    /// Opens the file of the diff in the IDE.
     /// Opens the project of a folder that the user gives, or offers to add the folder to the ones of the user.
     fn open_folder(&mut self, ctx: &egui::Context, given: ScannedFolder) {
         let folder = folders_dialog::real(given);
         let project = ProjectPath::new(folder.as_path());
+        let is_new = !self.saved.projects.contains(&project)
+            && self
+                .saved
+                .folders
+                .iter()
+                .any(|known| return known.has(&project))
+            && scan::is_main_worktree(folder.as_path());
+        if is_new {
+            // It is hidden, or no scan has found it yet
+            self.unhide_project(project.clone());
+        }
         if self.saved.projects.contains(&project) {
             self.run(&project, ProjectAction::Activate);
             return;
@@ -998,6 +1008,7 @@ impl GitkreeApp {
         }
     }
 
+    /// Opens the file of the diff in the IDE.
     fn open_in_ide(&mut self, snap: &RepoSnapshot, line: Option<LineNumber>) {
         let file = self.diff.as_ref().and_then(OpenDiff::disk_file);
         let result = match (&self.ide, file) {
@@ -5937,6 +5948,30 @@ mod tests {
         ))));
         app.open_folder(&ctx, ScannedFolder::new("/new"));
         assert!(!folders(&app), "an open dialog stays");
+    }
+
+    #[test]
+    fn open_folder_opens_a_new_or_a_hidden_repository_of_a_known_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = folders_dialog::real(ScannedFolder::new(dir.path()));
+        let [new, shop] =
+            ["new", "shop"].map(|name| return ProjectPath::new(dev.as_path().join(name)));
+        fs::create_dir_all(new.as_path().join(".git")).unwrap();
+        fs::create_dir_all(shop.as_path().join(".git")).unwrap();
+        fs::create_dir_all(dev.as_path().join("old")).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = empty_app();
+        app.saved.folders = vec![dev.clone()];
+        app.saved.hidden = vec![shop.clone()];
+        for project in [&new, &shop] {
+            app.open_folder(&ctx, ScannedFolder::new(project.as_path()));
+            assert_eq!(app.saved.active.as_ref(), Some(project));
+        }
+        assert_eq!(app.saved.projects, [new, shop]);
+        assert_eq!(app.saved.hidden, []);
+        assert!(app.dialog.is_none());
+        app.open_folder(&ctx, ScannedFolder::new(dev.as_path().join("old")));
+        assert!(app.dialog.is_some(), "it can have repositories");
     }
 
     #[test]

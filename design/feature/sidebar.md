@@ -34,6 +34,7 @@ The user cannot add a repository alone.
 | `~/dev/old/kata` is a repository | It is not in the sidebar: the scan reads one level only. The user adds `~/dev/old`. |
 | The user adds `~/dev/shop` | An error tells to choose its parent folder. "Save" is off. |
 | A linked worktree, a submodule or a symbolic link is in the folder | It is not a project. |
+| The main worktree of a repository is in another folder (`core.worktree`) | It is not a project. |
 | A new repository in a folder | It comes at the end of the sidebar. |
 | A repository leaves its folder | It leaves the sidebar. |
 | The app cannot read a folder, for example on a disk that is not there | Its projects stay. |
@@ -42,7 +43,9 @@ The user cannot add a repository alone.
   on the disk.
 - The app reads the folders when it starts, after "Save", and each time that the window gets the focus.
 - A drop of a folder on the window, or `gitkree <folder>`, opens the dialog with this folder: "Save" adds it. For a
-  project of the sidebar, it opens the project.
+  project of the sidebar, it opens the project. For a repository of a folder of the list, it opens it too, also when it
+  is new or hidden.
+- "Save" waits until the app has read each folder.
 
 ### Hidden projects
 - "hide" removes the project from the list, without a confirmation. A project with an error has it too.

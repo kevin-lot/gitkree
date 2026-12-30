@@ -78,19 +78,21 @@ impl FoldersDialog {
         }
     }
 
+    /// A folder that is a repository is not saved, and only its scan tells it. One that the app cannot read now can
+    /// come back: a disk, for example.
+    fn can_save(&self) -> bool {
+        return self.rows.iter().all(|row| match &row.repositories {
+            Loaded::Error(scan::Refusal::Read(..)) | Loaded::Ready(_) => return true,
+            Loaded::Error(scan::Refusal::Repository(_)) | Loaded::Loading => return false,
+        });
+    }
+
     /// The first error of the folders.
     fn error(&self) -> Option<&scan::Refusal> {
         return self
             .rows
             .iter()
             .find_map(|row| return row.repositories.error());
-    }
-
-    /// A folder that is a repository is not saved. One that the app cannot read now can come back: a disk, for example.
-    fn is_refused(&self) -> bool {
-        return self.rows.iter().any(|row| {
-            return matches!(row.repositories.error(), Some(scan::Refusal::Repository(_)));
-        });
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
@@ -165,7 +167,9 @@ impl Content for FoldersDialog {
         ui.add(egui::Label::new(error).truncate());
         let folders = self.rows.iter().map(|row| return row.folder.clone());
         return Body {
-            answer: (!self.is_refused()).then(|| return Answer::SaveFolders(folders.collect())),
+            answer: self
+                .can_save()
+                .then(|| return Answer::SaveFolders(folders.collect())),
             enter: Enter::Read,
         };
     }
@@ -243,7 +247,7 @@ mod tests {
         let error = io::Error::from(io::ErrorKind::NotFound);
         dialog.receive(&disk, Err(scan::Refusal::Read(disk.clone(), error)));
         assert!(dialog.error().is_some());
-        assert!(!dialog.is_refused());
+        assert!(dialog.can_save());
     }
 
     #[test]
@@ -261,6 +265,8 @@ mod tests {
             asked,
             [&shop, &dev].map(|folder| return Answer::Ask(Request::Scan(folder.clone())))
         );
+        window.click_text("Save");
+        assert_eq!(window.state_mut().answers(), [], "no scan yet");
         let content = window.state_mut().data.content_mut();
         content.receive(&dev, Ok(vec![ProjectPath::new("/dev-folder/shop")]));
         content.receive(&shop, Err(scan::Refusal::Repository(shop.clone())));
