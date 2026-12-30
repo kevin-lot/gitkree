@@ -24,7 +24,9 @@ mod drop_stash_dialog;
 mod drop_zones;
 mod dump;
 mod folder_picker;
+mod folders_dialog;
 mod graph_view;
+mod hidden_projects;
 mod history_limit;
 mod history_list;
 mod icons;
@@ -43,7 +45,6 @@ mod project_order;
 mod projects;
 mod push_dialog;
 mod rebase_dialog;
-mod remove_project_dialog;
 mod remove_worktree_dialog;
 mod report;
 mod reset_dialog;
@@ -76,6 +77,7 @@ use eframe::icon_data;
 use gitkree_core::git;
 use gitkree_core::git::LoadError;
 use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::ScannedFolder;
 use gitkree_exit::OrError as _;
 
 use crate::app::GitkreeApp;
@@ -155,9 +157,9 @@ fn show_window(args: Vec<String>) -> eframe::Result {
     return eframe::run_native(
         "Gitkree",
         options,
-        // `gitkree path1 path2…` adds these repositories at startup
+        // `gitkree path1 path2…` opens a known project, or offers to add these folders
         Box::new(move |cc| {
-            let app = GitkreeApp::new(cc, args.iter().map(ProjectPath::new)).or_error()?;
+            let app = GitkreeApp::new(cc, args.iter().map(ScannedFolder::new)).or_error()?;
             return Ok(Box::new(app));
         }),
     );

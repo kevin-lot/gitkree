@@ -322,7 +322,7 @@ pub(crate) fn normal(text: impl Into<RichText>) -> egui::Button<'static> {
     return egui::Button::new(text.into().size(FONT));
 }
 
-/// A button without a frame, such as "Add repository…": only the pointer shows its background.
+/// A button without a frame, such as "Folders…": only the pointer shows its background.
 pub(crate) fn quiet(text: &str, color: Color32) -> egui::Button<'static> {
     return egui::Button::new(RichText::new(text).size(FONT).color(color))
         .frame_when_inactive(false);
@@ -340,6 +340,12 @@ pub(crate) fn width(ui: &egui::Ui, label: &str) -> f32 {
         .painter()
         .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
     return galley.size().x + 2.0 * PAD;
+}
+
+/// A word on the line of a project: only the pointer shows its background. True after a click.
+pub(crate) fn word(ui: &mut egui::Ui, text: &str, hint: &str) -> bool {
+    let color = ui.visuals().selection.stroke.color;
+    return ui.add(quiet(text, color)).on_hover_text(hint).clicked();
 }
 
 /// The button that confirms: blue, or red.

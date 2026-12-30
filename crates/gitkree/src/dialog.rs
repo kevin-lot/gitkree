@@ -21,11 +21,11 @@ use crate::delete_remote_branch_dialog::DeleteRemoteBranchDialog;
 use crate::delete_tag_dialog::DeleteTagDialog;
 use crate::discard_dialog::DiscardDialog;
 use crate::drop_stash_dialog::DropStashDialog;
+use crate::folders_dialog::FoldersDialog;
 use crate::options_dialog::Options;
 use crate::options_dialog::OptionsDialog;
 use crate::push_dialog::PushDialog;
 use crate::rebase_dialog::RebaseDialog;
-use crate::remove_project_dialog::RemoveProjectDialog;
 use crate::remove_worktree_dialog::RemoveWorktreeDialog;
 use crate::reset_dialog::ResetDialog;
 use crate::rewrite_dialog::RewriteDialog;
@@ -48,10 +48,10 @@ pub(crate) enum Dialog {
     DeleteTag(Window<DeleteTagDialog>),
     Discard(Window<DiscardDialog>),
     DropStash(Window<DropStashDialog>),
+    Folders(Window<FoldersDialog>),
     Options(Window<OptionsDialog>),
     Push(Window<PushDialog>),
     Rebase(Window<RebaseDialog>),
-    RemoveProject(Window<RemoveProjectDialog>),
     RemoveWorktree(Window<RemoveWorktreeDialog>),
     Reset(Window<ResetDialog>),
     Rewrite(Window<RewriteDialog>),
@@ -132,10 +132,10 @@ impl Dialog {
             Self::DeleteTag(dialog) => return dialog.show(ctx),
             Self::Discard(dialog) => return dialog.show(ctx),
             Self::DropStash(dialog) => return dialog.show(ctx),
+            Self::Folders(dialog) => return dialog.show(ctx),
             Self::Options(dialog) => return dialog.show(ctx),
             Self::Push(dialog) => return dialog.show(ctx),
             Self::Rebase(dialog) => return dialog.show(ctx),
-            Self::RemoveProject(dialog) => return dialog.show(ctx),
             Self::RemoveWorktree(dialog) => return dialog.show(ctx),
             Self::Reset(dialog) => return dialog.show(ctx),
             Self::Rewrite(dialog) => return dialog.show(ctx),
@@ -155,9 +155,9 @@ impl Dialog {
             | Self::DeleteTag(_)
             | Self::Discard(_)
             | Self::DropStash(_)
+            | Self::Folders(_)
             | Self::Push(_)
             | Self::Rebase(_)
-            | Self::RemoveProject(_)
             | Self::RemoveWorktree(_)
             | Self::Reset(_)
             | Self::Rewrite(_)
@@ -514,8 +514,8 @@ mod tests {
             | Dialog::DeleteTag(_)
             | Dialog::Discard(_)
             | Dialog::DropStash(_)
+            | Dialog::Folders(_)
             | Dialog::Options(_)
-            | Dialog::RemoveProject(_)
             | Dialog::RemoveWorktree(_)
             | Dialog::Reset(_)
             | Dialog::Rewrite(_)

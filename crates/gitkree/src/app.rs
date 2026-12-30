@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fs;
 use std::iter;
 use std::mem;
 use std::path::PathBuf;
@@ -58,10 +57,12 @@ use crate::diff_view::DiffText;
 use crate::diff_view::Seen;
 use crate::drag;
 use crate::drop_zones;
-use crate::folder_picker::FolderPicker;
+use crate::folders_dialog;
+use crate::folders_dialog::FoldersDialog;
 use crate::graph_view;
 use crate::graph_view::ACTIVE;
 use crate::graph_view::Calculated;
+use crate::hidden_projects::HiddenProjects;
 use crate::history_list::FileHistory;
 use crate::icons;
 use crate::ide;
@@ -84,7 +85,6 @@ use crate::project_order;
 use crate::projects;
 use crate::projects::Projects;
 use crate::rebase_dialog::commits_text;
-use crate::remove_project_dialog::RemoveProjectDialog;
 use crate::report;
 use crate::report::Report;
 use crate::resolve_panel::Cause;
@@ -142,6 +142,7 @@ use gitkree_core::names::RefName;
 use gitkree_core::names::RemoteName;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::paths::RepoFilePath;
+use gitkree_core::paths::ScannedFolder;
 use gitkree_core::paths::WorktreePath;
 use gitkree_core::people::Person;
 use gitkree_core::pick;
@@ -160,6 +161,7 @@ use gitkree_core::resolve;
 use gitkree_core::resolve::Outcome;
 use gitkree_core::rewrite;
 use gitkree_core::rewrite::Edit;
+use gitkree_core::scan;
 use gitkree_core::stage;
 use gitkree_core::stage::Action;
 use gitkree_core::stage::Files;
@@ -201,6 +203,8 @@ const FETCH_INTERVAL: Duration = Duration::from_secs(300);
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
 const MARKED_ROWS: f32 = 8.0;
+/// What the window shows without a project.
+const NO_PROJECT: &str = "Click \"Folders…\", or drop a folder that has git repositories";
 /// The space after the scroll bar of the sidebar: the border that changes the width would cover the bar.
 const SCROLL_GAP: f32 = theme::TINY;
 /// The name of the panel of the projects.
@@ -237,6 +241,9 @@ pub(crate) struct GitkreeApp {
     follow: Option<Follow>,
     /// The project whose worktrees the worker reads at a regular interval.
     followed: Option<ProjectPath>,
+    /// The window had the focus in the last frame.
+    has_focus: bool,
+    hidden: HiddenProjects,
     /// The history of the file of the diff, when its list is open above the diff.
     history: Option<FileHistory>,
     /// The IDE of this computer, when the app found it.
@@ -249,7 +256,6 @@ pub(crate) struct GitkreeApp {
     marked_shown: Option<Oid>,
     /// The notifications: the one on the screen, and the ones that wait.
     notifications: Notifications,
-    picker: FolderPicker,
     projects: Projects,
     /// The worktrees whose step of an operation or of a stash is in progress.
     resolving: BTreeSet<WorktreePath>,
@@ -276,7 +282,7 @@ pub(crate) struct GitkreeApp {
 impl GitkreeApp {
     pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> Result<Self, SpawnError>
     where
-        I: Iterator<Item = ProjectPath>,
+        I: Iterator<Item = ScannedFolder>,
     {
         let saved: Persisted = match cc.storage {
             None => Persisted::default(),
@@ -295,7 +301,8 @@ impl GitkreeApp {
             commands: HashMap::new(),
             saved,
             projects: Projects::default(),
-            picker: FolderPicker::new(cc.egui_ctx.clone()),
+            has_focus: false,
+            hidden: HiddenProjects::default(),
             worker,
             selected: None,
             reveal_row: None,
@@ -327,8 +334,8 @@ impl GitkreeApp {
         for project in app.saved.projects.clone() {
             app.request_load(project);
         }
-        for path in open {
-            app.add_project(path);
+        for folder in open {
+            app.open_folder(&cc.egui_ctx, folder);
         }
         return Ok(app);
     }
@@ -337,16 +344,6 @@ impl GitkreeApp {
     fn active_snapshot(&self) -> Option<Rc<RepoSnapshot>> {
         let project = self.saved.active.as_ref().or_none()?;
         return self.projects.snapshot(project).cloned();
-    }
-
-    fn add_project(&mut self, path: ProjectPath) {
-        let path = fs::canonicalize(path.as_path()).map_or(path, ProjectPath::new);
-        if !self.saved.projects.contains(&path) {
-            self.saved.projects.push(path.clone());
-        }
-        self.saved.active = Some(path.clone());
-        self.selected = None;
-        self.request_load(path);
     }
 
     /// Opens a page of GitHub in the browser.
@@ -774,17 +771,17 @@ impl GitkreeApp {
     }
 
     fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<ProjectPath> = ctx.input(|input| {
+        let dropped: Vec<ScannedFolder> = ctx.input(|input| {
             return input
                 .raw
                 .dropped_files
                 .iter()
-                .map(|file| return ProjectPath::new(file.path()))
+                .map(|file| return ScannedFolder::new(file.path()))
                 .filter(|path| return path.as_path().is_dir())
                 .collect();
         });
-        for path in dropped {
-            self.add_project(path);
+        for folder in dropped {
+            self.open_folder(ctx, folder);
         }
     }
 
@@ -796,11 +793,41 @@ impl GitkreeApp {
         }
     }
 
+    /// The project leaves the list, and the next scan does not bring it back.
+    fn hide_project(&mut self, path: ProjectPath) {
+        self.remove_project(&path);
+        self.saved.hidden.push(path);
+    }
+
     /// Finds the branches that can get a new message for a commit, one time for each load.
     /// A commit, a stash or a step of a rebase is in progress in the worktree.
     fn is_busy(&self, worktree: &WorktreePath) -> bool {
         return self.resolving.contains(worktree)
             || self.drafts.get(worktree).is_some_and(Draft::is_running);
+    }
+
+    /// Brings the list up to date for the projects of a `place`: only the ones that are `found` stay, and the new ones
+    /// come at the end.
+    fn keep_projects(&mut self, found: &[ProjectPath], place: impl Fn(&ProjectPath) -> bool) {
+        let is_gone = |path: &ProjectPath| return place(path) && !found.contains(path);
+        self.saved.hidden.retain(|path| return !is_gone(path));
+        let known = self.saved.projects.iter();
+        let gone: Vec<_> = known.filter(|path| return is_gone(path)).cloned().collect();
+        for path in &gone {
+            self.remove_project(path);
+        }
+        for path in found {
+            if !self.saved.projects.contains(path) && !self.saved.hidden.contains(path) {
+                self.list_project(path.clone());
+            }
+        }
+    }
+
+    /// Puts a project at the end of the list. The first one opens.
+    fn list_project(&mut self, path: ProjectPath) {
+        self.saved.projects.push(path.clone());
+        self.saved.active.get_or_insert_with(|| return path.clone());
+        self.request_load(path);
     }
 
     fn load_targets(&mut self, snap: &RepoSnapshot, commit: Oid) {
@@ -951,6 +978,26 @@ impl GitkreeApp {
     }
 
     /// Opens the file of the diff in the IDE.
+    /// Opens the project of a folder that the user gives, or offers to add the folder to the ones of the user.
+    fn open_folder(&mut self, ctx: &egui::Context, given: ScannedFolder) {
+        let folder = folders_dialog::real(given);
+        let project = ProjectPath::new(folder.as_path());
+        if self.saved.projects.contains(&project) {
+            self.run(&project, ProjectAction::Activate);
+            return;
+        }
+        // The text of another open dialog must stay
+        match &mut self.dialog {
+            None if !self.saved.folders.contains(&folder) => {
+                let mut dialog = FoldersDialog::new(ctx.clone(), &self.saved.folders);
+                dialog.add(folder);
+                self.dialog = Some(Dialog::Folders(Window::new(dialog)));
+            }
+            Some(Dialog::Folders(dialog)) => dialog.content_mut().add(folder),
+            _ => {}
+        }
+    }
+
     fn open_in_ide(&mut self, snap: &RepoSnapshot, line: Option<LineNumber>) {
         let file = self.diff.as_ref().and_then(OpenDiff::disk_file);
         let result = match (&self.ide, file) {
@@ -1063,11 +1110,7 @@ impl GitkreeApp {
                 self.report(&project, report::forced(&plan, &result));
             }
             Response::LineCounts(sets, result) => self.counts.receive(&sets, result),
-            Response::Loaded(requested, snap) => {
-                if self.saved.projects.contains(&requested) {
-                    self.receive_snapshot(&requested, snap);
-                }
-            }
+            Response::Loaded(requested, snap) => self.receive_load(&requested, snap),
             Response::NetworkEnded(project) => self.receive_network_end(&project),
             Response::Picked(project, commits, branch, result) => {
                 self.receive_picked(&project, resolve::Pick { branch, commits }, &result);
@@ -1109,6 +1152,7 @@ impl GitkreeApp {
             Response::Rewritten(project, order, result) => {
                 self.receive_rewritten(&project, &order, &result);
             }
+            Response::Scanned(folder, result) => self.receive_scan(&folder, result),
             Response::Set(project, change, result) => {
                 self.report(&project, report::set(&change, &result));
             }
@@ -1177,10 +1221,10 @@ impl GitkreeApp {
                 | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
+                | Dialog::Folders(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
-                | Dialog::RemoveProject(_)
                 | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
@@ -1278,9 +1322,9 @@ impl GitkreeApp {
                 | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
+                | Dialog::Folders(_)
                 | Dialog::Options(_)
                 | Dialog::Rebase(_)
-                | Dialog::RemoveProject(_)
                 | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
@@ -1307,6 +1351,13 @@ impl GitkreeApp {
                 history.reveals = true;
             }
             None | Some(_) => {}
+        }
+    }
+
+    /// Keeps the snapshot of a project. The user can hide the project during its load.
+    fn receive_load(&mut self, requested: &ProjectPath, snap: Box<RepoSnapshot>) {
+        if self.saved.projects.contains(requested) {
+            self.receive_snapshot(requested, snap);
         }
     }
 
@@ -1357,9 +1408,9 @@ impl GitkreeApp {
                 | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
+                | Dialog::Folders(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
-                | Dialog::RemoveProject(_)
                 | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
@@ -1438,10 +1489,10 @@ impl GitkreeApp {
                 | Dialog::DeleteTag(_)
                 | Dialog::Discard(_)
                 | Dialog::DropStash(_)
+                | Dialog::Folders(_)
                 | Dialog::Options(_)
                 | Dialog::Push(_)
                 | Dialog::Rebase(_)
-                | Dialog::RemoveProject(_)
                 | Dialog::RemoveWorktree(_)
                 | Dialog::Reset(_)
                 | Dialog::Rewrite(_)
@@ -1504,9 +1555,27 @@ impl GitkreeApp {
         }
     }
 
+    /// Brings the list up to date with the repositories of a folder. A folder that the app cannot read keeps its projects.
+    fn receive_scan(
+        &mut self,
+        folder: &ScannedFolder,
+        result: Result<Vec<ProjectPath>, scan::Refusal>,
+    ) {
+        match &result {
+            Ok(found) if self.saved.folders.contains(folder) => {
+                self.keep_projects(found, |path| return folder.has(path));
+            }
+            Err(_) | Ok(_) => {}
+        }
+        // The other dialogs do not show the folders
+        match &mut self.dialog {
+            Some(Dialog::Folders(dialog)) => dialog.content_mut().receive(folder, result),
+            _ => {}
+        }
+    }
+
     fn receive_snapshot(&mut self, requested: &ProjectPath, snap: Box<RepoSnapshot>) {
-        // If the user added a linked worktree, replace it
-        // with the root of the main repository.
+        // git can have the main worktree in another folder: `core.worktree`
         let root = snap.path.clone();
         if root != *requested {
             self.projects.remove(requested);
@@ -1803,6 +1872,7 @@ impl GitkreeApp {
             }
             ProjectAction::Browse(page) => self.browse(project, &page),
             ProjectAction::Fetch => self.fetch(path, Trigger::Click),
+            ProjectAction::Hide => self.hide_project(path),
             ProjectAction::Open(topic) => self.open_dialog(project, topic),
             ProjectAction::Pick(commits, branch) => {
                 self.worker.send(Request::Pick(path, commits, branch));
@@ -1810,11 +1880,6 @@ impl GitkreeApp {
             ProjectAction::Prune(folder) => self.worker.send(Request::Prune(path, folder)),
             ProjectAction::Pull(order) => self.pull(path, order),
             ProjectAction::Push(branch) => self.send(Request::Push(path, branch)),
-            // A project with an error has no snapshot, and the user can remove it
-            ProjectAction::Remove => {
-                let dialog = RemoveProjectDialog::new(project, self.projects.name(project));
-                self.dialog = Some(Dialog::RemoveProject(Window::new(dialog)));
-            }
             ProjectAction::Resolve(order) => {
                 self.resolve(path, order);
             }
@@ -1837,7 +1902,17 @@ impl GitkreeApp {
             ProjectAction::SwitchIn(worktree, full) => {
                 self.worker.send(Request::Switch(path, worktree, full));
             }
+            ProjectAction::Unhide => self.unhide_project(path),
         }
+    }
+
+    /// Keeps the folders. The projects that are in none of them leave the list.
+    fn save_folders(&mut self, folders: Vec<ScannedFolder>) {
+        self.keep_projects(&[], |path| {
+            return !folders.iter().any(|folder| return folder.has(path));
+        });
+        self.saved.folders = folders;
+        self.scan_folders();
     }
 
     /// Keeps the options. A new limit of the history loads the projects again.
@@ -1851,6 +1926,22 @@ impl GitkreeApp {
         self.worker.send(Request::LimitHistory(limit));
         for project in self.saved.projects.clone() {
             self.request_load(project);
+        }
+    }
+
+    /// Asks for the repositories of the folders of the user.
+    fn scan_folders(&self) {
+        for folder in &self.saved.folders {
+            self.worker.send(Request::Scan(folder.clone()));
+        }
+    }
+
+    /// Reads the folders each time the window gets the focus, also at the start: they can have a new repository.
+    fn scan_on_focus(&mut self, has_focus: bool) {
+        let is_back = has_focus && !self.has_focus;
+        self.has_focus = has_focus;
+        if is_back {
+            self.scan_folders();
         }
     }
 
@@ -1964,13 +2055,13 @@ impl GitkreeApp {
             Some(window::Answer::Refuse { project, reason }) => {
                 self.report(&project, Report::failed(reason.to_string()));
             }
-            Some(window::Answer::RemoveProject(project)) => self.remove_project(&project),
             Some(window::Answer::Run(request)) => {
                 if !self.send_answer(request) {
                     return;
                 }
             }
             Some(window::Answer::Save(options)) => self.save_options(options),
+            Some(window::Answer::SaveFolders(folders)) => self.save_folders(folders),
         }
         self.dialog = None;
     }
@@ -2039,13 +2130,11 @@ impl GitkreeApp {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().scroll.bar_outer_margin = SCROLL_GAP;
         self.sidebar_header(ui);
-        if self.saved.projects.is_empty() {
+        if self.saved.projects.is_empty() && self.saved.hidden.is_empty() {
             Frame::new()
                 .inner_margin(theme::PANEL_MARGIN)
                 .show(ui, |empty| {
-                    empty.label(
-                        RichText::new("Add a repository, or drop a folder into the window.").weak(),
-                    );
+                    empty.label(RichText::new(NO_PROJECT).weak());
                 });
         }
 
@@ -2082,6 +2171,11 @@ impl GitkreeApp {
                 rows.push(Rangef::new(top, list.min_rect().bottom()));
             }
             moved = project_order::show(list, &self.saved.projects, &rows, side);
+            action = self
+                .hidden
+                .show(list, &self.saved.hidden)
+                .map(|project| return (project, ProjectAction::Unhide))
+                .or_else(|| return action.take());
         });
         match moved {
             None => {}
@@ -2097,18 +2191,18 @@ impl GitkreeApp {
         }
     }
 
-    /// The top of the sidebar: the button that adds a repository, and the options. Its line is at the height of the one
-    /// of the graph.
+    /// The top of the sidebar: the folders of the user, and the options. Its line is at the height of the one of the
+    /// graph.
     fn sidebar_header(&mut self, ui: &mut egui::Ui) {
         ui.add_space(theme::PANEL_MARGIN.topf());
         ui.horizontal(|line| {
             let color = line.visuals().weak_text_color();
-            let text = format!("{} Add repository…", icons::ADD);
+            let text = format!("{} Folders…", icons::FOLDERS);
             // The icon starts over the names of the projects
             line.add_space(sidebar::TITLE_LEFT - line.spacing().button_padding.x);
-            let add = line.add_enabled(!self.picker.is_open(), button::quiet(&text, color));
-            if add.clicked() {
-                self.picker.open();
+            if line.add(button::quiet(&text, color)).clicked() {
+                let dialog = FoldersDialog::new(line.ctx().clone(), &self.saved.folders);
+                self.dialog = Some(Dialog::Folders(Window::new(dialog)));
             }
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |end| {
@@ -2254,6 +2348,12 @@ impl GitkreeApp {
                 }
             }
         }
+    }
+
+    /// Puts a hidden project back in the list.
+    fn unhide_project(&mut self, path: ProjectPath) {
+        self.saved.hidden.retain(|hidden| return *hidden != path);
+        self.list_project(path);
     }
 
     /// The details of the changes of a worktree that are not committed.
@@ -2403,12 +2503,10 @@ impl eframe::App for GitkreeApp {
         while let Some(response) = self.worker.next_response() {
             self.receive(response);
         }
-        match self.picker.take_folder() {
-            None => {}
-            Some(folder) => self.add_project(folder),
-        }
         self.handle_dropped_folders(ctx);
-        self.follow_active(ctx.input(|input| return input.focused));
+        let has_focus = ctx.input(|input| return input.focused);
+        self.scan_on_focus(has_focus);
+        self.follow_active(has_focus);
         self.fetch_old(ctx, SystemTime::now());
         self.touchpad.continue_glide(ctx);
     }
@@ -2693,6 +2791,10 @@ struct Persisted {
     diff_mode: DiffMode,
     /// The diffs show in gray the lines that only change their place.
     dims_moved: bool,
+    /// The folders whose repositories are the projects.
+    folders: Vec<ScannedFolder>,
+    /// The projects that the user does not want in the list.
+    hidden: Vec<ProjectPath>,
     /// The diffs hide the changes of the whitespace and the blank lines.
     hides_whitespace: bool,
     /// The diffs show the end of a long line below its start.
@@ -3288,9 +3390,7 @@ fn drop_place(
 fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>) {
     ui.centered_and_justified(|center| match state {
         None | Some(Loaded::Ready(_)) => {
-            return center.label(
-                RichText::new("Drop a git folder here, or click \"Add repository…\"").weak(),
-            );
+            return center.label(RichText::new(NO_PROJECT).weak());
         }
         Some(Loaded::Error(error)) => {
             return center.colored_label(center.visuals().error_fg_color, error.to_string());
@@ -3863,15 +3963,19 @@ fn project_body(
     }
 }
 
-/// Shows the buttons of the open project. "fetch" needs a remote, "add origin" shows when there is no `origin`, and
-/// "remove" shows under the pointer.
+/// Shows the buttons of a project. "hide" shows under the pointer. The open project also has "fetch" with a remote, and
+/// "add origin" without an `origin`.
 fn project_buttons(
     line: &mut egui::Ui,
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+    is_active: bool,
     is_fetching: bool,
 ) -> Option<ProjectAction> {
-    let is_pointed = line.rect_contains_pointer(line.max_rect());
+    // During a drag, a title is only a place for the drop
+    let is_pointed = line.rect_contains_pointer(line.max_rect())
+        && !egui::DragAndDrop::has_any_payload(line.ctx());
     let remotes = state
+        .filter(|_| return is_active)
         .and_then(Loaded::ready)
         .map(|snap| return &snap.settings.remotes);
     let has_remote = remotes.is_some_and(|names| return !names.is_empty());
@@ -3881,14 +3985,13 @@ fn project_buttons(
         return !names.iter().any(RemoteName::is_origin);
     });
     let add =
-        (has_no_origin && title_word(line, "add origin", "Give the URL of origin")).then(|| {
+        (has_no_origin && button::word(line, "add origin", "Give the URL of origin")).then(|| {
             let topic = Topic::Setting(Field::Origin);
             return ProjectAction::Open(topic);
         });
-    let hint = "Remove the project from the list: its folder stays";
-    let remove =
-        (is_pointed && title_word(line, "remove", hint)).then(|| return ProjectAction::Remove);
-    return fetch.or(add).or(remove);
+    let hint = "Hide the project: \"show\", at the end of the list, brings it back";
+    let hide = (is_pointed && button::word(line, "hide", hint)).then(|| return ProjectAction::Hide);
+    return fetch.or(add).or(hide);
 }
 
 /// Shows the open project on one background: its title, then its items.
@@ -3956,7 +4059,7 @@ fn project_header(
     return touched.hint(project.to_string()).action;
 }
 
-/// Shows the line of a project: its name, and the buttons of the open project. During its drag, a word takes their
+/// Shows the line of a project: its name, and its buttons. During its drag, a word takes their
 /// place.
 fn project_title(
     ui: &mut egui::Ui,
@@ -3978,9 +4081,7 @@ fn project_title(
                 line.add_space(word_w);
                 return project_header(line, project, state, is_active);
             }
-            let button = is_active
-                .then(|| return project_buttons(line, state, is_fetching))
-                .flatten();
+            let button = project_buttons(line, state, is_active, is_fetching);
             return project_header(line, project, state, is_active).or(button);
         })
         .inner;
@@ -4065,15 +4166,6 @@ const fn title_fill(visuals: &egui::Visuals, is_active: bool) -> Color32 {
         return visuals.selection.bg_fill;
     }
     return theme::band(visuals);
-}
-
-/// A word on the line of a project: only the pointer shows its background.
-fn title_word(ui: &mut egui::Ui, word: &str, hint: &str) -> bool {
-    let color = ui.visuals().selection.stroke.color;
-    return ui
-        .add(button::quiet(word, color))
-        .on_hover_text(hint)
-        .clicked();
 }
 
 /// The line between two groups of tool buttons.
@@ -4207,6 +4299,8 @@ mod tests {
     use gitkree_core::positions::ItemIndex;
     use gitkree_core::positions::RowIndex;
     use gitkree_core::positions::WorktreeIndex;
+    use std::fs;
+    use std::io;
     use std::path::Path;
     use std::path::PathBuf;
     use std::thread;
@@ -5217,7 +5311,8 @@ mod tests {
             marked: Vec::new(),
             marked_shown: None,
             notifications: Notifications::default(),
-            picker: FolderPicker::new(theme::tests::context()),
+            has_focus: false,
+            hidden: HiddenProjects::default(),
             system_theme: SystemTheme::default(),
             targets: None,
             touchpad: Touchpad::default(),
@@ -5585,6 +5680,32 @@ mod tests {
     }
 
     #[test]
+    fn hide_puts_a_project_at_the_end_until_show() {
+        let project = ProjectPath::new(SHOP);
+        let other = ProjectPath::new("/wt/other");
+        let mut start = shop_app(|_| {});
+        start.saved.projects.push(other.clone());
+        let mut window = window(start);
+        assert!(!window.has_text("hide"), "only under the pointer");
+        for (name, hidden, active) in [("shop", &project, &other), ("other", &other, &project)] {
+            window.move_to(window.center(name));
+            window.click_text("hide");
+            let app = &window.state().data;
+            assert_eq!(app.saved.hidden, slice::from_ref(hidden));
+            assert_eq!(app.saved.projects, slice::from_ref(active));
+            assert_eq!(app.saved.active.as_ref(), Some(active));
+            assert_eq!(after_restart(&app.saved).hidden, slice::from_ref(hidden));
+            let title = format!("{} 1 hidden", icons::CLOSED);
+            window.click_text(&title);
+            window.click_text("show");
+            let saved = &window.state().data.saved;
+            assert_eq!(saved.hidden, []);
+            assert_eq!(saved.projects.last(), Some(hidden));
+            assert!(!window.has_text("show"), "no hidden project: no line");
+        }
+    }
+
+    #[test]
     fn history_start_of_a_worktree_is_its_last_commit_with_the_old_name() {
         let project = ProjectPath::new(SHOP);
         let mut snap = named_snapshot(&project);
@@ -5797,6 +5918,28 @@ mod tests {
     }
 
     #[test]
+    fn open_folder_opens_a_known_project_or_the_dialog() {
+        let ctx = egui::Context::default();
+        let other = ProjectPath::new("/wt/other");
+        let folders = |app: &GitkreeApp| return matches!(app.dialog, Some(Dialog::Folders(_)));
+        let mut app = shop_app(|_| {});
+        app.saved.projects.push(other.clone());
+        app.saved.folders = vec![ScannedFolder::new("/wt")];
+        app.open_folder(&ctx, ScannedFolder::new(other.as_path()));
+        assert_eq!(app.saved.active, Some(other));
+        app.open_folder(&ctx, ScannedFolder::new("/wt"));
+        assert!(!folders(&app), "the folder is in the list");
+        app.open_folder(&ctx, ScannedFolder::new("/new"));
+        assert!(folders(&app));
+        assert_eq!(app.saved.folders.len(), 1, "\"Save\" adds it");
+        app.dialog = Some(Dialog::Options(Window::new(OptionsDialog::new(
+            &app.saved.options,
+        ))));
+        app.open_folder(&ctx, ScannedFolder::new("/new"));
+        assert!(!folders(&app), "an open dialog stays");
+    }
+
+    #[test]
     fn open_in_ide_gives_the_file_of_the_worktree_of_the_diff() {
         let folder = tempfile::tempdir().unwrap();
         let [first, second] = ["first", "second"].map(|name| {
@@ -5900,11 +6043,11 @@ mod tests {
         assert_eq!(open.cursor(), CursorIcon::Grab, "only a drag");
         open.click_at(name);
         assert_eq!(open.state_mut().answers(), []);
-        for place in [open.center("remove"), find_fetch(&open).unwrap()] {
+        for place in [open.center("hide"), find_fetch(&open).unwrap()] {
             open.move_to(place);
             assert_eq!(open.cursor(), CursorIcon::PointingHand);
         }
-        // "remove" goes away with the pointer: the drag must stay
+        // "hide" goes away with the pointer: the drag must stay
         open.drag(name, name + egui::vec2(0.0, 60.0));
         assert_eq!(open.cursor(), CursorIcon::Grabbing);
         assert!(egui::DragAndDrop::has_any_payload(&open.ctx));
@@ -5931,7 +6074,7 @@ mod tests {
         let project = ProjectPath::new("/project");
         let words =
             |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
-                return ["add origin", "remove"].map(|word| return window.has_text(word));
+                return ["add origin", "hide"].map(|word| return window.has_text(word));
             };
         assert_eq!(words(&title(&project, None, true, false)), [true, false]);
         assert_eq!(words(&title(&project, None, false, false)), [false; 2]);
@@ -5939,21 +6082,21 @@ mod tests {
         let pointer = egui::pos2(20.0, 20.0);
         let mut closed = title(&project, origin, false, false);
         closed.move_to(pointer);
-        assert_eq!(words(&closed), [false; 2], "a closed project has no button");
+        assert_eq!(words(&closed), [false, true], "a closed project only hides");
         let mut open = title(&project, origin, true, false);
         assert_eq!(words(&open), [false; 2]);
         open.move_to(pointer);
         assert_eq!(words(&open), [false, true], "under the pointer");
-        open.click_text("remove");
+        open.click_text("hide");
         let actions = open.state_mut().answers();
-        assert!(matches!(actions.as_slice(), [ProjectAction::Remove]));
+        assert!(matches!(actions.as_slice(), [ProjectAction::Hide]));
     }
 
     #[test]
     fn project_title_shows_only_dragged_during_its_drag() {
         let project = ProjectPath::new("/project");
         let name = egui::pos2(20.0, 20.0);
-        let words = ["fetch", "add origin", "remove", "dragged"];
+        let words = ["fetch", "add origin", "hide", "dragged"];
         let shown =
             |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
                 let texts = window.painted();
@@ -5962,17 +6105,17 @@ mod tests {
                 });
             };
         for is_active in [true, false] {
-            // "fork" is a remote, but there is no origin: the open project has all its words
+            // "fork" is a remote, but there is no origin: the open project has all the words
             let mut window = title(&project, Some("fork"), is_active, false);
             window.move_to(name);
-            assert_eq!(shown(&window), [is_active, is_active, is_active, false]);
+            assert_eq!(shown(&window), [is_active, is_active, true, false]);
             let end = name + egui::vec2(0.0, 60.0);
             window.drag(name, end);
             assert_eq!(shown(&window), [false, false, false, true]);
             assert!(window.grip().is_some());
             window.release(end);
             window.move_to(name);
-            assert_eq!(shown(&window), [is_active, is_active, is_active, false]);
+            assert_eq!(shown(&window), [is_active, is_active, true, false]);
         }
     }
 
@@ -6182,6 +6325,44 @@ mod tests {
     }
 
     #[test]
+    fn receive_scan_keeps_the_order_the_hidden_ones_and_the_other_folders() {
+        let [dev, work] = ["/dev-folder", "/work"].map(ScannedFolder::new);
+        let [api, shop, new] =
+            ["api", "shop", "new"].map(|name| return ProjectPath::new(dev.as_path().join(name)));
+        let billing = ProjectPath::new("/work/billing");
+        let mut app = empty_app();
+        let scan = |shown: &mut GitkreeApp, found: &[&ProjectPath]| {
+            let found = found.iter().copied().cloned().collect();
+            shown.receive(Response::Scanned(dev.clone(), Ok(found)));
+        };
+        scan(&mut app, &[&api]);
+        assert_eq!(app.saved.projects, [], "the folder is not saved");
+        app.save_folders(vec![dev.clone(), work.clone()]);
+        app.receive(Response::Scanned(work.clone(), Ok(vec![billing.clone()])));
+        scan(&mut app, &[&api, &shop]);
+        let listed = [&billing, &api, &shop].map(ProjectPath::clone);
+        assert_eq!(app.saved.projects, listed);
+        assert_eq!(
+            app.saved.active,
+            Some(billing.clone()),
+            "the first one opens"
+        );
+        app.hide_project(api.clone());
+        scan(&mut app, &[&api, &new, &shop]);
+        let kept = [&billing, &shop, &new].map(ProjectPath::clone);
+        assert_eq!(app.saved.projects, kept);
+        let error = io::Error::from(io::ErrorKind::NotFound);
+        let unread = scan::Refusal::Read(dev.clone(), error);
+        app.receive(Response::Scanned(dev.clone(), Err(unread)));
+        assert_eq!(app.saved.projects, kept, "the disk can come back");
+        scan(&mut app, &[&shop]);
+        assert_eq!(app.saved.projects, [billing.clone(), shop]);
+        assert_eq!(app.saved.hidden, [], "its folder is gone");
+        app.save_folders(vec![work]);
+        assert_eq!(app.saved.projects, [billing]);
+    }
+
+    #[test]
     fn receive_switch_shows_the_worktree_that_has_the_branch() {
         let project = ProjectPath::new("/project");
         let mut snap = empty_snapshot(&project);
@@ -6218,30 +6399,6 @@ mod tests {
     }
 
     #[test]
-    fn remove_asks_before_the_project_leaves_the_list() {
-        let project = ProjectPath::new(SHOP);
-        let mut broken = shop_app(|_| {});
-        // Without a snapshot, the name is the one of the folder
-        broken.receive(Response::Failed(project.clone(), LoadError::NoMainWorktree));
-        for app in [shop_app(|_| {}), broken] {
-            let mut window = window(app);
-            let title = window.center("shop");
-            for (answer, kept) in [("Cancel", vec![project.clone()]), ("Remove", Vec::new())] {
-                window.move_to(title);
-                window.click_text("remove");
-                assert!(window.has_text("gitkree removes shop from the list."));
-                assert_eq!(
-                    window.state().data.saved.projects,
-                    slice::from_ref(&project)
-                );
-                window.click_text(answer);
-                assert!(window.state().data.dialog.is_none());
-                assert_eq!(window.state().data.saved.projects, kept);
-            }
-        }
-    }
-
-    #[test]
     fn row_masks_mark_the_first_parents_of_the_worktrees() {
         // `shop` is a merge of 2 and 5: 5 is not one of its first parents
         let mut snap = commit_menu::tests::snapshot();
@@ -6254,6 +6411,26 @@ mod tests {
             .map(|(commit, _)| return commit.oid)
             .collect();
         assert_eq!(active, [6, 2, 1].map(commit_menu::tests::oid));
+    }
+
+    #[test]
+    fn scan_on_focus_finds_a_new_repository_when_the_window_comes_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let folder = folders_dialog::real(ScannedFolder::new(dir.path()));
+        let mut app = empty_app();
+        app.saved.folders = vec![folder.clone()];
+        for (has_focus, name) in [(true, "api"), (false, "shop"), (true, "website")] {
+            fs::create_dir_all(dir.path().join(name).join(".git")).unwrap();
+            app.scan_on_focus(has_focus);
+            app.scan_on_focus(has_focus);
+            let is_scan = |response: &Response| {
+                return matches!(response, Response::Scanned(path, Ok(found))
+                    if *path == folder && found.last().is_some_and(|last| return last.as_path().ends_with(name)));
+            };
+            if has_focus {
+                assert!(is_answered(&app, is_scan), "{name}");
+            }
+        }
     }
 
     /// The app with one project that has commits, and with what `change` puts in it.

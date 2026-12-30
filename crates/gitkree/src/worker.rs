@@ -76,6 +76,7 @@ use gitkree_core::reset;
 use gitkree_core::reset::Order;
 use gitkree_core::resolve;
 use gitkree_core::rewrite;
+use gitkree_core::scan;
 use gitkree_core::settings;
 use gitkree_core::settings::Change;
 use gitkree_core::settings::WriteError;
@@ -93,6 +94,7 @@ use crate::network_queues::NetworkQueues;
 use gitkree_core::paths::GitFolder;
 use gitkree_core::paths::ProjectPath;
 use gitkree_core::paths::RepoFilePath;
+use gitkree_core::paths::ScannedFolder;
 use gitkree_core::paths::WorktreePath;
 
 /// The time between two reads of the worktrees of the followed project.
@@ -169,6 +171,8 @@ pub(crate) enum Request {
     Resolve(ProjectPath, resolve::Order),
     /// Change the history of a local branch.
     Rewrite(ProjectPath, rewrite::Order),
+    /// Find the repositories of a folder.
+    Scan(ScannedFolder),
     /// Write a setting of this repository.
     Set(ProjectPath, Change),
     /// Change the index of a worktree of this repository.
@@ -336,6 +340,8 @@ pub(crate) enum Response {
     ),
     /// The change in the history of a branch: its new last commit, or the refusal.
     Rewritten(ProjectPath, rewrite::Order, Result<Oid, rewrite::Refusal>),
+    /// The repositories of a folder, or the error.
+    Scanned(ScannedFolder, Result<Vec<ProjectPath>, scan::Refusal>),
     /// The change of a setting of this repository, and its result.
     Set(ProjectPath, Change, Result<(), WriteError>),
     /// The change of the index of a worktree of this repository: the number of the paths, or the
@@ -731,10 +737,7 @@ impl State {
             Request::Discard(project, order) => self.discard(project, order, commands),
             Request::Fetch(project, trigger) => self.fetch(project, trigger),
             Request::FileHistory(project, start) => self.file_history(project, start),
-            Request::Files(project, range) => {
-                let changed = changes::changed_files(&project, range);
-                self.reply(Response::Files(project, range, changed));
-            }
+            Request::Files(project, range) => self.read_files(project, range),
             Request::Follow(followed) => {
                 self.check_at = followed.as_ref().map(|_| return Instant::now());
                 self.followed = followed;
@@ -791,6 +794,7 @@ impl State {
             }
             Request::Resolve(project, order) => self.resolve(project, order),
             Request::Rewrite(project, order) => self.rewrite(project, order, commands),
+            Request::Scan(folder) => self.scan(folder),
             Request::Set(project, change) => {
                 let result = settings::apply(&project, &change);
                 self.finish(&project, result.is_ok(), commands);
@@ -1102,6 +1106,11 @@ impl State {
         );
     }
 
+    fn read_files(&self, project: ProjectPath, range: CommitRange) {
+        let changed = changes::changed_files(&project, range);
+        self.reply(Response::Files(project, range, changed));
+    }
+
     /// Reads the pull requests in a thread of its own: the network can take minutes. An action that failed
     /// changes none of them.
     fn read_pull_requests(&self, project: &ProjectPath, after: After, is_done: bool) {
@@ -1166,6 +1175,11 @@ impl State {
         let result = rewrite::apply(&project, &order);
         self.finish(&project, result.is_ok(), commands);
         self.reply(Response::Rewritten(project, order, result));
+    }
+
+    fn scan(&self, folder: ScannedFolder) {
+        let found = scan::repositories(&folder);
+        self.reply(Response::Scanned(folder, found));
     }
 
     /// Tells the UI the last commands of a project.
@@ -1331,6 +1345,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::Pull(..)
         | Request::Push(..)
         | Request::Resolve(..)
+        | Request::Scan(_)
         | Request::Syntax(..) => return Vec::new(),
         Request::DeleteBranch(project, branch, _) => {
             return git_command::delete_branch(project, branch);
@@ -1573,6 +1588,7 @@ mod tests {
                     | Response::Reset(..)
                     | Response::Resolved(..)
                     | Response::Rewritten(..)
+                    | Response::Scanned(..)
                     | Response::Set(..)
                     | Response::Staged(..)
                     | Response::Stashed(..)
@@ -1634,6 +1650,7 @@ mod tests {
                         | Response::Reset(..)
                         | Response::Resolved(..)
                         | Response::Rewritten(..)
+                        | Response::Scanned(..)
                         | Response::Set(..)
                         | Response::Staged(..)
                         | Response::Stashed(..)
@@ -1782,6 +1799,7 @@ mod tests {
                 | Response::Reset(..)
                 | Response::Resolved(..)
                 | Response::Rewritten(..)
+                | Response::Scanned(..)
                 | Response::Set(..)
                 | Response::Staged(..)
                 | Response::Stashed(..)
@@ -2229,6 +2247,7 @@ mod tests {
             | Response::Reset(..)
             | Response::Resolved(..)
             | Response::Rewritten(..)
+            | Response::Scanned(..)
             | Response::Set(..)
             | Response::Staged(..)
             | Response::Stashed(..)
@@ -2530,6 +2549,7 @@ mod tests {
                     | Response::Reset(..)
                     | Response::Resolved(..)
                     | Response::Rewritten(..)
+                    | Response::Scanned(..)
                     | Response::Set(..)
                     | Response::Staged(..)
                     | Response::Stashed(..)

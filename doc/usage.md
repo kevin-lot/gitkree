@@ -4,13 +4,17 @@
 
 ```bash
 gitkree                      # opens the app with the saved projects
-gitkree ~/dev/my-repo        # adds a repository when the app starts
+gitkree ~/dev                # offers to add the folder that has your repositories
+gitkree ~/dev/my-repo        # opens a repository of the list
 gitkree --dump ~/dev/my-repo # no UI: writes the worktrees, the branches and 50 commits of the graph
 gitkree --version            # no UI: writes the version
 ```
 
-You can also click "Add repository…", or drag a folder into the window. The gear opens the options: the theme, the
-number of commits to load, and the folder of the new worktrees.
+Click "Folders…", or drag a folder into the window, to choose the folders that have your repositories. gitkree shows
+each repository that is directly in one of them: for `~/dev/my-repo`, add `~/dev`. A new repository shows when you come
+back to the window.
+
+The gear opens the options: the theme, the number of commits to load, and the folder of the new worktrees.
 
 The menu "view" changes the size of all the window: Ctrl+Plus, Ctrl+Minus and Ctrl+0 (Cmd on macOS). The menu "file"
 quits the app: Ctrl+Q.
@@ -62,7 +66,7 @@ To move `main` forward to a branch that is done, drag `main` onto this branch. g
 | Double-click a branch of the sidebar | The main worktree switches to it. A remote branch gives its local branch. |
 | Click `↑ 2` or `↓ 5` | A push or a pull. The word under the pointer tells what the click does. |
 | Click `#42` or `PR` | The pull request of the branch in the browser, or the page that creates it. |
-| Click "remove" on the title of the open project | The project leaves the list after a confirmation. Its folder stays. |
+| Click "hide" on the title of a project | The project leaves the list. Click "1 hidden" at the end of the list, then "show", to bring it back. |
 | Click "fetch" | The new commits of all the remotes, and the tags of `origin`. A local tag that `origin` does not have is deleted. |
 | Right-click a commit | Move it, revert it, or reset its branch to it. The files stay, as with `git reset --soft`. |
 | Ctrl+click or Shift+click commits | Select several commits: their common diff, and "Squash" with a right-click. |

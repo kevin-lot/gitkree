@@ -18,6 +18,8 @@ pub(crate) const CHANGES: &str = regular::PENCIL_SIMPLE;
 /// A list opens under the text before it.
 pub(crate) const CHOICES: &str = regular::CARET_DOWN;
 pub(crate) const CLOSE: &str = regular::X;
+/// A list that is closed.
+pub(crate) const CLOSED: &str = regular::CARET_RIGHT;
 /// A conflict to resolve.
 pub(crate) const CONFLICT: &str = regular::EXCLAMATION_MARK;
 pub(crate) const COPY: &str = regular::COPY;
@@ -28,6 +30,10 @@ pub(crate) const DISCARD: &str = regular::ARROW_U_UP_LEFT;
 /// The change of the message of a commit.
 pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;
+/// A folder that has repositories.
+pub(crate) const FOLDER: &str = regular::FOLDER;
+/// The folders of the user.
+pub(crate) const FOLDERS: &str = regular::FOLDERS;
 /// The view of all the lines of a file in a diff.
 pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 /// The commits that change the file of a diff.

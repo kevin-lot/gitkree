@@ -20,11 +20,6 @@ impl Projects {
         return self.loaded.get(path);
     }
 
-    /// The name of a project on the screen.
-    pub(crate) fn name(&self, path: &ProjectPath) -> String {
-        return name(path, self.get(path));
-    }
-
     /// Keeps the snapshot or the error of a load.
     pub(crate) fn receive(
         &mut self,

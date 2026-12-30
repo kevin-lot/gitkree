@@ -15,6 +15,7 @@ use gitkree_core::checkout::SwitchError;
 use gitkree_core::names::InvalidName;
 use gitkree_core::names::InvalidUrl;
 use gitkree_core::paths::ProjectPath;
+use gitkree_core::paths::ScannedFolder;
 use gitkree_core::settings;
 use gitkree_core::tag;
 
@@ -55,10 +56,9 @@ pub(crate) enum Answer {
         project: ProjectPath,
         reason: InputError,
     },
-    /// Remove the project from the list.
-    RemoveProject(ProjectPath),
     Run(Request),
     Save(Options),
+    SaveFolders(Vec<ScannedFolder>),
 }
 
 impl Answer {
