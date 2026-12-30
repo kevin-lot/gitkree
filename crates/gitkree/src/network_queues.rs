@@ -42,6 +42,7 @@ impl NetworkQueues {
 mod tests {
     use super::*;
     use crate::commit_menu::tests::branch_name;
+    use crate::worker::Trigger;
 
     #[test]
     fn the_operations_of_a_project_run_in_order_and_the_projects_do_not_wait_for_each_other() {
@@ -53,7 +54,7 @@ mod tests {
         for name in ["feat/cart", "fix/typo", "feat/cart"] {
             assert_eq!(queues.add(shop.clone(), push(name)), None);
         }
-        let fetch = || return Request::Fetch(other.clone());
+        let fetch = || return Request::Fetch(other.clone(), Trigger::Timer);
         assert_eq!(queues.add(other.clone(), fetch()), Some(fetch()));
         for name in ["feat/cart", "fix/typo", "feat/cart"] {
             assert_eq!(queues.end(&shop), Some(push(name)));

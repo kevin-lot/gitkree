@@ -120,7 +120,7 @@ pub(crate) enum Request {
     /// Discard the changes of a file of a worktree of this repository.
     Discard(ProjectPath, discard::Order),
     /// Fetch the remotes of this repository.
-    Fetch(ProjectPath),
+    Fetch(ProjectPath, Trigger),
     /// Read the commits that change a file of this repository. It stops the read of the request before.
     FileHistory(ProjectPath, file_history::Start),
     /// Read the files that commits of this repository change together.
@@ -201,7 +201,7 @@ impl Request {
                     remote: Some(_), ..
                 },
             )
-            | Self::Fetch(project)
+            | Self::Fetch(project, _)
             | Self::ForcePush(project, _)
             | Self::PlanDeleteOnRemote(project, _)
             | Self::PlanPull(project, ..)
@@ -268,7 +268,7 @@ pub(crate) enum Response {
     Failed(ProjectPath, LoadError),
     /// The fetch of the remotes of this repository: the number of their branches that changed, or the
     /// refusal.
-    Fetched(ProjectPath, Result<fetch::Changed, fetch::Refusal>),
+    Fetched(ProjectPath, Trigger, Result<fetch::Changed, fetch::Refusal>),
     /// The commits that change a file of this repository, the last one first, or the error.
     FileHistory(
         ProjectPath,
@@ -356,6 +356,14 @@ pub(crate) enum Response {
     Tagged(ProjectPath, tag::Order, Result<(), tag::Refusal>),
     /// A local branch is back where it was, or the refusal.
     Undone(ProjectPath, undo::Order, Result<(), undo::Refusal>),
+}
+
+/// What starts a fetch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    Click,
+    /// The last fetch is old. The fetch says nothing to the user, also when it fails.
+    Timer,
 }
 
 /// The new worktree of a branch.
@@ -454,7 +462,7 @@ enum Msg {
     DeletedTag(ProjectPath, tag::Deletion, Result<Oid, tag::Refusal>),
     EventsLost,
     /// A fetch is at its end: the project and the result.
-    Fetched(ProjectPath, Result<fetch::Changed, fetch::Refusal>),
+    Fetched(ProjectPath, Trigger, Result<fetch::Changed, fetch::Refusal>),
     /// The history of a file is read: the project, where it starts, its commits, and if a later request
     /// stopped the read.
     FileHistory(
@@ -721,7 +729,7 @@ impl State {
                 self.reply(Response::Diff(project, change_set, file, view, diff));
             }
             Request::Discard(project, order) => self.discard(project, order, commands),
-            Request::Fetch(project) => self.fetch(project),
+            Request::Fetch(project, trigger) => self.fetch(project, trigger),
             Request::FileHistory(project, start) => self.file_history(project, start),
             Request::Files(project, range) => {
                 let changed = changes::changed_files(&project, range);
@@ -802,17 +810,22 @@ impl State {
     }
 
     /// Fetches in a thread of its own: the network can take minutes, and the worker must not wait.
-    fn fetch(&self, project: ProjectPath) {
+    fn fetch(&self, project: ProjectPath, trigger: Trigger) {
         let folder = project.clone();
         self.start_network(
             project.clone(),
             "gitkree-fetch",
             move || {
                 let result = fetch::all(&folder);
-                return Msg::Fetched(folder, result);
+                match trigger {
+                    Trigger::Click => {}
+                    // The footer keeps the last command of the user
+                    Trigger::Timer => drop(git_command::take()),
+                }
+                return Msg::Fetched(folder, trigger, result);
             },
-            |error| {
-                return Response::Fetched(project, Err(error.into()));
+            move |error| {
+                return Response::Fetched(project, trigger, Err(error.into()));
             },
         );
     }
@@ -940,10 +953,10 @@ impl State {
                 self.reply(Response::DeletedTag(project, order, result));
             }
             Msg::EventsLost => self.pending.extend(self.watched.values().cloned()),
-            Msg::Fetched(project, result) => {
+            Msg::Fetched(project, trigger, result) => {
                 self.request_known_load(&project);
                 self.read_pull_requests(&project, After::Fetch, has_fetched_origin(&result));
-                self.reply(Response::Fetched(project, result));
+                self.reply(Response::Fetched(project, trigger, result));
             }
             // The commits of a stopped read are not complete
             Msg::FileHistory(project, start, result, stop) => {
@@ -1301,7 +1314,7 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
         | Request::DeleteOnRemote(..)
         | Request::Blame(..)
         | Request::Diff(..)
-        | Request::Fetch(_)
+        | Request::Fetch(..)
         | Request::FileHistory(..)
         | Request::Files(..)
         | Request::Follow(_)
@@ -1854,13 +1867,15 @@ mod tests {
             .remote("origin", url.as_path().to_str().unwrap())
             .unwrap();
         project.wait_until_quiet();
-        project.worker.send(Request::Fetch(project.path()));
+        project
+            .worker
+            .send(Request::Fetch(project.path(), Trigger::Click));
         let fetched = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
         })
         .find(|response| return matches!(response, Response::Fetched(..)));
         assert!(
-            matches!(fetched, Some(Response::Fetched(_, Ok(changed))) if changed.branches == 1)
+            matches!(fetched, Some(Response::Fetched(_, _, Ok(changed))) if changed.branches == 1)
         );
         let read = iter::repeat_with(|| {
             return project.worker.rx.recv_timeout(TIMEOUT).unwrap();
@@ -1877,6 +1892,31 @@ mod tests {
                 .iter()
                 .any(|item| return item.name.starts_with("origin/"));
         });
+    }
+
+    #[test]
+    fn a_fetch_of_the_timer_does_not_show_its_commands() {
+        let project = Project::loaded();
+        let url = project.path();
+        project
+            .repo
+            .remote("origin", url.as_path().to_str().unwrap())
+            .unwrap();
+        for (trigger, is_shown) in [(Trigger::Timer, false), (Trigger::Click, true)] {
+            project.wait_until_quiet();
+            project.worker.send(Request::Fetch(project.path(), trigger));
+            // The pull requests come after the end of the fetch
+            let responses: Vec<Response> =
+                iter::from_fn(|| return project.worker.rx.recv_timeout(QUIET).ok()).collect();
+            let is_ran = responses
+                .iter()
+                .any(|response| return matches!(response, Response::Ran(..)));
+            assert_eq!(is_ran, is_shown, "{trigger:?}");
+            let is_done = responses.iter().any(|response| {
+                return matches!(response, Response::Fetched(_, found, Ok(_)) if *found == trigger);
+            });
+            assert!(is_done, "{trigger:?}");
+        }
     }
 
     #[test]
@@ -2559,7 +2599,7 @@ mod tests {
             };
             return Request::DeleteTag(project.path(), order);
         };
-        let fetch = Request::Fetch(project.path());
+        let fetch = Request::Fetch(project.path(), Trigger::Click);
         // Each one needs the end of the one before: the second deletion has no tag, and does not stop the queue
         for request in [create(), delete(), delete(), create(), fetch] {
             project.worker.send(request);
@@ -2574,7 +2614,7 @@ mod tests {
             match response {
                 Response::DeletedTag(_, _, Err(tag::Refusal::Gone)) => ends.push("gone"),
                 Response::DeletedTag(_, _, Ok(_)) => ends.push("deleted"),
-                Response::Fetched(_, Ok(changed)) if changed.tags == 0 => ends.push("fetched"),
+                Response::Fetched(_, _, Ok(changed)) if changed.tags == 0 => ends.push("fetched"),
                 Response::NetworkEnded(_) => ends.push("end"),
                 Response::Tagged(_, _, Ok(())) => ends.push("created"),
                 _ => {}

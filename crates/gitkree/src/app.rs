@@ -13,6 +13,8 @@ use std::mem;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
+use std::time::SystemTime;
 
 use eframe::egui;
 use eframe::egui::Color32;
@@ -103,6 +105,7 @@ use crate::window::Window;
 use crate::worker::Request;
 use crate::worker::Response;
 use crate::worker::SpawnError;
+use crate::worker::Trigger;
 use crate::worker::Worker;
 use crate::zone::Zone;
 use gitkree_core::blame;
@@ -191,6 +194,8 @@ const DETAIL_W: f32 = 80.0;
 const DIFF_TITLE_MIN_W: f32 = 80.0;
 /// The width of the buttons of the diff on one line.
 const DIFF_TOOLS_W: f32 = 416.0;
+/// The age of an old fetch: the app then fetches the open project again.
+const FETCH_INTERVAL: Duration = Duration::from_secs(300);
 /// The height of the line that changes the height of the description.
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
@@ -221,6 +226,8 @@ pub(crate) struct GitkreeApp {
     drafts: BTreeMap<WorktreePath, Draft>,
     /// The message that the user changes in the details.
     edit: Option<MessageEdit>,
+    /// project -> the start of its last fetch.
+    fetches: BTreeMap<ProjectPath, SystemTime>,
     /// The project of each operation that uses the network and is not at its end: see [`Request::network_project`].
     fetching: Vec<ProjectPath>,
     /// The files of the last commits that the details showed.
@@ -304,6 +311,7 @@ impl GitkreeApp {
             marked_shown: None,
             drafts: BTreeMap::new(),
             edit: None,
+            fetches: BTreeMap::new(),
             fetching: Vec::new(),
             files: None,
             follow: None,
@@ -566,6 +574,28 @@ impl GitkreeApp {
         match dropped {
             None => {}
             Some(action) => self.run(&project, action),
+        }
+    }
+
+    fn fetch(&mut self, project: ProjectPath, trigger: Trigger) {
+        self.fetches.insert(project.clone(), SystemTime::now());
+        self.send(Request::Fetch(project, trigger));
+    }
+
+    /// Fetches the followed project when its last fetch is old. No project is followed without the focus.
+    fn fetch_old(&mut self, ctx: &egui::Context, now: SystemTime) {
+        let project = match &self.followed {
+            None => return,
+            Some(followed) => followed.clone(),
+        };
+        // Without a last fetch, or when the clock went back, the time is over
+        let age = self
+            .fetches
+            .get(&project)
+            .and_then(|last| return now.duration_since(*last).ok());
+        match age.and_then(|passed| return FETCH_INTERVAL.checked_sub(passed)) {
+            None | Some(Duration::ZERO) => self.fetch(project, Trigger::Timer),
+            Some(rest) => ctx.request_repaint_after(rest),
         }
     }
 
@@ -1019,8 +1049,9 @@ impl GitkreeApp {
             }
             Response::Discarded(project, path, end) => self.receive_discard(&project, &path, &end),
             Response::Failed(path, error) => self.receive_failure(path, error),
-            Response::Fetched(project, result) => {
-                self.report(&project, report::fetched(&result));
+            Response::Fetched(_, Trigger::Timer, _) => {}
+            Response::Fetched(project, Trigger::Click, end) => {
+                self.report(&project, report::fetched(&end));
             }
             Response::FileHistory(project, at, end) => self.receive_history(&project, &at, end),
             Response::Files(project, range, end) => self.receive_files(&project, range, end),
@@ -1654,6 +1685,7 @@ impl GitkreeApp {
         self.saved.projects.retain(|project| return project != path);
         self.calculated.remove(path);
         self.commands.remove(path);
+        self.fetches.remove(path);
         self.projects.remove(path);
         self.saved.pull_requests.remove(path);
         self.worker.send(Request::Forget(path.clone()));
@@ -1769,7 +1801,7 @@ impl GitkreeApp {
                 self.saved.active = Some(path);
             }
             ProjectAction::Browse(page) => self.browse(project, &page),
-            ProjectAction::Fetch => self.send(Request::Fetch(path)),
+            ProjectAction::Fetch => self.fetch(path, Trigger::Click),
             ProjectAction::Open(topic) => self.open_dialog(project, topic),
             ProjectAction::Pick(commits, branch) => {
                 self.worker.send(Request::Pick(path, commits, branch));
@@ -2376,6 +2408,7 @@ impl eframe::App for GitkreeApp {
         }
         self.handle_dropped_folders(ctx);
         self.follow_active(ctx.input(|input| return input.focused));
+        self.fetch_old(ctx, SystemTime::now());
         self.touchpad.continue_glide(ctx);
     }
 
@@ -4175,7 +4208,6 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
     use std::thread;
-    use std::time::Duration;
     use std::time::Instant;
 
     use eframe::App as _;
@@ -4184,6 +4216,7 @@ mod tests {
     use egui_kittest::kittest::Queryable as _;
 
     use crate::graph_view::branch_color;
+    use gitkree_core::fetch;
     use gitkree_core::git::Divergence;
     use gitkree_core::git::ItemKind;
     use gitkree_core::git::LoadError;
@@ -4482,6 +4515,20 @@ mod tests {
         let app = &window.state().data;
         assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
         assert_eq!(app.fetching, [project.clone(), project], "its plan waits");
+    }
+
+    #[test]
+    fn a_fetch_reports_only_after_a_click() {
+        let mut app = empty_app();
+        for (trigger, reports) in [(Trigger::Timer, 0), (Trigger::Click, 1)] {
+            let refused = Err(fetch::Refusal::NoRemote);
+            app.receive(Response::Fetched(
+                ProjectPath::new("/repo"),
+                trigger,
+                refused,
+            ));
+            assert_eq!(app.notifications.texts().len(), reports, "{trigger:?}");
+        }
     }
 
     #[test]
@@ -5157,6 +5204,7 @@ mod tests {
             ide: None,
             drafts: BTreeMap::new(),
             edit: None,
+            fetches: BTreeMap::new(),
             fetching: Vec::new(),
             files: None,
             follow: None,
@@ -5198,6 +5246,39 @@ mod tests {
             uncommitted: Vec::new(),
             worktrees: Vec::new(),
         });
+    }
+
+    #[test]
+    fn fetch_old_fetches_only_the_followed_project_after_the_interval() {
+        let mut app = empty_app();
+        let ctx = egui::Context::default();
+        let [shop, other] = ["/wt/shop", "/wt/other"].map(ProjectPath::new);
+        let now = SystemTime::now();
+        app.saved.active = Some(shop.clone());
+        app.fetch_old(&ctx, now);
+        assert!(
+            app.fetching.is_empty(),
+            "the window does not have the focus"
+        );
+        app.follow_active(true);
+        for _ in 0..2_u8 {
+            app.fetch_old(&ctx, now + Duration::from_secs(60));
+            assert_eq!(
+                app.fetching,
+                slice::from_ref(&shop),
+                "one fetch when it opens"
+            );
+        }
+        app.run(&other, ProjectAction::Fetch);
+        app.saved.active = Some(other);
+        app.follow_active(true);
+        app.fetch_old(&ctx, now + Duration::from_secs(60));
+        assert_eq!(app.fetching.len(), 2, "a click is also a fetch");
+        app.saved.active = Some(shop.clone());
+        app.follow_active(true);
+        app.fetch_old(&ctx, now + FETCH_INTERVAL + Duration::from_secs(60));
+        assert_eq!(app.fetching.last(), Some(&shop));
+        assert_eq!(app.fetching.len(), 3);
     }
 
     #[test]
