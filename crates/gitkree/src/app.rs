@@ -799,7 +799,6 @@ impl GitkreeApp {
         self.saved.hidden.push(path);
     }
 
-    /// Finds the branches that can get a new message for a commit, one time for each load.
     /// A commit, a stash or a step of a rebase is in progress in the worktree.
     fn is_busy(&self, worktree: &WorktreePath) -> bool {
         return self.resolving.contains(worktree)
@@ -830,6 +829,7 @@ impl GitkreeApp {
         self.request_load(path);
     }
 
+    /// Finds the branches that can get a new message for a commit, one time for each load.
     fn load_targets(&mut self, snap: &RepoSnapshot, commit: Oid) {
         let is_known = self
             .targets
@@ -1283,7 +1283,6 @@ impl GitkreeApp {
         }
     }
 
-    /// Keeps the files of the commits, if the details still show them.
     /// Keeps why a project is not loaded.
     fn receive_failure(&mut self, path: ProjectPath, error: LoadError) {
         if self.saved.projects.contains(&path) {
@@ -1291,6 +1290,7 @@ impl GitkreeApp {
         }
     }
 
+    /// Keeps the files of the commits, if the details still show them.
     fn receive_files(
         &mut self,
         project: &ProjectPath,
@@ -1796,7 +1796,6 @@ impl GitkreeApp {
         self.worker.send(Request::Load(path));
     }
 
-    /// Nothing watches a folder that is not a repository: only the user can load it again.
     /// Starts a step of an operation or of a stash. False when the worktree must wait.
     fn resolve(&mut self, project: ProjectPath, order: resolve::Order) -> bool {
         let worktree = order.worktree().clone();
@@ -1855,6 +1854,7 @@ impl GitkreeApp {
         return true;
     }
 
+    /// Nothing watches a folder that is not a repository: only the user can load it again.
     fn retry(&mut self, path: ProjectPath) {
         self.projects.remove(&path);
         self.request_load(path);

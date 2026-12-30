@@ -1372,7 +1372,6 @@ fn equivalents(request: &Request) -> Vec<GitCommand> {
     }
 }
 
-/// Waits for a message. With no time left, a message that is ready must not delay the load.
 /// True when the branches of `origin` are up to date. The error of a different remote does not count.
 fn has_fetched_origin(result: &Result<fetch::Changed, fetch::Refusal>) -> bool {
     match result {
@@ -1384,6 +1383,7 @@ fn has_fetched_origin(result: &Result<fetch::Changed, fetch::Refusal>) -> bool {
     }
 }
 
+/// Waits for a message. With no time left, a message that is ready must not delay the load.
 fn next_message(messages: &Receiver<Msg>, delay: Duration) -> Result<Msg, RecvTimeoutError> {
     if delay.is_zero() {
         return Err(RecvTimeoutError::Timeout);
