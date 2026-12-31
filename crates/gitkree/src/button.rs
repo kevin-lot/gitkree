@@ -9,8 +9,8 @@ use crate::icons;
 use crate::theme;
 use crate::zone::Zone;
 
-/// The size of the text of a button.
-pub(crate) const FONT: f32 = 12.0;
+/// The size of the text of a button: the one of the other texts.
+pub(crate) const FONT: f32 = 13.0;
 /// The height of a button.
 pub(crate) const HEIGHT: f32 = theme::ROW_H;
 /// The size of an icon alone in its button.
@@ -322,6 +322,11 @@ pub(crate) fn normal(text: impl Into<RichText>) -> egui::Button<'static> {
     return egui::Button::new(text.into().size(FONT));
 }
 
+/// The button that the user came for: a bright blue. A fixed background: the pointer does not change it.
+pub(crate) fn primary(text: &str) -> egui::Button<'static> {
+    return normal(RichText::new(text).color(theme::ON_BLUE)).fill(theme::BLUE);
+}
+
 /// A button without a frame, such as "Folders…": only the pointer shows its background.
 pub(crate) fn quiet(text: &str, color: Color32) -> egui::Button<'static> {
     return egui::Button::new(RichText::new(text).size(FONT).color(color))
@@ -355,7 +360,7 @@ fn confirm_button(visuals: &egui::Visuals, text: &str, tone: Tone) -> egui::Butt
             let color = theme::ink(visuals, theme::RED);
             return normal(RichText::new(text).color(color)).fill(theme::tint(visuals, theme::RED));
         }
-        Tone::Normal => return normal(text).selected(true),
+        Tone::Normal => return primary(text),
     }
 }
 
@@ -541,14 +546,10 @@ mod tests {
             let color = ui.visuals().weak_text_color();
             let text = "new branch";
             let texts = egui::vec2(width(ui, text), HEIGHT);
-            *sizes = [
-                normal(text).selected(true),
-                normal(text),
-                quiet(text, color),
-            ]
-            .into_iter()
-            .map(|button| return (ui.add(button).rect.size(), texts))
-            .collect();
+            *sizes = [primary(text), normal(text), quiet(text, color)]
+                .into_iter()
+                .map(|button| return (ui.add(button).rect.size(), texts))
+                .collect();
             let options = icon(ui, icons::OPTIONS, false).rect.size();
             sizes.push((options, egui::vec2(ICON_W, HEIGHT)));
         });

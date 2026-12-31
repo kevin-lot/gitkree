@@ -201,11 +201,12 @@ where
                 .selected_text(shown)
                 .width(LIST_W)
                 .show_ui(end, |list| {
-                    theme::menu_rows(list);
-                    for choice in choices {
-                        let row = list.selectable_value(chosen, choice.value, choice.text);
-                        is_clicked |= row.clicked();
-                    }
+                    theme::menu_list(list, |rows| {
+                        for choice in choices {
+                            let row = rows.selectable_value(chosen, choice.value, choice.text);
+                            is_clicked |= row.clicked();
+                        }
+                    });
                 })
                 .response
                 .labelled_by(label.id);

@@ -34,6 +34,8 @@ pub(crate) const HEADER_H: f32 = ROW_H + MEDIUM;
 pub(crate) const LARGE: f32 = 24.0;
 /// The space between two blocks.
 pub(crate) const MEDIUM: f32 = 16.0;
+/// The text on a background of [`BLUE`].
+pub(crate) const ON_BLUE: Color32 = Color32::from_rgb(0x03, 0x14, 0x22);
 /// The space around the content of a panel.
 pub(crate) const PANEL_MARGIN: Margin = Margin::same(16);
 /// The corners of a button, of a field and of a row.
@@ -110,6 +112,10 @@ const LIGHT_CONTRAST: Grays = Grays {
     text: Color32::from_rgb(0x0c, 0x0c, 0x0f),
     weak: Color32::from_rgb(0x3a, 0x3a, 0x42),
 };
+/// The background of a row of a menu goes out of the row: less space to the side of the menu, and between two rows.
+const MENU_ROW_OUT: Margin = Margin::same(2);
+/// Around a text of a menu: with the part of the background that goes out of the row, it is [`SMALL`].
+const MENU_TEXT_MARGIN: Margin = Margin::symmetric(6, 0);
 const MODAL_MARGIN: Margin = Margin::same(24);
 const REGULAR: &str = "inter";
 const STRONG: &str = "inter-strong";
@@ -227,8 +233,21 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(Color32::BLACK, INK);
 }
 
-/// Gives the rows of a menu the same corners as the menu. Each submenu needs it.
+/// Shows the rows of a list that scrolls. It cuts what goes out of it: the first and the last backgrounds need a space.
+pub(crate) fn menu_list(ui: &mut egui::Ui, rows: impl FnOnce(&mut egui::Ui)) {
+    menu_rows(ui);
+    egui::Frame::new()
+        .inner_margin(Margin {
+            left: 0,
+            right: 0,
+            ..MENU_ROW_OUT
+        })
+        .show(ui, rows);
+}
+
+/// Gives the rows of a menu the same corners as the menu, and their margins. Each submenu needs it.
 pub(crate) fn menu_rows(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding.x = MENU_TEXT_MARGIN.leftf();
     let widgets = &mut ui.visuals_mut().widgets;
     for widget in [
         &mut widgets.inactive,
@@ -237,7 +256,15 @@ pub(crate) fn menu_rows(ui: &mut egui::Ui) {
         &mut widgets.open,
     ] {
         widget.corner_radius = RADIUS_MENU;
+        widget.expansion = MENU_ROW_OUT.topf();
     }
+}
+
+/// A text of a menu that is not a button. It starts over the texts of the rows.
+pub(crate) fn menu_text(ui: &mut egui::Ui, text: RichText) {
+    egui::Frame::new()
+        .inner_margin(MENU_TEXT_MARGIN)
+        .show(ui, |inside| return inside.label(text.weak()));
 }
 
 /// A dialog over the window, with space around its content.
@@ -371,6 +398,7 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
 pub(crate) mod tests {
     use super::*;
     use crate::icons;
+    use crate::screen::Screen as _;
     use crate::screen::WINDOW;
     use crate::screen::paint;
 
@@ -504,6 +532,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn menu_list_does_not_cut_the_backgrounds_of_its_rows() {
+        let mut window = paint(WINDOW, (), |ui, ()| {
+            egui::ScrollArea::vertical().show(ui, |list| {
+                menu_list(list, |rows| {
+                    for name in ["Auto", "Dark"] {
+                        let _row = rows.button(name);
+                    }
+                });
+            });
+        });
+        let hovered = window
+            .ctx
+            .global_style()
+            .visuals
+            .widgets
+            .hovered
+            .weak_bg_fill;
+        for name in ["Auto", "Dark"] {
+            window.move_to(window.center(name));
+            let is_full = window.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back)
+                    if back.fill == hovered && clipped.clip_rect.y_range().intersection(back.rect.y_range()) == back.rect.y_range());
+            });
+            assert!(is_full, "{name}");
+        }
+    }
+
+    #[test]
+    fn menu_rows_have_more_space_around_the_text_than_around_the_background() {
+        let mut window = paint(WINDOW, (), |ui, ()| {
+            menu_rows(ui);
+            menu_text(ui, RichText::new("Zoom"));
+            let _row = ui.button("Zoom in");
+        });
+        let text = window.rect("Zoom in");
+        assert!((window.rect("Zoom").left() - text.left()).abs() < 1.0);
+        window.move_to(text.center());
+        let hovered = window
+            .ctx
+            .global_style()
+            .visuals
+            .widgets
+            .hovered
+            .weak_bg_fill;
+        let has_space = window.output().shapes.iter().any(|clipped| {
+            return matches!(&clipped.shape, egui::Shape::Rect(back) if back.fill == hovered
+                && (text.left() - back.rect.left() - SMALL).abs() < 1.5);
+        });
+        assert!(has_space);
+    }
+
+    #[test]
     fn the_scroll_bar_stays_on_the_screen() {
         let ctx = context();
         assert!(!ctx.style_of(Theme::Dark).spacing.scroll.floating);
@@ -512,6 +592,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_texts_are_readable_in_each_theme() {
+        assert!(contrast(ON_BLUE, BLUE) >= 4.5);
         for ThemeCase {
             choice,
             least,

@@ -111,6 +111,16 @@ impl ScannedFolder {
         return folder.parent() == Some(&self.0);
     }
 
+    /// The path to show: `~` takes the place of the home folder.
+    #[must_use]
+    pub fn name(&self, home: Option<&Path>) -> String {
+        match home.and_then(|start| return self.0.strip_prefix(start).ok()) {
+            None => return self.to_string(),
+            Some(rest) if rest.as_os_str().is_empty() => return "~".to_owned(),
+            Some(rest) => return format!("~/{}", rest.display()),
+        }
+    }
+
     pub fn new<P>(path: P) -> Self
     where
         P: Into<PathBuf>,
@@ -153,4 +163,22 @@ impl Display for WorktreePath {
 pub(crate) fn list(files: &[RepoFilePath]) -> String {
     let texts: Vec<String> = files.iter().map(ToString::to_string).collect();
     return texts.join(", ");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_of_a_folder_starts_at_the_home_folder() {
+        let home = Some(Path::new("/home/ann"));
+        for (folder, start, name) in [
+            ("/home/ann/dev/work", home, "~/dev/work"),
+            ("/home/ann", home, "~"),
+            ("/home/anna/dev", home, "/home/anna/dev"),
+            ("/home/ann/dev", None, "/home/ann/dev"),
+        ] {
+            assert_eq!(ScannedFolder::new(folder).name(start), name);
+        }
+    }
 }

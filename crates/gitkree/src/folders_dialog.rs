@@ -1,7 +1,9 @@
 //! The dialog of the folders of the user: the app shows each git repository that they have. It writes nothing: the app
 //! keeps the list, and the worker reads the folders.
 
+use std::env;
 use std::fs;
+use std::path::PathBuf;
 
 use eframe::egui;
 use eframe::egui::Frame;
@@ -28,6 +30,7 @@ const LIST_H: f32 = 8.0 * ROW_H;
 const ROW_H: f32 = 36.0;
 
 pub(crate) struct FoldersDialog {
+    home: Option<PathBuf>,
     picker: FolderPicker,
     rows: Vec<Row>,
     /// The folders that the worker must read.
@@ -43,13 +46,17 @@ impl FoldersDialog {
         }
         self.unread.push(folder.clone());
         self.rows.push(Row {
+            name: folder.name(self.home.as_deref()),
             folder,
             repositories: Loaded::Loading,
         });
     }
 
     pub(crate) fn new(ctx: egui::Context, folders: &[ScannedFolder]) -> Self {
+        // Without its symbolic links, as the folders
+        let home = env::home_dir().map(|path| return fs::canonicalize(&path).unwrap_or(path));
         let mut dialog = Self {
+            home,
             picker: FolderPicker::new(ctx),
             rows: Vec::new(),
             unread: Vec::new(),
@@ -99,6 +106,7 @@ impl FoldersDialog {
         let mut removed = None;
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
         Frame::new()
+            .fill(ui.visuals().panel_fill)
             .stroke(stroke)
             .corner_radius(theme::RADIUS)
             .show(ui, |frame| {
@@ -152,19 +160,25 @@ impl Content for FoldersDialog {
             Some(folder) => self.add(folder),
         }
         ui.label(RichText::new("gitkree shows each git repository of these folders.").weak());
+        ui.add_space(theme::SMALL);
         self.list(ui);
         let color = ui.visuals().text_color();
         let text = format!("{} Add folder…", icons::ADD);
-        if ui
-            .add_enabled(!self.picker.is_open(), button::quiet(&text, color))
-            .clicked()
-        {
-            self.picker.open();
+        ui.horizontal(|line| {
+            // The icon starts under the side of the list
+            line.add_space(-line.spacing().button_padding.x);
+            let add = button::quiet(&text, color);
+            if line.add_enabled(!self.picker.is_open(), add).clicked() {
+                self.picker.open();
+            }
+        });
+        match self.error() {
+            None => {}
+            Some(refusal) => {
+                let error = RichText::new(refusal.to_string()).color(ui.visuals().error_fg_color);
+                ui.add(egui::Label::new(error).truncate());
+            }
         }
-        let reason = self.error().map_or_default(ToString::to_string);
-        // Also without an error: the dialog keeps its height
-        let error = RichText::new(reason).color(ui.visuals().error_fg_color);
-        ui.add(egui::Label::new(error).truncate());
         let folders = self.rows.iter().map(|row| return row.folder.clone());
         return Body {
             answer: self
@@ -178,6 +192,8 @@ impl Content for FoldersDialog {
 /// A folder of the list.
 struct Row {
     folder: ScannedFolder,
+    /// The path to show.
+    name: String,
     /// The number of its repositories.
     repositories: Loaded<usize, scan::Refusal>,
 }
@@ -194,7 +210,7 @@ impl Row {
                 let is_removed = button::icon(line, icons::CLOSE, false)
                     .on_hover_text("Remove from the list: the folder stays")
                     .clicked();
-                let mut path = RichText::new(format!("{}  {}", icons::FOLDER, self.folder));
+                let mut path = RichText::new(format!("{}  {}", icons::FOLDER, self.name));
                 match &self.repositories {
                     Loaded::Error(_) => path = path.color(line.visuals().error_fg_color),
                     Loaded::Loading => {
@@ -272,6 +288,9 @@ mod tests {
         content.receive(&shop, Err(scan::Refusal::Repository(shop.clone())));
         window.run_ok();
         assert!(window.has_text("1 repository"));
+        let left = |shown: &str| return window.rect(shown).left();
+        let add = left(&format!("{} Add folder…", icons::ADD));
+        assert!((add - left("Folders")).abs() < 2.0, "{add}");
         let error = scan::Refusal::Repository(shop).to_string();
         assert!(window.has_text(&error));
         window.click_text("Save");

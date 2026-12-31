@@ -211,8 +211,8 @@ const SCROLL_GAP: f32 = theme::TINY;
 const SIDEBAR: &str = "projects";
 /// The largest width that the sidebar takes by itself. The user can make it larger.
 const SIDEBAR_FIT_W: f32 = 488.0;
-/// The lowest width of the sidebar.
-const SIDEBAR_MIN_W: f32 = 288.0;
+/// The lowest width of the sidebar: three buttons of a drag share it.
+const SIDEBAR_MIN_W: f32 = 320.0;
 /// The first width of the sidebar.
 const SIDEBAR_W: f32 = 348.0;
 
@@ -2207,7 +2207,7 @@ impl GitkreeApp {
     fn sidebar_header(&mut self, ui: &mut egui::Ui) {
         ui.add_space(theme::PANEL_MARGIN.topf());
         ui.horizontal(|line| {
-            let color = line.visuals().weak_text_color();
+            let color = line.visuals().text_color();
             let text = format!("{} Folders…", icons::FOLDERS);
             // The icon starts over the names of the projects
             line.add_space(sidebar::TITLE_LEFT - line.spacing().button_padding.x);
@@ -3981,10 +3981,8 @@ fn project_buttons(
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
     is_fetching: bool,
+    is_pointed: bool,
 ) -> Option<ProjectAction> {
-    // During a drag, a title is only a place for the drop
-    let is_pointed = line.rect_contains_pointer(line.max_rect())
-        && !egui::DragAndDrop::has_any_payload(line.ctx());
     let remotes = state
         .filter(|_| return is_active)
         .and_then(Loaded::ready)
@@ -4081,8 +4079,11 @@ fn project_title(
 ) -> Option<ProjectAction> {
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
+    // During a drag, a title is only a place for the drop
+    let is_pointed =
+        ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
     ui.painter()
-        .rect_filled(rect, 0, title_fill(ui.visuals(), is_active));
+        .rect_filled(rect, 0, title_fill(ui.visuals(), is_active, is_pointed));
     // From the right: the name takes the width that the buttons leave
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     let action = ui
@@ -4092,7 +4093,7 @@ fn project_title(
                 line.add_space(word_w);
                 return project_header(line, project, state, is_active);
             }
-            let button = project_buttons(line, state, is_active, is_fetching);
+            let button = project_buttons(line, state, is_active, is_fetching, is_pointed);
             return project_header(line, project, state, is_active).or(button);
         })
         .inner;
@@ -4171,10 +4172,13 @@ fn stash_of(snap: &RepoSnapshot, oid: Oid) -> Option<&Stash> {
     return snap.stashes.iter().find(|stash| return stash.oid == oid);
 }
 
-/// The background of the title of a project.
-const fn title_fill(visuals: &egui::Visuals, is_active: bool) -> Color32 {
+/// The background of the title of a project, also under its buttons.
+const fn title_fill(visuals: &egui::Visuals, is_active: bool, is_pointed: bool) -> Color32 {
     if is_active {
         return visuals.selection.bg_fill;
+    }
+    if is_pointed {
+        return visuals.widgets.hovered.weak_bg_fill;
     }
     return theme::band(visuals);
 }
@@ -6031,7 +6035,7 @@ mod tests {
         let project = ProjectPath::new("/project");
         for is_active in [false, true] {
             let window = title(&project, None, is_active, false);
-            let wanted = title_fill(&window.ctx.global_style().visuals, is_active);
+            let wanted = title_fill(&window.ctx.global_style().visuals, is_active, false);
             let has_fill = window.output().shapes.iter().any(|clipped| {
                 return matches!(&clipped.shape, egui::Shape::Rect(back)
                     if back.fill == wanted && back.rect.width() >= WINDOW.x);
@@ -6101,6 +6105,22 @@ mod tests {
             // The tail of the "p" has 3 pixels at least: the grip ends over the line of the letters
             let below = (name.bottom() - grip.bottom()) * scale;
             assert!(below > 3.9, "{scale}: {below}");
+        }
+    }
+
+    #[test]
+    fn project_title_has_one_background_under_the_pointer() {
+        let project = ProjectPath::new("/project");
+        let mut closed = title(&project, Some("origin"), false, false);
+        let hovered = closed.ctx.global_style().visuals.widgets.hovered;
+        closed.move_to(egui::pos2(40.0, 20.0));
+        for place in [closed.center("shop"), closed.center("hide")] {
+            closed.move_to(place);
+            let is_full = closed.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back)
+                    if back.fill == hovered.weak_bg_fill && back.rect.width() >= WINDOW.x);
+            });
+            assert!(is_full, "{place:?}");
         }
     }
 
@@ -6511,6 +6531,17 @@ mod tests {
         let commit = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(shows_diff(Some(&commit), &commit));
         assert!(!shows_diff(None, &ChangeSet::Staged(here.main_worktree())));
+    }
+
+    #[test]
+    fn sidebar_has_space_for_three_drop_buttons() {
+        let window = paint(WINDOW, 0.0, |ui, text_w| {
+            *text_w = button::width(ui, "delete branch") - 2.0 * theme::MEDIUM;
+        });
+        let gaps = 2.0 * theme::SMALL;
+        let button_w = (SIDEBAR_MIN_W - theme::SECTION_MARGIN.sum().x - gaps) / 3.0;
+        let space = button_w - window.state().data;
+        assert!(space >= 2.0 * theme::TINY, "{space}");
     }
 
     #[test]

@@ -167,7 +167,7 @@ pub(crate) fn show(
     match first {
         None => {}
         Some(block) => {
-            ui.label(RichText::new(block.branch.as_str()).small().weak());
+            theme::menu_text(ui, RichText::new(block.branch.as_str()).small());
             chosen = buttons(ui, block.buttons);
             if !others.is_empty() {
                 ui.separator();
@@ -189,7 +189,8 @@ pub(crate) fn show(
     }
     let has_reason = commits.len() > 1;
     if is_empty && has_reason {
-        ui.label(RichText::new("No squash: a checked out branch must have them in a row").weak());
+        let reason = "No squash: a checked out branch must have them in a row";
+        theme::menu_text(ui, RichText::new(reason));
     }
     // A refresh can take the actions of one commit away while its menu is open
     if chosen.is_some() || (is_empty && !has_reason) {

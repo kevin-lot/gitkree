@@ -4,6 +4,7 @@ use eframe::egui;
 use eframe::egui::Key;
 use eframe::egui::KeyboardShortcut;
 use eframe::egui::Margin;
+use eframe::egui::ModifierNames;
 use eframe::egui::Modifiers;
 use eframe::egui::containers::menu;
 use eframe::egui::gui_zoom;
@@ -14,11 +15,11 @@ use crate::theme;
 const MENUS: [Menu; 2] = [
     Menu {
         commands: &[Command::Quit],
-        name: "file",
+        name: "File",
     },
     Menu {
         commands: &[Command::ZoomIn, Command::ZoomOut, Command::ZoomReset],
-        name: "view",
+        name: "View",
     },
 ];
 /// The width of an open menu: the shortcuts have space on their left.
@@ -37,10 +38,10 @@ enum Command {
 impl Command {
     const fn name(self) -> &'static str {
         match self {
-            Self::Quit => return "quit",
-            Self::ZoomIn => return "zoom in",
-            Self::ZoomOut => return "zoom out",
-            Self::ZoomReset => return "reset zoom",
+            Self::Quit => return "Quit",
+            Self::ZoomIn => return "Zoom in",
+            Self::ZoomOut => return "Zoom out",
+            Self::ZoomReset => return "Reset zoom",
         }
     }
 
@@ -71,17 +72,24 @@ struct Menu {
 
 impl Menu {
     fn show(&self, bar: &mut egui::Ui) {
-        bar.menu_button(self.name, |rows| {
+        // Under the name: only the menu tells that it is open
+        let back = bar.painter().add(egui::Shape::Noop);
+        let shown = bar.menu_button(self.name, |rows| {
             theme::menu_rows(rows);
             rows.set_min_width(MENU_W);
             for command in self.commands {
-                let shortcut = rows.ctx().format_shortcut(&command.shortcut());
+                let shortcut = shortcut_text(rows.ctx(), command.shortcut());
                 let row = egui::Button::new(command.name()).shortcut_text(shortcut);
                 if rows.add(row).clicked() {
                     command.run(rows.ctx());
                 }
             }
         });
+        if shown.inner.is_some() {
+            let fill = bar.visuals().widgets.open.weak_bg_fill;
+            let shape = egui::Shape::rect_filled(shown.response.rect, theme::RADIUS_MENU, fill);
+            bar.painter().set(back, shape);
+        }
     }
 }
 
@@ -103,6 +111,16 @@ pub(crate) fn show(ui: &mut egui::Ui) {
     });
 }
 
+/// The keys as they are on the keyboard, such as "Ctrl +": egui writes "Ctrl+Plus".
+fn shortcut_text(ctx: &egui::Context, shortcut: KeyboardShortcut) -> String {
+    let names = ModifierNames {
+        concat: " ",
+        is_short: true,
+        ..ModifierNames::NAMES
+    };
+    return shortcut.format(&names, ctx.os().is_mac());
+}
+
 fn style(style: &mut egui::Style) {
     menu::menu_style(style);
     style.spacing.button_padding.x = theme::SMALL;
@@ -122,6 +140,7 @@ mod tests {
     use crate::screen::Tested;
     use crate::screen::WINDOW;
     use crate::screen::paint;
+    use eframe::egui::os::OperatingSystem;
     use egui_kittest::Harness;
 
     fn closes(window: &Harness<'_, Tested<(), ()>>) -> bool {
@@ -134,13 +153,30 @@ mod tests {
     }
 
     #[test]
+    fn open_menu_has_a_background_under_its_name() {
+        let mut window = paint(WINDOW, (), |ui, ()| show(ui));
+        window.run_ok();
+        let view = window.center("View");
+        let has_back = |shown: &Harness<'_, Tested<(), ()>>| {
+            return shown.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back)
+                    if back.rect.contains(view) && back.rect.width() < 100.0 && back.fill.a() > 0);
+            });
+        };
+        assert!(!has_back(&window));
+        window.click_at(view);
+        window.move_to(window.center("Zoom out"));
+        assert!(has_back(&window));
+    }
+
+    #[test]
     fn quit_closes_the_window_with_a_click_or_the_keyboard() {
         let mut window = paint(WINDOW, (), |ui, ()| show(ui));
         window.run_ok();
-        window.click_text("file");
-        assert!(!window.has_text("zoom in"), "it is in the other menu");
+        window.click_text("File");
+        assert!(!window.has_text("Zoom in"), "it is in the other menu");
         assert!(!closes(&window));
-        let quit = window.center("quit");
+        let quit = window.center("Quit");
         window.hover_at(quit);
         for pressed in [true, false] {
             window.event(egui::Event::PointerButton {
@@ -167,11 +203,30 @@ mod tests {
     }
 
     #[test]
+    fn the_shortcuts_show_the_keys_of_the_keyboard() {
+        let ctx = egui::Context::default();
+        for (os, texts) in [
+            (
+                OperatingSystem::Nix,
+                ["Ctrl Q", "Ctrl +", "Ctrl −", "Ctrl 0"],
+            ),
+            (OperatingSystem::Mac, ["Cmd Q", "Cmd +", "Cmd −", "Cmd 0"]),
+        ] {
+            ctx.set_os(os);
+            let found = MENUS
+                .iter()
+                .flat_map(|menu| return menu.commands)
+                .map(|command| return shortcut_text(&ctx, command.shortcut()));
+            assert!(found.eq(texts), "{os:?}");
+        }
+    }
+
+    #[test]
     fn the_zoom_changes_with_a_click_or_the_keyboard() {
         let mut window = paint(WINDOW, (), |ui, ()| show(ui));
         window.run_ok();
-        for (command, zoom) in [("zoom in", 1.1), ("reset zoom", 1.0), ("zoom out", 0.9)] {
-            window.click_text("view");
+        for (command, zoom) in [("Zoom in", 1.1), ("Reset zoom", 1.0), ("Zoom out", 0.9)] {
+            window.click_text("View");
             window.click_text(command);
             assert!((window.ctx.zoom_factor() - zoom).abs() < 0.01, "{command}");
         }
