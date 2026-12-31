@@ -37,7 +37,10 @@ pub(crate) trait Content {
     fn layout(&self) -> Layout;
 
     /// Draws the content between the title and the buttons.
-    fn show(&mut self, ui: &mut egui::Ui) -> Body;
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body;
 
     /// The look of the main button.
     fn tone(&self) -> Tone {
@@ -63,7 +66,10 @@ pub(crate) enum Answer {
 
 impl Answer {
     /// The answer of a text of the user: its request, or why the app refuses it.
-    pub(crate) fn of(project: &ProjectPath, written: Result<Request, InputError>) -> Self {
+    pub(crate) fn of(
+        project: &ProjectPath,
+        written: Result<Request, InputError>,
+    ) -> Self {
         return written.map_or_else(
             |reason| {
                 return Self::Refuse {
@@ -142,7 +148,10 @@ impl<C: Content> Window<C> {
     }
 
     /// Esc, "Cancel" and a click out of the window close it.
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Option<Answer> {
         let layout = self.content.layout();
         let modal = theme::modal(ctx, layout.id).show(ctx, |ui| {
             ui.set_width(layout.width);
@@ -150,12 +159,14 @@ impl<C: Content> Window<C> {
             return self.body(ui, &layout.main);
         });
         let closes = modal.should_close();
-        return modal
-            .inner
-            .or_else(|| return closes.then_some(Answer::Close));
+        return modal.inner.or_else(|| return closes.then_some(Answer::Close));
     }
 
-    fn body(&mut self, ui: &mut egui::Ui, main: &str) -> Option<Answer> {
+    fn body(
+        &mut self,
+        ui: &mut egui::Ui,
+        main: &str,
+    ) -> Option<Answer> {
         let Body { answer, enter } = self.content.show(ui);
         let is_entered = self.is_entered(ui, &enter, answer.is_some());
         let buttons = EndButtons {
@@ -175,7 +186,12 @@ impl<C: Content> Window<C> {
     }
 
     /// True when Enter confirms the dialog in this frame.
-    fn is_entered(&mut self, ui: &egui::Ui, enter: &Enter, is_ready: bool) -> bool {
+    fn is_entered(
+        &mut self,
+        ui: &egui::Ui,
+        enter: &Enter,
+        is_ready: bool,
+    ) -> bool {
         let was_read = mem::replace(&mut self.is_read, is_ready);
         let is_pressed = ui.input(|input| return input.key_pressed(Key::Enter));
         match enter {

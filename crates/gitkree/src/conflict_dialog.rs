@@ -44,23 +44,39 @@ pub(crate) struct Conflict {
 }
 
 impl Conflict {
-    pub(crate) fn of_pick(worktree: WorktreePath, pick: Pick, stop: &Stop) -> Self {
+    pub(crate) fn of_pick(
+        worktree: WorktreePath,
+        pick: Pick,
+        stop: &Stop,
+    ) -> Self {
         return Self {
             commit: stop_text(stop),
             files: stop.files.clone(),
             main: "Cherry-pick anyway",
-            summary: format!("{} onto {}", commits_text(pick.commits.len()), pick.branch),
+            summary: format!(
+                "{} onto {}",
+                commits_text(pick.commits.len()),
+                pick.branch
+            ),
             title: "Conflict in the cherry-pick",
             order: Order::StartPick(worktree, pick),
         };
     }
 
-    pub(crate) fn of_rebase(worktree: WorktreePath, plan: Plan, stop: &Stop) -> Self {
+    pub(crate) fn of_rebase(
+        worktree: WorktreePath,
+        plan: Plan,
+        stop: &Stop,
+    ) -> Self {
         return Self {
             commit: stop_text(stop),
             files: stop.files.clone(),
             main: "Rebase anyway",
-            summary: format!("{} onto {}", plan.branch, plan.onto.short()),
+            summary: format!(
+                "{} onto {}",
+                plan.branch,
+                plan.onto.short()
+            ),
             title: "Conflict in the rebase",
             order: Order::StartRebase(worktree, plan),
         };
@@ -83,12 +99,19 @@ impl Conflict {
         };
     }
 
-    pub(crate) fn of_stash(worktree: WorktreePath, stash: Stash, files: &[RepoFilePath]) -> Self {
+    pub(crate) fn of_stash(
+        worktree: WorktreePath,
+        stash: Stash,
+        files: &[RepoFilePath],
+    ) -> Self {
         return Self {
             commit: stash.name.clone(),
             files: files.to_vec(),
             main: "Apply anyway",
-            summary: format!("Stash onto the last commit of {}", folder_name(&worktree)),
+            summary: format!(
+                "Stash onto the last commit of {}",
+                folder_name(&worktree)
+            ),
             title: "Conflict in the stash",
             order: Order::ApplyStash(worktree, stash),
         };
@@ -101,7 +124,10 @@ pub(crate) struct ConflictDialog {
 }
 
 impl ConflictDialog {
-    pub(crate) fn new(project: &ProjectPath, conflict: Conflict) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        conflict: Conflict,
+    ) -> Self {
         return Self {
             conflict,
             project: project.clone(),
@@ -119,21 +145,22 @@ impl Content for ConflictDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         ui.label(RichText::new(&self.conflict.commit).strong());
         ui.label(RichText::new(&self.conflict.summary).weak());
         ui.add_space(theme::SMALL);
-        egui::ScrollArea::vertical()
-            .max_height(LIST_H)
-            .show(ui, |list| {
-                for file in &self.conflict.files {
-                    list.horizontal(|line| {
-                        let color = line.visuals().warn_fg_color;
-                        line.label(RichText::new(icons::CONFLICT).color(color));
-                        line.add(egui::Label::new(file.to_string()).truncate());
-                    });
-                }
-            });
+        egui::ScrollArea::vertical().max_height(LIST_H).show(ui, |list| {
+            for file in &self.conflict.files {
+                list.horizontal(|line| {
+                    let color = line.visuals().warn_fg_color;
+                    line.label(RichText::new(icons::CONFLICT).color(color));
+                    line.add(egui::Label::new(file.to_string()).truncate());
+                });
+            }
+        });
         ui.add_space(theme::SMALL);
         let folder = folder_name(self.conflict.order.worktree());
         let text = format!(
@@ -141,7 +168,10 @@ impl Content for ConflictDialog {
             self.conflict.main
         );
         ui.label(RichText::new(text).weak());
-        let request = Request::Resolve(self.project.clone(), self.conflict.order.clone());
+        let request = Request::Resolve(
+            self.project.clone(),
+            self.conflict.order.clone(),
+        );
         return Body {
             answer: Some(Answer::Run(request)),
             enter: Enter::Click,
@@ -154,5 +184,8 @@ fn stop_text(stop: &Stop) -> String {
     if stop.total == 1 {
         return stop.commit.clone();
     }
-    return format!("Commit {} of {}: {}", stop.number, stop.total, stop.commit);
+    return format!(
+        "Commit {} of {}: {}",
+        stop.number, stop.total, stop.commit
+    );
 }

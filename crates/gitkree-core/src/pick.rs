@@ -91,13 +91,13 @@ pub fn apply(
 }
 
 /// Reads a commit that the branch does not have and that has one parent.
-pub(crate) fn pickable(repo: &Repository, commit: Oid, tip: Oid) -> Result<Commit<'_>, Refusal> {
+pub(crate) fn pickable(
+    repo: &Repository,
+    commit: Oid,
+    tip: Oid,
+) -> Result<Commit<'_>, Refusal> {
     let picked = repo.find_commit(commit).map_err(Refusal::Git).or_error()?;
-    let is_in = tip == commit
-        || repo
-            .graph_descendant_of(tip, commit)
-            .map_err(Refusal::Git)
-            .or_error()?;
+    let is_in = tip == commit || repo.graph_descendant_of(tip, commit).map_err(Refusal::Git).or_error()?;
     if is_in {
         return Err(Refusal::AlreadyThere);
     }
@@ -155,29 +155,64 @@ mod tests {
         )
         .unwrap();
         assert_eq!(picked.old_tip, own);
-        assert_eq!(repo.refname_to_id(FEATURE).unwrap(), picked.new_tip);
+        assert_eq!(
+            repo.refname_to_id(FEATURE).unwrap(),
+            picked.new_tip
+        );
         let new = repo.find_commit(picked.new_tip).unwrap();
         assert_eq!(new.parent_id(0).unwrap(), own);
         assert_eq!(new.summary().unwrap(), Some("fix"));
         assert_eq!(new.author().name().unwrap(), "Ann");
-        assert_eq!(fs::read_to_string(dir.path().join("b")).unwrap(), "2");
-        assert_eq!(fs::read_to_string(dir.path().join("c")).unwrap(), "3");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b")).unwrap(),
+            "2"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("c")).unwrap(),
+            "3"
+        );
     }
 
     #[test]
     fn an_unsafe_cherry_pick_is_refused() {
         let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let fix = commit(&repo, MAIN, "fix", &[text_file("a", "fixed")], &[root]);
-        let in_main =
-            apply(&ProjectPath::new(dir.path()), &[fix], &branch_name("main")).unwrap_err();
-        assert!(matches!(in_main, Refusal::AlreadyThere), "{in_main}");
-        let first =
-            apply(&ProjectPath::new(dir.path()), &[root], &branch_name("main")).unwrap_err();
-        assert!(matches!(first, Refusal::AlreadyThere), "{first}");
+        let fix = commit(
+            &repo,
+            MAIN,
+            "fix",
+            &[text_file("a", "fixed")],
+            &[root],
+        );
+        let in_main = apply(
+            &ProjectPath::new(dir.path()),
+            &[fix],
+            &branch_name("main"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(in_main, Refusal::AlreadyThere),
+            "{in_main}"
+        );
+        let first = apply(
+            &ProjectPath::new(dir.path()),
+            &[root],
+            &branch_name("main"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(first, Refusal::AlreadyThere),
+            "{first}"
+        );
         repo.reference(FEATURE, root, false, "test").unwrap();
         repo.set_head(FEATURE).unwrap();
-        let other = commit(&repo, FEATURE, "other", &[text_file("a", "other")], &[root]);
+        let other = commit(
+            &repo,
+            FEATURE,
+            "other",
+            &[text_file("a", "other")],
+            &[root],
+        );
         let conflict = apply(
             &ProjectPath::new(dir.path()),
             &[fix],
@@ -200,7 +235,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(changed, Refusal::Rebase(RebaseRefusal::Uncommitted(_))),
+            matches!(
+                changed,
+                Refusal::Rebase(RebaseRefusal::Uncommitted(_))
+            ),
             "{changed}"
         );
         assert_eq!(
@@ -223,17 +261,28 @@ mod tests {
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
         let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-        let author = Signature::new("Ann", "ann@example.invalid", &Time::new(1000, 60)).unwrap();
+        let author = Signature::new(
+            "Ann",
+            "ann@example.invalid",
+            &Time::new(1000, 60),
+        )
+        .unwrap();
         let commits: Vec<Commit<'_>> = parents
             .iter()
             .map(|parent| return repo.find_commit(*parent).unwrap())
             .collect();
         let links: Vec<&Commit<'_>> = commits.iter().collect();
         let oid = repo
-            .commit(Some(reference), &author, &author, message, &tree, &links)
+            .commit(
+                Some(reference),
+                &author,
+                &author,
+                message,
+                &tree,
+                &links,
+            )
             .unwrap();
-        repo.checkout_head(Some(CheckoutBuilder::new().force()))
-            .unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
         return oid;
     }
 
@@ -264,10 +313,16 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(wrong, Refusal::Rebase(RebaseRefusal::Stopped(_))),
+            matches!(
+                wrong,
+                Refusal::Rebase(RebaseRefusal::Stopped(_))
+            ),
             "{wrong}"
         );
-        assert_eq!(repo.refname_to_id(FEATURE).unwrap(), root);
+        assert_eq!(
+            repo.refname_to_id(FEATURE).unwrap(),
+            root
+        );
         let picked = apply(
             &ProjectPath::new(dir.path()),
             &[one, two],
@@ -276,7 +331,10 @@ mod tests {
         .unwrap();
         let last = repo.find_commit(picked.new_tip).unwrap();
         assert_eq!(last.summary().unwrap(), Some("two"));
-        assert_eq!(last.parent(0).unwrap().parent_id(0).unwrap(), root);
+        assert_eq!(
+            last.parent(0).unwrap().parent_id(0).unwrap(),
+            root
+        );
     }
 
     fn repository() -> TestRepository {
@@ -291,7 +349,13 @@ mod tests {
         ] {
             config.set_str(key, value).unwrap();
         }
-        commit(&repo, MAIN, "root", &[text_file("a", "1")], &[]);
+        commit(
+            &repo,
+            MAIN,
+            "root",
+            &[text_file("a", "1")],
+            &[],
+        );
         return TestRepository { dir, repo };
     }
 }

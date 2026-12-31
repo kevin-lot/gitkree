@@ -44,20 +44,30 @@ pub struct LineCounts {
 }
 
 impl LineCounts {
-    pub fn insert(&mut self, path: RepoFilePath, count: FileCount) {
+    pub fn insert(
+        &mut self,
+        path: RepoFilePath,
+        count: FileCount,
+    ) {
         self.by_path.insert(path, count);
     }
 
     /// None for a file without a diff of its text: a conflict, a link, a different repository, a very large
     /// file or a file that cannot be read.
     #[must_use]
-    pub fn of(&self, file: &ChangedFile) -> Option<FileCount> {
+    pub fn of(
+        &self,
+        file: &ChangedFile,
+    ) -> Option<FileCount> {
         return self.by_path.get(&file.path).copied();
     }
 
     /// The sum of the lines of these files.
     #[must_use]
-    pub fn total(&self, files: &[ChangedFile]) -> LineCount {
+    pub fn total(
+        &self,
+        files: &[ChangedFile],
+    ) -> LineCount {
         return files.iter().filter_map(|file| return self.of(file)).fold(
             LineCount::default(),
             |sum, count| match count {
@@ -110,7 +120,11 @@ fn commits(
     return count(&repo, &diff, stop).map_err(FilesError::Compare);
 }
 
-fn count(repo: &Repository, diff: &Diff<'_>, stop: &AtomicBool) -> Result<LineCounts, git2::Error> {
+fn count(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    stop: &AtomicBool,
+) -> Result<LineCounts, git2::Error> {
     let mut found = LineCounts::default();
     for (position, delta) in diff.deltas().enumerate() {
         if stop.load(Ordering::Relaxed) {
@@ -121,8 +135,10 @@ fn count(repo: &Repository, diff: &Diff<'_>, stop: &AtomicBool) -> Result<LineCo
             Some(path) => RepoFilePath::new(path),
         };
         // The diff of these files has no text
-        if matches!(delta.status(), Delta::Conflicted | Delta::Typechange)
-            || file_diff::is_repository(&path)
+        if matches!(
+            delta.status(),
+            Delta::Conflicted | Delta::Typechange
+        ) || file_diff::is_repository(&path)
             || file_diff::is_too_large(repo, &delta)
         {
             continue;
@@ -186,7 +202,11 @@ mod tests {
         let repo = &test.repo;
         let mut index = repo.index().unwrap();
         index
-            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .add_all(
+                ["*"],
+                git2::IndexAddOption::DEFAULT,
+                None,
+            )
             .unwrap();
         index.update_all(["*"], None).unwrap();
         index.write().unwrap();
@@ -194,14 +214,30 @@ mod tests {
         let person = git2::Signature::now("Ann", "ann@example.com").unwrap();
         let parent = repo.head().unwrap().peel_to_commit().unwrap();
         let oid = repo
-            .commit(Some("HEAD"), &person, &person, "x", &tree, &[&parent])
+            .commit(
+                Some("HEAD"),
+                &person,
+                &person,
+                "x",
+                &tree,
+                &[&parent],
+            )
             .unwrap();
         return CommitRange::one(oid);
     }
 
-    fn found(test: &TestHistory, change_set: &ChangeSet, files: &[ChangedFile]) -> Vec<String> {
+    fn found(
+        test: &TestHistory,
+        change_set: &ChangeSet,
+        files: &[ChangedFile],
+    ) -> Vec<String> {
         let stop = AtomicBool::new(false);
-        let all = read(&project(test), slice::from_ref(change_set), &stop).unwrap();
+        let all = read(
+            &project(test),
+            slice::from_ref(change_set),
+            &stop,
+        )
+        .unwrap();
         let counts = &all[change_set];
         let total = counts.total(files);
         return files
@@ -211,11 +247,17 @@ mod tests {
                     None => format!("{} none", file.path),
                     Some(FileCount::Binary) => format!("{} binary", file.path),
                     Some(FileCount::Lines(lines)) => {
-                        format!("{} {} {}", file.path, lines.added, lines.deleted)
+                        format!(
+                            "{} {} {}",
+                            file.path, lines.added, lines.deleted
+                        )
                     }
                 };
             })
-            .chain([format!("total {} {}", total.added, total.deleted)])
+            .chain([format!(
+                "total {} {}",
+                total.added, total.deleted
+            )])
             .collect();
     }
 
@@ -226,9 +268,7 @@ mod tests {
     #[test]
     fn read_counts_the_lines_of_a_commit_and_of_commits_together() {
         let test = history();
-        let old: String = (0_u8..20)
-            .map(|line| return format!("line {line}\n"))
-            .collect();
+        let old: String = (0_u8..20).map(|line| return format!("line {line}\n")).collect();
         let write = |name: &str, content: &[u8]| {
             fs::write(test.dir.path().join(name), content).unwrap();
         };
@@ -247,15 +287,28 @@ mod tests {
         for (range, wanted) in [
             (
                 newest,
-                vec!["cart 2 1", "new 1 0", "picture binary", "total 3 1"],
+                vec![
+                    "cart 2 1",
+                    "new 1 0",
+                    "picture binary",
+                    "total 3 1",
+                ],
             ),
             (
                 both,
-                vec!["cart 4 0", "new 21 0", "picture binary", "total 25 0"],
+                vec![
+                    "cart 4 0",
+                    "new 21 0",
+                    "picture binary",
+                    "total 25 0",
+                ],
             ),
         ] {
             let files = changes::changed_files(&project(&test), range).unwrap();
-            assert_eq!(found(&test, &range.change_set(), &files), wanted);
+            assert_eq!(
+                found(&test, &range.change_set(), &files),
+                wanted
+            );
         }
     }
 
@@ -269,10 +322,18 @@ mod tests {
         fs::write(test.dir.path().join("cart"), "a\n").unwrap();
         let closed = test.dir.path().join("closed");
         fs::write(&closed, "a\n").unwrap();
-        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::set_permissions(
+            &closed,
+            fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
         let status = uncommitted_files(&folder).unwrap();
         assert_eq!(
-            found(&test, &ChangeSet::Unstaged(folder), &status.unstaged),
+            found(
+                &test,
+                &ChangeSet::Unstaged(folder),
+                &status.unstaged
+            ),
             ["cart 1 0", "closed none", "total 1 0"]
         );
     }
@@ -283,7 +344,11 @@ mod tests {
         let folder = WorktreePath::new(test.dir.path());
         fs::write(test.dir.path().join("cart"), "a\nb\n").unwrap();
         commit(&test);
-        fs::write(test.dir.path().join("cart"), "a\nb\nc\n").unwrap();
+        fs::write(
+            test.dir.path().join("cart"),
+            "a\nb\nc\n",
+        )
+        .unwrap();
         let mut index = test.repo.index().unwrap();
         index.add_path(Path::new("cart")).unwrap();
         index.write().unwrap();
@@ -291,11 +356,19 @@ mod tests {
         fs::write(test.dir.path().join("new"), "1\n2\n").unwrap();
         let status = uncommitted_files(&folder).unwrap();
         assert_eq!(
-            found(&test, &ChangeSet::Staged(folder.clone()), &status.staged),
+            found(
+                &test,
+                &ChangeSet::Staged(folder.clone()),
+                &status.staged
+            ),
             ["cart 1 0", "total 1 0"]
         );
         assert_eq!(
-            found(&test, &ChangeSet::Unstaged(folder), &status.unstaged),
+            found(
+                &test,
+                &ChangeSet::Unstaged(folder),
+                &status.unstaged
+            ),
             ["cart 0 1", "new 2 0", "total 2 1"]
         );
     }
@@ -303,7 +376,11 @@ mod tests {
     #[test]
     fn read_has_no_count_for_a_very_large_file_and_stops_early() {
         let test = history();
-        fs::write(test.dir.path().join("large"), "a\n".repeat(1_500_000)).unwrap();
+        fs::write(
+            test.dir.path().join("large"),
+            "a\n".repeat(1_500_000),
+        )
+        .unwrap();
         let range = commit(&test);
         let files = changes::changed_files(&project(&test), range).unwrap();
         assert_eq!(
@@ -312,7 +389,12 @@ mod tests {
         );
         fs::write(test.dir.path().join("small"), "a\n").unwrap();
         let sets = [commit(&test).change_set()];
-        let stopped = read(&project(&test), &sets, &AtomicBool::new(true)).unwrap();
+        let stopped = read(
+            &project(&test),
+            &sets,
+            &AtomicBool::new(true),
+        )
+        .unwrap();
         assert_eq!(stopped[&sets[0]], LineCounts::default());
     }
 }

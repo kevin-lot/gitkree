@@ -43,7 +43,11 @@ pub(crate) struct Rows {
 
 impl Rows {
     /// The offset that keeps the same row at the top, after a change of the rows.
-    pub(crate) fn follow(&self, before: &Self, offset: f32) -> f32 {
+    pub(crate) fn follow(
+        &self,
+        before: &Self,
+        offset: f32,
+    ) -> f32 {
         let row = before.at(offset);
         let inside = offset - lines_height(before.lines(row).start);
         let place = self.lines(row);
@@ -52,12 +56,18 @@ impl Rows {
         return lines_height(place.start) + inside.clamp(0.0, most);
     }
 
-    pub(crate) fn height(&self, row: usize) -> f32 {
+    pub(crate) fn height(
+        &self,
+        row: usize,
+    ) -> f32 {
         return lines_height(self.lines(row).len());
     }
 
     /// The lines on the screen of a row.
-    pub(crate) fn lines(&self, row: usize) -> Range<usize> {
+    pub(crate) fn lines(
+        &self,
+        row: usize,
+    ) -> Range<usize> {
         let end = |at: usize| return self.ends.get(at).copied();
         let start = row.checked_sub(1).and_then(end).unwrap_or(0);
         return start..end(row).unwrap_or(start);
@@ -87,11 +97,14 @@ impl Rows {
             let top = list.max_rect().top() + lines_height(self.lines(visible.start).start);
             let bottom = list.max_rect().bottom().max(top);
             let place = list.max_rect().with_min_y(top).with_max_y(bottom);
-            list.scope_builder(egui::UiBuilder::new().max_rect(place), |part| {
-                // A row keeps its id during a scroll
-                part.skip_ahead_auto_ids(visible.start);
-                show(part, visible);
-            });
+            list.scope_builder(
+                egui::UiBuilder::new().max_rect(place),
+                |part| {
+                    // A row keeps its id during a scroll
+                    part.skip_ahead_auto_ids(visible.start);
+                    show(part, visible);
+                },
+            );
         });
     }
 
@@ -101,14 +114,18 @@ impl Rows {
     }
 
     /// The row at a distance from the top.
-    fn at(&self, offset: f32) -> usize {
-        return self
-            .ends
-            .partition_point(|end| return lines_height(*end) <= offset);
+    fn at(
+        &self,
+        offset: f32,
+    ) -> usize {
+        return self.ends.partition_point(|end| return lines_height(*end) <= offset);
     }
 
     /// The rows in a part of the diff.
-    fn visible(&self, viewport: Rect) -> Range<usize> {
+    fn visible(
+        &self,
+        viewport: Rect,
+    ) -> Range<usize> {
         let end = self.at(viewport.max.y).saturating_add(1);
         let last = end.min(self.ends.len());
         return self.at(viewport.min.y).min(last)..last;
@@ -125,19 +142,31 @@ pub(crate) struct Wrap {
 
 impl Wrap {
     /// The lines on the screen of a text, as egui cuts it.
-    pub(crate) fn lines(self, ui: &egui::Ui, font: &FontId, text: &str) -> usize {
+    pub(crate) fn lines(
+        self,
+        ui: &egui::Ui,
+        font: &FontId,
+        text: &str,
+    ) -> usize {
         // The layout of egui is too slow for all the lines of a long file
         let is_simple = |byte: u8| return byte == b'\t' || byte == b' ' || byte.is_ascii_graphic();
         if text.bytes().all(is_simple) {
             return self.simple_lines(text);
         }
         let galley = ui.fonts_mut(|fonts| {
-            return fonts.layout_delayed_color(text.to_owned(), font.clone(), self.width());
+            return fonts.layout_delayed_color(
+                text.to_owned(),
+                font.clone(),
+                self.width(),
+            );
         });
         return galley.rows.len();
     }
 
-    pub(crate) fn new(width: f32, char_width: f32) -> Self {
+    pub(crate) fn new(
+        width: f32,
+        char_width: f32,
+    ) -> Self {
         let mut columns = 1_u16;
         // No screen has more columns
         while columns < 4000 && f32::from(columns.saturating_add(1)) * char_width <= width {
@@ -156,7 +185,10 @@ impl Wrap {
 
     /// The lines of a text whose characters all have the same width. It has the rule of egui: a cut after a space,
     /// or after a dash, or after a punctuation mark, or anywhere.
-    fn simple_lines(self, text: &str) -> usize {
+    fn simple_lines(
+        self,
+        text: &str,
+    ) -> usize {
         let mut lines = 1_usize;
         let mut start = 0_usize;
         let mut end = 0_usize;
@@ -216,19 +248,36 @@ mod tests {
     use crate::screen::WINDOW;
     use crate::screen::paint;
 
-    fn assert_near(one: f32, other: f32) {
-        assert!((one - other).abs() < 0.1, "{one} {other}");
+    fn assert_near(
+        one: f32,
+        other: f32,
+    ) {
+        assert!(
+            (one - other).abs() < 0.1,
+            "{one} {other}"
+        );
     }
 
     #[test]
     fn follow_keeps_the_row_at_the_top() {
         let short = Rows::new([1; 10].into_iter());
         let long = Rows::new([3; 10].into_iter());
-        for (offset, expected) in [(0.0, 0.0), (2.0, 6.0), (2.5, 6.5), (9.0, 27.0)] {
-            assert_near(long.follow(&short, offset * LINE_H), expected * LINE_H);
+        for (offset, expected) in [
+            (0.0, 0.0),
+            (2.0, 6.0),
+            (2.5, 6.5),
+            (9.0, 27.0),
+        ] {
+            assert_near(
+                long.follow(&short, offset * LINE_H),
+                expected * LINE_H,
+            );
         }
         // The last line of the row 2 is above the screen
-        assert_near(short.follow(&long, 8.0 * LINE_H), 2.0 * LINE_H);
+        assert_near(
+            short.follow(&long, 8.0 * LINE_H),
+            2.0 * LINE_H,
+        );
     }
 
     #[test]
@@ -244,26 +293,38 @@ mod tests {
             "one two  three   four    five     six      seven -- eight --- nine",
             "été – “a quote” – ééééééééééééé and some words after it",
         ];
-        let window = paint(WINDOW, Vec::new(), |ui, wrong: &mut Vec<String>| {
-            let font = FontId::monospace(13.0);
-            let char_width = ui.fonts_mut(|fonts| return fonts.glyph_width(&font, '0'));
-            for columns in 1..90_u16 {
-                let wrap = Wrap::new(f32::from(columns) * char_width + 0.01, char_width);
-                assert_eq!(wrap.columns, usize::from(columns));
-                for text in texts {
-                    let galley = ui.fonts_mut(|fonts| {
-                        let width = wrap.width();
-                        return fonts.layout_delayed_color(text.to_owned(), font.clone(), width);
-                    });
-                    let lines = wrap.lines(ui, &font, text);
-                    if lines != galley.rows.len() {
-                        let expected = galley.rows.len();
-                        wrong.push(format!("{columns} {text:?}: {lines}, not {expected}"));
+        let window = paint(
+            WINDOW,
+            Vec::new(),
+            |ui, wrong: &mut Vec<String>| {
+                let font = FontId::monospace(13.0);
+                let char_width = ui.fonts_mut(|fonts| return fonts.glyph_width(&font, '0'));
+                for columns in 1..90_u16 {
+                    let wrap = Wrap::new(
+                        f32::from(columns) * char_width + 0.01,
+                        char_width,
+                    );
+                    assert_eq!(wrap.columns, usize::from(columns));
+                    for text in texts {
+                        let galley = ui.fonts_mut(|fonts| {
+                            let width = wrap.width();
+                            return fonts.layout_delayed_color(text.to_owned(), font.clone(), width);
+                        });
+                        let lines = wrap.lines(ui, &font, text);
+                        if lines != galley.rows.len() {
+                            let expected = galley.rows.len();
+                            wrong.push(format!(
+                                "{columns} {text:?}: {lines}, not {expected}"
+                            ));
+                        }
                     }
                 }
-            }
-        });
-        assert_eq!(window.state().data, Vec::<String>::new());
+            },
+        );
+        assert_eq!(
+            window.state().data,
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -278,7 +339,11 @@ mod tests {
         assert_eq!(part(4.0, 20.0), 2..4);
         assert_eq!(part(20.0, 30.0), 4..4);
         assert_eq!(
-            (rows.total(), rows.lines(1), rows.lines(9)),
+            (
+                rows.total(),
+                rows.lines(1),
+                rows.lines(9)
+            ),
             (7, 1..4, 0..0)
         );
     }

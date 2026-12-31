@@ -103,9 +103,11 @@ impl OptionsDialog {
         return Self {
             history: options.history,
             theme: options.theme,
-            worktrees: NameField::new(options.worktrees.clone().unwrap_or_else(|| {
-                return worktree_pattern::DEFAULT.to_owned();
-            })),
+            worktrees: NameField::new(
+                options.worktrees.clone().unwrap_or_else(|| {
+                    return worktree_pattern::DEFAULT.to_owned();
+                }),
+            ),
         };
     }
 
@@ -142,14 +144,27 @@ impl Content for OptionsDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         let mut mode = self.theme.mode();
         let mut has_contrast = self.theme.has_contrast();
         let is_mode_clicked = choice_line(ui, "Theme", &MODES, &mut mode);
-        let is_contrast_clicked = choice_line(ui, "Contrast", &CONTRASTS, &mut has_contrast);
+        let is_contrast_clicked = choice_line(
+            ui,
+            "Contrast",
+            &CONTRASTS,
+            &mut has_contrast,
+        );
         self.theme = Choice::new(mode, has_contrast);
         theme::separator(ui);
-        let is_limit_clicked = choice_line(ui, "Commits", &HISTORY_LIMITS, &mut self.history);
+        let is_limit_clicked = choice_line(
+            ui,
+            "Commits",
+            &HISTORY_LIMITS,
+            &mut self.history,
+        );
         ui.label(RichText::new("The most commits that each project loads.").weak());
         theme::separator(ui);
         let id = egui::Id::unique("worktrees pattern");
@@ -164,9 +179,7 @@ impl Content for OptionsDialog {
                 .id(id);
         });
         let error = WorktreePattern::usable(self.pattern()).err();
-        let reason = error
-            .as_ref()
-            .map_or_default(|found| return found.to_string());
+        let reason = error.as_ref().map_or_default(|found| return found.to_string());
         // Also without an error: the dialog keeps its height
         let color = ui.visuals().error_fg_color;
         ui.add(egui::Label::new(RichText::new(reason).color(color)).truncate());
@@ -184,7 +197,12 @@ struct ListChoice<T> {
 }
 
 /// A name, and the list of its choices on the right. True after a click on a choice.
-fn choice_line<T>(ui: &mut egui::Ui, name: &str, choices: &[ListChoice<T>], chosen: &mut T) -> bool
+fn choice_line<T>(
+    ui: &mut egui::Ui,
+    name: &str,
+    choices: &[ListChoice<T>],
+    chosen: &mut T,
+) -> bool
 where
     T: Copy + PartialEq,
 {
@@ -216,14 +234,18 @@ where
 }
 
 /// Puts a word at the cursor of a text field, in place of the selected text.
-fn insert(ctx: &egui::Context, id: egui::Id, text: &mut String, word: &str) {
+fn insert(
+    ctx: &egui::Context,
+    id: egui::Id,
+    text: &mut String,
+    word: &str,
+) {
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
     let end = CharIndex(text.chars().count());
     let range = state.cursor.char_range().map_or(end..end, |cursors| {
         return cursors.as_sorted_char_range();
     });
-    let [from, to] = [range.start, range.end]
-        .map(|at| return byte_index_from_char_index(text, at).0.min(text.len()));
+    let [from, to] = [range.start, range.end].map(|at| return byte_index_from_char_index(text, at).0.min(text.len()));
     text.replace_range(from..to, word);
     let after = range.start.0.saturating_add(word.chars().count());
     let cursor = CCursorRange::one(CCursor::new(after));
@@ -232,7 +254,11 @@ fn insert(ctx: &egui::Context, id: egui::Id, text: &mut String, word: &str) {
 }
 
 /// The name of the field, and the names that a pattern can have: a click puts one in the field. True after a click.
-fn pattern_line(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> bool {
+fn pattern_line(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    text: &mut String,
+) -> bool {
     let mut is_clicked = false;
     ui.horizontal(|line| {
         line.label("Worktrees folder");
@@ -242,7 +268,10 @@ fn pattern_line(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> bool {
             // A quiet text, clearer under the pointer
             let weak = names.visuals().weak_text_color();
             names.visuals_mut().widgets.inactive.fg_stroke.color = weak;
-            for word in [worktree_pattern::BRANCH, worktree_pattern::PROJECT] {
+            for word in [
+                worktree_pattern::BRANCH,
+                worktree_pattern::PROJECT,
+            ] {
                 let name = RichText::new(word).monospace().size(PATTERN_FONT);
                 if names.add(Button::new(name).frame(false)).clicked() {
                     insert(names.ctx(), id, text, word);
@@ -267,11 +296,17 @@ mod tests {
     #[test]
     fn enter_saves_after_a_click_on_a_theme_and_on_a_contrast() {
         let opened = Window::new(OptionsDialog::new(&Options::default()));
-        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        let mut window = show(WINDOW, opened, |ui, shown| {
+            return shown.show(ui.ctx());
+        });
         window.click_text("Auto");
         window.click_text("Light");
         let theme = window.state().data.content().theme();
-        assert_eq!(theme, Choice::Light, "the contrast stays");
+        assert_eq!(
+            theme,
+            Choice::Light,
+            "the contrast stays"
+        );
         window.click_text("Normal");
         window.click_text("High");
         window.press(Key::Enter);
@@ -280,13 +315,18 @@ mod tests {
             theme: Choice::LightContrast,
             worktrees: None,
         };
-        assert_eq!(window.state_mut().answers(), [Answer::Save(saved)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::Save(saved)]
+        );
     }
 
     #[test]
     fn enter_saves_the_number_of_commits_that_the_user_chose() {
         let opened = Window::new(OptionsDialog::new(&Options::default()));
-        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        let mut window = show(WINDOW, opened, |ui, shown| {
+            return shown.show(ui.ctx());
+        });
         window.click_text(HistoryLimit::Commits100000.text());
         window.click_text(HistoryLimit::Commits1000000.text());
         window.press(Key::Enter);
@@ -294,7 +334,10 @@ mod tests {
             history: HistoryLimit::Commits1000000,
             ..Options::default()
         };
-        assert_eq!(window.state_mut().answers(), [Answer::Save(saved)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::Save(saved)]
+        );
     }
 
     #[test]
@@ -303,15 +346,24 @@ mod tests {
         let id = egui::Id::unique("field");
         let mut text = "é/".to_owned();
         insert(&ctx, id, &mut text, "{project}");
-        assert_eq!(text, "é/{project}", "at the end without a cursor");
+        assert_eq!(
+            text, "é/{project}",
+            "at the end without a cursor"
+        );
         insert(&ctx, id, &mut text, "-");
-        assert_eq!(text, "é/{project}-", "the cursor is after the word");
+        assert_eq!(
+            text, "é/{project}-",
+            "the cursor is after the word"
+        );
         let mut state = TextEditState::load(&ctx, id).unwrap();
         let selected = CCursorRange::two(CCursor::new(0), CCursor::new(1));
         state.cursor.set_char_range(Some(selected));
         state.store(&ctx, id);
         insert(&ctx, id, &mut text, "~");
-        assert_eq!(text, "~/{project}-", "in place of the selection");
+        assert_eq!(
+            text, "~/{project}-",
+            "in place of the selection"
+        );
     }
 
     #[test]
@@ -331,7 +383,11 @@ mod tests {
         let mut shown = OptionsDialog::new(&Options::default());
         assert_eq!(shown.options(), Options::default());
         shown.worktrees.text_mut().clear();
-        assert_eq!(shown.options(), Options::default(), "empty");
+        assert_eq!(
+            shown.options(),
+            Options::default(),
+            "empty"
+        );
         " /trees/{branch} ".clone_into(shown.worktrees.text_mut());
         assert_eq!(
             shown.options().worktrees_pattern().as_str(),
@@ -342,7 +398,9 @@ mod tests {
     #[test]
     fn the_reason_of_a_wrong_pattern_shows_and_the_dialog_keeps_its_height() {
         let opened = Window::new(OptionsDialog::new(&Options::default()));
-        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        let mut window = show(WINDOW, opened, |ui, shown| {
+            return shown.show(ui.ctx());
+        });
         let save = window.center("Save");
         window.event(egui::Event::Text("{".to_owned()));
         window.run();
@@ -359,6 +417,9 @@ mod tests {
             theme: Choice::default(),
             worktrees: Some("/trees".to_owned()),
         };
-        assert_eq!(options.worktrees_pattern(), WorktreePattern::default());
+        assert_eq!(
+            options.worktrees_pattern(),
+            WorktreePattern::default()
+        );
     }
 }

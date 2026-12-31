@@ -19,52 +19,91 @@ pub(crate) const WINDOW: Vec2 = Vec2::new(800.0, 600.0);
 /// still, or some frames when it always moves, for example with a spinner.
 pub(crate) trait Screen {
     /// The center of the first text that is `wanted`. The test stops without it.
-    fn center(&self, wanted: &str) -> Pos2 {
+    fn center(
+        &self,
+        wanted: &str,
+    ) -> Pos2 {
         return self.rect(wanted).center();
     }
 
-    fn click_at(&mut self, pos: Pos2) {
+    fn click_at(
+        &mut self,
+        pos: Pos2,
+    ) {
         self.press_button(pos, egui::PointerButton::Primary);
     }
 
-    fn click_text(&mut self, wanted: &str) {
+    fn click_text(
+        &mut self,
+        wanted: &str,
+    ) {
         self.click_at(self.center(wanted));
     }
 
     /// The cursor of the last frame.
     fn cursor(&self) -> egui::CursorIcon;
 
-    fn double_click_at(&mut self, pos: Pos2);
+    fn double_click_at(
+        &mut self,
+        pos: Pos2,
+    );
 
     /// Moves the pointer with the button down, from a place to a different one, and keeps the button down.
-    fn drag(&mut self, from: Pos2, to: Pos2);
+    fn drag(
+        &mut self,
+        from: Pos2,
+        to: Pos2,
+    );
 
     /// The place of the six dots of a grip in the last frame.
     fn grip(&self) -> Option<Rect>;
 
-    fn has_text(&self, wanted: &str) -> bool {
+    fn has_text(
+        &self,
+        wanted: &str,
+    ) -> bool {
         return !self.rects(wanted).is_empty();
     }
 
-    fn move_to(&mut self, pos: Pos2);
+    fn move_to(
+        &mut self,
+        pos: Pos2,
+    );
 
     /// The texts of the last frame, in the order of the paint.
     fn painted(&self) -> Vec<Painted>;
 
-    fn press(&mut self, key: egui::Key);
+    fn press(
+        &mut self,
+        key: egui::Key,
+    );
 
     /// A click with this button.
-    fn press_button(&mut self, pos: Pos2, button: egui::PointerButton);
+    fn press_button(
+        &mut self,
+        pos: Pos2,
+        button: egui::PointerButton,
+    );
 
     /// The place of the first text that is `wanted`. The test stops without it.
-    fn rect(&self, wanted: &str) -> Rect {
+    fn rect(
+        &self,
+        wanted: &str,
+    ) -> Rect {
         let first = self.rects(wanted).first().copied();
-        assert!(first.is_some(), "no {wanted:?} in {:#?}", self.painted());
+        assert!(
+            first.is_some(),
+            "no {wanted:?} in {:#?}",
+            self.painted()
+        );
         return first.unwrap_or(Rect::NOTHING);
     }
 
     /// The places of all the texts that are `wanted`.
-    fn rects(&self, wanted: &str) -> Vec<Rect> {
+    fn rects(
+        &self,
+        wanted: &str,
+    ) -> Vec<Rect> {
         return self
             .painted()
             .iter()
@@ -73,7 +112,10 @@ pub(crate) trait Screen {
             .collect();
     }
 
-    fn release(&mut self, pos: Pos2);
+    fn release(
+        &mut self,
+        pos: Pos2,
+    );
 }
 
 /// A text of the last frame.
@@ -107,7 +149,10 @@ impl<State> Screen for Harness<'_, State> {
         return self.output().platform_output.cursor_icon;
     }
 
-    fn double_click_at(&mut self, pos: Pos2) {
+    fn double_click_at(
+        &mut self,
+        pos: Pos2,
+    ) {
         // A frame of the harness takes a quarter of a second
         self.ctx
             .options_mut(|options| return options.input_options.max_double_click_delay = 5.0);
@@ -115,7 +160,11 @@ impl<State> Screen for Harness<'_, State> {
         self.click_at(pos);
     }
 
-    fn drag(&mut self, from: Pos2, to: Pos2) {
+    fn drag(
+        &mut self,
+        from: Pos2,
+        to: Pos2,
+    ) {
         self.hover_at(from);
         self.drag_at(from);
         // egui starts a drag after some points
@@ -144,13 +193,16 @@ impl<State> Screen for Harness<'_, State> {
             })
             .collect();
         return (dots.len() == 6).then(|| {
-            return dots
-                .iter()
-                .fold(Rect::NOTHING, |all, dot| return all.union(*dot));
+            return dots.iter().fold(Rect::NOTHING, |all, dot| {
+                return all.union(*dot);
+            });
         });
     }
 
-    fn move_to(&mut self, pos: Pos2) {
+    fn move_to(
+        &mut self,
+        pos: Pos2,
+    ) {
         self.hover_at(pos);
         self.run_ok();
     }
@@ -178,12 +230,19 @@ impl<State> Screen for Harness<'_, State> {
             .collect();
     }
 
-    fn press(&mut self, key: egui::Key) {
+    fn press(
+        &mut self,
+        key: egui::Key,
+    ) {
         self.key_press(key);
         self.run_ok();
     }
 
-    fn press_button(&mut self, pos: Pos2, button: egui::PointerButton) {
+    fn press_button(
+        &mut self,
+        pos: Pos2,
+        button: egui::PointerButton,
+    ) {
         self.hover_at(pos);
         for pressed in [true, false] {
             self.event(egui::Event::PointerButton {
@@ -196,7 +255,10 @@ impl<State> Screen for Harness<'_, State> {
         self.run_ok();
     }
 
-    fn release(&mut self, pos: Pos2) {
+    fn release(
+        &mut self,
+        pos: Pos2,
+    ) {
         self.event(egui::Event::PointerButton {
             button: egui::PointerButton::Primary,
             modifiers: egui::Modifiers::NONE,

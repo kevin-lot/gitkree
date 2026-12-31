@@ -183,8 +183,7 @@ const DESCRIPTION_H: f32 = 12.0 * DESCRIPTION_ROW_H;
 const DESCRIPTION_MIN_H: f32 = 8.0 * DESCRIPTION_ROW_H;
 /// The height that a high description leaves: its line, 3 lines of people and worktrees, a separator, the title of
 /// the files and 5 files.
-const DESCRIPTION_REST_H: f32 =
-    9.0 * theme::ROW_H + 2.0 * (theme::MEDIUM + 2.0 * theme::SMALL) + theme::SMALL;
+const DESCRIPTION_REST_H: f32 = 9.0 * theme::ROW_H + 2.0 * (theme::MEDIUM + 2.0 * theme::SMALL) + theme::SMALL;
 /// The same in a low window, which leaves 2 files.
 const DESCRIPTION_REST_MIN_H: f32 = DESCRIPTION_REST_H - 3.0 * theme::ROW_H;
 /// The height of a line of the description.
@@ -288,7 +287,10 @@ pub(crate) struct GitkreeApp {
 }
 
 impl GitkreeApp {
-    pub(crate) fn new<I>(cc: &eframe::CreationContext<'_>, open: I) -> Result<Self, SpawnError>
+    pub(crate) fn new<I>(
+        cc: &eframe::CreationContext<'_>,
+        open: I,
+    ) -> Result<Self, SpawnError>
     where
         I: Iterator<Item = ScannedFolder>,
     {
@@ -302,8 +304,11 @@ impl GitkreeApp {
             system_theme.wait();
         }
         theme::choose(&cc.egui_ctx, saved.options.theme);
-        let worker =
-            Worker::spawn(cc.egui_ctx.clone(), saved.options.history.commits()).or_error()?;
+        let worker = Worker::spawn(
+            cc.egui_ctx.clone(),
+            saved.options.history.commits(),
+        )
+        .or_error()?;
         let mut app = Self {
             calculated: HashMap::new(),
             commands: HashMap::new(),
@@ -356,7 +361,11 @@ impl GitkreeApp {
     }
 
     /// Opens a page of GitHub in the browser.
-    fn browse(&mut self, project: &ProjectPath, page: &PageUrl) {
+    fn browse(
+        &mut self,
+        project: &ProjectPath,
+        page: &PageUrl,
+    ) {
         match open_outside(page.as_str(), "page") {
             None => {}
             Some(report) => self.report(project, report),
@@ -364,7 +373,10 @@ impl GitkreeApp {
     }
 
     /// Forgets the marked commits when the user selects something else.
-    fn check_marks(&mut self, snap: &RepoSnapshot) {
+    fn check_marks(
+        &mut self,
+        snap: &RepoSnapshot,
+    ) {
         let selected = self.selected.as_ref().and_then(graph_view::selected_commit);
         self.marked = commit_menu::valid_marks(
             snap,
@@ -374,7 +386,11 @@ impl GitkreeApp {
     }
 
     /// Does what the user clicks in the panel of the diff.
-    fn click_diff(&mut self, snap: &RepoSnapshot, click: Option<DiffClick>) {
+    fn click_diff(
+        &mut self,
+        snap: &RepoSnapshot,
+        click: Option<DiffClick>,
+    ) {
         // One frame is enough: after it, the user can scroll the list
         match &mut self.history {
             None => {}
@@ -390,7 +406,10 @@ impl GitkreeApp {
     }
 
     /// Closes the diff when the details do not show its changes any more.
-    fn close_old_diff(&mut self, snap: Option<&RepoSnapshot>) {
+    fn close_old_diff(
+        &mut self,
+        snap: Option<&RepoSnapshot>,
+    ) {
         match snap {
             None => {}
             Some(loaded) => self.check_marks(loaded),
@@ -416,12 +435,13 @@ impl GitkreeApp {
         }
     }
 
-    fn commit_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, oid: Oid) {
-        let commit = match snap
-            .index
-            .get(&oid)
-            .and_then(|&row| return snap.commits.get(row.get()))
-        {
+    fn commit_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        oid: Oid,
+    ) {
+        let commit = match snap.index.get(&oid).and_then(|&row| return snap.commits.get(row.get())) {
             None => return,
             Some(commit) => commit,
         };
@@ -430,7 +450,9 @@ impl GitkreeApp {
         ui.horizontal(|line| {
             commit_id(line, commit);
             let right = egui::Layout::right_to_left(egui::Align::Center);
-            line.with_layout(right, |parents| self.parent_links(parents, snap, commit));
+            line.with_layout(right, |parents| {
+                self.parent_links(parents, snap, commit)
+            });
         });
         theme::separator(ui);
         self.commit_message(ui, snap, commit);
@@ -458,14 +480,26 @@ impl GitkreeApp {
             .on_hover_text("The worktrees whose HEAD contains this commit");
         });
         theme::separator(ui);
-        self.commit_files(ui, &snap.path, CommitRange::one(commit.oid));
+        self.commit_files(
+            ui,
+            &snap.path,
+            CommitRange::one(commit.oid),
+        );
     }
 
     /// Shows the files that commits change together. A click on a file shows its diff.
-    fn commit_files(&mut self, ui: &mut egui::Ui, project: &ProjectPath, range: CommitRange) {
+    fn commit_files(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &ProjectPath,
+        range: CommitRange,
+    ) {
         self.request_files(project, range);
-        self.counts
-            .ask(&self.worker, project, vec![range.change_set()]);
+        self.counts.ask(
+            &self.worker,
+            project,
+            vec![range.change_set()],
+        );
         let open = self.diff.as_ref().map(|diff| return &diff.file);
         let reveal = self.reveals_file;
         let clicked = self
@@ -479,15 +513,17 @@ impl GitkreeApp {
     }
 
     /// Shows the message of a commit, or its text field, with a line below it.
-    fn commit_message(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
+    fn commit_message(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        commit: &CommitRow,
+    ) {
         let targets = self
             .targets
             .as_ref()
             .map_or_default(|found| return found.list.as_slice());
-        let editing = self
-            .edit
-            .as_mut()
-            .filter(|edit| return edit.commit() == commit.oid);
+        let editing = self.edit.as_mut().filter(|edit| return edit.commit() == commit.oid);
         let answer = match editing {
             None => {
                 self.commit_title(ui, commit);
@@ -497,7 +533,12 @@ impl GitkreeApp {
                 }
                 ui.add_space(theme::SMALL);
                 let query = self.search.as_ref().and_then(Search::query);
-                description(ui, commit, query.as_ref(), &mut self.saved.description_h);
+                description(
+                    ui,
+                    commit,
+                    query.as_ref(),
+                    &mut self.saved.description_h,
+                );
                 return;
             }
             Some(edit) => edit.show(ui, snap, targets, &commit.message),
@@ -507,13 +548,21 @@ impl GitkreeApp {
             None => {}
             Some(Answer::Cancel) => self.edit = None,
             Some(Answer::Save(order)) => {
-                self.worker.send(Request::Rewrite(snap.path.clone(), order));
+                self.worker.send(Request::Rewrite(
+                    snap.path.clone(),
+                    order,
+                ));
             }
         }
     }
 
     /// A stash is a commit that the graph does not show.
-    fn commit_or_stash_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, oid: Oid) {
+    fn commit_or_stash_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        oid: Oid,
+    ) {
         match stash_of(snap, oid) {
             None => self.commit_details(ui, snap, oid),
             Some(stash) => self.stash_details(ui, snap, stash),
@@ -521,11 +570,12 @@ impl GitkreeApp {
     }
 
     /// The title of a commit. A click on it or on its pencil changes the message, when a branch can get it.
-    fn commit_title(&mut self, ui: &mut egui::Ui, commit: &CommitRow) {
-        let can_edit = self
-            .targets
-            .as_ref()
-            .is_some_and(|found| return !found.list.is_empty());
+    fn commit_title(
+        &mut self,
+        ui: &mut egui::Ui,
+        commit: &CommitRow,
+    ) {
+        let can_edit = self.targets.as_ref().is_some_and(|found| return !found.list.is_empty());
         if !can_edit {
             ui.heading(&commit.summary);
             return;
@@ -542,7 +592,11 @@ impl GitkreeApp {
         }
     }
 
-    fn details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
+    fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+    ) {
         self.follow_rewritten(snap);
         self.check_marks(snap);
         if !self.marked.is_empty() {
@@ -560,17 +614,20 @@ impl GitkreeApp {
                 ui.label(RichText::new("Select a commit").weak());
             }
             Some(ChangeSet::Commit(oid)) => self.commit_or_stash_details(ui, snap, oid),
-            Some(
-                ChangeSet::Staged(folder)
-                | ChangeSet::Unstaged(folder)
-                | ChangeSet::Worktree(folder),
-            ) => self.worktree_details(ui, snap, &folder),
+            Some(ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder)) => {
+                self.worktree_details(ui, snap, &folder)
+            }
         }
         self.reveals_file = false;
     }
 
     /// Shows the drop buttons at their place, or at the bottom of the list when the place is below it.
-    fn drop_buttons(&mut self, ctx: &egui::Context, place: Option<egui::Rect>, list: egui::Rect) {
+    fn drop_buttons(
+        &mut self,
+        ctx: &egui::Context,
+        place: Option<egui::Rect>,
+        list: egui::Rect,
+    ) {
         let (project, below) = match (self.saved.active.clone(), place) {
             (None, _) | (_, None) => return,
             (Some(project), Some(below)) => (project, below),
@@ -586,13 +643,21 @@ impl GitkreeApp {
         }
     }
 
-    fn fetch(&mut self, project: ProjectPath, trigger: Trigger) {
+    fn fetch(
+        &mut self,
+        project: ProjectPath,
+        trigger: Trigger,
+    ) {
         self.fetches.insert(project.clone(), SystemTime::now());
         self.send(Request::Fetch(project, trigger));
     }
 
     /// Fetches the followed project when its last fetch is old. No project is followed without the focus.
-    fn fetch_old(&mut self, ctx: &egui::Context, now: SystemTime) {
+    fn fetch_old(
+        &mut self,
+        ctx: &egui::Context,
+        now: SystemTime,
+    ) {
         let project = match &self.followed {
             None => return,
             Some(followed) => followed.clone(),
@@ -609,7 +674,11 @@ impl GitkreeApp {
     }
 
     /// Ends the change of a message. A refused change keeps the text of the user.
-    fn finish_edit(&mut self, order: &rewrite::Order, new_tip: Option<Oid>) {
+    fn finish_edit(
+        &mut self,
+        order: &rewrite::Order,
+        new_tip: Option<Oid>,
+    ) {
         let commit = match &order.edit {
             Edit::Message { commit, .. } => *commit,
             Edit::MoveDown(_) | Edit::MoveUp(_) | Edit::Revert { .. } | Edit::Squash { .. } => {
@@ -630,7 +699,10 @@ impl GitkreeApp {
     }
 
     /// Asks the worker to follow the active project, when the window has the focus.
-    fn follow_active(&mut self, has_focus: bool) {
+    fn follow_active(
+        &mut self,
+        has_focus: bool,
+    ) {
         let followed = self.saved.active.clone().filter(|_| return has_focus);
         if followed == self.followed {
             return;
@@ -640,7 +712,10 @@ impl GitkreeApp {
     }
 
     /// Asks the commits of the lines of the diff, when the user wants them and when the last ones are of another text.
-    fn follow_blame(&mut self, snap: &RepoSnapshot) {
+    fn follow_blame(
+        &mut self,
+        snap: &RepoSnapshot,
+    ) {
         let wants = self.saved.blame == blame_column::Choice::Shown;
         let diff = match &mut self.diff {
             None => return,
@@ -654,11 +729,7 @@ impl GitkreeApp {
             return;
         }
         let order = blame_order(snap, diff);
-        if diff
-            .blame
-            .as_ref()
-            .is_some_and(|blame| return blame.order == order)
-        {
+        if diff.blame.as_ref().is_some_and(|blame| return blame.order == order) {
             return;
         }
         diff.blame = Some(FileBlame::new(order));
@@ -666,7 +737,10 @@ impl GitkreeApp {
     }
 
     /// Selects the new commit after a change of its message, when the graph has it.
-    fn follow_rewritten(&mut self, snap: &RepoSnapshot) {
+    fn follow_rewritten(
+        &mut self,
+        snap: &RepoSnapshot,
+    ) {
         let follow = match self.follow {
             None => return,
             Some(follow) => follow,
@@ -700,7 +774,10 @@ impl GitkreeApp {
 
     /// The line at the bottom of the window: the active project, the branch of its main worktree and
     /// the number of commits on the left, its folder on the right.
-    fn footer(&mut self, ui: &mut egui::Ui) {
+    fn footer(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) {
         let snap = match self.active_snapshot() {
             None => {
                 // The footer keeps its height without a project
@@ -734,28 +811,39 @@ impl GitkreeApp {
         });
         if is_copied {
             let copied = Report::done("Copied the git command".to_owned());
-            self.notifications
-                .push(Notification::new(snap.name.clone(), &snap.path, copied));
+            self.notifications.push(Notification::new(
+                snap.name.clone(),
+                &snap.path,
+                copied,
+            ));
         }
         let result = match action {
             None => return,
             Some(FolderAction::Copy) => {
                 ui.ctx().copy_text(snap.path.to_string());
-                Some(Report::done("Copied the path of the folder".to_owned()))
+                Some(Report::done(
+                    "Copied the path of the folder".to_owned(),
+                ))
             }
             Some(FolderAction::Open) => open_outside(snap.path.as_path(), "folder"),
         };
         match result {
             None => {}
             Some(report) => {
-                self.notifications
-                    .push(Notification::new(snap.name.clone(), &snap.path, report));
+                self.notifications.push(Notification::new(
+                    snap.name.clone(),
+                    &snap.path,
+                    report,
+                ));
             }
         }
     }
 
     /// The projects of the list whose name has the text of the search. All of them without a search.
-    fn found_projects(&self, query: Option<&Query>) -> Vec<ProjectPath> {
+    fn found_projects(
+        &self,
+        query: Option<&Query>,
+    ) -> Vec<ProjectPath> {
         return self
             .saved
             .projects
@@ -769,7 +857,11 @@ impl GitkreeApp {
     }
 
     /// Shows the graph, with the colors of the branches.
-    fn graph(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
+    fn graph(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+    ) {
         self.check_marks(snap);
         let calculated = calculated(&mut self.calculated, snap);
         let uncommitted = uncommitted_rows(snap, ui.visuals());
@@ -795,7 +887,10 @@ impl GitkreeApp {
         }
     }
 
-    fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
+    fn handle_dropped_folders(
+        &mut self,
+        ctx: &egui::Context,
+    ) {
         let dropped: Vec<ScannedFolder> = ctx.input(|input| {
             return input
                 .raw
@@ -819,20 +914,29 @@ impl GitkreeApp {
     }
 
     /// The project leaves the list, and the next scan does not bring it back.
-    fn hide_project(&mut self, path: ProjectPath) {
+    fn hide_project(
+        &mut self,
+        path: ProjectPath,
+    ) {
         self.remove_project(&path);
         self.saved.hidden.push(path);
     }
 
     /// A commit, a stash or a step of a rebase is in progress in the worktree.
-    fn is_busy(&self, worktree: &WorktreePath) -> bool {
-        return self.resolving.contains(worktree)
-            || self.drafts.get(worktree).is_some_and(Draft::is_running);
+    fn is_busy(
+        &self,
+        worktree: &WorktreePath,
+    ) -> bool {
+        return self.resolving.contains(worktree) || self.drafts.get(worktree).is_some_and(Draft::is_running);
     }
 
     /// Brings the list up to date for the projects of a `place`: only the ones that are `found` stay, and the new ones
     /// come at the end.
-    fn keep_projects(&mut self, found: &[ProjectPath], place: impl Fn(&ProjectPath) -> bool) {
+    fn keep_projects(
+        &mut self,
+        found: &[ProjectPath],
+        place: impl Fn(&ProjectPath) -> bool,
+    ) {
         let is_gone = |path: &ProjectPath| return place(path) && !found.contains(path);
         self.saved.hidden.retain(|path| return !is_gone(path));
         let known = self.saved.projects.iter();
@@ -848,14 +952,21 @@ impl GitkreeApp {
     }
 
     /// Puts a project at the end of the list. The first one opens.
-    fn list_project(&mut self, path: ProjectPath) {
+    fn list_project(
+        &mut self,
+        path: ProjectPath,
+    ) {
         self.saved.projects.push(path.clone());
         self.saved.active.get_or_insert_with(|| return path.clone());
         self.request_load(path);
     }
 
     /// Finds the branches that can get a new message for a commit, one time for each load.
-    fn load_targets(&mut self, snap: &RepoSnapshot, commit: Oid) {
+    fn load_targets(
+        &mut self,
+        snap: &RepoSnapshot,
+        commit: Oid,
+    ) {
         let is_known = self
             .targets
             .as_ref()
@@ -870,7 +981,11 @@ impl GitkreeApp {
     }
 
     /// The details of the commits that the user selected together: their titles, and the files that they change.
-    fn marked_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot) {
+    fn marked_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+    ) {
         theme::title(ui, commits_text(self.marked.len()));
         marked_titles(ui, snap, &self.marked);
         theme::separator(ui);
@@ -885,7 +1000,11 @@ impl GitkreeApp {
 
     /// Moves the selection with the keyboard: a row of the graph, or a file of the selection. Enter
     /// shows the diff of the selected file, or hides it.
-    fn navigate(&mut self, snap: &RepoSnapshot, navigation: Navigation) {
+    fn navigate(
+        &mut self,
+        snap: &RepoSnapshot,
+        navigation: Navigation,
+    ) {
         match navigation {
             Navigation::File(step) => self.navigate_file(snap, step),
             Navigation::Row(step) => self.navigate_row(snap, step),
@@ -895,7 +1014,10 @@ impl GitkreeApp {
 
     /// Moves the selection of the active project with a key. The keys act on the selection of this
     /// frame, without the diff of an old selection.
-    fn navigate_active(&mut self, key: Option<Navigation>) {
+    fn navigate_active(
+        &mut self,
+        key: Option<Navigation>,
+    ) {
         let active = self.active_snapshot();
         self.close_old_diff(active.as_deref());
         match (active, key) {
@@ -905,7 +1027,11 @@ impl GitkreeApp {
     }
 
     /// Selects the file before or after the selected file. A shown diff follows the selection.
-    fn navigate_file(&mut self, snap: &RepoSnapshot, step: Step) {
+    fn navigate_file(
+        &mut self,
+        snap: &RepoSnapshot,
+        step: Step,
+    ) {
         let files = self.selection_files(snap);
         let current = self.diff.as_ref().map(OpenDiff::listed);
         let shown = self.diff.as_ref().is_some_and(|diff| return diff.shown);
@@ -919,7 +1045,11 @@ impl GitkreeApp {
     }
 
     /// Selects the row before or after the selected row of the graph, or of the history of the file.
-    fn navigate_row(&mut self, snap: &RepoSnapshot, step: Step) {
+    fn navigate_row(
+        &mut self,
+        snap: &RepoSnapshot,
+        step: Step,
+    ) {
         match (&self.diff, &self.history) {
             (Some(diff), Some(history)) if diff.shown => {
                 match history.next(snap, &diff.change_set, step) {
@@ -941,7 +1071,10 @@ impl GitkreeApp {
 
     /// Shows the diff of the selected file, or hides it. Without a selected file, selects the first
     /// file and shows its diff.
-    fn navigate_toggle(&mut self, snap: &RepoSnapshot) {
+    fn navigate_toggle(
+        &mut self,
+        snap: &RepoSnapshot,
+    ) {
         if self.diff.is_some() {
             self.toggle_shown();
             return;
@@ -957,11 +1090,7 @@ impl GitkreeApp {
 
     /// The history of the file of the shown diff.
     fn new_history(&self) -> Option<NewHistory> {
-        let diff = self
-            .diff
-            .as_ref()
-            .filter(|open| return open.shown)
-            .or_none()?;
+        let diff = self.diff.as_ref().filter(|open| return open.shown).or_none()?;
         let snap = self.projects.snapshot(&diff.project).or_none()?;
         return Some(NewHistory {
             project: diff.project.clone(),
@@ -993,25 +1122,34 @@ impl GitkreeApp {
     }
 
     /// Opens a dialog for a loaded project.
-    fn open_dialog(&mut self, project: &ProjectPath, topic: Topic) {
+    fn open_dialog(
+        &mut self,
+        project: &ProjectPath,
+        topic: Topic,
+    ) {
         match self.projects.snapshot(project) {
             None => {}
             Some(snap) => {
-                self.dialog = Some(Dialog::open(project, snap, &self.saved.options, topic));
+                self.dialog = Some(Dialog::open(
+                    project,
+                    snap,
+                    &self.saved.options,
+                    topic,
+                ));
             }
         }
     }
 
     /// Opens the project of a folder that the user gives, or offers to add the folder to the ones of the user.
-    fn open_folder(&mut self, ctx: &egui::Context, given: ScannedFolder) {
+    fn open_folder(
+        &mut self,
+        ctx: &egui::Context,
+        given: ScannedFolder,
+    ) {
         let folder = folders_dialog::real(given);
         let project = ProjectPath::new(folder.as_path());
         let is_new = !self.saved.projects.contains(&project)
-            && self
-                .saved
-                .folders
-                .iter()
-                .any(|known| return known.has(&project))
+            && self.saved.folders.iter().any(|known| return known.has(&project))
             && scan::is_main_worktree(folder.as_path());
         if is_new {
             // It is hidden, or no scan has found it yet
@@ -1034,7 +1172,11 @@ impl GitkreeApp {
     }
 
     /// Opens the file of the diff in the IDE.
-    fn open_in_ide(&mut self, snap: &RepoSnapshot, line: Option<LineNumber>) {
+    fn open_in_ide(
+        &mut self,
+        snap: &RepoSnapshot,
+        line: Option<LineNumber>,
+    ) {
         let file = self.diff.as_ref().and_then(OpenDiff::disk_file);
         let result = match (&self.ide, file) {
             (None, _) | (_, None) => return,
@@ -1043,8 +1185,11 @@ impl GitkreeApp {
         match result {
             Err(error) => {
                 let report = Report::failed(format!("Cannot open the file: {error}"));
-                self.notifications
-                    .push(Notification::new(snap.name.clone(), &snap.path, report));
+                self.notifications.push(Notification::new(
+                    snap.name.clone(),
+                    &snap.path,
+                    report,
+                ));
             }
             Ok(()) => {}
         }
@@ -1052,7 +1197,12 @@ impl GitkreeApp {
 
     /// The ids of the parents of a commit, in a layout from right to left: the first parent stays
     /// on the left. A click on a parent selects it, when the history has it.
-    fn parent_links(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
+    fn parent_links(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        commit: &CommitRow,
+    ) {
         for (rank, parent) in commit.parents.iter().enumerate().rev() {
             let id = git::short_id(*parent);
             let hint = parent_hint(rank, commit.parents.len());
@@ -1071,10 +1221,7 @@ impl GitkreeApp {
                         text: id.as_str(),
                     };
                     let shown = link.show(ui);
-                    if shown
-                        .on_hover_text(format!("{hint}: click to show it"))
-                        .clicked()
-                    {
+                    if shown.on_hover_text(format!("{hint}: click to show it")).clicked() {
                         self.selected = Some(ChangeSet::Commit(*parent));
                         self.scroll_to = Some(row);
                     }
@@ -1084,7 +1231,11 @@ impl GitkreeApp {
     }
 
     /// Pulls a branch: the worker moves it forward, or a dialog asks to confirm the rebase.
-    fn pull(&mut self, project: ProjectPath, order: PullOrder) {
+    fn pull(
+        &mut self,
+        project: ProjectPath,
+        order: PullOrder,
+    ) {
         let branch = order.branch;
         match order.rebase_onto {
             None => self.send(Request::Pull(project, branch)),
@@ -1093,19 +1244,27 @@ impl GitkreeApp {
     }
 
     /// Opens the history that starts at this commit.
-    fn read_history(&mut self, project: ProjectPath, start: Option<HistoryStart>) {
+    fn read_history(
+        &mut self,
+        project: ProjectPath,
+        start: Option<HistoryStart>,
+    ) {
         match &start {
             None => {}
-            Some(from) => self
-                .worker
-                .send(Request::FileHistory(project.clone(), from.clone())),
+            Some(from) => self.worker.send(Request::FileHistory(
+                project.clone(),
+                from.clone(),
+            )),
         }
         self.history = Some(FileHistory::new(project, start));
     }
 
     /// Keeps the result of a load. The user can remove a project during its load: its result is then
     /// ignored.
-    fn receive(&mut self, response: Response) {
+    fn receive(
+        &mut self,
+        response: Response,
+    ) {
         match response {
             Response::Added(project, result) => self.report(&project, report::added(&result)),
             Response::Blame(project, order, end) => self.receive_blame(&project, &order, end),
@@ -1120,16 +1279,31 @@ impl GitkreeApp {
                 self.receive_remote_plan(&project, &target, plan);
             }
             Response::Deleted(project, branch, result) => {
-                self.report(&project, report::deleted(&branch, &result));
+                self.report(
+                    &project,
+                    report::deleted(&branch, &result),
+                );
             }
             Response::DeletedOnRemote(project, plan, result) => {
-                self.report(&project, report::deleted_on_remote(&plan, &result));
+                self.report(
+                    &project,
+                    report::deleted_on_remote(&plan, &result),
+                );
             }
             Response::DeletedTag(project, order, result) => {
-                self.report(&project, report::deleted_tag(&order, &result));
+                self.report(
+                    &project,
+                    report::deleted_tag(&order, &result),
+                );
             }
             Response::Diff(project, change_set, file, shown_view, result) => {
-                self.receive_diff(&project, &change_set, &file, shown_view, result);
+                self.receive_diff(
+                    &project,
+                    &change_set,
+                    &file,
+                    shown_view,
+                    result,
+                );
             }
             Response::Discarded(project, path, end) => self.receive_discard(&project, &path, &end),
             Response::Failed(path, error) => self.receive_failure(path, error),
@@ -1149,24 +1323,37 @@ impl GitkreeApp {
             Response::Loaded(requested, snap) => self.receive_load(&requested, snap),
             Response::NetworkEnded(project) => self.receive_network_end(&project),
             Response::Picked(project, commits, branch, result) => {
-                self.receive_picked(&project, resolve::Pick { branch, commits }, &result);
+                self.receive_picked(
+                    &project,
+                    resolve::Pick { branch, commits },
+                    &result,
+                );
             }
             Response::Planned(project, branch, onto, plan) => {
                 let found = plan.map_err(pull::Refusal::Rebase);
                 self.receive_plan(&project, &branch, &onto, found);
             }
             Response::Pruned(project, folder, result) => {
-                self.report(&project, report::pruned(&folder, &result));
+                self.report(
+                    &project,
+                    report::pruned(&folder, &result),
+                );
             }
             Response::PullPlanned(project, branch, onto, plan) => {
                 self.receive_plan(&project, &branch, &onto, plan);
             }
             Response::PullRequests(project, after, end) => self.receive_pulls(project, after, end),
             Response::Pulled(project, branch, result) => {
-                self.report(&project, report::pulled(&branch, &result));
+                self.report(
+                    &project,
+                    report::pulled(&branch, &result),
+                );
             }
             Response::Pushed(project, branch, result) => {
-                self.report(&project, report::pushed(&branch, &result));
+                self.report(
+                    &project,
+                    report::pushed(&branch, &result),
+                );
             }
             Response::Ran(project, commands) => {
                 if self.saved.projects.contains(&project) {
@@ -1177,7 +1364,10 @@ impl GitkreeApp {
                 self.receive_rebased(&project, plan, &result);
             }
             Response::Removed(project, folder, result) => {
-                self.report(&project, report::removed(&folder, &result));
+                self.report(
+                    &project,
+                    report::removed(&folder, &result),
+                );
             }
             Response::Reset(project, order, result) => {
                 self.report(&project, report::reset(&order, &result));
@@ -1200,7 +1390,10 @@ impl GitkreeApp {
             }
             Response::Tagged(path, order, end) => self.report(&path, report::tagged(&order, &end)),
             Response::Undone(project, order, result) => {
-                self.report(&project, report::undone(&order, &result));
+                self.report(
+                    &project,
+                    report::undone(&order, &result),
+                );
             }
         }
     }
@@ -1225,7 +1418,10 @@ impl GitkreeApp {
     }
 
     /// The text of the files of a worktree can be different: the open diff and the numbers of the lines are read again.
-    fn receive_check(&mut self, project: &ProjectPath) {
+    fn receive_check(
+        &mut self,
+        project: &ProjectPath,
+    ) {
         self.refresh_diff(project);
         self.counts.mark_old();
     }
@@ -1320,7 +1516,11 @@ impl GitkreeApp {
     }
 
     /// Keeps why a project is not loaded.
-    fn receive_failure(&mut self, path: ProjectPath, error: LoadError) {
+    fn receive_failure(
+        &mut self,
+        path: ProjectPath,
+        error: LoadError,
+    ) {
         if self.saved.projects.contains(&path) {
             self.projects.receive(path, Err(error));
         }
@@ -1380,9 +1580,7 @@ impl GitkreeApp {
         result: Result<Vec<Version>, FilesError>,
     ) {
         match &mut self.history {
-            Some(history)
-                if history.project == *project && history.start.as_ref() == Some(start) =>
-            {
+            Some(history) if history.project == *project && history.start.as_ref() == Some(start) => {
                 history.state = Loaded::of(result);
                 history.reveals = true;
             }
@@ -1391,14 +1589,21 @@ impl GitkreeApp {
     }
 
     /// Keeps the snapshot of a project. The user can hide the project during its load.
-    fn receive_load(&mut self, requested: &ProjectPath, snap: Box<RepoSnapshot>) {
+    fn receive_load(
+        &mut self,
+        requested: &ProjectPath,
+        snap: Box<RepoSnapshot>,
+    ) {
         if self.saved.projects.contains(requested) {
             self.receive_snapshot(requested, snap);
         }
     }
 
     /// One operation of the project is at its end: the others keep the spinner.
-    fn receive_network_end(&mut self, project: &ProjectPath) {
+    fn receive_network_end(
+        &mut self,
+        project: &ProjectPath,
+    ) {
         match self.fetching.iter().position(|path| return path == project) {
             None => {}
             Some(ended) => {
@@ -1572,10 +1777,7 @@ impl GitkreeApp {
         match (&order.edit, result) {
             (
                 Edit::Revert { commit, text },
-                Err(rewrite::Refusal::Rebase(rebase::Refusal::Conflict {
-                    commit: name,
-                    files,
-                })),
+                Err(rewrite::Refusal::Rebase(rebase::Refusal::Conflict { commit: name, files })),
             ) => {
                 let revert = resolve::Revert {
                     branch: order.branch.clone(),
@@ -1583,9 +1785,14 @@ impl GitkreeApp {
                     text: text.clone(),
                     tip: order.tip,
                 };
-                self.offer_conflict(project, &order.branch, report, |folder| {
-                    return Conflict::of_revert(folder, revert, name, files);
-                });
+                self.offer_conflict(
+                    project,
+                    &order.branch,
+                    report,
+                    |folder| {
+                        return Conflict::of_revert(folder, revert, name, files);
+                    },
+                );
             }
             (_, Err(_) | Ok(_)) => self.report(project, report),
         }
@@ -1610,15 +1817,17 @@ impl GitkreeApp {
         }
     }
 
-    fn receive_snapshot(&mut self, requested: &ProjectPath, snap: Box<RepoSnapshot>) {
+    fn receive_snapshot(
+        &mut self,
+        requested: &ProjectPath,
+        snap: Box<RepoSnapshot>,
+    ) {
         // git can have the main worktree in another folder: `core.worktree`
         let root = snap.path.clone();
         if root != *requested {
             self.projects.remove(requested);
             self.worker.send(Request::Forget(requested.clone()));
-            self.saved
-                .projects
-                .retain(|project| return project != requested);
+            self.saved.projects.retain(|project| return project != requested);
             if !self.saved.projects.contains(&root) {
                 self.saved.projects.push(root.clone());
             }
@@ -1644,7 +1853,11 @@ impl GitkreeApp {
         self.projects.receive(root, Ok(snap));
     }
 
-    fn receive_stage(&mut self, project: &ProjectPath, result: &Result<usize, stage::Refusal>) {
+    fn receive_stage(
+        &mut self,
+        project: &ProjectPath,
+        result: &Result<usize, stage::Refusal>,
+    ) {
         match result {
             Err(refusal) => {
                 let text = format!("No change of the index: {refusal}");
@@ -1688,7 +1901,11 @@ impl GitkreeApp {
         }
     }
 
-    fn receive_switch(&mut self, project: &ProjectPath, result: &Result<BranchName, SwitchError>) {
+    fn receive_switch(
+        &mut self,
+        project: &ProjectPath,
+        result: &Result<BranchName, SwitchError>,
+    ) {
         match result {
             Err(SwitchError::CheckedOut(_, worktree)) => self.show_worktree(project, worktree),
             Err(_) | Ok(_) => {}
@@ -1706,9 +1923,7 @@ impl GitkreeApp {
         result: Result<Syntax, DiffError>,
     ) {
         let shown = self.diff.as_mut().filter(|diff| {
-            return diff.project == *project
-                && diff.change_set == *change_set
-                && diff.file == *file;
+            return diff.project == *project && diff.change_set == *change_set && diff.file == *file;
         });
         match shown {
             None => {}
@@ -1717,7 +1932,10 @@ impl GitkreeApp {
     }
 
     /// Reads the open diff again when its file is not committed: its text can be different.
-    fn refresh_diff(&self, project: &ProjectPath) {
+    fn refresh_diff(
+        &self,
+        project: &ProjectPath,
+    ) {
         match &self.diff {
             Some(diff) if diff.project == *project && diff.change_set.worktree().is_some() => {
                 diff.load(&self.worker);
@@ -1728,7 +1946,10 @@ impl GitkreeApp {
 
     /// Updates the open diff after a load. A commit does not change: only an error is asked again. A
     /// file that is not committed can have a new kind of change, or no change any more.
-    fn reload_diff(&mut self, snap: &RepoSnapshot) {
+    fn reload_diff(
+        &mut self,
+        snap: &RepoSnapshot,
+    ) {
         let mut diff = match self.diff.take_if(|diff| return diff.project == snap.path) {
             None => return,
             Some(diff) => diff,
@@ -1742,26 +1963,22 @@ impl GitkreeApp {
                 return;
             }
             ChangeSet::Commit(_) | ChangeSet::Commits(_) => Some(diff.file.clone()),
-            ChangeSet::Staged(folder)
-            | ChangeSet::Unstaged(folder)
-            | ChangeSet::Worktree(folder) => worktree_changes(snap, folder)
-                .and_then(|changes| {
-                    return changes
-                        .of(&diff.change_set)
-                        .iter()
-                        .find(|file| return file.path == diff.file.path);
-                })
-                .cloned(),
+            ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
+                worktree_changes(snap, folder)
+                    .and_then(|changes| {
+                        return changes
+                            .of(&diff.change_set)
+                            .iter()
+                            .find(|file| return file.path == diff.file.path);
+                    })
+                    .cloned()
+            }
         };
         match file {
             None => {}
             Some(found) => {
                 diff.file = found;
-                if diff
-                    .blame
-                    .as_ref()
-                    .is_some_and(|blame| return blame.state.is_error())
-                {
+                if diff.blame.as_ref().is_some_and(|blame| return blame.state.is_error()) {
                     diff.load_blame(&self.worker);
                 }
                 self.diff = Some(diff);
@@ -1771,7 +1988,10 @@ impl GitkreeApp {
     }
 
     /// Reads the history again when the worktree of the file has a new last commit.
-    fn reload_history(&mut self, snap: &RepoSnapshot) {
+    fn reload_history(
+        &mut self,
+        snap: &RepoSnapshot,
+    ) {
         let start = match &self.diff {
             Some(diff) if diff.project == snap.path && diff.change_set.worktree().is_some() => {
                 history_start(snap, diff)
@@ -1787,7 +2007,10 @@ impl GitkreeApp {
         }
     }
 
-    fn remove_project(&mut self, path: &ProjectPath) {
+    fn remove_project(
+        &mut self,
+        path: &ProjectPath,
+    ) {
         self.saved.projects.retain(|project| return project != path);
         self.calculated.remove(path);
         self.commands.remove(path);
@@ -1801,17 +2024,24 @@ impl GitkreeApp {
     }
 
     /// Shows what an action did.
-    fn report(&mut self, project: &ProjectPath, report: Report) {
+    fn report(
+        &mut self,
+        project: &ProjectPath,
+        report: Report,
+    ) {
         let name = self.projects.snapshot(project).map_or_else(
             || return project.to_string(),
             |snap| return snap.name.clone(),
         );
-        self.notifications
-            .push(Notification::new(name, project, report));
+        self.notifications.push(Notification::new(name, project, report));
     }
 
     /// Asks the worker for the files of the commits, one time.
-    fn request_files(&mut self, project: &ProjectPath, range: CommitRange) {
+    fn request_files(
+        &mut self,
+        project: &ProjectPath,
+        range: CommitRange,
+    ) {
         if self
             .files
             .as_ref()
@@ -1827,13 +2057,20 @@ impl GitkreeApp {
         self.worker.send(Request::Files(project.clone(), range));
     }
 
-    fn request_load(&mut self, path: ProjectPath) {
+    fn request_load(
+        &mut self,
+        path: ProjectPath,
+    ) {
         self.projects.start(path.clone());
         self.worker.send(Request::Load(path));
     }
 
     /// Starts a step of an operation or of a stash. False when the worktree must wait.
-    fn resolve(&mut self, project: ProjectPath, order: resolve::Order) -> bool {
+    fn resolve(
+        &mut self,
+        project: ProjectPath,
+        order: resolve::Order,
+    ) -> bool {
         let worktree = order.worktree().clone();
         if self.is_busy(&worktree) {
             let folder = sidebar::folder_name(&worktree);
@@ -1855,7 +2092,12 @@ impl GitkreeApp {
     ) -> bool {
         let is_busy = self.is_busy(folder);
         let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
-        let cause = match conflict_cause(ui.visuals(), snap, &self.stashing, folder) {
+        let cause = match conflict_cause(
+            ui.visuals(),
+            snap,
+            &self.stashing,
+            folder,
+        ) {
             None => return false,
             Some(found) => found,
         };
@@ -1871,9 +2113,7 @@ impl GitkreeApp {
         .show(ui);
         let worktree = folder.clone();
         let action = match (step, cause) {
-            (None, _)
-            | (Some(_), Cause::Unknown)
-            | (Some(ResolveStep::Continue), Cause::Stash(_)) => return true,
+            (None, _) | (Some(_), Cause::Unknown) | (Some(ResolveStep::Continue), Cause::Stash(_)) => return true,
             (Some(ResolveStep::Abort), Cause::Operation(progress, _)) => {
                 let order = resolve::Order::Abort(worktree, progress.operation);
                 ProjectAction::Open(Topic::Abort(order))
@@ -1882,22 +2122,29 @@ impl GitkreeApp {
                 let order = resolve::Order::AbortStash(worktree, stash.clone());
                 ProjectAction::Open(Topic::Abort(order))
             }
-            (Some(ResolveStep::Continue), Cause::Operation(progress, _)) => {
-                ProjectAction::Resolve(resolve::Order::Continue(worktree, progress.operation))
-            }
+            (Some(ResolveStep::Continue), Cause::Operation(progress, _)) => ProjectAction::Resolve(
+                resolve::Order::Continue(worktree, progress.operation),
+            ),
         };
         self.run(&snap.path, action);
         return true;
     }
 
     /// Nothing watches a folder that is not a repository: only the user can load it again.
-    fn retry(&mut self, path: ProjectPath) {
+    fn retry(
+        &mut self,
+        path: ProjectPath,
+    ) {
         self.projects.remove(&path);
         self.request_load(path);
     }
 
     /// Does what the user asks for with a project.
-    fn run(&mut self, project: &ProjectPath, action: ProjectAction) {
+    fn run(
+        &mut self,
+        project: &ProjectPath,
+        action: ProjectAction,
+    ) {
         let path = project.clone();
         match action {
             ProjectAction::Activate => {
@@ -1923,9 +2170,7 @@ impl GitkreeApp {
             ProjectAction::Rewrite(order) => self.worker.send(Request::Rewrite(path, order)),
             ProjectAction::Show(tip) => self.show_tip(path, tip),
             // The new files of the stash would go in the commit
-            ProjectAction::Stash(stash::Order::Apply(worktree, stash))
-                if self.is_busy(&worktree) =>
-            {
+            ProjectAction::Stash(stash::Order::Apply(worktree, stash)) if self.is_busy(&worktree) => {
                 let folder = sidebar::folder_name(&worktree);
                 let text = format!(
                     "\"{}\" not applied in {folder}: wait for the end of the action in progress",
@@ -1943,7 +2188,10 @@ impl GitkreeApp {
     }
 
     /// Keeps the folders. The projects that are in none of them leave the list.
-    fn save_folders(&mut self, folders: Vec<ScannedFolder>) {
+    fn save_folders(
+        &mut self,
+        folders: Vec<ScannedFolder>,
+    ) {
         self.keep_projects(&[], |path| {
             return !folders.iter().any(|folder| return folder.has(path));
         });
@@ -1952,7 +2200,10 @@ impl GitkreeApp {
     }
 
     /// Keeps the options. A new limit of the history loads the projects again.
-    fn save_options(&mut self, options: Options) {
+    fn save_options(
+        &mut self,
+        options: Options,
+    ) {
         let is_same_history = options.history == self.saved.options.history;
         self.saved.options = options;
         if is_same_history {
@@ -1973,7 +2224,10 @@ impl GitkreeApp {
     }
 
     /// Reads the folders each time the window gets the focus, also at the start: they can have a new repository.
-    fn scan_on_focus(&mut self, has_focus: bool) {
+    fn scan_on_focus(
+        &mut self,
+        has_focus: bool,
+    ) {
         let is_back = has_focus && !self.has_focus;
         self.has_focus = has_focus;
         if is_back {
@@ -2012,7 +2266,10 @@ impl GitkreeApp {
 
     /// The files of the selection, in the order of the details: the files of a commit, or the unstaged
     /// then the staged files of a worktree. The files of a commit come when the worker read them.
-    fn selection_files(&self, snap: &RepoSnapshot) -> Vec<ListedFile> {
+    fn selection_files(
+        &self,
+        snap: &RepoSnapshot,
+    ) -> Vec<ListedFile> {
         let shown = match self.shown_changes(snap) {
             None => return Vec::new(),
             Some(shown) => shown,
@@ -2024,9 +2281,7 @@ impl GitkreeApp {
                 });
                 return files.map_or_default(|files| return commit_file_list(files));
             }
-            ChangeSet::Staged(folder)
-            | ChangeSet::Unstaged(folder)
-            | ChangeSet::Worktree(folder) => {
+            ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder) => {
                 let changes = worktree_changes(snap, folder).cloned().unwrap_or_default();
                 let staged = changes.staged.into_iter().map(|file| {
                     return ListedFile {
@@ -2046,13 +2301,19 @@ impl GitkreeApp {
     }
 
     /// Sends a request to the worker. The spinner of the project turns until the end of an operation that uses the network.
-    fn send(&mut self, request: Request) {
+    fn send(
+        &mut self,
+        request: Request,
+    ) {
         self.fetching.extend(request.network_project().cloned());
         self.worker.send(request);
     }
 
     /// Sends the request of a dialog. False when it must wait: the dialog then stays open.
-    fn send_answer(&mut self, request: Request) -> bool {
+    fn send_answer(
+        &mut self,
+        request: Request,
+    ) -> bool {
         #[expect(
             clippy::wildcard_enum_match_arm,
             reason = "the app has nothing to do for the other requests"
@@ -2065,7 +2326,11 @@ impl GitkreeApp {
     }
 
     /// Selects the uncommitted changes of a worktree of the project on the screen. The next load has their row.
-    fn show_changes(&mut self, project: &ProjectPath, worktree: &WorktreePath) {
+    fn show_changes(
+        &mut self,
+        project: &ProjectPath,
+        worktree: &WorktreePath,
+    ) {
         if self.saved.active.as_ref() != Some(project) {
             return;
         }
@@ -2076,7 +2341,10 @@ impl GitkreeApp {
     }
 
     /// Shows the open dialog, and sends its request to the worker.
-    fn show_dialog(&mut self, ctx: &egui::Context) {
+    fn show_dialog(
+        &mut self,
+        ctx: &egui::Context,
+    ) {
         let answer = match &mut self.dialog {
             None => return,
             Some(shown) => shown.show(ctx),
@@ -2089,7 +2357,10 @@ impl GitkreeApp {
             }
             Some(window::Answer::Close) => {}
             Some(window::Answer::Refuse { project, reason }) => {
-                self.report(&project, Report::failed(reason.to_string()));
+                self.report(
+                    &project,
+                    Report::failed(reason.to_string()),
+                );
             }
             Some(window::Answer::Run(request)) => {
                 if !self.send_answer(request) {
@@ -2104,7 +2375,11 @@ impl GitkreeApp {
 
     /// Activates a project, then selects the last commit of a branch or of a worktree, and scrolls to
     /// it.
-    fn show_tip(&mut self, project: ProjectPath, tip: Oid) {
+    fn show_tip(
+        &mut self,
+        project: ProjectPath,
+        tip: Oid,
+    ) {
         let row = self
             .projects
             .snapshot(&project)
@@ -2116,7 +2391,12 @@ impl GitkreeApp {
     }
 
     /// Selects a commit of the history of the file, and shows its diff of the file. The list stays the same.
-    fn show_version(&mut self, snap: &RepoSnapshot, version: Version, reveals: bool) {
+    fn show_version(
+        &mut self,
+        snap: &RepoSnapshot,
+        version: Version,
+        reveals: bool,
+    ) {
         let change_set = ChangeSet::Commit(version.commit);
         // A click on the commit of the diff keeps the place of the scroll
         let is_shown = self.diff.as_ref().is_some_and(|diff| {
@@ -2130,7 +2410,11 @@ impl GitkreeApp {
         self.reveal_row = snap.graph_row(version.commit);
         self.reveals_file = true;
         let file = version.file;
-        self.select_file(&snap.path, ListedFile { change_set, file }, true);
+        self.select_file(
+            &snap.path,
+            ListedFile { change_set, file },
+            true,
+        );
         match &mut self.history {
             None => {}
             Some(history) => history.reveals = reveals,
@@ -2138,7 +2422,11 @@ impl GitkreeApp {
     }
 
     /// Selects the last commit of a worktree, and shows its row.
-    fn show_worktree(&mut self, project: &ProjectPath, worktree: &WorktreePath) {
+    fn show_worktree(
+        &mut self,
+        project: &ProjectPath,
+        worktree: &WorktreePath,
+    ) {
         let found = self
             .projects
             .snapshot(project)
@@ -2154,14 +2442,20 @@ impl GitkreeApp {
 
     /// The changes that the details show: the ones of the marked commits together, else the selection. None when the
     /// marked commits do not follow each other.
-    fn shown_changes(&self, snap: &RepoSnapshot) -> Option<ChangeSet> {
+    fn shown_changes(
+        &self,
+        snap: &RepoSnapshot,
+    ) -> Option<ChangeSet> {
         if self.marked.is_empty() {
             return self.selected.clone();
         }
         return commit_menu::range(snap, &self.marked).map(CommitRange::change_set);
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
+    fn sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) {
         // The rows touch each other, and the sides of the panel
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().scroll.bar_outer_margin = SCROLL_GAP;
@@ -2192,10 +2486,20 @@ impl GitkreeApp {
                 let state = self.projects.get(project);
                 // An accordion: only the active project is open
                 if self.saved.active.as_ref() != Some(project) {
-                    action = project_title(list, project, state, false, false, query.as_ref())
-                        .map(|asked| return (project.clone(), asked))
-                        .or_else(|| return action.take());
-                    rows.push(Rangef::new(top, list.min_rect().bottom()));
+                    action = project_title(
+                        list,
+                        project,
+                        state,
+                        false,
+                        false,
+                        query.as_ref(),
+                    )
+                    .map(|asked| return (project.clone(), asked))
+                    .or_else(|| return action.take());
+                    rows.push(Rangef::new(
+                        top,
+                        list.min_rect().bottom(),
+                    ));
                     continue;
                 }
                 let is_fetching = self.fetching.contains(project);
@@ -2218,7 +2522,10 @@ impl GitkreeApp {
                     .map(|asked| return (project.clone(), asked))
                     .or_else(|| return action.take());
                 place = card.drop_place;
-                rows.push(Rangef::new(top, list.min_rect().bottom()));
+                rows.push(Rangef::new(
+                    top,
+                    list.min_rect().bottom(),
+                ));
                 if is_filter_end {
                     // It can be far from the top in the full list
                     let start = egui::pos2(list.min_rect().left(), top);
@@ -2239,7 +2546,11 @@ impl GitkreeApp {
         match moved {
             None => {}
             Some(order) => {
-                project_order::move_to(&mut self.saved.projects, &order.project, order.place);
+                project_order::move_to(
+                    &mut self.saved.projects,
+                    &order.project,
+                    order.place,
+                );
             }
         }
 
@@ -2256,7 +2567,10 @@ impl GitkreeApp {
     }
 
     /// The bottom of the sidebar: the folders of the user, the menu of the app and the options.
-    fn sidebar_bar(&mut self, ui: &mut egui::Ui) {
+    fn sidebar_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) {
         ui.horizontal(|line| {
             let text = format!("{} Folders…", icons::FOLDERS);
             if button::bar(line, RichText::new(text)).clicked() {
@@ -2278,7 +2592,11 @@ impl GitkreeApp {
     }
 
     /// Shows the sidebar in its panel, and gives the width of the panel.
-    fn sidebar_panel(&mut self, ui: &mut egui::Ui, frame: Frame) -> f32 {
+    fn sidebar_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: Frame,
+    ) -> f32 {
         let lowest = self.sidebar_width(ui);
         let side = SidePanel {
             first: SIDEBAR_W,
@@ -2287,33 +2605,40 @@ impl GitkreeApp {
             panel: egui::Panel::left(SIDEBAR).frame(frame),
         };
         let mut chosen = self.saved.sidebar_w;
-        let width = side.show(ui, &mut chosen, |panel| self.sidebar(panel));
+        let width = side.show(ui, &mut chosen, |panel| {
+            self.sidebar(panel)
+        });
         self.saved.sidebar_w = chosen;
         return width;
     }
 
     /// The lowest width of the sidebar: it shows the names of the active project without a cut, up to
     /// a limit.
-    fn sidebar_width(&self, ui: &egui::Ui) -> f32 {
-        let content = self
-            .active_snapshot()
-            .map_or(0.0, |snap| return sidebar::content_width(ui, &snap));
+    fn sidebar_width(
+        &self,
+        ui: &egui::Ui,
+    ) -> f32 {
+        let content = self.active_snapshot().map_or(0.0, |snap| {
+            return sidebar::content_width(ui, &snap);
+        });
         let sides = ui.spacing().scroll.allocated_width() + SCROLL_GAP;
         return (content + sides).clamp(SIDEBAR_MIN_W, SIDEBAR_FIT_W);
     }
 
     /// The details of a stash: where it comes from, and its files.
-    fn stash_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) {
+    fn stash_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        stash: &Stash,
+    ) {
         theme::title(ui, "Stash");
         ui.label(&stash.name);
         theme::separator(ui);
         ui.scope(|block| {
             block.spacing_mut().item_spacing.y = 0.0;
             detail(block, "Branch", |line| {
-                let branch = stash
-                    .branch
-                    .as_ref()
-                    .map_or("no branch", BranchName::as_str);
+                let branch = stash.branch.as_ref().map_or("no branch", BranchName::as_str);
                 line.horizontal(|cell| return cell.add(egui::Label::new(branch).truncate()));
             });
             detail(block, "Date", |line| {
@@ -2321,17 +2646,24 @@ impl GitkreeApp {
             });
         });
         if stash.has_untracked {
-            let text =
-                "It also has new files that git did not track. This list does not show them.";
+            let text = "It also has new files that git did not track. This list does not show them.";
             ui.label(RichText::new(text).weak());
         }
         theme::separator(ui);
-        self.commit_files(ui, &snap.path, CommitRange::one(stash.oid));
+        self.commit_files(
+            ui,
+            &snap.path,
+            CommitRange::one(stash.oid),
+        );
     }
 
     /// Asks the worker to switch the main worktree of a loaded project to a branch. The branch of the main worktree
     /// needs no switch.
-    fn switch_main(&self, project: &ProjectPath, full: RefName) {
+    fn switch_main(
+        &self,
+        project: &ProjectPath,
+        full: RefName,
+    ) {
         let main = match self.projects.snapshot(project) {
             None => return,
             Some(snap) => snap.worktrees.first(),
@@ -2344,13 +2676,19 @@ impl GitkreeApp {
             || return project.main_worktree(),
             |worktree| return worktree.path.clone(),
         );
-        self.worker
-            .send(Request::Switch(project.clone(), folder, full));
+        self.worker.send(Request::Switch(
+            project.clone(),
+            folder,
+            full,
+        ));
     }
 
     /// Selects a file and shows its diff. A click on the selected file shows its diff or hides it.
     /// Does what the keys ask, when no dialog is open.
-    fn take_keys(&mut self, ctx: &egui::Context) {
+    fn take_keys(
+        &mut self,
+        ctx: &egui::Context,
+    ) {
         // `Esc` in a text field only leaves the field
         if !self.is_typing && is_escaped(ctx) {
             self.close_with_key();
@@ -2365,7 +2703,12 @@ impl GitkreeApp {
         self.navigate_active(navigation_key(ctx));
     }
 
-    fn toggle_diff(&mut self, project: &ProjectPath, change_set: ChangeSet, file: ChangedFile) {
+    fn toggle_diff(
+        &mut self,
+        project: &ProjectPath,
+        change_set: ChangeSet,
+        file: ChangedFile,
+    ) {
         let is_selected = self
             .diff
             .as_ref()
@@ -2374,7 +2717,11 @@ impl GitkreeApp {
             self.toggle_shown();
             return;
         }
-        self.select_file(project, ListedFile { change_set, file }, true);
+        self.select_file(
+            project,
+            ListedFile { change_set, file },
+            true,
+        );
     }
 
     /// Opens the history of the file of a shown diff, or closes it.
@@ -2410,13 +2757,21 @@ impl GitkreeApp {
     }
 
     /// Puts a hidden project back in the list.
-    fn unhide_project(&mut self, path: ProjectPath) {
+    fn unhide_project(
+        &mut self,
+        path: ProjectPath,
+    ) {
         self.saved.hidden.retain(|hidden| return *hidden != path);
         self.list_project(path);
     }
 
     /// The details of the changes of a worktree that are not committed.
-    fn worktree_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
+    fn worktree_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        folder: &WorktreePath,
+    ) {
         // Before the lists: their length does not move it
         if !self.resolve_panel(ui, snap, folder) {
             self.worktree_form(ui, snap, folder);
@@ -2426,7 +2781,12 @@ impl GitkreeApp {
     }
 
     /// The form of the commit and of the stash of a worktree.
-    fn worktree_form(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
+    fn worktree_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        folder: &WorktreePath,
+    ) {
         theme::title(ui, "Uncommitted changes");
         ui.horizontal_wrapped(|line| {
             line.label(RichText::new("Worktree").weak());
@@ -2459,7 +2819,11 @@ impl GitkreeApp {
         match asked {
             None => {}
             Some(Asked::Commit(order)) => {
-                self.worker.send(Request::Commit(project, worktree, order));
+                self.worker.send(Request::Commit(
+                    project,
+                    worktree,
+                    order,
+                ));
             }
             Some(Asked::Stash(message)) => {
                 let order = stash::Order::Create(worktree, message);
@@ -2469,7 +2833,12 @@ impl GitkreeApp {
     }
 
     /// The files of a worktree that are not committed: the conflicts, then the other lists.
-    fn worktree_lists(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, folder: &WorktreePath) {
+    fn worktree_lists(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &RepoSnapshot,
+        folder: &WorktreePath,
+    ) {
         let worktree = match worktree_of(snap, folder) {
             None => return,
             Some(found) => found,
@@ -2486,9 +2855,21 @@ impl GitkreeApp {
         // A change of the index during the hooks would go in the commit
         let can_stage = !self.is_busy(folder);
         let lists = [
-            ("Conflicts", Action::Stage, changes.conflicts()),
-            ("Not staged", Action::Stage, changes.not_staged()),
-            ("Staged", Action::Unstage, changes.staged.as_slice()),
+            (
+                "Conflicts",
+                Action::Stage,
+                changes.conflicts(),
+            ),
+            (
+                "Not staged",
+                Action::Stage,
+                changes.not_staged(),
+            ),
+            (
+                "Staged",
+                Action::Unstage,
+                changes.staged.as_slice(),
+            ),
         ];
         let mut shown = lists
             .into_iter()
@@ -2544,7 +2925,11 @@ impl GitkreeApp {
     }
 
     /// The worktree that has this branch in the project, when its folder exists.
-    fn worktree_with(&self, project: &ProjectPath, branch: &BranchName) -> Option<WorktreePath> {
+    fn worktree_with(
+        &self,
+        project: &ProjectPath,
+        branch: &BranchName,
+    ) -> Option<WorktreePath> {
         return self
             .projects
             .snapshot(project)
@@ -2558,7 +2943,11 @@ impl GitkreeApp {
 }
 
 impl eframe::App for GitkreeApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(
+        &mut self,
+        ctx: &egui::Context,
+        _frame: &mut eframe::Frame,
+    ) {
         while let Some(response) = self.worker.next_response() {
             self.receive(response);
         }
@@ -2570,16 +2959,27 @@ impl eframe::App for GitkreeApp {
         self.touchpad.continue_glide(ctx);
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(
+        &mut self,
+        _ctx: &egui::Context,
+        raw_input: &mut egui::RawInput,
+    ) {
         self.system_theme.correct(raw_input);
         self.touchpad.correct(raw_input);
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+    fn save(
+        &mut self,
+        storage: &mut dyn eframe::Storage,
+    ) {
         eframe::set_value(storage, eframe::APP_KEY, &self.saved);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        _frame: &mut eframe::Frame,
+    ) {
         main_menu::take_keys(ui.ctx());
         // An open dialog keeps the keys
         if self.dialog.is_none() {
@@ -2608,7 +3008,9 @@ impl eframe::App for GitkreeApp {
                     panel: egui::Panel::right(DETAILS).frame(panel_frame),
                 };
                 let mut chosen = self.saved.details_w;
-                side.show(ui, &mut chosen, |panel| self.details(panel, snap));
+                side.show(ui, &mut chosen, |panel| {
+                    self.details(panel, snap)
+                });
                 self.saved.details_w = chosen;
             }
         }
@@ -2653,7 +3055,10 @@ impl eframe::App for GitkreeApp {
         self.show_dialog(ui.ctx());
         // The open dialog shows the theme before the user saves it
         let shown = self.dialog.as_ref().and_then(Dialog::theme);
-        theme::choose(ui.ctx(), shown.unwrap_or(self.saved.options.theme));
+        theme::choose(
+            ui.ctx(),
+            shown.unwrap_or(self.saved.options.theme),
+        );
         self.is_typing = ui.ctx().egui_wants_keyboard_input() && !Search::has_focus(ui.ctx());
         match self.notifications.show(ui.ctx(), footer_h) {
             None => {}
@@ -2790,32 +3195,39 @@ impl OpenDiff {
     }
 
     /// Asks the worker to read the diff, when it is on the screen.
-    fn load(&self, worker: &Worker) {
+    fn load(
+        &self,
+        worker: &Worker,
+    ) {
         if self.shown {
             worker.send(self.request());
         }
     }
 
     /// Asks the worker to find the commit of each line.
-    fn load_blame(&self, worker: &Worker) {
-        match self
-            .blame
-            .as_ref()
-            .and_then(|blame| return blame.order.as_ref())
-        {
+    fn load_blame(
+        &self,
+        worker: &Worker,
+    ) {
+        match self.blame.as_ref().and_then(|blame| return blame.order.as_ref()) {
             None => {}
-            Some(order) => worker.send(Request::Blame(self.project.clone(), order.clone())),
+            Some(order) => worker.send(Request::Blame(
+                self.project.clone(),
+                order.clone(),
+            )),
         }
     }
 
     /// Asks the worker to find the words that have a color. The text of a commit does not change: one time is enough.
-    fn load_syntax(&self, worker: &Worker) {
+    fn load_syntax(
+        &self,
+        worker: &Worker,
+    ) {
         let is_fixed = matches!(
             self.change_set,
             ChangeSet::Commit(_) | ChangeSet::Commits(_)
         );
-        if !self.state.ready().is_some_and(DiffText::has_lines) || is_fixed && self.syntax.is_some()
-        {
+        if !self.state.ready().is_some_and(DiffText::has_lines) || is_fixed && self.syntax.is_some() {
             return;
         }
         worker.send(Request::Syntax(
@@ -2908,7 +3320,10 @@ struct WorktreeItem<'snap> {
 }
 
 /// The small button that stages or unstages the file of a row.
-fn action_button(ui: &mut egui::Ui, action: Action) -> egui::Response {
+fn action_button(
+    ui: &mut egui::Ui,
+    action: Action,
+) -> egui::Response {
     let button = icons::stage_button(action);
     return ui
         .add(egui::Button::new(button.icon).frame(false))
@@ -2918,17 +3333,10 @@ fn action_button(ui: &mut egui::Ui, action: Action) -> egui::Response {
 /// The commits of the branches that a worktree has: its last commit and its first parents.
 fn active_commits(snap: &RepoSnapshot) -> HashSet<Oid> {
     let mut found = HashSet::new();
-    for head in snap
-        .worktrees
-        .iter()
-        .filter_map(|worktree| return worktree.head)
-    {
+    for head in snap.worktrees.iter().filter_map(|worktree| return worktree.head) {
         let mut next = snap.commit(head);
         while let Some(commit) = next.filter(|commit| return found.insert(commit.oid)) {
-            next = commit
-                .parents
-                .first()
-                .and_then(|parent| return snap.commit(*parent));
+            next = commit.parents.first().and_then(|parent| return snap.commit(*parent));
         }
     }
     return found;
@@ -2943,11 +3351,17 @@ fn all_resolved(ui: &mut egui::Ui) {
 }
 
 /// Shows why the commits of the lines are missing.
-fn blame_error(ui: &mut egui::Ui, diff: &OpenDiff) {
+fn blame_error(
+    ui: &mut egui::Ui,
+    diff: &OpenDiff,
+) {
     match diff.blame.as_ref().map(|blame| return &blame.state) {
         None | Some(Loaded::Loading | Loaded::Ready(_)) => {}
         Some(Loaded::Error(error)) => {
-            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                error.to_string(),
+            );
         }
     }
 }
@@ -2961,7 +3375,10 @@ const fn blame_hint(is_shown: bool) -> &'static str {
 }
 
 /// The text of the diff whose lines have a commit. None in a repository without a commit.
-fn blame_order(snap: &RepoSnapshot, diff: &OpenDiff) -> Option<blame::Order> {
+fn blame_order(
+    snap: &RepoSnapshot,
+    diff: &OpenDiff,
+) -> Option<blame::Order> {
     let source = match &diff.change_set {
         ChangeSet::Commit(_) | ChangeSet::Commits(_) => blame::Source::Commit,
         ChangeSet::Staged(_) | ChangeSet::Worktree(_) => blame::Source::LastCommit,
@@ -2983,16 +3400,32 @@ fn calculated<'app>(
         .or_insert_with(|| return Calculated::new(snap, row_masks(snap)));
 }
 
-fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
+fn change_label(
+    visuals: &egui::Visuals,
+    kind: ChangeKind,
+) -> ChangeLabel {
     let (name, color) = match kind {
-        ChangeKind::Added => ("Added", Color32::from_rgb(0x5c, 0xb8, 0x5c)),
+        ChangeKind::Added => (
+            "Added",
+            Color32::from_rgb(0x5c, 0xb8, 0x5c),
+        ),
         ChangeKind::Conflicted { has_marks: false } => ("In conflict", theme::AMBER),
-        ChangeKind::Conflicted { has_marks: true } => {
-            ("In conflict, with the marks of git", theme::AMBER)
-        }
-        ChangeKind::Deleted => ("Deleted", Color32::from_rgb(0xe0, 0x5a, 0x5a)),
-        ChangeKind::Modified => ("Modified", Color32::from_rgb(0xd4, 0xa0, 0x3f)),
-        ChangeKind::Renamed => ("Renamed", Color32::from_rgb(0x4e, 0x9a, 0xf1)),
+        ChangeKind::Conflicted { has_marks: true } => (
+            "In conflict, with the marks of git",
+            theme::AMBER,
+        ),
+        ChangeKind::Deleted => (
+            "Deleted",
+            Color32::from_rgb(0xe0, 0x5a, 0x5a),
+        ),
+        ChangeKind::Modified => (
+            "Modified",
+            Color32::from_rgb(0xd4, 0xa0, 0x3f),
+        ),
+        ChangeKind::Renamed => (
+            "Renamed",
+            Color32::from_rgb(0x4e, 0x9a, 0xf1),
+        ),
     };
     return ChangeLabel {
         color: theme::readable(visuals, color),
@@ -3002,7 +3435,11 @@ fn change_label(visuals: &egui::Visuals, kind: ChangeKind) -> ChangeLabel {
 }
 
 /// The first co-author, and a counter of the others. Their names are on the counter.
-fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
+fn co_author_names(
+    ui: &mut egui::Ui,
+    first: &Person,
+    others: &[Person],
+) {
     let counter = format!("+{}", others.len());
     if others.is_empty() {
         person_name(ui, first);
@@ -3014,8 +3451,7 @@ fn co_author_names(ui: &mut egui::Ui, first: &Person, others: &[Person]) {
         person_name(name, first);
     });
     let names: Vec<String> = others.iter().map(person_text).collect();
-    ui.label(RichText::new(counter).weak())
-        .on_hover_text(names.join("\n"));
+    ui.label(RichText::new(counter).weak()).on_hover_text(names.join("\n"));
 }
 
 const fn command_origin(command: &GitCommand) -> &'static str {
@@ -3071,7 +3507,10 @@ fn commit_files(
 }
 
 /// The short id of a commit. A click copies the full id.
-fn commit_id(ui: &mut egui::Ui, commit: &CommitRow) -> egui::Response {
+fn commit_id(
+    ui: &mut egui::Ui,
+    commit: &CommitRow,
+) -> egui::Response {
     let full = commit.oid.to_string();
     let text = CopyText {
         action: "Click to copy the full id",
@@ -3090,24 +3529,17 @@ fn commit_place<'snap>(
     folder: &WorktreePath,
     is_pushed: impl FnOnce(Oid) -> bool,
 ) -> Place<'snap> {
-    let worktree = match snap
-        .worktrees
-        .iter()
-        .find(|worktree| return worktree.path == *folder)
-    {
+    let worktree = match snap.worktrees.iter().find(|worktree| return worktree.path == *folder) {
         None => return Place::default(),
         Some(worktree) => worktree,
     };
-    let last = worktree
-        .head
-        .and_then(|oid| return snap.commit(oid))
-        .map(|commit| {
-            return Last {
-                is_pushed: is_pushed(commit.oid),
-                message: &commit.message,
-                oid: commit.oid,
-            };
-        });
+    let last = worktree.head.and_then(|oid| return snap.commit(oid)).map(|commit| {
+        return Last {
+            is_pushed: is_pushed(commit.oid),
+            message: &commit.message,
+            oid: commit.oid,
+        };
+    });
     return Place {
         branch: worktree.branch.as_ref(),
         has_staged: !worktree.changes.staged.is_empty(),
@@ -3154,10 +3586,7 @@ const fn context_hint(shows_file: bool) -> &'static str {
 
 /// The commands on one line for a shell: nothing runs before the user presses Enter.
 fn copied_commands(commands: &[GitCommand]) -> String {
-    let lines: Vec<String> = commands
-        .iter()
-        .map(|command| return command.full())
-        .collect();
+    let lines: Vec<String> = commands.iter().map(|command| return command.full()).collect();
     return lines.join(" && ");
 }
 
@@ -3213,7 +3642,10 @@ fn description(
     let rect = shown.response.rect;
     let bar = Stroke::new(2.0, line.color);
     ui.painter().vline(rect.left() + 1.0, rect.y_range(), bar);
-    let (shown_h, text_h) = (shown.inner.inner_rect.height(), shown.inner.content_size.y);
+    let (shown_h, text_h) = (
+        shown.inner.inner_rect.height(),
+        shown.inner.content_size.y,
+    );
     let size = egui::vec2(ui.available_width(), HANDLE_H);
     // A short description has nothing to hide: its line does not move
     if text_h <= DESCRIPTION_MIN_H {
@@ -3225,25 +3657,39 @@ fn description(
     let moved = handle.drag_delta().y;
     // The space after the text stays empty: the height that the user chose before stays
     if moved < 0.0 || (moved > 0.0 && shown_h < text_h) {
-        *chosen = Some(description_height(Some(shown_h + moved), max_height));
+        *chosen = Some(description_height(
+            Some(shown_h + moved),
+            max_height,
+        ));
     }
     let stroke = match (handle.dragged(), handle.hovered()) {
         (false, false) => line,
         (true, _) | (_, true) => ui.visuals().widgets.active.fg_stroke,
     };
-    ui.painter()
-        .hline(place.x_range(), place.center().y, stroke);
+    ui.painter().hline(
+        place.x_range(),
+        place.center().y,
+        stroke,
+    );
 }
 
 /// The height of the description: the one that the user chose, in the space.
-fn description_height(chosen: Option<f32>, max_height: f32) -> f32 {
-    return chosen
-        .unwrap_or(DESCRIPTION_H)
-        .clamp(DESCRIPTION_MIN_H.min(max_height), max_height);
+fn description_height(
+    chosen: Option<f32>,
+    max_height: f32,
+) -> f32 {
+    return chosen.unwrap_or(DESCRIPTION_H).clamp(
+        DESCRIPTION_MIN_H.min(max_height),
+        max_height,
+    );
 }
 
 /// A line of the details: its name, then its content. Gives the name.
-fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+fn detail(
+    ui: &mut egui::Ui,
+    name: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     return ui
         .horizontal_top(|line| {
             let size = egui::vec2(DETAIL_W, line.spacing().interact_size.y);
@@ -3259,7 +3705,11 @@ fn detail(ui: &mut egui::Ui, name: &str, content: impl FnOnce(&mut egui::Ui)) ->
 }
 
 /// The name of the file, and the buttons of the diff at the right. In a narrow center, the buttons have their own lines.
-fn diff_bar(ui: &mut egui::Ui, shown: &ShownDiff<'_>, saved: &mut Persisted) -> DiffTools {
+fn diff_bar(
+    ui: &mut egui::Ui,
+    shown: &ShownDiff<'_>,
+    saved: &mut Persisted,
+) -> DiffTools {
     let from_left = egui::Layout::left_to_right(egui::Align::Center);
     let from_right = egui::Layout::right_to_left(egui::Align::Center);
     let size = egui::vec2(ui.available_width(), theme::ROW_H);
@@ -3273,15 +3723,21 @@ fn diff_bar(ui: &mut egui::Ui, shown: &ShownDiff<'_>, saved: &mut Persisted) -> 
         let ide = ui
             .allocate_ui_with_layout(size, from_right, |right| {
                 let ide = ide_button(right);
-                right.with_layout(from_left, |title| diff_title(title, shown));
+                right.with_layout(from_left, |title| {
+                    diff_title(title, shown)
+                });
                 return ide;
             })
             .inner;
         // A line that is too long moves the start of the diff under the left panel
         let click = ui
-            .allocate_ui_with_layout(size, from_right.with_main_wrap(true), |right| {
-                return diff_tools(right, saved, has_history);
-            })
+            .allocate_ui_with_layout(
+                size,
+                from_right.with_main_wrap(true),
+                |right| {
+                    return diff_tools(right, saved, has_history);
+                },
+            )
             .inner;
         return DiffTools { click, ide };
     }
@@ -3294,7 +3750,9 @@ fn diff_bar(ui: &mut egui::Ui, shown: &ShownDiff<'_>, saved: &mut Persisted) -> 
             let ide = ide_button(right);
             right.add_space(theme::SMALL);
             // The path takes the space that is left
-            right.with_layout(from_left, |title| diff_title(title, shown));
+            right.with_layout(from_left, |title| {
+                diff_title(title, shown)
+            });
             return DiffTools { click, ide };
         })
         .inner;
@@ -3324,15 +3782,15 @@ fn diff_panel(
     // Each file has its own scroll position
     let seen = diff.state.show(ui, |center, text| {
         return center
-            .push_id((&diff.change_set, &diff.file.path), |body| {
-                return text.show(body, &look);
-            })
+            .push_id(
+                (&diff.change_set, &diff.file.path),
+                |body| {
+                    return text.show(body, &look);
+                },
+            )
             .inner;
     });
-    let Seen {
-        line,
-        version: author,
-    } = seen.unwrap_or_default();
+    let Seen { line, version: author } = seen.unwrap_or_default();
     // The tooltip comes after the diff: it has the line that the diff shows in this frame
     let opened = tools
         .ide
@@ -3344,11 +3802,13 @@ fn diff_panel(
 }
 
 /// The name of the file of the diff, with the kind of its change.
-fn diff_title(ui: &mut egui::Ui, shown: &ShownDiff<'_>) {
+fn diff_title(
+    ui: &mut egui::Ui,
+    shown: &ShownDiff<'_>,
+) {
     let file = &shown.diff.file;
     let ChangeLabel { color, icon, name } = change_label(ui.visuals(), file.kind);
-    ui.label(RichText::new(icon).color(color))
-        .on_hover_text(name);
+    ui.label(RichText::new(icon).color(color)).on_hover_text(name);
     if shown.commits > 1 {
         ui.label(RichText::new(commits_text(shown.commits)).weak());
     }
@@ -3356,7 +3816,11 @@ fn diff_title(ui: &mut egui::Ui, shown: &ShownDiff<'_>) {
 }
 
 /// The buttons of a diff, from the right: they have the same height, and a line between two groups.
-fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Option<DiffClick> {
+fn diff_tools(
+    ui: &mut egui::Ui,
+    saved: &mut Persisted,
+    has_history: bool,
+) -> Option<DiffClick> {
     ui.spacing_mut().item_spacing.x = theme::TINY;
     let is_closed = button::icon(ui, icons::CLOSE, false)
         .on_hover_text("Close (Esc)")
@@ -3370,14 +3834,19 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
     if moved.on_hover_text(moved_hint(saved.dims_moved)).clicked() {
         saved.dims_moved = !saved.dims_moved;
     }
-    let toggle = button::icon(ui, icons::WHITESPACE, saved.hides_whitespace);
-    if toggle
-        .on_hover_text(whitespace_hint(saved.hides_whitespace))
-        .clicked()
-    {
+    let toggle = button::icon(
+        ui,
+        icons::WHITESPACE,
+        saved.hides_whitespace,
+    );
+    if toggle.on_hover_text(whitespace_hint(saved.hides_whitespace)).clicked() {
         saved.hides_whitespace = !saved.hides_whitespace;
     }
-    let wrap = button::icon(ui, icons::WRAP, saved.long_lines == LongLines::Wrapped);
+    let wrap = button::icon(
+        ui,
+        icons::WRAP,
+        saved.long_lines == LongLines::Wrapped,
+    );
     if wrap.on_hover_text(wrap_hint(saved.long_lines)).clicked() {
         saved.long_lines = saved.long_lines.toggle();
     }
@@ -3388,7 +3857,11 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
             icons::SPLIT,
             "Split: the old text on the left",
         ),
-        (DiffMode::Unified, icons::UNIFIED, "Unified: one column"),
+        (
+            DiffMode::Unified,
+            icons::UNIFIED,
+            "Unified: one column",
+        ),
     ] {
         let button = button::icon(ui, icon, saved.diff_mode == mode);
         if button.on_hover_text(hint).clicked() {
@@ -3409,10 +3882,18 @@ fn diff_tools(ui: &mut egui::Ui, saved: &mut Persisted, has_history: bool) -> Op
 }
 
 /// The button at the end of a row that discards the changes of its file. It shows only under the pointer.
-fn discard_button(ui: &egui::Ui, row: egui::Rect, path: &RepoFilePath) -> egui::Response {
+fn discard_button(
+    ui: &egui::Ui,
+    row: egui::Rect,
+    path: &RepoFilePath,
+) -> egui::Response {
     let rect = row.with_min_x(row.right() - theme::ROW_H);
     let response = Zone::click(())
-        .interact(ui, rect, ui.scope_id().with(("discard", path)))
+        .interact(
+            ui,
+            rect,
+            ui.scope_id().with(("discard", path)),
+        )
         .hint("Discard the changes")
         .response;
     if !ui.rect_contains_pointer(row) {
@@ -3420,8 +3901,11 @@ fn discard_button(ui: &egui::Ui, row: egui::Rect, path: &RepoFilePath) -> egui::
     }
     let visuals = ui.visuals();
     // A long path goes under the button
-    ui.painter()
-        .rect_filled(rect, theme::RADIUS, visuals.widgets.hovered.weak_bg_fill);
+    ui.painter().rect_filled(
+        rect,
+        theme::RADIUS,
+        visuals.widgets.hovered.weak_bg_fill,
+    );
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -3446,29 +3930,39 @@ fn drop_place(
 }
 
 /// Tells why the list of the projects is empty.
-fn empty_list(ui: &mut egui::Ui, text: &str) {
-    Frame::new()
-        .inner_margin(theme::PANEL_MARGIN)
-        .show(ui, |empty| {
-            empty.label(RichText::new(text).weak());
-        });
+fn empty_list(
+    ui: &mut egui::Ui,
+    text: &str,
+) {
+    Frame::new().inner_margin(theme::PANEL_MARGIN).show(ui, |empty| {
+        empty.label(RichText::new(text).weak());
+    });
 }
 
 /// What the center shows when no repository is ready.
-fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>) {
+fn empty_view(
+    ui: &mut egui::Ui,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) {
     ui.centered_and_justified(|center| match state {
         None | Some(Loaded::Ready(_)) => {
             return center.label(RichText::new(NO_PROJECT).weak());
         }
         Some(Loaded::Error(error)) => {
-            return center.colored_label(center.visuals().error_fg_color, error.to_string());
+            return center.colored_label(
+                center.visuals().error_fg_color,
+                error.to_string(),
+            );
         }
         Some(Loaded::Loading) => return center.spinner(),
     });
 }
 
 /// Shows the button that fetches the remotes, and tells if the user clicks it.
-fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
+fn fetch_button(
+    ui: &mut egui::Ui,
+    is_fetching: bool,
+) -> bool {
     let fetch = WorkButton {
         // The color of the name, on the same background
         color: ui.visuals().selection.stroke.color,
@@ -3477,10 +3971,7 @@ fn fetch_button(ui: &mut egui::Ui, is_fetching: bool) -> bool {
         is_busy: is_fetching,
         text: "fetch",
     };
-    return fetch
-        .show(ui)
-        .on_hover_text("git fetch --all --prune")
-        .clicked();
+    return fetch.show(ui).on_hover_text("git fetch --all --prune").clicked();
 }
 
 /// Shows the files of a change set, and gives the one that the user clicks. Only the visible rows are
@@ -3493,7 +3984,14 @@ fn file_list(
     let files = list.files;
     let mut clicked = None;
     ui.horizontal(|line| {
-        line.label(RichText::new(format!("{} ({})", list.title, files.len())).strong());
+        line.label(
+            RichText::new(format!(
+                "{} ({})",
+                list.title,
+                files.len()
+            ))
+            .strong(),
+        );
         match list.counts.map(|counts| return counts.total(files)) {
             None => {}
             Some(total) => {
@@ -3520,27 +4018,34 @@ fn file_list(
             .id_salt("files")
             .auto_shrink([false, false])
             .max_height(list.max_height)
-            .show_rows(block, theme::ROW_H, files.len(), |rows, range| {
-                let position = open.filter(|_| return list.reveals_open).and_then(|shown| {
-                    return files.iter().position(|file| return file == shown);
-                });
-                match position {
-                    None => {}
-                    Some(row) => graph_view::reveal_row(rows, range.start, row, theme::ROW_H),
-                }
-                for file in files.get(range).unwrap_or_default() {
-                    let shown = file_row(rows, file, open == Some(file), list);
-                    if shown.acted {
-                        clicked = Some(ListClick::Stage(Files::One(file.clone())));
+            .show_rows(
+                block,
+                theme::ROW_H,
+                files.len(),
+                |rows, range| {
+                    let position = open.filter(|_| return list.reveals_open).and_then(|shown| {
+                        return files.iter().position(|file| return file == shown);
+                    });
+                    match position {
+                        None => {}
+                        Some(row) => graph_view::reveal_row(rows, range.start, row, theme::ROW_H),
                     }
-                    if shown.discarded {
-                        clicked = Some(ListClick::Discard(file.clone()));
+                    for file in files.get(range).unwrap_or_default() {
+                        let shown = file_row(rows, file, open == Some(file), list);
+                        if shown.acted {
+                            clicked = Some(ListClick::Stage(Files::One(
+                                file.clone(),
+                            )));
+                        }
+                        if shown.discarded {
+                            clicked = Some(ListClick::Discard(file.clone()));
+                        }
+                        if shown.row.clicked() {
+                            clicked = Some(ListClick::Open(file.clone()));
+                        }
                     }
-                    if shown.row.clicked() {
-                        clicked = Some(ListClick::Open(file.clone()));
-                    }
-                }
-            });
+                },
+            );
     });
     return clicked;
 }
@@ -3575,9 +4080,9 @@ fn file_row(
                 line.add(egui::Label::new(text).extend().selectable(false));
             }
             // With a scroll to the end, the path is not under the numbers
-            let count_w = count
-                .as_ref()
-                .map_or(0.0, |text| return text.size().x + theme::SMALL);
+            let count_w = count.as_ref().map_or(0.0, |text| {
+                return text.size().x + theme::SMALL;
+            });
             line.add_space(count_w);
         })
         .response;
@@ -3591,20 +4096,28 @@ fn file_row(
         ChangeKind::Conflicted { has_marks: true } => marks_left(ui, row.rect, color),
     }
     // The row starts after the button: the later widget takes the click
-    let left = button
-        .as_ref()
-        .map_or_else(|| return row.rect.left(), |shown| return shown.rect.right());
+    let left = button.as_ref().map_or_else(
+        || return row.rect.left(),
+        |shown| return shown.rect.right(),
+    );
     let rect = row.rect.with_max_x(right).with_min_x(left);
     let response = Zone::click(())
         .interact(ui, rect, ui.scope_id().with(&file.path))
         .hint(name)
         .response;
-    let discard = list
-        .has_discard
-        .then(|| return discard_button(ui, rect.with_max_x(ui.clip_rect().right()), &file.path));
+    let discard = list.has_discard.then(|| {
+        return discard_button(
+            ui,
+            rect.with_max_x(ui.clip_rect().right()),
+            &file.path,
+        );
+    });
     let is_discard = discard.as_ref().is_some_and(egui::Response::hovered);
     let visuals = ui.visuals();
-    let tint = match (is_open, response.hovered() || is_discard) {
+    let tint = match (
+        is_open,
+        response.hovered() || is_discard,
+    ) {
         (true, _) => visuals.selection.bg_fill.gamma_multiply(0.5),
         (false, true) => visuals.widgets.hovered.weak_bg_fill,
         (false, false) => Color32::TRANSPARENT,
@@ -3640,7 +4153,10 @@ fn file_text(file: &ChangedFile) -> String {
 
 /// Draws the folder of the project as a link, and gives what the user asks: a click opens the folder
 /// in the file manager, and the menu of a right-click copies its path.
-fn folder_link(ui: &mut egui::Ui, project: &ProjectPath) -> Option<FolderAction> {
+fn folder_link(
+    ui: &mut egui::Ui,
+    project: &ProjectPath,
+) -> Option<FolderAction> {
     let folder = project.to_string();
     let link = Link {
         color: ui.visuals().weak_text_color(),
@@ -3673,7 +4189,10 @@ fn footer_text(snap: &RepoSnapshot) -> String {
         .and_then(git::WorktreeInfo::head_text)
         .unwrap_or("no commit");
     let count = snap.commits.len();
-    let text = format!("{}   ·   {branch}   ·   {count} commits", snap.name);
+    let text = format!(
+        "{}   ·   {branch}   ·   {count} commits",
+        snap.name
+    );
     if snap.truncated {
         return format!("{text} (limited)");
     }
@@ -3681,7 +4200,10 @@ fn footer_text(snap: &RepoSnapshot) -> String {
 }
 
 /// Tells if the snapshot still has these changes.
-fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
+fn has_changes(
+    snap: &RepoSnapshot,
+    change_set: &ChangeSet,
+) -> bool {
     match change_set {
         ChangeSet::Commit(oid) => {
             return snap.index.contains_key(oid) || stash_of(snap, *oid).is_some();
@@ -3696,12 +4218,8 @@ fn has_changes(snap: &RepoSnapshot, change_set: &ChangeSet) -> bool {
             return worktree.is_some_and(|found| {
                 let changes = &found.changes;
                 return match change_set {
-                    ChangeSet::Commit(_) | ChangeSet::Commits(_) | ChangeSet::Worktree(_) => {
-                        found.has_row()
-                    }
-                    ChangeSet::Staged(_) | ChangeSet::Unstaged(_) => {
-                        !changes.of(change_set).is_empty()
-                    }
+                    ChangeSet::Commit(_) | ChangeSet::Commits(_) | ChangeSet::Worktree(_) => found.has_row(),
+                    ChangeSet::Staged(_) | ChangeSet::Unstaged(_) => !changes.of(change_set).is_empty(),
                 };
             });
         }
@@ -3717,7 +4235,10 @@ const fn history_hint(is_open: bool) -> &'static str {
 }
 
 /// Shows the history of the file when it is open, and gives the version that the user clicks.
-fn history_panel(ui: &mut egui::Ui, shown: &ShownDiff<'_>) -> Option<Version> {
+fn history_panel(
+    ui: &mut egui::Ui,
+    shown: &ShownDiff<'_>,
+) -> Option<Version> {
     let history = shown.history.or_none()?;
     let version = history.show(ui, shown.snap, &shown.diff.change_set);
     theme::separator(ui);
@@ -3726,7 +4247,10 @@ fn history_panel(ui: &mut egui::Ui, shown: &ShownDiff<'_>) -> Option<Version> {
 
 /// Where the history of the file of a diff starts: the commit of the diff, or the last one of the worktree. None in
 /// a repository without a commit.
-fn history_start(snap: &RepoSnapshot, diff: &OpenDiff) -> Option<HistoryStart> {
+fn history_start(
+    snap: &RepoSnapshot,
+    diff: &OpenDiff,
+) -> Option<HistoryStart> {
     let path = &diff.file.path;
     match &diff.change_set {
         ChangeSet::Commit(commit) => {
@@ -3769,13 +4293,15 @@ fn ide_hint(line: Option<LineNumber>) -> String {
 /// Tells if the user closes the diff or the search with the keyboard. Call it before the panels: with an open menu,
 /// `Esc` closes only the menu.
 fn is_escaped(ctx: &egui::Context) -> bool {
-    return !egui::Popup::is_any_open(ctx)
-        && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
+    return !egui::Popup::is_any_open(ctx) && ctx.input(|input| return input.key_pressed(egui::Key::Escape));
 }
 
 /// Draws the last `git` command of the project from the right, and tells if the user copies it. The full command is
 /// in the tooltip.
-fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
+fn last_command(
+    ui: &mut egui::Ui,
+    commands: &[GitCommand],
+) -> bool {
     let last = match commands.last() {
         None => return false,
         Some(last) => last,
@@ -3798,12 +4324,19 @@ fn last_command(ui: &mut egui::Ui, commands: &[GitCommand]) -> bool {
             .collect(),
         shown: &shown,
     };
-    return button::copy(ui, &text, || return copied_commands(commands)).clicked();
+    return button::copy(ui, &text, || {
+        return copied_commands(commands);
+    })
+    .clicked();
 }
 
 /// The most height of a list of a worktree, from the space that is left: a list with another one under it takes half of
 /// the space at most.
-fn list_height(ui: &egui::Ui, files: usize, is_last: bool) -> f32 {
+fn list_height(
+    ui: &egui::Ui,
+    files: usize,
+    is_last: bool,
+) -> f32 {
     let space = ui.available_height().max(0.0);
     let title_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 2.0;
     if is_last {
@@ -3816,36 +4349,47 @@ fn list_height(ui: &egui::Ui, files: usize, is_last: bool) -> f32 {
 }
 
 /// The ids and the summaries of the marked commits, on some lines at most: a longer list scrolls.
-fn marked_titles(ui: &mut egui::Ui, snap: &RepoSnapshot, marked: &[Oid]) {
+fn marked_titles(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    marked: &[Oid],
+) {
     ui.scope(|block| {
         block.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical()
             .id_salt("marked")
             .auto_shrink([false, true])
             .max_height(MARKED_ROWS * theme::ROW_H)
-            .show_rows(block, theme::ROW_H, marked.len(), |rows, range| {
-                rows.spacing_mut().interact_size.y = theme::ROW_H;
-                for commit in marked
-                    .get(range)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|oid| return snap.commit(*oid))
-                {
-                    rows.horizontal(|line| {
-                        line.label(RichText::new(commit.short.as_str()).monospace().weak());
-                        line.add(egui::Label::new(&commit.summary).truncate());
-                    });
-                }
-            });
+            .show_rows(
+                block,
+                theme::ROW_H,
+                marked.len(),
+                |rows, range| {
+                    rows.spacing_mut().interact_size.y = theme::ROW_H;
+                    for commit in marked
+                        .get(range)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|oid| return snap.commit(*oid))
+                    {
+                        rows.horizontal(|line| {
+                            line.label(RichText::new(commit.short.as_str()).monospace().weak());
+                            line.add(egui::Label::new(&commit.summary).truncate());
+                        });
+                    }
+                },
+            );
     });
 }
 
 /// Tells, on the right of the row, that the file still has the marks of a conflict. A long path moves it.
-fn marks_left(ui: &egui::Ui, row: egui::Rect, color: Color32) {
+fn marks_left(
+    ui: &egui::Ui,
+    row: egui::Rect,
+    color: Color32,
+) {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let text = ui
-        .painter()
-        .layout_no_wrap("marks left".to_owned(), font, color);
+    let text = ui.painter().layout_no_wrap("marks left".to_owned(), font, color);
     let end = ui.clip_rect().right() - theme::SMALL - text.size().x;
     let left = end.max(row.right() + theme::MEDIUM);
     let top = row.center().y - text.size().y / 2.0;
@@ -3867,10 +4411,22 @@ fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
         return None;
     }
     let keys = [
-        (egui::Key::ArrowDown, Navigation::Row(Step::Forward)),
-        (egui::Key::ArrowLeft, Navigation::File(Step::Back)),
-        (egui::Key::ArrowRight, Navigation::File(Step::Forward)),
-        (egui::Key::ArrowUp, Navigation::Row(Step::Back)),
+        (
+            egui::Key::ArrowDown,
+            Navigation::Row(Step::Forward),
+        ),
+        (
+            egui::Key::ArrowLeft,
+            Navigation::File(Step::Back),
+        ),
+        (
+            egui::Key::ArrowRight,
+            Navigation::File(Step::Forward),
+        ),
+        (
+            egui::Key::ArrowUp,
+            Navigation::Row(Step::Back),
+        ),
         (egui::Key::Enter, Navigation::Toggle),
     ];
     return ctx.input_mut(|input| {
@@ -3883,9 +4439,12 @@ fn navigation_key(ctx: &egui::Context) -> Option<Navigation> {
 
 /// The position of the file before or after the `current` file. Without a current file, the first
 /// step forward gives the first file. The list does not go round.
-fn neighbor_file(files: &[ListedFile], current: Option<&ListedFile>, step: Step) -> Option<usize> {
-    let position =
-        current.and_then(|file| return files.iter().position(|found| return found == file));
+fn neighbor_file(
+    files: &[ListedFile],
+    current: Option<&ListedFile>,
+    step: Step,
+) -> Option<usize> {
+    let position = current.and_then(|file| return files.iter().position(|found| return found == file));
     match (position, step) {
         (None, Step::Back) => return None,
         (None, Step::Forward) => return (!files.is_empty()).then_some(0),
@@ -3897,7 +4456,11 @@ fn neighbor_file(files: &[ListedFile], current: Option<&ListedFile>, step: Step)
 }
 
 /// The row before or after the selection. Without a selection, a step gives the first row. The rows do not go round.
-fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Option<NextRow> {
+fn next_row(
+    snap: &RepoSnapshot,
+    selected: Option<&ChangeSet>,
+    step: Step,
+) -> Option<NextRow> {
     let current = selected.and_then(|change_set| return row_of(snap, change_set));
     let row = match (current, step) {
         (None, _) => 0,
@@ -3925,14 +4488,20 @@ fn next_row(snap: &RepoSnapshot, selected: Option<&ChangeSet>, step: Step) -> Op
 
 /// Opens a folder or a page in the program that the system has for it, without waiting for it. Gives the
 /// report of an error.
-fn open_outside<T>(target: T, kind: &str) -> Option<Report>
+fn open_outside<T>(
+    target: T,
+    kind: &str,
+) -> Option<Report>
 where
     T: AsRef<OsStr>,
 {
     match open::that_detached(&target) {
         Err(error) => {
             let text = format!("Cannot open the {kind}: {error}");
-            console::error(&format!("{text} ({})", target.as_ref().display()));
+            console::error(&format!(
+                "{text} ({})",
+                target.as_ref().display()
+            ));
             return Some(Report::failed(text));
         }
         Ok(()) => return None,
@@ -3948,7 +4517,10 @@ fn opened(click: ListClick) -> Option<ChangedFile> {
 }
 
 /// The tooltip of a parent: the first parent of a merge is the branch that it goes on.
-fn parent_hint(rank: usize, count: usize) -> String {
+fn parent_hint(
+    rank: usize,
+    count: usize,
+) -> String {
     match (count, rank) {
         (0 | 1, _) => return "Parent".to_owned(),
         (_, 0) => return "First parent".to_owned(),
@@ -3957,11 +4529,14 @@ fn parent_hint(rank: usize, count: usize) -> String {
 }
 
 /// The path of a file: its name stands out from its folder.
-fn path_text(ui: &egui::Ui, file: &ChangedFile) -> LayoutJob {
+fn path_text(
+    ui: &egui::Ui,
+    file: &ChangedFile,
+) -> LayoutJob {
     let text = file_text(file);
-    let name_at = text
-        .rfind('/')
-        .map_or(0, |slash| return slash.saturating_add(1));
+    let name_at = text.rfind('/').map_or(0, |slash| {
+        return slash.saturating_add(1);
+    });
     let (folder, name) = text.split_at_checked(name_at).unwrap_or(("", &text));
     let mut job = LayoutJob::default();
     let visuals = ui.visuals();
@@ -3969,16 +4544,26 @@ fn path_text(ui: &egui::Ui, file: &ChangedFile) -> LayoutJob {
         (folder, visuals.weak_text_color()),
         (name, visuals.strong_text_color()),
     ] {
-        let format = TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), color);
+        let format = TextFormat::simple(
+            egui::TextStyle::Body.resolve(ui.style()),
+            color,
+        );
         job.append(part, 0.0, format);
     }
     return job;
 }
 
 /// The name of a person on the left, and the date on the right.
-fn person_and_date(ui: &mut egui::Ui, person: &Person, seconds: i64) {
+fn person_and_date(
+    ui: &mut egui::Ui,
+    person: &Person,
+    seconds: i64,
+) {
     let layout = egui::Layout::right_to_left(egui::Align::Center);
-    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let size = egui::vec2(
+        ui.available_width(),
+        ui.spacing().interact_size.y,
+    );
     ui.allocate_ui_with_layout(size, layout, |right| {
         right.label(RichText::new(date_text(seconds)).weak());
         let left = egui::Layout::left_to_right(egui::Align::Center);
@@ -3987,7 +4572,10 @@ fn person_and_date(ui: &mut egui::Ui, person: &Person, seconds: i64) {
 }
 
 /// The name of a person. Its email is on the name.
-fn person_name(ui: &mut egui::Ui, person: &Person) {
+fn person_name(
+    ui: &mut egui::Ui,
+    person: &Person,
+) {
     ui.add(egui::Label::new(&person.name).truncate())
         .on_hover_text(person_text(person));
 }
@@ -4018,7 +4606,10 @@ fn project_body(
         }
         Some(Loaded::Error(error)) => {
             return sidebar::section(ui, |part| {
-                part.colored_label(part.visuals().error_fg_color, error.to_string());
+                part.colored_label(
+                    part.visuals().error_fg_color,
+                    error.to_string(),
+                );
                 return part
                     .add(button::normal("Retry"))
                     .clicked()
@@ -4045,16 +4636,20 @@ fn project_buttons(
         .and_then(Loaded::ready)
         .map(|snap| return &snap.settings.remotes);
     let has_remote = remotes.is_some_and(|names| return !names.is_empty());
-    let fetch =
-        (has_remote && fetch_button(line, is_fetching)).then(|| return ProjectAction::Fetch);
+    let fetch = (has_remote && fetch_button(line, is_fetching)).then(|| return ProjectAction::Fetch);
     let has_no_origin = remotes.is_some_and(|names| {
         return !names.iter().any(RemoteName::is_origin);
     });
-    let add =
-        (has_no_origin && button::word(line, "add origin", "Give the URL of origin")).then(|| {
-            let topic = Topic::Setting(Field::Origin);
-            return ProjectAction::Open(topic);
-        });
+    let add = (has_no_origin
+        && button::word(
+            line,
+            "add origin",
+            "Give the URL of origin",
+        ))
+    .then(|| {
+        let topic = Topic::Setting(Field::Origin);
+        return ProjectAction::Open(topic);
+    });
     let hint = "Hide the project: \"show\", at the end of the list, brings it back";
     let hide = (is_pointed && button::word(line, "hide", hint)).then(|| return ProjectAction::Hide);
     return fetch.or(add).or(hide);
@@ -4069,21 +4664,29 @@ fn project_card(
     is_fetching: bool,
     query: Option<&Query>,
 ) -> ProjectCard {
-    let shown = Frame::new()
-        .fill(ui.visuals().window_fill)
-        .show(ui, |card| {
-            card.spacing_mut().item_spacing.y = 0.0;
-            let title = project_title(card, project, state, true, is_fetching, query);
-            return ProjectCard {
-                action: project_body(card, state, pulls).or(title),
-                drop_place: drop_place(card, state),
-            };
-        });
+    let shown = Frame::new().fill(ui.visuals().window_fill).show(ui, |card| {
+        card.spacing_mut().item_spacing.y = 0.0;
+        let title = project_title(
+            card,
+            project,
+            state,
+            true,
+            is_fetching,
+            query,
+        );
+        return ProjectCard {
+            action: project_body(card, state, pulls).or(title),
+            drop_place: drop_place(card, state),
+        };
+    });
     // No line on the sides: the card touches them
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
     let rect = shown.response.rect;
-    ui.painter()
-        .hline(rect.x_range(), rect.bottom() - 0.5, stroke);
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        stroke,
+    );
     return shown.inner;
 }
 
@@ -4120,7 +4723,13 @@ fn project_header(
     let touched = zone.button(ui, size, id, button);
     let rect = touched.response.rect;
     let letters = sidebar::letters_middle(ui, font, rect.center().y);
-    touched.show_grip(ui, egui::pos2(rect.left() + sidebar::TITLE_LEFT, letters));
+    touched.show_grip(
+        ui,
+        egui::pos2(
+            rect.left() + sidebar::TITLE_LEFT,
+            letters,
+        ),
+    );
     project_order::start(&touched, &title, project);
     return touched.hint(project.to_string()).action;
 }
@@ -4138,10 +4747,12 @@ fn project_title(
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
     // During a drag, a title is only a place for the drop
-    let is_pointed =
-        ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
-    ui.painter()
-        .rect_filled(rect, 0, title_fill(ui.visuals(), is_active, is_pointed));
+    let is_pointed = ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
+    ui.painter().rect_filled(
+        rect,
+        0,
+        title_fill(ui.visuals(), is_active, is_pointed),
+    );
     // From the right: the name takes the width that the buttons leave
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     let action = ui
@@ -4151,7 +4762,13 @@ fn project_title(
                 line.add_space(word_w);
                 return project_header(line, project, state, is_active, query);
             }
-            let button = project_buttons(line, state, is_active, is_fetching, is_pointed);
+            let button = project_buttons(
+                line,
+                state,
+                is_active,
+                is_fetching,
+                is_pointed,
+            );
             return project_header(line, project, state, is_active, query).or(button);
         })
         .inner;
@@ -4162,10 +4779,19 @@ fn project_title(
 }
 
 /// Draws the numbers of a file, `end` before the right side of the list. A long path goes under them.
-fn row_count(ui: &egui::Ui, row: Rangef, end: f32, text: Arc<Galley>, tint: Color32) {
+fn row_count(
+    ui: &egui::Ui,
+    row: Rangef,
+    end: f32,
+    text: Arc<Galley>,
+    tint: Color32,
+) {
     let right = ui.clip_rect().right() - end;
     // The path does not show again between the numbers and the side, or the button
-    let columns = Rangef::new(right - text.size().x - theme::SMALL, right + theme::SMALL);
+    let columns = Rangef::new(
+        right - text.size().x - theme::SMALL,
+        right + theme::SMALL,
+    );
     let rect = egui::Rect::from_x_y_ranges(columns, row);
     for color in [ui.visuals().panel_fill, tint] {
         ui.painter().rect_filled(rect, 0.0, color);
@@ -4180,21 +4806,22 @@ fn row_count(ui: &egui::Ui, row: Rangef, end: f32, text: Arc<Galley>, tint: Colo
 fn row_masks(snap: &RepoSnapshot) -> Vec<u64> {
     let active = active_commits(snap);
     let commits = snap.commits.iter().map(|commit| {
-        let color = snap
-            .color(commit)
-            .map_or(0, |found| return git::mask_bit(found.get()));
+        let color = snap.color(commit).map_or(0, |found| {
+            return git::mask_bit(found.get());
+        });
         if active.contains(&commit.oid) {
             return color | ACTIVE;
         }
         return color;
     });
-    return iter::repeat_n(0, snap.uncommitted.len())
-        .chain(commits)
-        .collect();
+    return iter::repeat_n(0, snap.uncommitted.len()).chain(commits).collect();
 }
 
 /// The row of the graph of a selection.
-fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<RowIndex> {
+fn row_of(
+    snap: &RepoSnapshot,
+    change_set: &ChangeSet,
+) -> Option<RowIndex> {
     match change_set {
         ChangeSet::Commit(oid) => return snap.graph_row(*oid),
         ChangeSet::Commits(range) => return snap.graph_row(range.newest),
@@ -4215,7 +4842,10 @@ fn row_of(snap: &RepoSnapshot, change_set: &ChangeSet) -> Option<RowIndex> {
 
 /// Tells if the details of the selection show the file list of a diff: a diff of a staged or an
 /// unstaged file belongs to the changes of its worktree.
-fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
+fn shows_diff(
+    selected: Option<&ChangeSet>,
+    change_set: &ChangeSet,
+) -> bool {
     match (selected, change_set) {
         (Some(ChangeSet::Worktree(folder)), ChangeSet::Staged(_) | ChangeSet::Unstaged(_)) => {
             return change_set.worktree() == Some(folder);
@@ -4226,7 +4856,10 @@ fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
 }
 
 /// The stash that a commit id is. The graph does not show the stashes.
-fn stash_of(snap: &RepoSnapshot, oid: Oid) -> Option<&Stash> {
+fn stash_of(
+    snap: &RepoSnapshot,
+    oid: Oid,
+) -> Option<&Stash> {
     return snap.stashes.iter().find(|stash| return stash.oid == oid);
 }
 
@@ -4243,7 +4876,11 @@ fn title_color(
 }
 
 /// The background of the title of a project, also under its buttons.
-const fn title_fill(visuals: &egui::Visuals, is_active: bool, is_pointed: bool) -> Color32 {
+const fn title_fill(
+    visuals: &egui::Visuals,
+    is_active: bool,
+    is_pointed: bool,
+) -> Color32 {
     if is_active {
         return visuals.selection.bg_fill;
     }
@@ -4275,8 +4912,7 @@ fn uncommitted_rows<'snap>(
                 .find(|item| return item.worktree == Some(uncommitted.worktree))
                 .or_none()?;
             return Some(graph_view::UncommittedRow {
-                color: sidebar::tip_color(visuals, snap, item.tip)
-                    .unwrap_or_else(|| return visuals.weak_text_color()),
+                color: sidebar::tip_color(visuals, snap, item.tip).unwrap_or_else(|| return visuals.weak_text_color()),
                 count: worktree.changes.count(),
                 folder: &worktree.path,
                 line_end: uncommitted.line_end,
@@ -4341,7 +4977,11 @@ fn worktree_item<'snap>(
 }
 
 /// The names of the worktrees whose HEAD contains the commit.
-fn worktree_names(ui: &mut egui::Ui, snap: &RepoSnapshot, commit: &CommitRow) {
+fn worktree_names(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    commit: &CommitRow,
+) {
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         if commit.wt_mask & git::mask_bit(position) != 0 {
             let color = snap
@@ -4360,10 +5000,7 @@ fn worktree_of<'snap>(
     snap: &'snap RepoSnapshot,
     folder: &WorktreePath,
 ) -> Option<&'snap WorktreeInfo> {
-    return snap
-        .worktrees
-        .iter()
-        .find(|worktree| return worktree.path == *folder);
+    return snap.worktrees.iter().find(|worktree| return worktree.path == *folder);
 }
 
 /// The tooltip of the button of the long lines.
@@ -4448,15 +5085,25 @@ mod tests {
     impl eframe::Storage for SavedText {
         fn flush(&mut self) {}
 
-        fn get_string(&self, _: &str) -> Option<String> {
+        fn get_string(
+            &self,
+            _: &str,
+        ) -> Option<String> {
             return self.0.clone();
         }
 
-        fn remove_string(&mut self, _: &str) {
+        fn remove_string(
+            &mut self,
+            _: &str,
+        ) {
             self.0 = None;
         }
 
-        fn set_string(&mut self, _: &str, value: String) {
+        fn set_string(
+            &mut self,
+            _: &str,
+            value: String,
+        ) {
             self.0 = Some(value);
         }
     }
@@ -4475,24 +5122,37 @@ mod tests {
         };
         let mut app = empty_app();
         app.selected = Some(ChangeSet::Commit(old));
-        app.edit = Some(MessageEdit::new(snap.commit(old).unwrap()));
+        app.edit = Some(MessageEdit::new(
+            snap.commit(old).unwrap(),
+        ));
         app.finish_edit(&order, None);
-        assert!(app.edit.is_some(), "the text stays after a refusal");
+        assert!(
+            app.edit.is_some(),
+            "the text stays after a refusal"
+        );
         app.finish_edit(&order, Some(new_tip));
         assert!(app.edit.is_none());
-        let follow = Follow {
-            depth: 0,
-            new_tip,
-            old,
-        };
+        let follow = Follow { depth: 0, new_tip, old };
         app.follow = Some(follow);
-        app.follow_rewritten(&empty_snapshot(&ProjectPath::new("/project")));
-        assert_eq!(app.follow, Some(follow), "not loaded yet");
+        app.follow_rewritten(&empty_snapshot(&ProjectPath::new(
+            "/project",
+        )));
+        assert_eq!(
+            app.follow,
+            Some(follow),
+            "not loaded yet"
+        );
         app.follow_rewritten(&snap);
-        assert_eq!(app.selected, Some(ChangeSet::Commit(new_tip)));
+        assert_eq!(
+            app.selected,
+            Some(ChangeSet::Commit(new_tip))
+        );
         app.follow = Some(follow);
         app.follow_rewritten(&snap);
-        assert_eq!(app.follow, None, "the user selected another commit");
+        assert_eq!(
+            app.follow, None,
+            "the user selected another commit"
+        );
     }
 
     #[test]
@@ -4515,7 +5175,12 @@ mod tests {
         let refused = Err(rebase::Refusal::Stopped(stop).into());
         receive(
             &mut window,
-            Response::Picked(project.clone(), pick.commits.clone(), branch, refused),
+            Response::Picked(
+                project.clone(),
+                pick.commits.clone(),
+                branch,
+                refused,
+            ),
         );
         assert!(window.has_text("Commit 2 of 3: Count the items"));
         assert!(window.has_text("3 commits onto shop-cart"));
@@ -4534,14 +5199,21 @@ mod tests {
         );
         let mut snap = rebase_snapshot(true);
         snap.worktrees[1].progress = Some(picking);
-        receive(&mut window, Response::Loaded(project, snap));
+        receive(
+            &mut window,
+            Response::Loaded(project, snap),
+        );
         for text in [
             "Cherry-pick in progress",
             "onto",
             "Commit 2 of 3:",
             "Cherry-pick in progress (2 / 3)",
         ] {
-            assert!(window.has_text(text), "{text}: {:#?}", window.painted());
+            assert!(
+                window.has_text(text),
+                "{text}: {:#?}",
+                window.painted()
+            );
         }
         window.click_text("Abort");
         assert!(window.has_text("The branch goes back to its last commit before the cherry-pick."));
@@ -4554,7 +5226,11 @@ mod tests {
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
-        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.toggle_diff(
+            &project,
+            change_set.clone(),
+            file.clone(),
+        );
         app.receive_diff(
             &project,
             &change_set,
@@ -4568,7 +5244,10 @@ mod tests {
                 .as_ref()
                 .is_some_and(|diff| return matches!(diff.state, Loaded::Loading));
         };
-        assert!(is_loading(&app), "the diff of another file is ignored");
+        assert!(
+            is_loading(&app),
+            "the diff of another file is ignored"
+        );
         app.receive_diff(
             &project,
             &change_set,
@@ -4586,7 +5265,10 @@ mod tests {
         let project = ProjectPath::new("/project");
         let [shown, other] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let mut snap = empty_snapshot(&project);
-        snap.index = HashMap::from([(shown, CommitIndex::new(0)), (other, CommitIndex::new(1))]);
+        snap.index = HashMap::from([
+            (shown, CommitIndex::new(0)),
+            (other, CommitIndex::new(1)),
+        ]);
         let mut app = empty_app();
         let open_path = |shown_app: &GitkreeApp| {
             return shown_app
@@ -4595,21 +5277,37 @@ mod tests {
                 .map(|diff| return (diff.file.path.clone(), diff.shown));
         };
         app.selected = Some(ChangeSet::Commit(shown));
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
+        app.toggle_diff(
+            &project,
+            ChangeSet::Commit(shown),
+            changed_file("a"),
+        );
+        app.toggle_diff(
+            &project,
+            ChangeSet::Commit(shown),
+            changed_file("b"),
+        );
         app.close_old_diff(Some(&snap));
         assert_eq!(
             open_path(&app),
             Some((RepoFilePath::new("b"), true)),
             "another file"
         );
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("b"));
+        app.toggle_diff(
+            &project,
+            ChangeSet::Commit(shown),
+            changed_file("b"),
+        );
         assert_eq!(
             open_path(&app),
             Some((RepoFilePath::new("b"), false)),
             "a second click hides the diff, the file stays selected"
         );
-        app.toggle_diff(&project, ChangeSet::Commit(shown), changed_file("a"));
+        app.toggle_diff(
+            &project,
+            ChangeSet::Commit(shown),
+            changed_file("a"),
+        );
         app.selected = Some(ChangeSet::Commit(other));
         app.close_old_diff(Some(&snap));
         assert_eq!(open_path(&app), None, "another commit");
@@ -4625,7 +5323,11 @@ mod tests {
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
-        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.toggle_diff(
+            &project,
+            change_set.clone(),
+            file.clone(),
+        );
         app.receive_diff(
             &project,
             &change_set,
@@ -4637,12 +5339,18 @@ mod tests {
         app.saved.shows_file = true;
         app.follow_view();
         let state = |shown_app: &GitkreeApp| {
-            return shown_app
-                .diff
-                .as_ref()
-                .map(|diff| return (diff.view, matches!(diff.state, Loaded::Loading)));
+            return shown_app.diff.as_ref().map(|diff| {
+                return (
+                    diff.view,
+                    matches!(diff.state, Loaded::Loading),
+                );
+            });
         };
-        assert_eq!(state(&app), Some((NEW_VIEW, true)), "asked again");
+        assert_eq!(
+            state(&app),
+            Some((NEW_VIEW, true)),
+            "asked again"
+        );
         app.receive_diff(
             &project,
             &change_set,
@@ -4667,7 +5375,10 @@ mod tests {
 
     #[test]
     fn a_double_click_switches_only_in_the_sidebar() {
-        for (place, is_switch) in [("the sidebar", true), ("the graph", false)] {
+        for (place, is_switch) in [
+            ("the sidebar", true),
+            ("the graph", false),
+        ] {
             // A new window: more clicks in the same one are a triple click
             let mut window = window(shop_app(|_| {}));
             // The sidebar is painted first, and the graph last: the details also show the branch
@@ -4689,13 +5400,23 @@ mod tests {
         let mut window = window(shop_app(|_| {}));
         let project = ProjectPath::new(SHOP);
         window.state_mut().data.fetching = vec![project.clone()];
-        window.drag(window.center("new"), egui::pos2(600.0, 300.0));
+        window.drag(
+            window.center("new"),
+            egui::pos2(600.0, 300.0),
+        );
         let target = window.center("delete branch");
         window.move_to(target);
         window.release(target);
         let app = &window.state().data;
-        assert!(matches!(app.dialog, Some(Dialog::DeleteOnRemote(_))));
-        assert_eq!(app.fetching, [project.clone(), project], "its plan waits");
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::DeleteOnRemote(_))
+        ));
+        assert_eq!(
+            app.fetching,
+            [project.clone(), project],
+            "its plan waits"
+        );
     }
 
     #[test]
@@ -4708,7 +5429,11 @@ mod tests {
                 trigger,
                 refused,
             ));
-            assert_eq!(app.notifications.texts().len(), reports, "{trigger:?}");
+            assert_eq!(
+                app.notifications.texts().len(),
+                reports,
+                "{trigger:?}"
+            );
         }
     }
 
@@ -4722,12 +5447,19 @@ mod tests {
             ChangeSet::Staged(project.main_worktree()),
         ];
         for (row, change_set) in expected.into_iter().enumerate() {
-            let mut window = paint(egui::vec2(380.0, 700.0), empty_app(), |ui, app| {
-                app.worktree_details(ui, &snap, &project.main_worktree());
-            });
+            let mut window = paint(
+                egui::vec2(380.0, 700.0),
+                empty_app(),
+                |ui, app| {
+                    app.worktree_details(ui, &snap, &project.main_worktree());
+                },
+            );
             window.click_at(window.rects("cart")[row].center());
             let diff = window.state().data.diff.as_ref();
-            assert_eq!(diff.map(|open| return &open.change_set), Some(&change_set));
+            assert_eq!(
+                diff.map(|open| return &open.change_set),
+                Some(&change_set)
+            );
         }
     }
 
@@ -4740,18 +5472,26 @@ mod tests {
                 unstaged: vec![changed_file("cart.rs")],
             };
         }));
-        window.state_mut().data.selected = Some(ChangeSet::Worktree(project.main_worktree()));
+        window.state_mut().data.selected = Some(ChangeSet::Worktree(
+            project.main_worktree(),
+        ));
         window.run_steps(2);
         assert!(!window.has_text(icons::DISCARD));
         let staged = window.center("staged.rs");
         window.move_to(staged);
-        assert!(!window.has_text(icons::DISCARD), "unstage it first");
+        assert!(
+            !window.has_text(icons::DISCARD),
+            "unstage it first"
+        );
         let row = window.center("cart.rs");
         window.move_to(row);
         let button = window.center(icons::DISCARD);
         window.click_at(button);
         let dialog = window.state().data.dialog.as_ref();
-        assert!(matches!(dialog, Some(Dialog::Discard(_))));
+        assert!(matches!(
+            dialog,
+            Some(Dialog::Discard(_))
+        ));
         assert!(window.has_text("cart.rs goes back to the last commit."));
     }
 
@@ -4763,33 +5503,42 @@ mod tests {
         );
         let mut app = empty_app();
         app.request_files(&ProjectPath::new(&project), range);
-        app.receive_files(&ProjectPath::new(&project), range, Ok(Vec::new()));
+        app.receive_files(
+            &ProjectPath::new(&project),
+            range,
+            Ok(Vec::new()),
+        );
         app.receive_snapshot(
             &ProjectPath::new(&project),
             empty_snapshot(&ProjectPath::new(&project)),
         );
-        assert!(app.files.is_some(), "the files of a commit do not change");
+        assert!(
+            app.files.is_some(),
+            "the files of a commit do not change"
+        );
         app.files = None;
         app.request_files(&ProjectPath::new(&project), range);
         app.receive_files(
             &ProjectPath::new(&project),
             range,
-            Err(FilesError::ReadParent(git2::Error::from_str("no parent"))),
+            Err(FilesError::ReadParent(
+                git2::Error::from_str("no parent"),
+            )),
         );
         app.receive_snapshot(
             &ProjectPath::new(&project),
             empty_snapshot(&ProjectPath::new(&project)),
         );
-        assert!(app.files.is_none(), "the error is cleared");
+        assert!(
+            app.files.is_none(),
+            "the error is cleared"
+        );
     }
 
     #[test]
     fn a_force_push_opens_its_dialog_also_during_a_fetch() {
         let mut window = window(shop_app(|snap| {
-            snap.items[0].divergence = Some(Divergence {
-                ahead: 2,
-                behind: 5,
-            });
+            snap.items[0].divergence = Some(Divergence { ahead: 2, behind: 5 });
             snap.items[0].is_rewritten = true;
         }));
         let ahead = format!("{} 2", icons::AHEAD);
@@ -4798,7 +5547,10 @@ mod tests {
         window.move_to(arrow);
         assert!(window.has_text(&format!("force push… {ahead}")));
         window.click_at(arrow);
-        assert!(matches!(window.state().data.dialog, Some(Dialog::Push(_))));
+        assert!(matches!(
+            window.state().data.dialog,
+            Some(Dialog::Push(_))
+        ));
     }
 
     #[test]
@@ -4807,7 +5559,11 @@ mod tests {
         let change_set = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         let mut app = empty_app();
         let file = changed_file("a");
-        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.toggle_diff(
+            &project,
+            change_set.clone(),
+            file.clone(),
+        );
         app.receive_diff(
             &project,
             &change_set,
@@ -4827,7 +5583,11 @@ mod tests {
         let change_set = ChangeSet::Unstaged(project.main_worktree());
         let mut app = empty_app();
         let file = changed_file("a");
-        app.toggle_diff(&project, change_set.clone(), file.clone());
+        app.toggle_diff(
+            &project,
+            change_set.clone(),
+            file.clone(),
+        );
         app.receive_diff(
             &project,
             &change_set,
@@ -4836,12 +5596,21 @@ mod tests {
             Ok(FileDiff::Binary),
         );
         app.hide_diff();
-        app.navigate(&changed_snapshot(&project, vec![file]), Navigation::Toggle);
-        let state = app
-            .diff
-            .as_ref()
-            .map(|diff| return (diff.shown, matches!(diff.state, Loaded::Loading)));
-        assert_eq!(state, Some((true, true)), "the file can change on the disk");
+        app.navigate(
+            &changed_snapshot(&project, vec![file]),
+            Navigation::Toggle,
+        );
+        let state = app.diff.as_ref().map(|diff| {
+            return (
+                diff.shown,
+                matches!(diff.state, Loaded::Loading),
+            );
+        });
+        assert_eq!(
+            state,
+            Some((true, true)),
+            "the file can change on the disk"
+        );
     }
 
     #[test]
@@ -4864,10 +5633,15 @@ mod tests {
     fn a_project_is_loading_after_a_retry() {
         let project = ProjectPath::new("/project");
         let mut app = empty_app();
-        app.projects
-            .receive(project.clone(), Err(LoadError::NoMainWorktree));
+        app.projects.receive(
+            project.clone(),
+            Err(LoadError::NoMainWorktree),
+        );
         app.retry(project.clone());
-        assert!(matches!(app.projects.get(&project), Some(Loaded::Loading)));
+        assert!(matches!(
+            app.projects.get(&project),
+            Some(Loaded::Loading)
+        ));
         assert!(is_answered(&app, |response| {
             return matches!(response, Response::Failed(path, _) if *path == project);
         }));
@@ -4877,12 +5651,23 @@ mod tests {
     fn a_project_removed_during_its_load_does_not_come_back() {
         let project = ProjectPath::new("/project");
         let mut app = empty_app();
-        let failed = || return Response::Failed(project.clone(), LoadError::NoMainWorktree);
+        let failed = || {
+            return Response::Failed(
+                project.clone(),
+                LoadError::NoMainWorktree,
+            );
+        };
         app.receive(failed());
-        assert!(app.projects.get(&project).is_none(), "not in the list");
+        assert!(
+            app.projects.get(&project).is_none(),
+            "not in the list"
+        );
         app.saved.projects.push(project.clone());
         app.receive(failed());
-        assert!(matches!(app.projects.get(&project), Some(Loaded::Error(_))));
+        assert!(matches!(
+            app.projects.get(&project),
+            Some(Loaded::Error(_))
+        ));
     }
 
     #[test]
@@ -4895,23 +5680,37 @@ mod tests {
         app.request_load(project.clone());
         let mut window = window(app);
         assert!(window.has_text("Loading…"));
-        assert_eq!(spinners(&window), 2, "in the sidebar and in the center");
-        let failed = Response::Failed(project.clone(), LoadError::NoMainWorktree);
+        assert_eq!(
+            spinners(&window),
+            2,
+            "in the sidebar and in the center"
+        );
+        let failed = Response::Failed(
+            project.clone(),
+            LoadError::NoMainWorktree,
+        );
         window.state_mut().data.receive(failed);
         window.run_ok();
         let error = LoadError::NoMainWorktree.to_string();
-        assert_eq!(window.rects(&error).len(), 2, "in the two places");
+        assert_eq!(
+            window.rects(&error).len(),
+            2,
+            "in the two places"
+        );
         assert_eq!(spinners(&window), 0);
         window.click_text("Retry");
         assert!(window.has_text("Loading…") && !window.has_text(&error));
         let tip = snap.commits.first().unwrap().clone();
-        window
-            .state_mut()
-            .data
-            .receive(Response::Loaded(project, Box::new(snap)));
+        window.state_mut().data.receive(Response::Loaded(
+            project,
+            Box::new(snap),
+        ));
         for _ in 0..2_u8 {
             window.run_ok();
-            assert!(window.has_text(&tip.summary), "the graph stays");
+            assert!(
+                window.has_text(&tip.summary),
+                "the graph stays"
+            );
             assert_eq!(spinners(&window), 0);
         }
     }
@@ -4946,10 +5745,21 @@ mod tests {
             &mut window,
             Response::Loaded(project.clone(), rebase_snapshot(true)),
         );
-        for text in ["Rebase in progress", "Conflicts (1)", "marks left"] {
-            assert!(window.has_text(text), "{text}: {:#?}", window.painted());
+        for text in [
+            "Rebase in progress",
+            "Conflicts (1)",
+            "marks left",
+        ] {
+            assert!(
+                window.has_text(text),
+                "{text}: {:#?}",
+                window.painted()
+            );
         }
-        assert!(window.has_text("Rebase in progress (2 / 3)"), "the graph");
+        assert!(
+            window.has_text("Rebase in progress (2 / 3)"),
+            "the graph"
+        );
         assert!(!window.has_text("stage all"));
         window.click_text("Abort");
         assert!(window.has_text("The branch goes back to its last commit before the rebase."));
@@ -4958,7 +5768,10 @@ mod tests {
             &mut window,
             Response::Loaded(project.clone(), rebase_snapshot(false)),
         );
-        assert!(window.has_text("All resolved"), "no file has a change");
+        assert!(
+            window.has_text("All resolved"),
+            "no file has a change"
+        );
         window.click_text("Continue");
         assert!(window.state().data.is_busy(&cart));
         let end = resolve::Order::Continue(cart.clone(), Operation::Rebase);
@@ -4980,12 +5793,21 @@ mod tests {
         };
         let refused = Err(rebase::Refusal::Stopped(stop));
         let project = ProjectPath::new(SHOP);
-        app.receive(Response::Rebased(project, rebase_plan(), refused));
+        app.receive(Response::Rebased(
+            project,
+            rebase_plan(),
+            refused,
+        ));
         assert!(app.dialog.is_none());
-        let text = "No rebase of shop-cart: Count has a conflict in: cart.rs. To resolve it, put the branch in a worktree";
+        let text =
+            "No rebase of shop-cart: Count has a conflict in: cart.rs. To resolve it, put the branch in a worktree";
         let mut shown = window(app);
         shown.run_ok();
-        assert!(shown.has_text(text), "{:#?}", shown.painted());
+        assert!(
+            shown.has_text(text),
+            "{:#?}",
+            shown.painted()
+        );
     }
 
     #[test]
@@ -5009,7 +5831,11 @@ mod tests {
         };
         receive(
             &mut window,
-            Response::Rewritten(project.clone(), order, Err(conflict.into())),
+            Response::Rewritten(
+                project.clone(),
+                order,
+                Err(conflict.into()),
+            ),
         );
         assert!(window.has_text("Revert on shop-cart"));
         window.click_text("Revert anyway");
@@ -5036,9 +5862,16 @@ mod tests {
                 Ok(Outcome::Stopped(Some(reverting))),
             ),
         );
-        receive(&mut window, Response::Loaded(project, resolved));
+        receive(
+            &mut window,
+            Response::Loaded(project, resolved),
+        );
         for text in ["All resolved", "Commit:", "on"] {
-            assert!(window.has_text(text), "{text}: {:#?}", window.painted());
+            assert!(
+                window.has_text(text),
+                "{text}: {:#?}",
+                window.painted()
+            );
         }
         assert_eq!(
             window.rects("Revert in progress").len(),
@@ -5054,7 +5887,10 @@ mod tests {
         let oid = snap.commits.first().unwrap().oid;
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
-        app.receive(Response::Loaded(project.clone(), Box::new(snap)));
+        app.receive(Response::Loaded(
+            project.clone(),
+            Box::new(snap),
+        ));
         app.show_tip(project.clone(), oid);
         let mut window = window(app);
         assert_eq!(spinners(&window), 1, "the files");
@@ -5066,10 +5902,7 @@ mod tests {
         window.run_ok();
         assert!(window.has_text(&reason));
         assert_eq!(spinners(&window), 0);
-        window
-            .state_mut()
-            .data
-            .receive(files(Ok(vec![changed_file("cart")])));
+        window.state_mut().data.receive(files(Ok(vec![changed_file("cart")])));
         window.run_ok();
         assert!(!window.has_text(&reason));
         window.click_text("cart");
@@ -5083,10 +5916,7 @@ mod tests {
                 result,
             );
         };
-        window
-            .state_mut()
-            .data
-            .receive(diff(Err(DiffError::NoChange)));
+        window.state_mut().data.receive(diff(Err(DiffError::NoChange)));
         window.run_ok();
         assert!(window.has_text("this file has no change"));
         window.state_mut().data.receive(diff(Ok(FileDiff::Binary)));
@@ -5108,16 +5938,24 @@ mod tests {
         let files = Ok(vec![changed_file("cart")]);
         let range = CommitRange::one(oid);
         let app = &mut window.state_mut().data;
-        app.receive(Response::Files(project.clone(), range, files));
+        app.receive(Response::Files(
+            project.clone(),
+            range,
+            files,
+        ));
         window.run_ok();
-        assert_eq!(window.rects("form").len(), 2, "the sidebar and the details");
+        assert_eq!(
+            window.rects("form").len(),
+            2,
+            "the sidebar and the details"
+        );
         assert!(window.has_text("Stash") && window.has_text("cart"));
         let without = shop_app(|_| {}).projects.snapshot(&project).cloned();
         let snap = Rc::into_inner(without.unwrap()).unwrap();
-        window
-            .state_mut()
-            .data
-            .receive(Response::Loaded(project, Box::new(snap)));
+        window.state_mut().data.receive(Response::Loaded(
+            project,
+            Box::new(snap),
+        ));
         window.run_ok();
         assert!(!window.has_text("form") && window.has_text("Select a commit"));
     }
@@ -5130,8 +5968,15 @@ mod tests {
         app.drafts.insert(folder.clone(), Draft::running());
         let order = stash::Order::Create(folder.clone(), String::new());
         let result = Err(stash::Refusal::NoStagedFile);
-        app.receive(Response::Stashed(project, order, result));
-        assert!(!app.drafts[&folder].is_running(), "the next try");
+        app.receive(Response::Stashed(
+            project,
+            order,
+            result,
+        ));
+        assert!(
+            !app.drafts[&folder].is_running(),
+            "the next try"
+        );
     }
 
     #[test]
@@ -5156,13 +6001,20 @@ mod tests {
             let order = stash::Order::Apply(cart.clone(), stash("form"));
             let files = vec![RepoFilePath::new("cart.rs")];
             let refused = Err(stash::Refusal::Conflict(files));
-            app.receive(Response::Stashed(project.clone(), order, refused));
+            app.receive(Response::Stashed(
+                project.clone(),
+                order,
+                refused,
+            ));
         };
         let mut dirty = shop_app(|snap| {
             snap.worktrees[1].changes.unstaged = vec![changed_file("other")];
         });
         refuse(&mut dirty);
-        assert!(dirty.dialog.is_none(), "an abort would lose the other file");
+        assert!(
+            dirty.dialog.is_none(),
+            "an abort would lose the other file"
+        );
         let mut app = shop_app(|_| {});
         refuse(&mut app);
         let mut window = window(app);
@@ -5176,7 +6028,10 @@ mod tests {
         );
         let mut snap = rebase_snapshot(true);
         snap.worktrees[1].progress = None;
-        receive(&mut window, Response::Loaded(project.clone(), snap));
+        receive(
+            &mut window,
+            Response::Loaded(project.clone(), snap),
+        );
         assert!(window.has_text("Stash in progress") && !window.has_text("Continue"));
         window.click_text("Abort");
         assert!(window.has_text("The files go back to the last commit. The stash stays."));
@@ -5184,9 +6039,15 @@ mod tests {
         let mut resolved = rebase_snapshot(false);
         resolved.worktrees[1].progress = None;
         resolved.worktrees[1].changes.staged = vec![changed_file("cart.rs")];
-        receive(&mut window, Response::Loaded(project, resolved));
+        receive(
+            &mut window,
+            Response::Loaded(project, resolved),
+        );
         assert!(window.has_text("Uncommitted changes") && window.has_text("Commit"));
-        assert_eq!(window.state().data.stashing, BTreeMap::new());
+        assert_eq!(
+            window.state().data.stashing,
+            BTreeMap::new()
+        );
     }
 
     /// The saved data, written then read as a restart does.
@@ -5206,15 +6067,27 @@ mod tests {
             target,
             tip,
         };
-        app.receive(Response::Reset(project.clone(), order, Ok(())));
+        app.receive(Response::Reset(
+            project.clone(),
+            order,
+            Ok(()),
+        ));
         let back = undo::Order {
             branch: branch_name("shop"),
             from: target,
             is_soft: true,
             to: tip,
         };
-        app.receive(Response::Undone(project.clone(), back, Ok(())));
-        assert_eq!(app.notifications.undos(), 1, "only the reset has one");
+        app.receive(Response::Undone(
+            project.clone(),
+            back,
+            Ok(()),
+        ));
+        assert_eq!(
+            app.notifications.undos(),
+            1,
+            "only the reset has one"
+        );
     }
 
     fn changed_file(path: &str) -> ChangedFile {
@@ -5226,7 +6099,10 @@ mod tests {
     }
 
     /// A snapshot whose main worktree has one commit and these changes.
-    fn changed_snapshot(path: &ProjectPath, unstaged: Vec<ChangedFile>) -> Box<RepoSnapshot> {
+    fn changed_snapshot(
+        path: &ProjectPath,
+        unstaged: Vec<ChangedFile>,
+    ) -> Box<RepoSnapshot> {
         let mut snap = empty_snapshot(path);
         snap.items = vec![item("main", Some(0))];
         snap.uncommitted = vec![Uncommitted {
@@ -5293,21 +6169,38 @@ mod tests {
         app.marked = vec![newest, middle, oldest];
         let range = CommitRange { newest, oldest };
         app.request_files(&snap.path, range);
-        app.receive_files(&snap.path, range, Ok(vec![changed_file("a")]));
+        app.receive_files(
+            &snap.path,
+            range,
+            Ok(vec![changed_file("a")]),
+        );
         let expected = ListedFile {
             change_set: ChangeSet::Commits(range),
             file: changed_file("a"),
         };
-        assert_eq!(app.selection_files(&snap), slice::from_ref(&expected));
-        app.toggle_diff(&snap.path, expected.change_set, expected.file);
+        assert_eq!(
+            app.selection_files(&snap),
+            slice::from_ref(&expected)
+        );
+        app.toggle_diff(
+            &snap.path,
+            expected.change_set,
+            expected.file,
+        );
         app.close_old_diff(Some(&snap));
         assert!(app.diff.is_some());
         app.marked = vec![newest, oldest];
         app.close_old_diff(Some(&snap));
-        assert!(app.diff.is_none(), "a commit between them is missing");
+        assert!(
+            app.diff.is_none(),
+            "a commit between them is missing"
+        );
         app.navigate_row(&snap, Step::Back);
         app.check_marks(&snap);
-        assert!(app.marked.is_empty(), "the keyboard selects one commit");
+        assert!(
+            app.marked.is_empty(),
+            "the keyboard selects one commit"
+        );
     }
 
     #[test]
@@ -5328,9 +6221,18 @@ mod tests {
             (Some(300.0), 50.0),
         ]
         .map(|(chosen, max_height)| return description_height(chosen, max_height));
-        let expected = [DESCRIPTION_H, 200.0, 300.0, DESCRIPTION_MIN_H, 50.0];
+        let expected = [
+            DESCRIPTION_H,
+            200.0,
+            300.0,
+            DESCRIPTION_MIN_H,
+            50.0,
+        ];
         for (height, wanted) in heights.into_iter().zip(expected) {
-            assert!((height - wanted).abs() < 0.1, "{height}");
+            assert!(
+                (height - wanted).abs() < 0.1,
+                "{height}"
+            );
         }
     }
 
@@ -5347,9 +6249,13 @@ mod tests {
             range: CommitRange::one(oid),
             state: Loaded::Ready(numbered_files("cart")),
         });
-        let window = paint(egui::vec2(380.0, 900.0), app, |ui, shown| {
-            shown.commit_details(ui, &snap, oid);
-        });
+        let window = paint(
+            egui::vec2(380.0, 900.0),
+            app,
+            |ui, shown| {
+                shown.commit_details(ui, &snap, oid);
+            },
+        );
         let files = window
             .painted()
             .iter()
@@ -5456,54 +6362,89 @@ mod tests {
         app.saved.active = Some(other);
         app.follow_active(true);
         app.fetch_old(&ctx, now + Duration::from_secs(60));
-        assert_eq!(app.fetching.len(), 2, "a click is also a fetch");
+        assert_eq!(
+            app.fetching.len(),
+            2,
+            "a click is also a fetch"
+        );
         app.saved.active = Some(shop.clone());
         app.follow_active(true);
-        app.fetch_old(&ctx, now + FETCH_INTERVAL + Duration::from_secs(60));
+        app.fetch_old(
+            &ctx,
+            now + FETCH_INTERVAL + Duration::from_secs(60),
+        );
         assert_eq!(app.fetching.last(), Some(&shop));
         assert_eq!(app.fetching.len(), 3);
     }
 
     #[test]
     fn file_list_shows_the_lines_of_each_file_and_their_total() {
-        let files = ["cart", "new", "picture", "moved", "link"].map(changed_file);
+        let files = [
+            "cart",
+            "new",
+            "picture",
+            "moved",
+            "link",
+        ]
+        .map(changed_file);
         let lines = |added, deleted| return FileCount::Lines(LineCount { added, deleted });
         let mut counts = LineCounts::default();
-        for (file, count) in
-            files
-                .iter()
-                .zip([lines(6, 3), lines(20, 0), FileCount::Binary, lines(0, 0)])
-        {
+        for (file, count) in files.iter().zip([
+            lines(6, 3),
+            lines(20, 0),
+            FileCount::Binary,
+            lines(0, 0),
+        ]) {
             counts.insert(file.path.clone(), count);
         }
         let change_set = ChangeSet::Unstaged(WorktreePath::new(SHOP));
-        let mut window = paint(WINDOW, None, |ui, shown: &mut Option<LineCounts>| {
-            let list = FileList {
-                counts: shown.as_ref(),
-                files: &files,
-                ..unstaged_list(&change_set)
-            };
-            file_list(ui, &list, None);
-        });
+        let mut window = paint(
+            WINDOW,
+            None,
+            |ui, shown: &mut Option<LineCounts>| {
+                let list = FileList {
+                    counts: shown.as_ref(),
+                    files: &files,
+                    ..unstaged_list(&change_set)
+                };
+                file_list(ui, &list, None);
+            },
+        );
         assert!(
             !window.has_text("+6 −3"),
             "the list shows before the counts"
         );
         window.state_mut().data = Some(counts);
         window.run_ok();
-        let (title, total) = (window.rect("Not staged (5)"), window.rect("+26 −3"));
+        let (title, total) = (
+            window.rect("Not staged (5)"),
+            window.rect("+26 −3"),
+        );
         assert!(total.left() > title.right() && total.right() < title.right() + 80.0);
-        for (path, numbers) in [("cart", "+6 −3"), ("new", "+20"), ("picture", "binary")] {
+        for (path, numbers) in [
+            ("cart", "+6 −3"),
+            ("new", "+20"),
+            ("picture", "binary"),
+        ] {
             let (name, end) = (window.rect(path), window.rect(numbers));
-            assert!((name.center().y - end.center().y).abs() < 2.0, "{path}");
-            assert!(end.right() > WINDOW.x - theme::MEDIUM, "{path}");
+            assert!(
+                (name.center().y - end.center().y).abs() < 2.0,
+                "{path}"
+            );
+            assert!(
+                end.right() > WINDOW.x - theme::MEDIUM,
+                "{path}"
+            );
         }
         let signs = window
             .painted()
             .iter()
             .filter(|found| return found.text.starts_with(['+', '−']))
             .count();
-        assert_eq!(signs, 3, "nothing for a file without a line or a count");
+        assert_eq!(
+            signs, 3,
+            "nothing for a file without a line or a count"
+        );
         let before = window.rect("+6 −3");
         window.move_to(before.center());
         let after = window.rect("+6 −3");
@@ -5516,27 +6457,52 @@ mod tests {
     #[test]
     fn file_row_gives_the_click_of_its_button_apart() {
         let file = changed_file("doc/usage.md");
-        let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
-            let shown = file_row(
-                ui,
-                &file,
-                false,
-                &unstaged_list(&ChangeSet::Unstaged(WorktreePath::new(SHOP))),
-            );
-            *rect = shown.row.rect;
-            let clicks = [shown.acted, shown.row.clicked(), shown.discarded];
-            return clicks.contains(&true).then_some(clicks);
-        });
+        let mut window = show(
+            WINDOW,
+            egui::Rect::NOTHING,
+            |ui, rect| {
+                let shown = file_row(
+                    ui,
+                    &file,
+                    false,
+                    &unstaged_list(&ChangeSet::Unstaged(WorktreePath::new(
+                        SHOP,
+                    ))),
+                );
+                *rect = shown.row.rect;
+                let clicks = [
+                    shown.acted,
+                    shown.row.clicked(),
+                    shown.discarded,
+                ];
+                return clicks.contains(&true).then_some(clicks);
+            },
+        );
         let rect = window.state().data;
-        window.click_at(egui::pos2(rect.left() - 6.0, rect.center().y));
+        window.click_at(egui::pos2(
+            rect.left() - 6.0,
+            rect.center().y,
+        ));
         let stage = window.state_mut().answers();
-        assert_eq!(stage, [[true, false, false]], "the button stages");
+        assert_eq!(
+            stage,
+            [[true, false, false]],
+            "the button stages"
+        );
         window.click_at(rect.center());
         let open = window.state_mut().answers();
-        assert_eq!(open, [[false, true, false]], "the row opens the diff");
+        assert_eq!(
+            open,
+            [[false, true, false]],
+            "the row opens the diff"
+        );
         window.click_at(rect.right_center() - egui::vec2(8.0, 0.0));
         let discard = window.state_mut().answers();
-        assert_eq!(discard, [[false, false, true]], "the end discards");
+        assert_eq!(
+            discard,
+            [[false, false, true]],
+            "the end discards"
+        );
     }
 
     #[test]
@@ -5547,14 +6513,19 @@ mod tests {
                 ui,
                 &file,
                 false,
-                &unstaged_list(&ChangeSet::Unstaged(WorktreePath::new(SHOP))),
+                &unstaged_list(&ChangeSet::Unstaged(WorktreePath::new(
+                    SHOP,
+                ))),
             )
             .row
             .rect
             .height();
         });
         let height = window.state().data;
-        assert!((height - theme::ROW_H).abs() < 0.1, "{height}");
+        assert!(
+            (height - theme::ROW_H).abs() < 0.1,
+            "{height}"
+        );
     }
 
     #[test]
@@ -5562,11 +6533,11 @@ mod tests {
         let path = "cart/".repeat(100);
         let file = changed_file(&path);
         let mut counts = LineCounts::default();
-        let lines = LineCount {
-            added: 20,
-            deleted: 0,
-        };
-        counts.insert(file.path.clone(), FileCount::Lines(lines));
+        let lines = LineCount { added: 20, deleted: 0 };
+        counts.insert(
+            file.path.clone(),
+            FileCount::Lines(lines),
+        );
         let change_set = ChangeSet::Unstaged(WorktreePath::new(SHOP));
         let window = paint(WINDOW, 0.0, |ui, right| {
             let list = FileList {
@@ -5590,7 +6561,10 @@ mod tests {
         assert_eq!(file_text(&file), "doc/new.md");
         file.kind = ChangeKind::Renamed;
         file.old_path = Some(RepoFilePath::new("doc/old.md"));
-        assert_eq!(file_text(&file), "doc/old.md → doc/new.md");
+        assert_eq!(
+            file_text(&file),
+            "doc/old.md → doc/new.md"
+        );
     }
 
     #[test]
@@ -5599,7 +6573,11 @@ mod tests {
         let mut app = empty_app();
         let project = &ProjectPath::new("/project");
         app.request_files(project, CommitRange::one(shown));
-        app.receive_files(project, CommitRange::one(other), Ok(Vec::new()));
+        app.receive_files(
+            project,
+            CommitRange::one(other),
+            Ok(Vec::new()),
+        );
         app.receive_files(
             &ProjectPath::new("/other"),
             CommitRange::one(shown),
@@ -5611,14 +6589,24 @@ mod tests {
                 .as_ref()
                 .is_some_and(|files| return files.state.ready().is_some());
         };
-        assert!(!is_ready(&app), "the files of another commit or project");
-        app.receive_files(project, CommitRange::one(shown), Ok(Vec::new()));
-        assert!(is_ready(&app), "the files of the commit");
+        assert!(
+            !is_ready(&app),
+            "the files of another commit or project"
+        );
+        app.receive_files(
+            project,
+            CommitRange::one(shown),
+            Ok(Vec::new()),
+        );
+        assert!(
+            is_ready(&app),
+            "the files of the commit"
+        );
     }
 
     /// The place of the button "fetch".
     fn find_fetch(
-        window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>,
+        window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>
     ) -> Option<egui::Pos2> {
         return window
             .painted()
@@ -5629,15 +6617,22 @@ mod tests {
 
     #[test]
     fn folder_link_opens_with_a_click() {
-        let mut window = show(WINDOW, egui::Rect::NOTHING, |ui, rect| {
-            let top = ui.cursor().min;
-            let action = folder_link(ui, &ProjectPath::new("/project"));
-            *rect = egui::Rect::from_min_max(top, ui.min_rect().max);
-            return action;
-        });
+        let mut window = show(
+            WINDOW,
+            egui::Rect::NOTHING,
+            |ui, rect| {
+                let top = ui.cursor().min;
+                let action = folder_link(ui, &ProjectPath::new("/project"));
+                *rect = egui::Rect::from_min_max(top, ui.min_rect().max);
+                return action;
+            },
+        );
         assert_eq!(window.state_mut().answers(), []);
         window.click_at(window.state().data.center());
-        assert_eq!(window.state_mut().answers(), [FolderAction::Open]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [FolderAction::Open]
+        );
     }
 
     #[test]
@@ -5656,8 +6651,10 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
-        app.projects
-            .receive(project.clone(), Ok(empty_snapshot(&project)));
+        app.projects.receive(
+            project.clone(),
+            Ok(empty_snapshot(&project)),
+        );
         let name = "a-long-name-".repeat(20);
         app.receive(Response::Ran(
             project.clone(),
@@ -5665,11 +6662,7 @@ mod tests {
         ));
         let size = egui::vec2(1000.0, 100.0);
         let window = paint(size, app, |ui, shown| shown.footer(ui));
-        let mut rects: Vec<egui::Rect> = window
-            .painted()
-            .iter()
-            .map(|found| return found.rect)
-            .collect();
+        let mut rects: Vec<egui::Rect> = window.painted().iter().map(|found| return found.rect).collect();
         rects.sort_by(|one, other| return one.left().total_cmp(&other.left()));
         assert_eq!(
             rects.len(),
@@ -5691,10 +6684,15 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
-        app.projects
-            .receive(project.clone(), Ok(empty_snapshot(&project)));
+        app.projects.receive(
+            project.clone(),
+            Ok(empty_snapshot(&project)),
+        );
         let mut commands = git_command::remove_worktree(&project, &WorktreePath::new("/wt/cart"));
-        commands.extend(git_command::delete_branch(&project, &branch_name("fix")));
+        commands.extend(git_command::delete_branch(
+            &project,
+            &branch_name("fix"),
+        ));
         app.receive(Response::Ran(project, commands));
         // The commands of a frame are lost with the next one
         let mut window = show(WINDOW, app, |ui, shown| {
@@ -5702,8 +6700,7 @@ mod tests {
             return ui.output(|output| return output.commands.first().cloned());
         });
         let last = "git branch -D fix  +1";
-        let [folder, command, copy] =
-            ["/project", last, icons::COPY].map(|text| return window.center(text).x);
+        let [folder, command, copy] = ["/project", last, icons::COPY].map(|text| return window.center(text).x);
         assert!(
             folder < command && command < copy,
             "{folder} {command} {copy}"
@@ -5712,7 +6709,12 @@ mod tests {
             window.click_text(part);
             let text = "git -C /project worktree remove /wt/cart && git -C /project branch -D fix";
             let copied = window.state_mut().answers();
-            assert_eq!(copied, [egui::OutputCommand::CopyText(text.to_owned())]);
+            assert_eq!(
+                copied,
+                [egui::OutputCommand::CopyText(
+                    text.to_owned()
+                )]
+            );
         }
     }
 
@@ -5735,7 +6737,10 @@ mod tests {
         snap.worktrees = vec![main];
         let text = footer_text(&snap);
         assert!(text.contains("gitkree"), "{text}");
-        assert!(text.contains("main   ·   0 commits"), "{text}");
+        assert!(
+            text.contains("main   ·   0 commits"),
+            "{text}"
+        );
         snap.worktrees[0].branch = None;
         snap.worktrees[0].head = Some(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(footer_text(&snap).contains("detached HEAD"));
@@ -5772,22 +6777,40 @@ mod tests {
         let mut start = shop_app(|_| {});
         start.saved.projects.push(other.clone());
         let mut window = window(start);
-        assert!(!window.has_text("hide"), "only under the pointer");
-        for (name, hidden, active) in [("shop", &project, &other), ("other", &other, &project)] {
+        assert!(
+            !window.has_text("hide"),
+            "only under the pointer"
+        );
+        for (name, hidden, active) in [
+            ("shop", &project, &other),
+            ("other", &other, &project),
+        ] {
             window.move_to(window.center(name));
             window.click_text("hide");
             let app = &window.state().data;
-            assert_eq!(app.saved.hidden, slice::from_ref(hidden));
-            assert_eq!(app.saved.projects, slice::from_ref(active));
+            assert_eq!(
+                app.saved.hidden,
+                slice::from_ref(hidden)
+            );
+            assert_eq!(
+                app.saved.projects,
+                slice::from_ref(active)
+            );
             assert_eq!(app.saved.active.as_ref(), Some(active));
-            assert_eq!(after_restart(&app.saved).hidden, slice::from_ref(hidden));
+            assert_eq!(
+                after_restart(&app.saved).hidden,
+                slice::from_ref(hidden)
+            );
             let title = format!("{} 1 hidden", icons::CLOSED);
             window.click_text(&title);
             window.click_text("show");
             let saved = &window.state().data.saved;
             assert_eq!(saved.hidden, []);
             assert_eq!(saved.projects.last(), Some(hidden));
-            assert!(!window.has_text("show"), "no hidden project: no line");
+            assert!(
+                !window.has_text("show"),
+                "no hidden project: no line"
+            );
         }
     }
 
@@ -5812,16 +6835,30 @@ mod tests {
             commit: oid(4),
             path: changed_file("cart").path,
         };
-        assert_eq!(history_start(&snap, &diff), Some(expected.clone()));
+        assert_eq!(
+            history_start(&snap, &diff),
+            Some(expected.clone())
+        );
         diff.file.old_path = None;
         snap.worktrees[1].changes.staged = vec![staged];
-        assert_eq!(history_start(&snap, &diff), Some(expected), "staged name");
+        assert_eq!(
+            history_start(&snap, &diff),
+            Some(expected),
+            "staged name"
+        );
         snap.worktrees[1].head = None;
-        assert_eq!(history_start(&snap, &diff), None, "no commit");
+        assert_eq!(
+            history_start(&snap, &diff),
+            None,
+            "no commit"
+        );
     }
 
     /// Waits for an answer of the worker: it proves what the app asked.
-    fn is_answered(app: &GitkreeApp, is_wanted: impl Fn(&Response) -> bool) -> bool {
+    fn is_answered(
+        app: &GitkreeApp,
+        is_wanted: impl Fn(&Response) -> bool,
+    ) -> bool {
         let end = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
         while Instant::now() < end {
             if app
@@ -5851,19 +6888,31 @@ mod tests {
             return !window.state_mut().answers().is_empty();
         };
         assert!(is_escaped(egui::Key::Escape, false));
-        assert!(!is_escaped(egui::Key::Escape, true), "an open menu");
-        assert!(!is_escaped(egui::Key::A, false), "a different key");
+        assert!(
+            !is_escaped(egui::Key::Escape, true),
+            "an open menu"
+        );
+        assert!(
+            !is_escaped(egui::Key::A, false),
+            "a different key"
+        );
     }
 
     /// The panel of the text shows all of it.
-    fn is_whole(window: &impl Screen, text: &str) -> bool {
+    fn is_whole(
+        window: &impl Screen,
+        text: &str,
+    ) -> bool {
         return window
             .painted()
             .iter()
             .any(|found| return found.text == text && found.clip.contains_rect(found.rect));
     }
 
-    fn item(name: &str, worktree: Option<usize>) -> Item {
+    fn item(
+        name: &str,
+        worktree: Option<usize>,
+    ) -> Item {
         return Item {
             divergence: None,
             is_rewritten: false,
@@ -5888,7 +6937,10 @@ mod tests {
             return found;
         };
         snap.commits = vec![row(feature, Some(0)), row(main, None)];
-        snap.index = HashMap::from([(feature, CommitIndex::new(0)), (main, CommitIndex::new(1))]);
+        snap.index = HashMap::from([
+            (feature, CommitIndex::new(0)),
+            (main, CommitIndex::new(1)),
+        ]);
         let tip = |name: &str, oid: Oid| {
             let mut found = item(name, None);
             found.tip = oid;
@@ -5901,7 +6953,10 @@ mod tests {
         ];
         snap.colors = vec![Some(ColorIndex::new(3)), None, None];
         let visuals = egui::Visuals::dark();
-        let color = Some(branch_color(&visuals, ColorIndex::new(3)));
+        let color = Some(branch_color(
+            &visuals,
+            ColorIndex::new(3),
+        ));
         let colors: Vec<_> = snap
             .items
             .iter()
@@ -5919,13 +6974,19 @@ mod tests {
             let space = ui.available_height();
             let title_h = theme::ROW_H + ui.spacing().item_spacing.y * 2.0;
             let last = list_height(ui, 2, true);
-            assert!((last - (space - title_h)).abs() < 0.01, "{last}");
+            assert!(
+                (last - (space - title_h)).abs() < 0.01,
+                "{last}"
+            );
             for (unstaged, expected) in [
                 (2, 2.0 * theme::ROW_H + bar_h),
                 (1000, space / 2.0 - title_h),
             ] {
                 let found = list_height(ui, unstaged, false);
-                assert!((found - expected).abs() < 0.01, "{found} {expected}");
+                assert!(
+                    (found - expected).abs() < 0.01,
+                    "{found} {expected}"
+                );
             }
         });
     }
@@ -5941,14 +7002,23 @@ mod tests {
 
     #[test]
     fn navigation_key_takes_an_arrow_without_a_modifier() {
-        let mut window = show(WINDOW, (), |ui, ()| return navigation_key(ui.ctx()));
+        let mut window = show(WINDOW, (), |ui, ()| {
+            return navigation_key(ui.ctx());
+        });
         window.press(egui::Key::ArrowDown);
         let down = Navigation::Row(Step::Forward);
         assert_eq!(window.state_mut().answers(), [down]);
-        window.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+        window.key_press_modifiers(
+            egui::Modifiers::SHIFT,
+            egui::Key::ArrowDown,
+        );
         window.run();
         let extended = window.state_mut().answers();
-        assert_eq!(extended, [], "Shift extends a text selection");
+        assert_eq!(
+            extended,
+            [],
+            "Shift extends a text selection"
+        );
     }
 
     #[test]
@@ -5966,9 +7036,19 @@ mod tests {
             };
         });
         let at = |position: usize| return files.get(position);
-        assert_eq!(neighbor_file(&files, None, Step::Forward), Some(0));
-        assert_eq!(neighbor_file(&files, None, Step::Back), None);
-        assert_eq!(neighbor_file(&files, at(0), Step::Back), None, "no round");
+        assert_eq!(
+            neighbor_file(&files, None, Step::Forward),
+            Some(0)
+        );
+        assert_eq!(
+            neighbor_file(&files, None, Step::Back),
+            None
+        );
+        assert_eq!(
+            neighbor_file(&files, at(0), Step::Back),
+            None,
+            "no round"
+        );
         assert_eq!(
             neighbor_file(&files, at(0), Step::Forward),
             Some(1),
@@ -5979,7 +7059,10 @@ mod tests {
             None,
             "no round"
         );
-        assert_eq!(neighbor_file(&[], None, Step::Forward), None);
+        assert_eq!(
+            neighbor_file(&[], None, Step::Forward),
+            None
+        );
     }
 
     /// Two hundred files: a list that needs a scroll.
@@ -5990,7 +7073,11 @@ mod tests {
     }
 
     /// A diff on the screen, before the worker reads it.
-    fn open_diff(project: &ProjectPath, change_set: ChangeSet, file: ChangedFile) -> OpenDiff {
+    fn open_diff(
+        project: &ProjectPath,
+        change_set: ChangeSet,
+        file: ChangedFile,
+    ) -> OpenDiff {
         return OpenDiff {
             blame: None,
             change_set,
@@ -6011,16 +7098,26 @@ mod tests {
         let mut app = shop_app(|_| {});
         app.saved.projects.push(other.clone());
         app.saved.folders = vec![ScannedFolder::new("/wt")];
-        app.open_folder(&ctx, ScannedFolder::new(other.as_path()));
+        app.open_folder(
+            &ctx,
+            ScannedFolder::new(other.as_path()),
+        );
         assert_eq!(app.saved.active, Some(other));
         app.open_folder(&ctx, ScannedFolder::new("/wt"));
-        assert!(!folders(&app), "the folder is in the list");
+        assert!(
+            !folders(&app),
+            "the folder is in the list"
+        );
         app.open_folder(&ctx, ScannedFolder::new("/new"));
         assert!(folders(&app));
-        assert_eq!(app.saved.folders.len(), 1, "\"Save\" adds it");
-        app.dialog = Some(Dialog::Options(Window::new(OptionsDialog::new(
-            &app.saved.options,
-        ))));
+        assert_eq!(
+            app.saved.folders.len(),
+            1,
+            "\"Save\" adds it"
+        );
+        app.dialog = Some(Dialog::Options(Window::new(
+            OptionsDialog::new(&app.saved.options),
+        )));
         app.open_folder(&ctx, ScannedFolder::new("/new"));
         assert!(!folders(&app), "an open dialog stays");
     }
@@ -6029,8 +7126,7 @@ mod tests {
     fn open_folder_opens_a_new_or_a_hidden_repository_of_a_known_folder() {
         let dir = tempfile::tempdir().unwrap();
         let dev = folders_dialog::real(ScannedFolder::new(dir.path()));
-        let [new, shop] =
-            ["new", "shop"].map(|name| return ProjectPath::new(dev.as_path().join(name)));
+        let [new, shop] = ["new", "shop"].map(|name| return ProjectPath::new(dev.as_path().join(name)));
         fs::create_dir_all(new.as_path().join(".git")).unwrap();
         fs::create_dir_all(shop.as_path().join(".git")).unwrap();
         fs::create_dir_all(dev.as_path().join("old")).unwrap();
@@ -6039,14 +7135,23 @@ mod tests {
         app.saved.folders = vec![dev.clone()];
         app.saved.hidden = vec![shop.clone()];
         for project in [&new, &shop] {
-            app.open_folder(&ctx, ScannedFolder::new(project.as_path()));
+            app.open_folder(
+                &ctx,
+                ScannedFolder::new(project.as_path()),
+            );
             assert_eq!(app.saved.active.as_ref(), Some(project));
         }
         assert_eq!(app.saved.projects, [new, shop]);
         assert_eq!(app.saved.hidden, []);
         assert!(app.dialog.is_none());
-        app.open_folder(&ctx, ScannedFolder::new(dev.as_path().join("old")));
-        assert!(app.dialog.is_some(), "it can have repositories");
+        app.open_folder(
+            &ctx,
+            ScannedFolder::new(dev.as_path().join("old")),
+        );
+        assert!(
+            app.dialog.is_some(),
+            "it can have repositories"
+        );
     }
 
     #[test]
@@ -6064,7 +7169,11 @@ mod tests {
         app.ide = Some(ide::tests::fake(folder.path()));
         let mut open = |place: &Path| {
             let change_set = ChangeSet::Unstaged(WorktreePath::new(place));
-            app.diff = Some(open_diff(&project, change_set, changed_file("cart")));
+            app.diff = Some(open_diff(
+                &project,
+                change_set,
+                changed_file("cart"),
+            ));
             app.open_in_ide(&snap, LineNumber::parse(42));
         };
         open(&second);
@@ -6089,12 +7198,19 @@ mod tests {
 
     #[test]
     fn person_text_has_the_email_only_when_there_is_one() {
-        let texts = [("ann@e.com", "Ann <ann@e.com>"), ("", "Ann")].map(|(email, expected)| {
+        let texts = [
+            ("ann@e.com", "Ann <ann@e.com>"),
+            ("", "Ann"),
+        ]
+        .map(|(email, expected)| {
             let person = Person {
                 email: email.to_owned(),
                 name: "Ann".to_owned(),
             };
-            return (person_text(&person), expected.to_owned());
+            return (
+                person_text(&person),
+                expected.to_owned(),
+            );
         });
         for (text, expected) in texts {
             assert_eq!(text, expected);
@@ -6106,7 +7222,11 @@ mod tests {
         let project = ProjectPath::new("/project");
         for is_active in [false, true] {
             let window = title(&project, None, is_active, false);
-            let wanted = title_fill(&window.ctx.global_style().visuals, is_active, false);
+            let wanted = title_fill(
+                &window.ctx.global_style().visuals,
+                is_active,
+                false,
+            );
             let has_fill = window.output().shapes.iter().any(|clipped| {
                 return matches!(&clipped.shape, egui::Shape::Rect(back)
                     if back.fill == wanted && back.rect.width() >= WINDOW.x);
@@ -6119,21 +7239,34 @@ mod tests {
     fn project_title_has_a_fetch_button_only_with_a_remote() {
         let project = ProjectPath::new("/project");
         let local = title(&project, None, true, false);
-        assert!(find_fetch(&local).is_none(), "no remote");
+        assert!(
+            find_fetch(&local).is_none(),
+            "no remote"
+        );
         let mut fetching = title(&project, Some("fork"), true, true);
         let place = find_fetch(&fetching).unwrap();
         fetching.click_at(place);
         let waiting = fetching.state_mut().answers();
         assert!(
-            matches!(waiting.as_slice(), [ProjectAction::Fetch]),
+            matches!(
+                waiting.as_slice(),
+                [ProjectAction::Fetch]
+            ),
             "a click waits for its turn"
         );
         let mut window = title(&project, Some("fork"), true, false);
-        assert_eq!(find_fetch(&window), Some(place), "the word does not move");
+        assert_eq!(
+            find_fetch(&window),
+            Some(place),
+            "the word does not move"
+        );
         window.click_at(place);
         let actions = window.state_mut().answers();
         assert!(
-            matches!(actions.as_slice(), [ProjectAction::Fetch]),
+            matches!(
+                actions.as_slice(),
+                [ProjectAction::Fetch]
+            ),
             "a click fetches"
         );
     }
@@ -6144,23 +7277,35 @@ mod tests {
         let name = egui::pos2(20.0, 20.0);
         let mut closed = title(&project, Some("origin"), false, false);
         closed.move_to(name);
-        assert_eq!(closed.cursor(), CursorIcon::PointingHand);
+        assert_eq!(
+            closed.cursor(),
+            CursorIcon::PointingHand
+        );
         closed.click_at(name);
         let actions = closed.state_mut().answers();
         assert_eq!(actions, [ProjectAction::Activate]);
         let mut open = title(&project, Some("origin"), true, false);
         open.move_to(name);
-        assert_eq!(open.cursor(), CursorIcon::Grab, "only a drag");
+        assert_eq!(
+            open.cursor(),
+            CursorIcon::Grab,
+            "only a drag"
+        );
         open.click_at(name);
         assert_eq!(open.state_mut().answers(), []);
-        for place in [open.center("hide"), find_fetch(&open).unwrap()] {
+        for place in [
+            open.center("hide"),
+            find_fetch(&open).unwrap(),
+        ] {
             open.move_to(place);
             assert_eq!(open.cursor(), CursorIcon::PointingHand);
         }
         // "hide" goes away with the pointer: the drag must stay
         open.drag(name, name + egui::vec2(0.0, 60.0));
         assert_eq!(open.cursor(), CursorIcon::Grabbing);
-        assert!(egui::DragAndDrop::has_any_payload(&open.ctx));
+        assert!(egui::DragAndDrop::has_any_payload(
+            &open.ctx
+        ));
     }
 
     #[test]
@@ -6170,9 +7315,15 @@ mod tests {
             let mut window = title(&project, Some("origin"), true, false);
             window.set_pixels_per_point(scale);
             window.move_to(egui::pos2(40.0, 20.0));
-            let (grip, name) = (window.grip().unwrap(), window.rect("shop"));
+            let (grip, name) = (
+                window.grip().unwrap(),
+                window.rect("shop"),
+            );
             let above = (grip.top() - name.top()) * scale;
-            assert!((-1.1..1.1).contains(&above), "{scale}: {above}");
+            assert!(
+                (-1.1..1.1).contains(&above),
+                "{scale}: {above}"
+            );
             // The tail of the "p" has 3 pixels at least: the grip ends over the line of the letters
             let below = (name.bottom() - grip.bottom()) * scale;
             assert!(below > 3.9, "{scale}: {below}");
@@ -6185,7 +7336,10 @@ mod tests {
         let mut closed = title(&project, Some("origin"), false, false);
         let hovered = closed.ctx.global_style().visuals.widgets.hovered;
         closed.move_to(egui::pos2(40.0, 20.0));
-        for place in [closed.center("shop"), closed.center("hide")] {
+        for place in [
+            closed.center("shop"),
+            closed.center("hide"),
+        ] {
             closed.move_to(place);
             let is_full = closed.output().shapes.iter().any(|clipped| {
                 return matches!(&clipped.shape, egui::Shape::Rect(back)
@@ -6198,24 +7352,40 @@ mod tests {
     #[test]
     fn project_title_shows_its_words_when_they_are_useful() {
         let project = ProjectPath::new("/project");
-        let words =
-            |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
-                return ["add origin", "hide"].map(|word| return window.has_text(word));
-            };
-        assert_eq!(words(&title(&project, None, true, false)), [true, false]);
-        assert_eq!(words(&title(&project, None, false, false)), [false; 2]);
+        let words = |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
+            return ["add origin", "hide"].map(|word| return window.has_text(word));
+        };
+        assert_eq!(
+            words(&title(&project, None, true, false)),
+            [true, false]
+        );
+        assert_eq!(
+            words(&title(&project, None, false, false)),
+            [false; 2]
+        );
         let origin = Some("origin");
         let pointer = egui::pos2(20.0, 20.0);
         let mut closed = title(&project, origin, false, false);
         closed.move_to(pointer);
-        assert_eq!(words(&closed), [false, true], "a closed project only hides");
+        assert_eq!(
+            words(&closed),
+            [false, true],
+            "a closed project only hides"
+        );
         let mut open = title(&project, origin, true, false);
         assert_eq!(words(&open), [false; 2]);
         open.move_to(pointer);
-        assert_eq!(words(&open), [false, true], "under the pointer");
+        assert_eq!(
+            words(&open),
+            [false, true],
+            "under the pointer"
+        );
         open.click_text("hide");
         let actions = open.state_mut().answers();
-        assert!(matches!(actions.as_slice(), [ProjectAction::Hide]));
+        assert!(matches!(
+            actions.as_slice(),
+            [ProjectAction::Hide]
+        ));
     }
 
     #[test]
@@ -6223,25 +7393,33 @@ mod tests {
         let project = ProjectPath::new("/project");
         let name = egui::pos2(20.0, 20.0);
         let words = ["fetch", "add origin", "hide", "dragged"];
-        let shown =
-            |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
-                let texts = window.painted();
-                return words.map(|word| {
-                    return texts.iter().any(|found| return found.text.contains(word));
-                });
-            };
+        let shown = |window: &Harness<'_, Tested<Loaded<Rc<RepoSnapshot>, LoadError>, ProjectAction>>| {
+            let texts = window.painted();
+            return words.map(|word| {
+                return texts.iter().any(|found| return found.text.contains(word));
+            });
+        };
         for is_active in [true, false] {
             // "fork" is a remote, but there is no origin: the open project has all the words
             let mut window = title(&project, Some("fork"), is_active, false);
             window.move_to(name);
-            assert_eq!(shown(&window), [is_active, is_active, true, false]);
+            assert_eq!(
+                shown(&window),
+                [is_active, is_active, true, false]
+            );
             let end = name + egui::vec2(0.0, 60.0);
             window.drag(name, end);
-            assert_eq!(shown(&window), [false, false, false, true]);
+            assert_eq!(
+                shown(&window),
+                [false, false, false, true]
+            );
             assert!(window.grip().is_some());
             window.release(end);
             window.move_to(name);
-            assert_eq!(shown(&window), [is_active, is_active, true, false]);
+            assert_eq!(
+                shown(&window),
+                [is_active, is_active, true, false]
+            );
         }
     }
 
@@ -6258,9 +7436,18 @@ mod tests {
             };
         };
         app.pull(project.clone(), order(None));
-        assert!(app.dialog.is_none(), "no question to move forward");
-        app.pull(project, order(Some("refs/remotes/origin/feature")));
-        assert!(matches!(app.dialog, Some(Dialog::Rebase(_))));
+        assert!(
+            app.dialog.is_none(),
+            "no question to move forward"
+        );
+        app.pull(
+            project,
+            order(Some("refs/remotes/origin/feature")),
+        );
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Rebase(_))
+        ));
         assert_eq!(
             app.fetching.len(),
             1,
@@ -6313,7 +7500,10 @@ mod tests {
         };
     }
 
-    fn receive(window: &mut Harness<'_, Tested<GitkreeApp, ()>>, response: Response) {
+    fn receive(
+        window: &mut Harness<'_, Tested<GitkreeApp, ()>>,
+        response: Response,
+    ) {
         window.state_mut().data.receive(response);
         window.run_ok();
     }
@@ -6324,10 +7514,23 @@ mod tests {
         let project = &ProjectPath::new("/repo");
         let ready = Ok(empty_snapshot(project));
         app.projects.receive(project.clone(), ready);
-        app.receive_delete_plan(project, &branch_name("fix"), Err(delete::Refusal::Head));
-        assert!(app.dialog.is_none(), "the user closed it");
-        app.open_dialog(project, Topic::DeleteBranch(branch_name("fix")));
-        assert!(matches!(app.dialog, Some(Dialog::Delete(_))), "at once");
+        app.receive_delete_plan(
+            project,
+            &branch_name("fix"),
+            Err(delete::Refusal::Head),
+        );
+        assert!(
+            app.dialog.is_none(),
+            "the user closed it"
+        );
+        app.open_dialog(
+            project,
+            Topic::DeleteBranch(branch_name("fix")),
+        );
+        assert!(
+            matches!(app.dialog, Some(Dialog::Delete(_))),
+            "at once"
+        );
     }
 
     #[test]
@@ -6335,7 +7538,10 @@ mod tests {
         let mut app = shop_app(|_| {});
         let project = ProjectPath::new(SHOP);
         let unstaged = ChangeSet::Unstaged(project.main_worktree());
-        for (change_set, asked) in [(unstaged, [1, 0, 1]), (ChangeSet::Commit(oid(6)), [0; 3])] {
+        for (change_set, asked) in [
+            (unstaged, [1, 0, 1]),
+            (ChangeSet::Commit(oid(6)), [0; 3]),
+        ] {
             let file = changed_file("cart");
             let mut diff = OpenDiff {
                 blame: None,
@@ -6356,8 +7562,19 @@ mod tests {
             };
             diff.blame = Some(FileBlame::new(Some(order)));
             app.diff = Some(diff);
-            let counts = [FileDiff::SameText, FileDiff::SameText, FileDiff::Binary].map(|text| {
-                app.receive_diff(&project, &change_set, &file, View::default(), Ok(text));
+            let counts = [
+                FileDiff::SameText,
+                FileDiff::SameText,
+                FileDiff::Binary,
+            ]
+            .map(|text| {
+                app.receive_diff(
+                    &project,
+                    &change_set,
+                    &file,
+                    View::default(),
+                    Ok(text),
+                );
                 thread::sleep(Duration::from_millis(300));
                 return iter::from_fn(|| return app.worker.next_response())
                     .filter(|response| return matches!(response, Response::Blame(..)))
@@ -6402,13 +7619,30 @@ mod tests {
                 syntax: None,
                 view: View::default(),
             });
-            let counts = [text("a"), text("a"), text("b"), FileDiff::Binary].map(|diff| {
-                app.receive_diff(&project, &change_set, &file, View::default(), Ok(diff));
+            let counts = [
+                text("a"),
+                text("a"),
+                text("b"),
+                FileDiff::Binary,
+            ]
+            .map(|diff| {
+                app.receive_diff(
+                    &project,
+                    &change_set,
+                    &file,
+                    View::default(),
+                    Ok(diff),
+                );
                 thread::sleep(Duration::from_millis(300));
                 let count = iter::from_fn(|| return app.worker.next_response())
                     .filter(|response| return matches!(response, Response::Syntax(..)))
                     .count();
-                app.receive_syntax(&project, &change_set, &file, Ok(Syntax::default()));
+                app.receive_syntax(
+                    &project,
+                    &change_set,
+                    &file,
+                    Ok(Syntax::default()),
+                );
                 return count;
             });
             assert_eq!(counts, asked, "{change_set:?}");
@@ -6419,13 +7653,22 @@ mod tests {
     fn receive_pull_requests_keeps_the_known_ones_after_a_push_only() {
         let project = ProjectPath::new(SHOP);
         let shop = GitHubRepository::parse("git@github.com:ann/shop.git").unwrap();
-        let read = |text: &str| return Ok(Some(PullRequests::parse(shop.clone(), text)));
+        let read = |text: &str| {
+            return Ok(Some(PullRequests::parse(
+                shop.clone(),
+                text,
+            )));
+        };
         let known = "1\trefs/heads/feat/cart\n1\trefs/pull/42/head";
         let moved = "2\trefs/heads/feat/cart\n1\trefs/pull/42/head";
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         let mut number = |after: After, result: Result<Option<PullRequests>, ReadError>| {
-            app.receive(Response::PullRequests(project.clone(), after, result));
+            app.receive(Response::PullRequests(
+                project.clone(),
+                after,
+                result,
+            ));
             let saved = after_restart(&app.saved);
             return saved
                 .pull_requests
@@ -6435,8 +7678,14 @@ mod tests {
         };
         let cart = Some("42".to_owned());
         assert_eq!(number(After::Fetch, read(known)), cart);
-        assert_eq!(number(After::Push, read(moved)), cart, "GitHub is late");
-        let failed = Err(ReadError::Failed("no network".to_owned()));
+        assert_eq!(
+            number(After::Push, read(moved)),
+            cart,
+            "GitHub is late"
+        );
+        let failed = Err(ReadError::Failed(
+            "no network".to_owned(),
+        ));
         assert_eq!(number(After::Fetch, failed), cart);
         assert_eq!(number(After::Fetch, Ok(None)), cart);
         assert_eq!(number(After::Fetch, read(moved)), None);
@@ -6453,18 +7702,27 @@ mod tests {
     #[test]
     fn receive_scan_keeps_the_order_the_hidden_ones_and_the_other_folders() {
         let [dev, work] = ["/dev-folder", "/work"].map(ScannedFolder::new);
-        let [api, shop, new] =
-            ["api", "shop", "new"].map(|name| return ProjectPath::new(dev.as_path().join(name)));
+        let [api, shop, new] = ["api", "shop", "new"].map(|name| return ProjectPath::new(dev.as_path().join(name)));
         let billing = ProjectPath::new("/work/billing");
         let mut app = empty_app();
         let scan = |shown: &mut GitkreeApp, found: &[&ProjectPath]| {
             let found = found.iter().copied().cloned().collect();
-            shown.receive(Response::Scanned(dev.clone(), Ok(found)));
+            shown.receive(Response::Scanned(
+                dev.clone(),
+                Ok(found),
+            ));
         };
         scan(&mut app, &[&api]);
-        assert_eq!(app.saved.projects, [], "the folder is not saved");
+        assert_eq!(
+            app.saved.projects,
+            [],
+            "the folder is not saved"
+        );
         app.save_folders(vec![dev.clone(), work.clone()]);
-        app.receive(Response::Scanned(work.clone(), Ok(vec![billing.clone()])));
+        app.receive(Response::Scanned(
+            work.clone(),
+            Ok(vec![billing.clone()]),
+        ));
         scan(&mut app, &[&api, &shop]);
         let listed = [&billing, &api, &shop].map(ProjectPath::clone);
         assert_eq!(app.saved.projects, listed);
@@ -6479,11 +7737,24 @@ mod tests {
         assert_eq!(app.saved.projects, kept);
         let error = io::Error::from(io::ErrorKind::NotFound);
         let unread = scan::ReadError(dev.clone(), error);
-        app.receive(Response::Scanned(dev.clone(), Err(unread)));
-        assert_eq!(app.saved.projects, kept, "the disk can come back");
+        app.receive(Response::Scanned(
+            dev.clone(),
+            Err(unread),
+        ));
+        assert_eq!(
+            app.saved.projects, kept,
+            "the disk can come back"
+        );
         scan(&mut app, &[&shop]);
-        assert_eq!(app.saved.projects, [billing.clone(), shop]);
-        assert_eq!(app.saved.hidden, [], "its folder is gone");
+        assert_eq!(
+            app.saved.projects,
+            [billing.clone(), shop]
+        );
+        assert_eq!(
+            app.saved.hidden,
+            [],
+            "its folder is gone"
+        );
         app.save_folders(vec![work]);
         assert_eq!(app.saved.projects, [billing]);
     }
@@ -6513,10 +7784,19 @@ mod tests {
         let mut app = empty_app();
         app.projects.receive(project.clone(), Ok(snap));
         app.receive_switch(&project, &Ok(branch_name("feature")));
-        assert_eq!(app.notifications.texts(), ["Switched to feature"]);
-        let refused = SwitchError::CheckedOut(branch_name("feat-w"), WorktreePath::new("/linked"));
+        assert_eq!(
+            app.notifications.texts(),
+            ["Switched to feature"]
+        );
+        let refused = SwitchError::CheckedOut(
+            branch_name("feat-w"),
+            WorktreePath::new("/linked"),
+        );
         app.receive_switch(&project, &Err(refused));
-        assert_eq!(app.selected, Some(ChangeSet::Commit(tip)));
+        assert_eq!(
+            app.selected,
+            Some(ChangeSet::Commit(tip))
+        );
         assert_eq!(
             app.notifications.texts().len(),
             2,
@@ -6536,7 +7816,10 @@ mod tests {
             .filter(|(_, mask)| return mask & ACTIVE != 0)
             .map(|(commit, _)| return commit.oid)
             .collect();
-        assert_eq!(active, [6, 2, 1].map(commit_menu::tests::oid));
+        assert_eq!(
+            active,
+            [6, 2, 1].map(commit_menu::tests::oid)
+        );
     }
 
     #[test]
@@ -6545,7 +7828,11 @@ mod tests {
         let folder = folders_dialog::real(ScannedFolder::new(dir.path()));
         let mut app = empty_app();
         app.saved.folders = vec![folder.clone()];
-        for (has_focus, name) in [(true, "api"), (false, "shop"), (true, "website")] {
+        for (has_focus, name) in [
+            (true, "api"),
+            (false, "shop"),
+            (true, "website"),
+        ] {
             fs::create_dir_all(dir.path().join(name).join(".git")).unwrap();
             app.scan_on_focus(has_focus);
             app.scan_on_focus(has_focus);
@@ -6579,14 +7866,22 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![project.clone()];
         app.saved.active = Some(project.clone());
-        app.receive(Response::Loaded(project, Box::new(snap)));
+        app.receive(Response::Loaded(
+            project,
+            Box::new(snap),
+        ));
         return app;
     }
 
     #[test]
     fn shows_diff_ties_the_diff_of_a_file_to_its_worktree() {
-        let (here, other) = (ProjectPath::new("/here"), ProjectPath::new("/other"));
-        let worktree = Some(ChangeSet::Worktree(here.main_worktree()));
+        let (here, other) = (
+            ProjectPath::new("/here"),
+            ProjectPath::new("/other"),
+        );
+        let worktree = Some(ChangeSet::Worktree(
+            here.main_worktree(),
+        ));
         assert!(shows_diff(
             worktree.as_ref(),
             &ChangeSet::Staged(here.main_worktree())
@@ -6601,14 +7896,19 @@ mod tests {
         ));
         let commit = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(shows_diff(Some(&commit), &commit));
-        assert!(!shows_diff(None, &ChangeSet::Staged(here.main_worktree())));
+        assert!(!shows_diff(
+            None,
+            &ChangeSet::Staged(here.main_worktree())
+        ));
     }
 
     #[test]
     fn sidebar_bar_has_the_same_space_on_its_two_sides() {
         let mut app = empty_app();
         app.saved.projects = vec![ProjectPath::new("/shop")];
-        let window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
+        let window = paint(WINDOW, app, |ui, shown| {
+            shown.sidebar(ui)
+        });
         let folders = window.rect(&format!("{} Folders…", icons::FOLDERS));
         let [gear, menu] = [icons::OPTIONS, icons::MENU].map(|icon| return window.rect(icon));
         let name = window.rect("shop");
@@ -6620,8 +7920,14 @@ mod tests {
             (WINDOW.x - gear.right() - sidebar::TITLE_LEFT).abs() < 2.0,
             "{gear}"
         );
-        assert!(menu.right() < gear.left(), "{menu} {gear}");
-        assert!(folders.top() > name.bottom(), "at the bottom");
+        assert!(
+            menu.right() < gear.left(),
+            "{menu} {gear}"
+        );
+        assert!(
+            folders.top() > name.bottom(),
+            "at the bottom"
+        );
         assert!((folders.center().y - gear.center().y).abs() < 1.0);
     }
 
@@ -6639,7 +7945,10 @@ mod tests {
         });
         window.event(egui::Event::Text("bill".to_owned()));
         window.run_ok();
-        assert!(window.has_text("shop"), "the field waits for its key");
+        assert!(
+            window.has_text("shop"),
+            "the field waits for its key"
+        );
         window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
         window.run_ok();
         window.event(egui::Event::Text("bill".to_owned()));
@@ -6647,21 +7956,49 @@ mod tests {
         let has = |shown: &Harness<'_, Tested<GitkreeApp, ()>>, names: [&str; 5]| {
             return names.map(|name| return shown.has_text(name));
         };
-        let (icon, name) = (window.rect(icons::SEARCH), window.rect("billing-api"));
-        assert!((icon.left() - name.left()).abs() < 3.0, "{icon} {name}");
-        let names = ["shop", "billing-api", "Billing-web", "old-billing", "kata"];
-        assert_eq!(has(&window, names), [false, true, true, true, false]);
+        let (icon, name) = (
+            window.rect(icons::SEARCH),
+            window.rect("billing-api"),
+        );
+        assert!(
+            (icon.left() - name.left()).abs() < 3.0,
+            "{icon} {name}"
+        );
+        let names = [
+            "shop",
+            "billing-api",
+            "Billing-web",
+            "old-billing",
+            "kata",
+        ];
+        assert_eq!(
+            has(&window, names),
+            [false, true, true, true, false]
+        );
         window.press(egui::Key::Enter);
         let active = window.state().data.saved.active.clone();
-        assert_eq!(active, Some(project("billing-api")), "the first one opens");
-        assert_eq!(has(&window, names), [false, true, true, true, false]);
+        assert_eq!(
+            active,
+            Some(project("billing-api")),
+            "the first one opens"
+        );
+        assert_eq!(
+            has(&window, names),
+            [false, true, true, true, false]
+        );
         window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
         window.run_ok();
         window.event(egui::Event::Text("zzz".to_owned()));
         window.run_ok();
-        assert!(window.has_text(NOT_FOUND), "it takes the place of the text");
+        assert!(
+            window.has_text(NOT_FOUND),
+            "it takes the place of the text"
+        );
         window.press(egui::Key::Escape);
-        assert_eq!(has(&window, names), [true, true, true, false, false]);
+        assert_eq!(
+            has(&window, names),
+            [true, true, true, false, false]
+        );
     }
 
     #[test]
@@ -6705,29 +8042,48 @@ mod tests {
         };
         let [sidebar, graph] = [false, true].map(first_line);
         assert!(sidebar.is_finite());
-        assert!((sidebar - graph).abs() < 0.1, "{sidebar} {graph}");
+        assert!(
+            (sidebar - graph).abs() < 0.1,
+            "{sidebar} {graph}"
+        );
     }
 
     #[test]
     fn sidebar_moves_a_project_with_a_drag_of_its_title() {
         let [first, second, third] = ["/first", "/second", "/third"].map(ProjectPath::new);
         let mut app = empty_app();
-        app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
-        let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
+        app.saved.projects = vec![
+            first.clone(),
+            second.clone(),
+            third.clone(),
+        ];
+        let mut window = paint(WINDOW, app, |ui, shown| {
+            shown.sidebar(ui)
+        });
         let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let end = egui::pos2(20.0, 200.0);
-        window.drag(egui::pos2(20.0, list + theme::TITLE_H / 2.0), end);
+        window.drag(
+            egui::pos2(20.0, list + theme::TITLE_H / 2.0),
+            end,
+        );
         window.release(end);
         let saved = &window.state().data.saved;
         assert_eq!(saved.projects, [second, third, first]);
-        assert_eq!(saved.active, None, "a drag is not a click");
+        assert_eq!(
+            saved.active, None,
+            "a drag is not a click"
+        );
     }
 
     #[test]
     fn sidebar_opens_only_the_active_project() {
         let [first, second, third] = ["/first", "/second", "/third"].map(ProjectPath::new);
         let mut app = empty_app();
-        app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
+        app.saved.projects = vec![
+            first.clone(),
+            second.clone(),
+            third.clone(),
+        ];
         app.saved.active = Some(first.clone());
         for project in [&first, &second, &third] {
             let mut snap = empty_snapshot(project);
@@ -6744,7 +8100,9 @@ mod tests {
             }];
             app.projects.receive(project.clone(), Ok(snap));
         }
-        let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
+        let mut window = paint(WINDOW, app, |ui, shown| {
+            shown.sidebar(ui)
+        });
         // Without the mark of the accordion
         let find = |shown: &Harness<'_, Tested<GitkreeApp, ()>>, wanted: &str| {
             return shown
@@ -6753,8 +8111,14 @@ mod tests {
                 .find(|found| return found.text.ends_with(wanted))
                 .map(|found| return found.rect.center());
         };
-        assert!(find(&window, "branch-first").is_some(), "open");
-        assert!(find(&window, "branch-second").is_none(), "closed");
+        assert!(
+            find(&window, "branch-first").is_some(),
+            "open"
+        );
+        assert!(
+            find(&window, "branch-second").is_none(),
+            "closed"
+        );
         let title = find(&window, "title-second").unwrap();
         let gap = find(&window, "title-third").unwrap().y - title.y;
         assert!(
@@ -6764,18 +8128,31 @@ mod tests {
         // Far from the text: the title takes the full width
         window.click_at(egui::pos2(20.0, title.y));
         let second_branch = find(&window, "branch-second");
-        assert!(second_branch.is_some(), "the click opens it");
+        assert!(
+            second_branch.is_some(),
+            "the click opens it"
+        );
         let first_branch = find(&window, "branch-first");
-        assert!(first_branch.is_none(), "the other one closes");
+        assert!(
+            first_branch.is_none(),
+            "the other one closes"
+        );
     }
 
     #[test]
     fn sidebar_panel_keeps_its_first_width_without_a_project() {
-        let window = paint(WINDOW, (empty_app(), 0.0), |ui, (app, width)| {
-            *width = app.sidebar_panel(ui, Frame::new());
-        });
+        let window = paint(
+            WINDOW,
+            (empty_app(), 0.0),
+            |ui, (app, width)| {
+                *width = app.sidebar_panel(ui, Frame::new());
+            },
+        );
         let width = window.state().data.1;
-        assert!((width - SIDEBAR_W).abs() < 2.0, "{width}");
+        assert!(
+            (width - SIDEBAR_W).abs() < 2.0,
+            "{width}"
+        );
     }
 
     #[test]
@@ -6784,19 +8161,32 @@ mod tests {
         app.saved.projects = (0..40_u8)
             .map(|name| return ProjectPath::new(format!("/project-{name}")))
             .collect();
-        let mut window = paint(egui::vec2(1000.0, 500.0), app, |ui, shown| {
-            shown.sidebar_panel(ui, Frame::new());
-        });
+        let mut window = paint(
+            egui::vec2(1000.0, 500.0),
+            app,
+            |ui, shown| {
+                shown.sidebar_panel(ui, Frame::new());
+            },
+        );
         let before = window.center("project-10").y;
         // The side of the bar that is near the border
         let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
-        let start = egui::pos2(SIDEBAR_W - SCROLL_GAP - 1.0, list + 10.0);
+        let start = egui::pos2(
+            SIDEBAR_W - SCROLL_GAP - 1.0,
+            list + 10.0,
+        );
         let end = start + egui::vec2(30.0, 40.0);
         window.drag(start, end);
         window.release(end);
         let chosen = window.state().data.saved.sidebar_w;
-        assert_eq!(chosen, None, "the panel keeps its width");
-        assert!(window.center("project-10").y < before, "the list moves");
+        assert_eq!(
+            chosen, None,
+            "the panel keeps its width"
+        );
+        assert!(
+            window.center("project-10").y < before,
+            "the list moves"
+        );
     }
 
     #[test]
@@ -6805,9 +8195,13 @@ mod tests {
         app.saved.projects = (0..64_u8)
             .map(|name| return ProjectPath::new(format!("/project-{name}")))
             .collect();
-        let mut window = paint(egui::vec2(1000.0, 500.0), app, |ui, shown| {
-            shown.sidebar(ui);
-        });
+        let mut window = paint(
+            egui::vec2(1000.0, 500.0),
+            app,
+            |ui, shown| {
+                shown.sidebar(ui);
+            },
+        );
         window.state_mut().data.filter.restart();
         window.run_ok();
         window.event(egui::Event::Text("ject-40".to_owned()));
@@ -6816,8 +8210,14 @@ mod tests {
         window.click_text(icons::CLOSE);
         let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let top = window.rect("project-40").top();
-        assert!((list..list + theme::TITLE_H).contains(&top), "{top}");
-        assert!(window.has_text("project-41"), "the list is full again");
+        assert!(
+            (list..list + theme::TITLE_H).contains(&top),
+            "{top}"
+        );
+        assert!(
+            window.has_text("project-41"),
+            "the list is full again"
+        );
     }
 
     /// The number of the spinners on the screen.
@@ -6828,9 +8228,14 @@ mod tests {
     #[test]
     fn the_arrows_select_the_files_and_enter_shows_the_diff() {
         let project = ProjectPath::new("/project");
-        let snap = changed_snapshot(&project, vec![changed_file("a"), changed_file("b")]);
+        let snap = changed_snapshot(
+            &project,
+            vec![changed_file("a"), changed_file("b")],
+        );
         let mut app = empty_app();
-        app.selected = Some(ChangeSet::Worktree(project.main_worktree()));
+        app.selected = Some(ChangeSet::Worktree(
+            project.main_worktree(),
+        ));
         let state = |shown_app: &GitkreeApp| {
             return shown_app.diff.as_ref().map(|diff| {
                 return (diff.file.path.clone(), diff.shown);
@@ -6845,7 +8250,11 @@ mod tests {
         assert!(app.reveals_file);
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::Toggle);
-        assert_eq!(state(&app), Some((RepoFilePath::new("b"), true)), "shown");
+        assert_eq!(
+            state(&app),
+            Some((RepoFilePath::new("b"), true)),
+            "shown"
+        );
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::File(Step::Back));
         assert_eq!(
@@ -6880,19 +8289,36 @@ mod tests {
             Oid::from_bytes(&[2; 20]).unwrap(),
         );
         snap.commits = vec![git_commit(first), git_commit(second)];
-        snap.index = HashMap::from([(first, CommitIndex::new(0)), (second, CommitIndex::new(1))]);
+        snap.index = HashMap::from([
+            (first, CommitIndex::new(0)),
+            (second, CommitIndex::new(1)),
+        ]);
         let worktree = ChangeSet::Worktree(project.main_worktree());
         let mut app = empty_app();
         app.navigate(&snap, Navigation::Row(Step::Forward));
-        assert_eq!(app.selected, Some(worktree.clone()), "the first row");
+        assert_eq!(
+            app.selected,
+            Some(worktree.clone()),
+            "the first row"
+        );
         app.navigate(&snap, Navigation::Row(Step::Back));
-        assert_eq!(app.selected, Some(worktree), "no row before the first one");
+        assert_eq!(
+            app.selected,
+            Some(worktree),
+            "no row before the first one"
+        );
         app.navigate(&snap, Navigation::File(Step::Forward));
         app.navigate(&snap, Navigation::Row(Step::Forward));
-        assert_eq!(app.selected, Some(ChangeSet::Commit(first)));
+        assert_eq!(
+            app.selected,
+            Some(ChangeSet::Commit(first))
+        );
         assert_eq!(app.reveal_row, Some(RowIndex::new(1)));
         app.close_old_diff(Some(&snap));
-        assert!(app.diff.is_none(), "a new row has no selected file");
+        assert!(
+            app.diff.is_none(),
+            "a new row has no selected file"
+        );
         app.navigate(&snap, Navigation::Row(Step::Forward));
         app.navigate(&snap, Navigation::Row(Step::Forward));
         assert_eq!(
@@ -6961,13 +8387,15 @@ mod tests {
             path: cart().path,
         };
         let version = |commit: Oid| {
-            return Version {
-                commit,
-                file: cart(),
-            };
+            return Version { commit, file: cart() };
         };
         let blame = Blame {
-            lines: vec![Some(before), Some(before), Some(last), Some(oid(99))],
+            lines: vec![
+                Some(before),
+                Some(before),
+                Some(last),
+                Some(oid(99)),
+            ],
             reads_new: true,
             versions: vec![version(before), version(last)],
         };
@@ -6975,27 +8403,51 @@ mod tests {
             source: blame::Source::Commit,
             start,
         };
-        receive(&mut window, Response::Blame(project, order, Ok(blame)));
+        receive(
+            &mut window,
+            Response::Blame(project, order, Ok(blame)),
+        );
         for mode in [DiffMode::Split, DiffMode::Unified] {
             window.state_mut().data.saved.diff_mode = mode;
             window.run_ok();
-            assert_eq!(window.rects("message 3").len(), 1, "two lines, one title");
-            assert!(window.has_text("6363636"), "a commit that is not loaded");
+            assert_eq!(
+                window.rects("message 3").len(),
+                1,
+                "two lines, one title"
+            );
+            assert!(
+                window.has_text("6363636"),
+                "a commit that is not loaded"
+            );
         }
         // The left panel must not hide the start of the diff
         for width in [900.0, 1000.0, 1100.0, 1200.0] {
             window.set_size(egui::vec2(width, 600.0));
             window.run_ok();
-            for shown in ["cart", "message 3", icons::BLAME, icons::CLOSE] {
-                assert!(is_whole(&window, shown), "{shown} at {width}");
+            for shown in [
+                "cart",
+                "message 3",
+                icons::BLAME,
+                icons::CLOSE,
+            ] {
+                assert!(
+                    is_whole(&window, shown),
+                    "{shown} at {width}"
+                );
             }
         }
         window.set_size(egui::vec2(1000.0, 600.0));
         window.run_ok();
         window.click_text("message 3");
         let shown = &window.state().data;
-        assert_eq!(shown.selected, Some(ChangeSet::Commit(before)));
-        assert_eq!(shown.diff.as_ref().unwrap().file, cart());
+        assert_eq!(
+            shown.selected,
+            Some(ChangeSet::Commit(before))
+        );
+        assert_eq!(
+            shown.diff.as_ref().unwrap().file,
+            cart()
+        );
         window.click_text(icons::BLAME);
         assert_eq!(
             window.state().data.saved.blame,
@@ -7014,33 +8466,55 @@ mod tests {
         );
         for unstaged in [Vec::new(), many.clone()] {
             let is_alone = unstaged.is_empty();
-            let shown = (empty_app(), changed_snapshot(&project, unstaged));
-            let mut window = paint(egui::vec2(380.0, 700.0), shown, |ui, (app, snap)| {
-                app.worktree_details(ui, snap, &project.main_worktree());
-            });
+            let shown = (
+                empty_app(),
+                changed_snapshot(&project, unstaged),
+            );
+            let mut window = paint(
+                egui::vec2(380.0, 700.0),
+                shown,
+                |ui, (app, snap)| {
+                    app.worktree_details(ui, snap, &project.main_worktree());
+                },
+            );
             let before = window.center("Commit");
             window.state_mut().data.1.worktrees[0].changes.staged = many.clone();
             window.run();
             let place = window.center("Commit");
-            assert_eq!(before, place, "a staged file does not move it");
+            assert_eq!(
+                before, place,
+                "a staged file does not move it"
+            );
             assert!(place.x > 300.0, "on the right: {place}");
             let staged = window.center(unstage_all);
             assert!(
                 place.y < staged.y && staged.y < 680.0,
                 "under the form: {staged}"
             );
-            assert!((staged.x - place.x).abs() < 40.0, "on the right: {staged}");
+            assert!(
+                (staged.x - place.x).abs() < 40.0,
+                "on the right: {staged}"
+            );
             match window.rects(stage_all).first() {
                 None => assert!(is_alone, "the unstaged files show"),
                 Some(first) => {
-                    assert!(first.center().y < staged.y, "the unstaged files are first");
+                    assert!(
+                        first.center().y < staged.y,
+                        "the unstaged files are first"
+                    );
                 }
             }
             let drafts = &mut window.state_mut().data.0.drafts;
-            drafts.insert(project.main_worktree(), Draft::running());
+            drafts.insert(
+                project.main_worktree(),
+                Draft::running(),
+            );
             // A commit in progress has a spinner: its frames never stop
             window.run_ok();
-            assert!(!window.has_text(unstage_all), "in progress");
+            assert!(
+                !window.has_text(unstage_all),
+                "in progress"
+            );
         }
     }
 
@@ -7048,7 +8522,9 @@ mod tests {
     fn the_diff_of_an_uncommitted_file_follows_the_worktree() {
         let project = ProjectPath::new("/project");
         let mut app = empty_app();
-        app.selected = Some(ChangeSet::Worktree(project.main_worktree()));
+        app.selected = Some(ChangeSet::Worktree(
+            project.main_worktree(),
+        ));
         let change_set = ChangeSet::Unstaged(project.main_worktree());
         app.toggle_diff(&project, change_set, changed_file("a"));
         let mut deleted = changed_file("a");
@@ -7057,10 +8533,17 @@ mod tests {
         app.close_old_diff(Some(&snap));
         app.receive_snapshot(&project, snap);
         let kind = app.diff.as_ref().map(|diff| return diff.file.kind);
-        assert_eq!(kind, Some(ChangeKind::Deleted), "a new kind of change");
+        assert_eq!(
+            kind,
+            Some(ChangeKind::Deleted),
+            "a new kind of change"
+        );
         let other = changed_snapshot(&project, vec![changed_file("b")]);
         app.receive_snapshot(&project, other);
-        assert!(app.diff.is_none(), "the file has no change any more");
+        assert!(
+            app.diff.is_none(),
+            "the file has no change any more"
+        );
     }
 
     #[test]
@@ -7093,7 +8576,10 @@ mod tests {
             commit: before,
             ..start.clone()
         };
-        for (from, found) in [(start, versions.to_vec()), (other, Vec::new())] {
+        for (from, found) in [
+            (start, versions.to_vec()),
+            (other, Vec::new()),
+        ] {
             receive(
                 &mut window,
                 Response::FileHistory(project.clone(), from, Ok(found)),
@@ -7102,7 +8588,10 @@ mod tests {
         let shown = |shown_window: &Harness<'_, Tested<GitkreeApp, ()>>| {
             let app = &shown_window.state().data;
             let diff = app.diff.as_ref().unwrap();
-            assert_eq!(app.selected.as_ref(), Some(&diff.change_set));
+            assert_eq!(
+                app.selected.as_ref(),
+                Some(&diff.change_set)
+            );
             assert!(diff.shown && app.history.is_some());
             return graph_view::selected_commit(&diff.change_set).unwrap();
         };
@@ -7114,7 +8603,11 @@ mod tests {
         assert_eq!(shown(&window), last, "no round");
         window.press(egui::Key::ArrowDown);
         window.press(egui::Key::ArrowDown);
-        assert_eq!(shown(&window), before, "the next commit is not loaded");
+        assert_eq!(
+            shown(&window),
+            before,
+            "the next commit is not loaded"
+        );
         window.state_mut().data.select_file(
             &project,
             ListedFile {
@@ -7144,11 +8637,41 @@ mod tests {
         let commit = ChangeSet::Commit(oid(6));
         let narrow = 340.0;
         for (change_set, kind, has_ide, width, is_shown) in [
-            (worktree(), ChangeKind::Modified, true, WINDOW.x, true),
-            (worktree(), ChangeKind::Modified, true, narrow, true),
-            (worktree(), ChangeKind::Modified, false, WINDOW.x, false),
-            (worktree(), ChangeKind::Deleted, true, WINDOW.x, false),
-            (commit, ChangeKind::Modified, true, WINDOW.x, false),
+            (
+                worktree(),
+                ChangeKind::Modified,
+                true,
+                WINDOW.x,
+                true,
+            ),
+            (
+                worktree(),
+                ChangeKind::Modified,
+                true,
+                narrow,
+                true,
+            ),
+            (
+                worktree(),
+                ChangeKind::Modified,
+                false,
+                WINDOW.x,
+                false,
+            ),
+            (
+                worktree(),
+                ChangeKind::Deleted,
+                true,
+                WINDOW.x,
+                false,
+            ),
+            (
+                commit,
+                ChangeKind::Modified,
+                true,
+                WINDOW.x,
+                false,
+            ),
         ] {
             let file = ChangedFile {
                 kind,
@@ -7164,30 +8687,37 @@ mod tests {
                 old_number: None,
                 text: "text".to_owned(),
             }];
-            let text = FileDiff::Text(TextDiff {
-                is_cut: false,
-                lines,
-            });
+            let text = FileDiff::Text(TextDiff { is_cut: false, lines });
             diff.state = Loaded::of(Ok(DiffText::new(text)));
             let snap = named_snapshot(&project);
             // The two sizes have a different place for the button
             let size = egui::vec2(width, WINDOW.y);
-            let mut window = show(size, Persisted::default(), move |ui, saved| {
-                let shown = ShownDiff {
-                    commits: 0,
-                    diff: &diff,
-                    has_ide,
-                    history: None,
-                    snap: &snap,
-                };
-                return diff_panel(ui, &shown, saved);
-            });
-            assert_eq!(window.has_text(icons::OPEN_IN_IDE), is_shown);
+            let mut window = show(
+                size,
+                Persisted::default(),
+                move |ui, saved| {
+                    let shown = ShownDiff {
+                        commits: 0,
+                        diff: &diff,
+                        has_ide,
+                        history: None,
+                        snap: &snap,
+                    };
+                    return diff_panel(ui, &shown, saved);
+                },
+            );
+            assert_eq!(
+                window.has_text(icons::OPEN_IN_IDE),
+                is_shown
+            );
             if !is_shown {
                 continue;
             }
             let button = window.rect(icons::OPEN_IN_IDE);
-            assert!(button.left() > width - DIFF_TOOLS_W, "{button}");
+            assert!(
+                button.left() > width - DIFF_TOOLS_W,
+                "{button}"
+            );
             let is_with_name = button.y_range().contains(window.rect("cart").center().y);
             assert!(is_with_name, "{button}");
             window.move_to(button.center());
@@ -7203,12 +8733,19 @@ mod tests {
 
     #[test]
     fn the_long_lines_have_a_toggle_in_the_bar_of_a_diff() {
-        let mut window = paint(WINDOW, Persisted::default(), |ui, saved| {
-            // As in the bar: from the right
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |bar| {
-                diff_tools(bar, saved, false);
-            });
-        });
+        let mut window = paint(
+            WINDOW,
+            Persisted::default(),
+            |ui, saved| {
+                // As in the bar: from the right
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |bar| {
+                        diff_tools(bar, saved, false);
+                    },
+                );
+            },
+        );
         for lines in [LongLines::Wrapped, LongLines::Scrolled] {
             window.click_text(icons::WRAP);
             assert_eq!(window.state().data.long_lines, lines);
@@ -7227,7 +8764,10 @@ mod tests {
         choose("Move up");
         choose("Revert…");
         let app = &window.state().data;
-        assert!(matches!(app.dialog, Some(Dialog::Rewrite(_))));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Rewrite(_))
+        ));
         let is_asked = is_answered(app, |response| {
             return matches!(response, Response::Rewritten(project, order, Err(_))
                 if project.as_path() == Path::new(SHOP) && matches!(order.edit, Edit::MoveUp(_)));
@@ -7237,12 +8777,19 @@ mod tests {
 
     #[test]
     fn the_moved_lines_have_a_toggle_in_the_bar_of_a_diff() {
-        let mut window = paint(WINDOW, Persisted::default(), |ui, saved| {
-            // As in the bar: from the right
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |bar| {
-                diff_tools(bar, saved, false);
-            });
-        });
+        let mut window = paint(
+            WINDOW,
+            Persisted::default(),
+            |ui, saved| {
+                // As in the bar: from the right
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |bar| {
+                        diff_tools(bar, saved, false);
+                    },
+                );
+            },
+        );
         for is_on in [true, false] {
             window.click_text(icons::MOVED_LINES);
             assert_eq!(window.state().data.dims_moved, is_on);
@@ -7261,7 +8808,10 @@ mod tests {
         let mut written = SavedText::default();
         eframe::set_value(&mut written, eframe::APP_KEY, &read);
         let text = written.0.unwrap();
-        assert!(text.contains("projects:[\"/a\",\"/b\"]"), "{text}");
+        assert!(
+            text.contains("projects:[\"/a\",\"/b\"]"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -7284,12 +8834,20 @@ mod tests {
         window.event(egui::Event::Text("cart".to_owned()));
         window.run_ok();
         assert_eq!(window.state().data.selected, first);
-        assert!(window.has_text("1 / 2"), "{:#?}", window.painted());
+        assert!(
+            window.has_text("1 / 2"),
+            "{:#?}",
+            window.painted()
+        );
         window.press(egui::Key::Enter);
         assert_eq!(window.state().data.selected, second);
         assert!(window.has_text("2 / 2"));
         window.press(egui::Key::ArrowDown);
-        assert_eq!(window.state().data.selected, first, "the search goes round");
+        assert_eq!(
+            window.state().data.selected,
+            first,
+            "the search goes round"
+        );
         window.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
         window.run_ok();
         assert_eq!(window.state().data.selected, second);
@@ -7316,14 +8874,20 @@ mod tests {
         let mut window = window(shop_app(|_| {}));
         window.click_text("message 6");
         let last = window.center("message 4");
-        window.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        window.event(egui::Event::ModifiersChanged(
+            egui::Modifiers::COMMAND,
+        ));
         window.click_at(last);
-        window.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        window.event(egui::Event::ModifiersChanged(
+            egui::Modifiers::NONE,
+        ));
         assert_eq!(window.state().data.marked.len(), 2);
         // The first one is in the field of the projects
         let search = window.rects(icons::SEARCH)[1].center();
         window.click_at(search);
-        window.event(egui::Event::Text("message 6".to_owned()));
+        window.event(egui::Event::Text(
+            "message 6".to_owned(),
+        ));
         window.run_ok();
         assert_eq!(window.state().data.marked, []);
     }
@@ -7334,7 +8898,9 @@ mod tests {
         // The first one is in the field of the projects
         let search = window.rects(icons::SEARCH)[1].center();
         window.click_at(search);
-        window.event(egui::Event::Text("message 3".to_owned()));
+        window.event(egui::Event::Text(
+            "message 3".to_owned(),
+        ));
         window.run_ok();
         assert!(window.has_text("1 / 1"));
         window.click_text("message 5");
@@ -7343,7 +8909,11 @@ mod tests {
         window.run_ok();
         window.event(egui::Event::Text("message".to_owned()));
         window.run_ok();
-        assert!(window.has_text("2 / 6"), "{:#?}", window.painted());
+        assert!(
+            window.has_text("2 / 6"),
+            "{:#?}",
+            window.painted()
+        );
         window.click_text(icons::CLOSE);
         assert!(window.state().data.search.is_none());
     }
@@ -7358,8 +8928,7 @@ mod tests {
                 .painted()
                 .into_iter()
                 .filter(|found| {
-                    return found.clip.contains_rect(found.rect)
-                        && screen.contains_rect(found.rect);
+                    return found.clip.contains_rect(found.rect) && screen.contains_rect(found.rect);
                 })
                 .map(|found| return found.text)
                 .collect::<Vec<_>>();
@@ -7386,9 +8955,7 @@ mod tests {
         let mut changed = changed_snapshot(&project, numbered_files("a"));
         changed.worktrees[0].changes.staged = numbered_files("b");
         let mut drafted = empty_app();
-        drafted
-            .drafts
-            .insert(project.main_worktree(), Draft::long());
+        drafted.drafts.insert(project.main_worktree(), Draft::long());
         let lists = visible(&paint(size, drafted, |ui, shown| {
             shown.worktree_details(ui, &changed, &project.main_worktree());
         }));
@@ -7407,14 +8974,21 @@ mod tests {
         for project in [&shop, &other, &shop] {
             app.run(project, ProjectAction::Fetch);
         }
-        app.run(&shop, ProjectAction::Push(branch_name("feat/login")));
+        app.run(
+            &shop,
+            ProjectAction::Push(branch_name("feat/login")),
+        );
         for _ in 0..3_u8 {
             assert!(app.fetching.contains(&shop));
             app.receive(Response::NetworkEnded(shop.clone()));
         }
         assert_eq!(app.fetching, [other]);
         app.receive(Response::NetworkEnded(shop));
-        assert_eq!(app.fetching.len(), 1, "an unknown end changes nothing");
+        assert_eq!(
+            app.fetching.len(),
+            1,
+            "an unknown end changes nothing"
+        );
     }
 
     /// The title of a project with this remote.
@@ -7426,12 +9000,19 @@ mod tests {
             let commit = &mut snap.commits[3];
             summary.clone_into(&mut commit.summary);
             let oid = commit.oid;
-            let mut window = paint(egui::vec2(360.0, 600.0), empty_app(), |ui, app| {
-                app.commit_details(ui, &snap, oid);
-            });
+            let mut window = paint(
+                egui::vec2(360.0, 600.0),
+                empty_app(),
+                |ui, app| {
+                    app.commit_details(ui, &snap, oid);
+                },
+            );
             for part in [summary, icons::EDIT] {
                 window.click_text(part);
-                assert!(window.state().data.edit.is_some(), "{part}");
+                assert!(
+                    window.state().data.edit.is_some(),
+                    "{part}"
+                );
                 window.state_mut().data.edit = None;
                 window.run_ok();
             }
@@ -7447,19 +9028,39 @@ mod tests {
         let mut snap = empty_snapshot(project);
         "shop".clone_into(&mut snap.name);
         snap.settings.remotes = remote.map(remote_name).into_iter().collect();
-        return show(WINDOW, Loaded::Ready(Rc::from(snap)), move |ui, state| {
-            return project_title(ui, project, Some(state), is_active, is_fetching, None);
-        });
+        return show(
+            WINDOW,
+            Loaded::Ready(Rc::from(snap)),
+            move |ui, state| {
+                return project_title(
+                    ui,
+                    project,
+                    Some(state),
+                    is_active,
+                    is_fetching,
+                    None,
+                );
+            },
+        );
     }
 
     #[test]
     fn uncommitted_rows_have_the_name_of_the_item_and_the_color_of_its_branch() {
-        let mut snap = changed_snapshot(&ProjectPath::new("/project"), vec![changed_file("a")]);
+        let mut snap = changed_snapshot(
+            &ProjectPath::new("/project"),
+            vec![changed_file("a")],
+        );
         snap.items.insert(0, item("dev", None));
         let visuals = egui::Visuals::dark();
         let rows: Vec<_> = uncommitted_rows(&snap, &visuals)
             .iter()
-            .map(|row| return (row.name.to_owned(), row.color, row.count))
+            .map(|row| {
+                return (
+                    row.name.to_owned(),
+                    row.color,
+                    row.count,
+                );
+            })
             .collect();
         // The last commit of the worktree is not in a branch: gray
         let gray = visuals.weak_text_color();
@@ -7483,8 +9084,12 @@ mod tests {
 
     /// The full window of the app.
     fn window(app: GitkreeApp) -> Harness<'static, Tested<GitkreeApp, ()>> {
-        return paint(egui::vec2(1200.0, 800.0), app, |ui, shown| {
-            shown.ui(ui, &mut eframe::Frame::_new_kittest());
-        });
+        return paint(
+            egui::vec2(1200.0, 800.0),
+            app,
+            |ui, shown| {
+                shown.ui(ui, &mut eframe::Frame::_new_kittest());
+            },
+        );
     }
 }

@@ -27,7 +27,10 @@ impl<T, E: Display> Planned<T, E> {
         return self.plan.ready();
     }
 
-    pub(crate) fn receive(&mut self, result: Result<T, E>) {
+    pub(crate) fn receive(
+        &mut self,
+        result: Result<T, E>,
+    ) {
         self.plan = Loaded::of(result);
     }
 
@@ -89,6 +92,9 @@ mod tests {
         window.state_mut().data.receive(Ok("2 commits"));
         window.run();
         assert!(window.has_text("2 commits") && !window.has_text("refused"));
-        assert_eq!(window.state().data.ready(), Some(&"2 commits"));
+        assert_eq!(
+            window.state().data.ready(),
+            Some(&"2 commits")
+        );
     }
 }

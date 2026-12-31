@@ -25,8 +25,10 @@ pub(crate) struct Touched<A> {
 
 impl<A> Touched<A> {
     /// Gives a payload to the drag when it starts, and closes the hand during the drag.
-    pub(crate) fn carry<P>(&self, payload: impl FnOnce() -> P)
-    where
+    pub(crate) fn carry<P>(
+        &self,
+        payload: impl FnOnce() -> P,
+    ) where
         P: Any + Send + Sync,
     {
         if self.response.drag_started() {
@@ -38,7 +40,10 @@ impl<A> Touched<A> {
     }
 
     /// Adds a tooltip.
-    pub(crate) fn hint(self, text: impl Into<egui::WidgetText>) -> Self {
+    pub(crate) fn hint(
+        self,
+        text: impl Into<egui::WidgetText>,
+    ) -> Self {
         return Self {
             response: self.response.on_hover_text(text),
             ..self
@@ -47,10 +52,13 @@ impl<A> Touched<A> {
 
     /// Shows under the pointer, and during the drag, that the user can drag the zone. The grip is just before this place:
     /// the left of the name, at the middle of its letters.
-    pub(crate) fn show_grip(&self, ui: &egui::Ui, name: egui::Pos2) {
+    pub(crate) fn show_grip(
+        &self,
+        ui: &egui::Ui,
+        name: egui::Pos2,
+    ) {
         // During the drag of a different thing, the zone is only a place for the drop
-        let is_free =
-            self.response.contains_pointer() && !egui::DragAndDrop::has_any_payload(ui.ctx());
+        let is_free = self.response.contains_pointer() && !egui::DragAndDrop::has_any_payload(ui.ctx());
         if !self.is_movable || !(is_free || self.response.dragged()) {
             return;
         }
@@ -72,7 +80,11 @@ pub(crate) struct Zone<A> {
 
 impl<A> Zone<A> {
     /// Takes the next place of a list.
-    pub(crate) fn allocate(self, ui: &mut egui::Ui, size: egui::Vec2) -> Touched<A> {
+    pub(crate) fn allocate(
+        self,
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+    ) -> Touched<A> {
         let (_, response) = ui.allocate_exact_size(size, self.sense());
         return self.touched(response);
     }
@@ -104,7 +116,12 @@ impl<A> Zone<A> {
     }
 
     /// Covers a place that is already drawn.
-    pub(crate) fn interact(self, ui: &egui::Ui, rect: egui::Rect, id: egui::Id) -> Touched<A> {
+    pub(crate) fn interact(
+        self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        id: egui::Id,
+    ) -> Touched<A> {
         let response = ui.interact(rect, id, self.sense());
         return self.touched(response);
     }
@@ -127,7 +144,10 @@ impl<A> Zone<A> {
         }
     }
 
-    fn touched(self, response: egui::Response) -> Touched<A> {
+    fn touched(
+        self,
+        response: egui::Response,
+    ) -> Touched<A> {
         let response = response.on_hover_cursor(self.cursor());
         return Touched {
             is_movable: self.is_movable,
@@ -140,7 +160,10 @@ impl<A> Zone<A> {
 
 /// The six dots of a grip that ends at this place. They are on full pixels: with the icon of the font, one dot looked
 /// larger than the others.
-fn grip_dots(end: egui::Pos2, pixels_per_point: f32) -> Vec<egui::Rect> {
+fn grip_dots(
+    end: egui::Pos2,
+    pixels_per_point: f32,
+) -> Vec<egui::Rect> {
     // A larger dot makes the grip higher than the letters
     let side = (GRIP_DOT * pixels_per_point).floor().max(1.0) / pixels_per_point;
     let right = (end.x * pixels_per_point).round() / pixels_per_point;
@@ -164,8 +187,10 @@ mod tests {
     use crate::screen::WINDOW;
     use crate::screen::show;
 
-    const PLACE: egui::Rect =
-        egui::Rect::from_min_max(egui::pos2(20.0, 20.0), egui::pos2(120.0, 60.0));
+    const PLACE: egui::Rect = egui::Rect::from_min_max(
+        egui::pos2(20.0, 20.0),
+        egui::pos2(120.0, 60.0),
+    );
 
     #[test]
     fn grip_dots_have_one_size_and_are_on_full_pixels() {
@@ -175,10 +200,16 @@ mod tests {
             let side = (GRIP_DOT * scale).floor();
             for dot in dots {
                 for length in [dot.width(), dot.height()] {
-                    assert!((length * scale - side).abs() < 0.01, "{scale}: {dot}");
+                    assert!(
+                        (length * scale - side).abs() < 0.01,
+                        "{scale}: {dot}"
+                    );
                 }
                 for edge in [dot.left() * scale, dot.top() * scale] {
-                    assert!((edge - edge.round()).abs() < 0.01, "{scale}: {dot}");
+                    assert!(
+                        (edge - edge.round()).abs() < 0.01,
+                        "{scale}: {dot}"
+                    );
                 }
             }
         }
@@ -189,8 +220,16 @@ mod tests {
         for (click, is_movable, cursor) in [
             (None, false, CursorIcon::Default),
             (None, true, CursorIcon::Grab),
-            (Some("open"), false, CursorIcon::PointingHand),
-            (Some("open"), true, CursorIcon::PointingHand),
+            (
+                Some("open"),
+                false,
+                CursorIcon::PointingHand,
+            ),
+            (
+                Some("open"),
+                true,
+                CursorIcon::PointingHand,
+            ),
         ] {
             let mut window = show(WINDOW, (), move |ui, ()| {
                 let zone = Zone { click, is_movable };
@@ -200,7 +239,10 @@ mod tests {
                 return touched.action;
             });
             assert_eq!(window.cursor(), CursorIcon::Default);
-            assert!(window.grip().is_none(), "only under the pointer");
+            assert!(
+                window.grip().is_none(),
+                "only under the pointer"
+            );
             window.move_to(PLACE.center());
             assert_eq!(window.grip().is_some(), is_movable);
             assert_eq!(window.cursor(), cursor);
@@ -210,8 +252,15 @@ mod tests {
             window.drag(PLACE.center(), egui::pos2(300.0, 300.0));
             let carried = egui::DragAndDrop::payload::<&str>(&window.ctx);
             assert_eq!(carried.is_some(), is_movable);
-            assert_eq!(window.cursor() == CursorIcon::Grabbing, is_movable);
-            assert_eq!(window.grip().is_some(), is_movable, "during the drag");
+            assert_eq!(
+                window.cursor() == CursorIcon::Grabbing,
+                is_movable
+            );
+            assert_eq!(
+                window.grip().is_some(),
+                is_movable,
+                "during the drag"
+            );
         }
     }
 }

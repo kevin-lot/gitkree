@@ -37,7 +37,10 @@ pub(crate) struct Touchpad {
 impl Touchpad {
     /// Asks for the next frame of the glide. The glide stops when the user does something different:
     /// the content must not move under it. Call it before the panels.
-    pub(crate) fn continue_glide(&mut self, ctx: &Context) {
+    pub(crate) fn continue_glide(
+        &mut self,
+        ctx: &Context,
+    ) {
         let glide = match &mut self.glide {
             None => return,
             Some(glide) => glide,
@@ -58,7 +61,10 @@ impl Touchpad {
     }
 
     /// Adds the events of the glide to an input.
-    pub(crate) fn correct(&mut self, input: &mut RawInput) {
+    pub(crate) fn correct(
+        &mut self,
+        input: &mut RawInput,
+    ) {
         for event in mem::take(&mut input.events) {
             self.handle(input.time, event, &mut input.events);
         }
@@ -69,7 +75,10 @@ impl Touchpad {
     }
 
     /// The speed of the fingers when they leave the touchpad, in points per second.
-    fn end_speed(&self, time: f64) -> Vec2 {
+    fn end_speed(
+        &self,
+        time: f64,
+    ) -> Vec2 {
         let recent: Vec<&Move> = self
             .moves
             .iter()
@@ -81,18 +90,29 @@ impl Touchpad {
         };
         // The distance of the first move comes from the time before it
         let (x, y, end) = others.iter().fold((0.0, 0.0, start), |(x, y, _), found| {
-            return (x + found.distance.x, y + found.distance.y, found.time);
+            return (
+                x + found.distance.x,
+                y + found.distance.y,
+                found.time,
+            );
         });
         let duration = seconds(end - start);
         if duration <= 0.0 {
             return Vec2::ZERO;
         }
         let speed = Vec2::new(x / duration, y / duration);
-        return scale(speed, (MAX_SPEED / speed.length().max(1.0)).min(1.0));
+        return scale(
+            speed,
+            (MAX_SPEED / speed.length().max(1.0)).min(1.0),
+        );
     }
 
     /// The first speed of a glide. Ctrl and the scroll change the zoom: it must not continue.
-    fn glide_speed(&self, time: f64, modifiers: Modifiers) -> Vec2 {
+    fn glide_speed(
+        &self,
+        time: f64,
+        modifiers: Modifiers,
+    ) -> Vec2 {
         if modifiers.command || modifiers.ctrl {
             return Vec2::ZERO;
         }
@@ -100,7 +120,12 @@ impl Touchpad {
     }
 
     /// Corrects an event of a touchpad, and keeps the others.
-    fn handle(&mut self, now: Option<f64>, event: Event, events: &mut Vec<Event>) {
+    fn handle(
+        &mut self,
+        now: Option<f64>,
+        event: Event,
+        events: &mut Vec<Event>,
+    ) {
         match (event, now) {
             (
                 Event::MouseWheel {
@@ -148,33 +173,48 @@ impl Touchpad {
                 // egui ignores the distance of a start
                 if is_rested || phase == TouchPhase::Start {
                     self.moves.clear();
-                    events.push(wheel(Vec2::ZERO, TouchPhase::Start, modifiers));
+                    events.push(wheel(
+                        Vec2::ZERO,
+                        TouchPhase::Start,
+                        modifiers,
+                    ));
                 }
-                events.push(wheel(delta, TouchPhase::Move, modifiers));
+                events.push(wheel(
+                    delta,
+                    TouchPhase::Move,
+                    modifiers,
+                ));
                 self.record(time, delta);
             }
         }
     }
 
     /// Keeps a move of the fingers. All the moves of an input have the same time.
-    fn record(&mut self, time: f64, delta: Vec2) {
+    fn record(
+        &mut self,
+        time: f64,
+        delta: Vec2,
+    ) {
         match self.moves.last_mut() {
             Some(last) if last.time >= time => {
-                last.distance = Vec2::new(last.distance.x + delta.x, last.distance.y + delta.y);
+                last.distance = Vec2::new(
+                    last.distance.x + delta.x,
+                    last.distance.y + delta.y,
+                );
                 return;
             }
             None | Some(_) => {}
         }
-        self.moves
-            .retain(|found| return time - found.time < REST_TIME);
-        self.moves.push(Move {
-            distance: delta,
-            time,
-        });
+        self.moves.retain(|found| return time - found.time < REST_TIME);
+        self.moves.push(Move { distance: delta, time });
     }
 
     /// Moves the content for the time since the last input.
-    fn step(&mut self, time: f64, events: &mut Vec<Event>) {
+    fn step(
+        &mut self,
+        time: f64,
+        events: &mut Vec<Event>,
+    ) {
         let glide = match &mut self.glide {
             Some(glide) if glide.time < time => glide,
             None | Some(_) => return,
@@ -185,16 +225,30 @@ impl Touchpad {
         }
         // The exact distance: it does not change with the number of frames
         let left = (-seconds(time - glide.time) / DECAY_TIME).exp();
-        let distance = scale(glide.velocity, DECAY_TIME * (1.0 - left));
+        let distance = scale(
+            glide.velocity,
+            DECAY_TIME * (1.0 - left),
+        );
         glide.velocity = scale(glide.velocity, left);
         glide.time = time;
-        events.push(wheel(distance, TouchPhase::Move, glide.modifiers));
+        events.push(wheel(
+            distance,
+            TouchPhase::Move,
+            glide.modifiers,
+        ));
     }
 
-    fn stop(&mut self, events: &mut Vec<Event>) {
+    fn stop(
+        &mut self,
+        events: &mut Vec<Event>,
+    ) {
         match self.glide.take() {
             None => {}
-            Some(glide) => events.push(wheel(Vec2::ZERO, TouchPhase::End, glide.modifiers)),
+            Some(glide) => events.push(wheel(
+                Vec2::ZERO,
+                TouchPhase::End,
+                glide.modifiers,
+            )),
         }
     }
 }
@@ -216,20 +270,25 @@ struct Move {
     time: f64,
 }
 
-fn scale(vector: Vec2, factor: f32) -> Vec2 {
+fn scale(
+    vector: Vec2,
+    factor: f32,
+) -> Vec2 {
     return Vec2::new(vector.x * factor, vector.y * factor);
 }
 
 /// A time between two events, for a calculation in pixels.
 fn seconds(time: f64) -> f32 {
-    return Duration::try_from_secs_f64(time)
-        .unwrap_or_default()
-        .as_secs_f32();
+    return Duration::try_from_secs_f64(time).unwrap_or_default().as_secs_f32();
 }
 
 /// A corrected event. Its source is not the one of winit: eframe can give it again, when the window
 /// is hidden, and it must not change again.
-const fn wheel(delta: Vec2, phase: TouchPhase, modifiers: Modifiers) -> Event {
+const fn wheel(
+    delta: Vec2,
+    phase: TouchPhase,
+    modifiers: Modifiers,
+) -> Event {
     return Event::MouseWheel {
         delta,
         modifiers,
@@ -255,7 +314,11 @@ mod tests {
     }
 
     impl Player {
-        fn fingers(&mut self, phase: TouchPhase, distance: f32) -> f32 {
+        fn fingers(
+            &mut self,
+            phase: TouchPhase,
+            distance: f32,
+        ) -> f32 {
             return self.play(vec![touch(
                 Vec2::new(0.0, distance),
                 phase,
@@ -281,7 +344,10 @@ mod tests {
             return player;
         }
 
-        fn play(&mut self, events: Vec<Event>) -> f32 {
+        fn play(
+            &mut self,
+            events: Vec<Event>,
+        ) -> f32 {
             self.time += FRAME;
             let mut input = RawInput {
                 events,
@@ -341,17 +407,27 @@ mod tests {
         let mut player = Player::new();
         player.swipe();
         let first = player.play(Vec::new());
-        assert!((15.0..=20.0).contains(&first), "{first}");
+        assert!(
+            (15.0..=20.0).contains(&first),
+            "{first}"
+        );
         // 1200 points per second, for the time constant
         let total = first + player.glide();
-        assert!((380.0..=391.0).contains(&total), "{total}");
+        assert!(
+            (380.0..=391.0).contains(&total),
+            "{total}"
+        );
         assert!(player.touchpad.glide.is_none());
     }
 
     #[test]
     fn a_glide_has_the_same_length_with_more_events_in_a_frame() {
         let mut player = Player::new();
-        for phase in [TouchPhase::Start, TouchPhase::Move, TouchPhase::Move] {
+        for phase in [
+            TouchPhase::Start,
+            TouchPhase::Move,
+            TouchPhase::Move,
+        ] {
             let half = Vec2::new(0.0, 10.0);
             player.play(vec![
                 touch(half, phase, Modifiers::NONE),
@@ -360,7 +436,10 @@ mod tests {
         }
         player.fingers(TouchPhase::End, 0.0);
         let total = player.glide();
-        assert!((380.0..=391.0).contains(&total), "{total}");
+        assert!(
+            (380.0..=391.0).contains(&total),
+            "{total}"
+        );
     }
 
     #[test]
@@ -409,7 +488,11 @@ mod tests {
             (3.0_f64 * FRAME, TouchPhase::End),
         ] {
             input.time = Some(time);
-            input.events = vec![touch(Vec2::new(0.0, 20.0), phase, Modifiers::COMMAND)];
+            input.events = vec![touch(
+                Vec2::new(0.0, 20.0),
+                phase,
+                Modifiers::COMMAND,
+            )];
             touchpad.correct(&mut input);
         }
         input.time = Some(4.0_f64 * FRAME);
@@ -417,7 +500,11 @@ mod tests {
         touchpad.correct(&mut input);
         assert_eq!(
             input.events,
-            [wheel(Vec2::ZERO, TouchPhase::End, Modifiers::COMMAND)]
+            [wheel(
+                Vec2::ZERO,
+                TouchPhase::End,
+                Modifiers::COMMAND
+            )]
         );
     }
 
@@ -445,7 +532,11 @@ mod tests {
     }
 
     /// An event of a touchpad, as winit gives it.
-    const fn touch(delta: Vec2, phase: TouchPhase, modifiers: Modifiers) -> Event {
+    const fn touch(
+        delta: Vec2,
+        phase: TouchPhase,
+        modifiers: Modifiers,
+    ) -> Event {
         return Event::MouseWheel {
             delta,
             modifiers,

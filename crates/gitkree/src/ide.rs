@@ -44,18 +44,18 @@ impl Ide {
     }
 
     /// Opens a file, without waiting for the IDE.
-    pub(crate) fn open(&self, file: &Path, line: Option<LineNumber>) -> Result<(), OpenError> {
+    pub(crate) fn open(
+        &self,
+        file: &Path,
+        line: Option<LineNumber>,
+    ) -> Result<(), OpenError> {
         // For a path that does not exist, the IDE shows an empty file
         if !file.is_file() {
             return Err(OpenError::NoFile);
         }
         let mut command = self.command(file, line);
         // Its own group: a Ctrl+C in the terminal of the app does not stop the IDE
-        let mut started = command
-            .process_group(0)
-            .spawn()
-            .map_err(OpenError::Start)
-            .or_error()?;
+        let mut started = command.process_group(0).spawn().map_err(OpenError::Start).or_error()?;
         // Without a wait, the process stays in the list of the system after its end
         let waiting = thread::Builder::new()
             .name("gitkree-ide".to_owned())
@@ -64,7 +64,11 @@ impl Ide {
         return Ok(());
     }
 
-    fn command(&self, file: &Path, line: Option<LineNumber>) -> Command {
+    fn command(
+        &self,
+        file: &Path,
+        line: Option<LineNumber>,
+    ) -> Command {
         let mut command = Command::new(&self.program);
         match line {
             None => {}
@@ -91,13 +95,11 @@ impl Ide {
             || return exec.split(' ').next(),
             |quoted| return quoted.split('"').next(),
         );
-        return program
-            .filter(|path| return Path::new(path).is_absolute())
-            .map(|path| {
-                return Self {
-                    program: PathBuf::from(path),
-                };
-            });
+        return program.filter(|path| return Path::new(path).is_absolute()).map(|path| {
+            return Self {
+                program: PathBuf::from(path),
+            };
+        });
     }
 }
 
@@ -116,7 +118,10 @@ impl LineNumber {
 }
 
 impl Display for LineNumber {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.fmt(f);
     }
 }
@@ -138,7 +143,11 @@ pub(crate) mod tests {
             folder.display()
         );
         fs::write(&program, text).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            &program,
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         return Ide { program };
     }
 
@@ -179,28 +188,46 @@ pub(crate) mod tests {
             program: folder.path().join("missing"),
         };
         let file = folder.path().join("cart.rs");
-        assert!(matches!(ide.open(&file, None), Err(OpenError::NoFile)));
+        assert!(matches!(
+            ide.open(&file, None),
+            Err(OpenError::NoFile)
+        ));
         // A submodule is a folder: the IDE opens it as a project
         assert!(matches!(
             ide.open(folder.path(), None),
             Err(OpenError::NoFile)
         ));
         fs::write(&file, "").unwrap();
-        assert!(matches!(ide.open(&file, None), Err(OpenError::Start(_))));
+        assert!(matches!(
+            ide.open(&file, None),
+            Err(OpenError::Start(_))
+        ));
     }
 
     #[test]
     fn parse_reads_the_program_with_or_without_quotes() {
         for (exec, program) in [
-            ("Exec=\"/my apps/bin/idea\" %f", Some("/my apps/bin/idea")),
-            ("Exec=/opt/idea/bin/idea %f", Some("/opt/idea/bin/idea")),
+            (
+                "Exec=\"/my apps/bin/idea\" %f",
+                Some("/my apps/bin/idea"),
+            ),
+            (
+                "Exec=/opt/idea/bin/idea %f",
+                Some("/opt/idea/bin/idea"),
+            ),
             ("Exec=idea %f", None),
             ("Exec=", None),
             ("Name=IntelliJ IDEA", None),
         ] {
-            let ide = Ide::parse(&format!("[Desktop Entry]\nType=Application\n{exec}\n"));
+            let ide = Ide::parse(&format!(
+                "[Desktop Entry]\nType=Application\n{exec}\n"
+            ));
             let found = ide.map(|found| return found.program);
-            assert_eq!(found, program.map(PathBuf::from), "{exec}");
+            assert_eq!(
+                found,
+                program.map(PathBuf::from),
+                "{exec}"
+            );
         }
     }
 }

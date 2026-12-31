@@ -47,7 +47,10 @@ impl BranchName {
 }
 
 impl Display for BranchName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -107,8 +110,13 @@ impl RefName {
 
     /// The name of a branch as its remote has it.
     #[must_use]
-    pub fn on_remote(remote: &RemoteName, branch: &BranchName) -> Self {
-        return Self(format!("{REMOTE_PREFIX}{remote}/{branch}"));
+    pub fn on_remote(
+        remote: &RemoteName,
+        branch: &BranchName,
+    ) -> Self {
+        return Self(format!(
+            "{REMOTE_PREFIX}{remote}/{branch}"
+        ));
     }
 
     /// The name with its remote, such as `origin/feat/cart`. None when it is not a branch of a remote.
@@ -128,7 +136,10 @@ impl RefName {
 }
 
 impl Display for RefName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -162,7 +173,10 @@ impl RemoteName {
 }
 
 impl Display for RemoteName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -228,7 +242,10 @@ impl TagName {
 }
 
 impl Display for TagName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -253,7 +270,10 @@ impl Upstream {
 }
 
 impl Display for Upstream {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -283,7 +303,10 @@ impl WorktreeName {
 }
 
 impl Display for WorktreeName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -303,10 +326,25 @@ mod tests {
         for name in ["main", "feat/cart", "-x", "HEAD", "été"] {
             let branch = BranchName::new(name).unwrap();
             assert_eq!(branch.as_str(), name);
-            assert_eq!(branch.full().as_str(), format!("refs/heads/{name}"));
-            assert_eq!(branch.full().local_branch(), Some(branch), "{name}");
+            assert_eq!(
+                branch.full().as_str(),
+                format!("refs/heads/{name}")
+            );
+            assert_eq!(
+                branch.full().local_branch(),
+                Some(branch),
+                "{name}"
+            );
         }
-        for name in ["", "a b", "a..b", "/a", "a/", "a.lock", "a:b"] {
+        for name in [
+            "",
+            "a b",
+            "a..b",
+            "/a",
+            "a/",
+            "a.lock",
+            "a:b",
+        ] {
             assert_eq!(
                 BranchName::new(name),
                 Err(InvalidName(name.to_owned())),
@@ -319,11 +357,17 @@ mod tests {
     fn a_full_name_gives_its_short_name() {
         for (full, short) in [
             ("refs/heads/feat/cart", "feat/cart"),
-            ("refs/remotes/origin/main", "origin/main"),
+            (
+                "refs/remotes/origin/main",
+                "origin/main",
+            ),
             ("refs/stash", "refs/stash"),
             ("refs/tags/v1", "v1"),
         ] {
-            assert_eq!(RefName::new(full).unwrap().short(), short);
+            assert_eq!(
+                RefName::new(full).unwrap().short(),
+                short
+            );
         }
         for name in ["", "HEAD", "main", "refs/heads/a b"] {
             assert_eq!(
@@ -337,16 +381,27 @@ mod tests {
             BranchName::new("main").unwrap(),
         );
         let on_remote = RefName::on_remote(&origin, &main);
-        assert_eq!(on_remote.remote_branch(), Some("origin/main"));
+        assert_eq!(
+            on_remote.remote_branch(),
+            Some("origin/main")
+        );
         assert_eq!(on_remote.local_branch(), None);
     }
 
     #[test]
     fn a_remote_has_a_name_and_no_url() {
         for name in ["origin", "my/fork"] {
-            assert_eq!(RemoteName::new(name).unwrap().as_str(), name);
+            assert_eq!(
+                RemoteName::new(name).unwrap().as_str(),
+                name
+            );
         }
-        for name in ["", ".", "a b", "https://example.invalid/me/repo.git"] {
+        for name in [
+            "",
+            ".",
+            "a b",
+            "https://example.invalid/me/repo.git",
+        ] {
             assert_eq!(
                 RemoteName::new(name),
                 Err(InvalidName(name.to_owned())),
@@ -371,7 +426,10 @@ mod tests {
     #[test]
     fn a_url_is_refused_without_its_text() {
         let url = "https://me:secret@example.invalid/a.git";
-        assert_eq!(RemoteUrl::new(url).unwrap().as_str(), url);
+        assert_eq!(
+            RemoteUrl::new(url).unwrap().as_str(),
+            url
+        );
         for wrong in ["", "-x", "a\nsecret"] {
             let error = RemoteUrl::new(wrong).unwrap_err().to_string();
             assert!(!error.contains("secret"), "{error}");

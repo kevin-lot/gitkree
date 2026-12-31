@@ -76,7 +76,11 @@ pub(crate) fn filter_driver(
     keys: &[&str],
 ) -> Result<Option<String>, git2::Error> {
     let value = repo
-        .get_attr_bytes(path.as_path(), "filter", AttrCheckFlags::FILE_THEN_INDEX)
+        .get_attr_bytes(
+            path.as_path(),
+            "filter",
+            AttrCheckFlags::FILE_THEN_INDEX,
+        )
         .or_error()?;
     let driver = match AttrValue::from_bytes(value) {
         AttrValue::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
@@ -111,19 +115,16 @@ pub(crate) fn folder_in_the_way(
 }
 
 /// A link counts, also when its target is missing.
-pub(crate) fn is_on_disk(folder: &WorktreePath, path: &RepoFilePath) -> bool {
-    return folder
-        .as_path()
-        .join(path.as_path())
-        .symlink_metadata()
-        .is_ok();
+pub(crate) fn is_on_disk(
+    folder: &WorktreePath,
+    path: &RepoFilePath,
+) -> bool {
+    return folder.as_path().join(path.as_path()).symlink_metadata().is_ok();
 }
 
 /// The paths of a file in the index: a renamed file has its old path too.
 pub(crate) fn paths_of(file: &ChangedFile) -> impl Iterator<Item = &RepoFilePath> {
-    return [Some(&file.path), file.old_path.as_ref()]
-        .into_iter()
-        .flatten();
+    return [Some(&file.path), file.old_path.as_ref()].into_iter().flatten();
 }
 
 /// The files of the order. "All" reads the lists again: they can be different from the ones on the
@@ -153,7 +154,10 @@ fn listed(order: &Order) -> Result<Vec<ChangedFile>, FilesError> {
 
 /// Refuses a file whose filter has a driver, such as Git LFS: the index would get the file as it is
 /// on the disk.
-fn refuse_filter(repo: &Repository, path: &RepoFilePath) -> Result<(), Refusal> {
+fn refuse_filter(
+    repo: &Repository,
+    path: &RepoFilePath,
+) -> Result<(), Refusal> {
     match filter_driver(repo, path, &["clean", "process"])
         .map_err(Refusal::Git)
         .or_error()?
@@ -175,18 +179,13 @@ fn stage(
     files: &[ChangedFile],
 ) -> Result<usize, Refusal> {
     // A removal from the index runs no filter
-    for file in files
-        .iter()
-        .filter(|file| return is_on_disk(folder, &file.path))
-    {
+    for file in files.iter().filter(|file| return is_on_disk(folder, &file.path)) {
         refuse_filter(repo, &file.path).or_error()?;
     }
     let mut index = repo.index().map_err(Refusal::Git).or_error()?;
     let mut count: usize = 0;
     for path in files.iter().flat_map(paths_of) {
-        stage_path(&mut index, folder, path)
-            .map_err(Refusal::Git)
-            .or_error()?;
+        stage_path(&mut index, folder, path).map_err(Refusal::Git).or_error()?;
         count = count.saturating_add(1);
     }
     index.write().map_err(Refusal::Git).or_error()?;
@@ -210,12 +209,11 @@ fn stage_path(
 
 /// Puts the text of the last commit of each file back in the index. Without a commit, the files
 /// leave the index.
-fn unstage(repo: &Repository, files: &[ChangedFile]) -> Result<usize, Refusal> {
-    let paths: Vec<&Path> = files
-        .iter()
-        .flat_map(paths_of)
-        .map(RepoFilePath::as_path)
-        .collect();
+fn unstage(
+    repo: &Repository,
+    files: &[ChangedFile],
+) -> Result<usize, Refusal> {
+    let paths: Vec<&Path> = files.iter().flat_map(paths_of).map(RepoFilePath::as_path).collect();
     if paths.is_empty() {
         return Ok(0);
     }
@@ -248,24 +246,41 @@ mod tests {
     #[test]
     fn a_deleted_file_with_a_filter_driver_can_be_staged() {
         let TestRepository { dir, repo } = committed();
-        fs::write(dir.path().join(".gitattributes"), "gone filter=lfs\n").unwrap();
+        fs::write(
+            dir.path().join(".gitattributes"),
+            "gone filter=lfs\n",
+        )
+        .unwrap();
         repo.config()
             .unwrap()
-            .set_str("filter.lfs.clean", "git-lfs clean -- %f")
+            .set_str(
+                "filter.lfs.clean",
+                "git-lfs clean -- %f",
+            )
             .unwrap();
         fs::remove_file(dir.path().join("gone")).unwrap();
         let one = Files::One(file("gone", ChangeKind::Deleted));
-        assert_eq!(apply(&order(&dir, Action::Stage, one)).unwrap(), 1);
+        assert_eq!(
+            apply(&order(&dir, Action::Stage, one)).unwrap(),
+            1
+        );
         assert_eq!(paths(&status(&dir).staged), ["gone"]);
     }
 
     #[test]
     fn a_file_with_a_filter_driver_is_refused() {
         let TestRepository { dir, repo } = committed();
-        fs::write(dir.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        fs::write(
+            dir.path().join(".gitattributes"),
+            "*.bin filter=lfs\n",
+        )
+        .unwrap();
         repo.config()
             .unwrap()
-            .set_str("filter.lfs.clean", "git-lfs clean -- %f")
+            .set_str(
+                "filter.lfs.clean",
+                "git-lfs clean -- %f",
+            )
             .unwrap();
         fs::write(dir.path().join("big.bin"), "large").unwrap();
         let error = apply(&order(
@@ -298,13 +313,23 @@ mod tests {
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
         let author = Signature::now("Test", "test@example.com").unwrap();
-        repo.commit(Some("HEAD"), &author, &author, "first", &tree, &[])
-            .unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &author,
+            &author,
+            "first",
+            &tree,
+            &[],
+        )
+        .unwrap();
         drop(tree);
         return TestRepository { dir, repo };
     }
 
-    fn file(path: &str, kind: ChangeKind) -> ChangedFile {
+    fn file(
+        path: &str,
+        kind: ChangeKind,
+    ) -> ChangedFile {
         return ChangedFile {
             kind,
             old_path: None,
@@ -312,7 +337,11 @@ mod tests {
         };
     }
 
-    fn order(dir: &TempDir, action: Action, files: Files) -> Order {
+    fn order(
+        dir: &TempDir,
+        action: Action,
+        files: Files,
+    ) -> Order {
         return Order {
             action,
             files,
@@ -321,10 +350,7 @@ mod tests {
     }
 
     fn paths(files: &[ChangedFile]) -> Vec<String> {
-        return files
-            .iter()
-            .map(|file| return file.path.to_string())
-            .collect();
+        return files.iter().map(|file| return file.path.to_string()).collect();
     }
 
     #[test]
@@ -333,15 +359,41 @@ mod tests {
         fs::write(dir.path().join("f"), "changed").unwrap();
         fs::write(dir.path().join("new"), "new").unwrap();
         fs::remove_file(dir.path().join("gone")).unwrap();
-        assert_eq!(apply(&order(&dir, Action::Stage, Files::All)).unwrap(), 3);
+        assert_eq!(
+            apply(&order(&dir, Action::Stage, Files::All)).unwrap(),
+            3
+        );
         let staged = status(&dir);
-        assert_eq!(paths(&staged.staged), ["f", "gone", "new"]);
-        assert_eq!(staged.unstaged, Vec::<ChangedFile>::new());
-        assert_eq!(apply(&order(&dir, Action::Unstage, Files::All)).unwrap(), 3);
+        assert_eq!(
+            paths(&staged.staged),
+            ["f", "gone", "new"]
+        );
+        assert_eq!(
+            staged.unstaged,
+            Vec::<ChangedFile>::new()
+        );
+        assert_eq!(
+            apply(&order(
+                &dir,
+                Action::Unstage,
+                Files::All
+            ))
+            .unwrap(),
+            3
+        );
         let unstaged = status(&dir);
-        assert_eq!(unstaged.staged, Vec::<ChangedFile>::new());
-        assert_eq!(paths(&unstaged.unstaged), ["f", "gone", "new"]);
-        assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "changed");
+        assert_eq!(
+            unstaged.staged,
+            Vec::<ChangedFile>::new()
+        );
+        assert_eq!(
+            paths(&unstaged.unstaged),
+            ["f", "gone", "new"]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("f")).unwrap(),
+            "changed"
+        );
     }
 
     #[test]
@@ -350,7 +402,10 @@ mod tests {
         fs::write(dir.path().join("f"), "changed").unwrap();
         fs::write(dir.path().join("new"), "new").unwrap();
         let one = Files::One(file("new", ChangeKind::Added));
-        assert_eq!(apply(&order(&dir, Action::Stage, one)).unwrap(), 1);
+        assert_eq!(
+            apply(&order(&dir, Action::Stage, one)).unwrap(),
+            1
+        );
         let after = status(&dir);
         assert_eq!(paths(&after.staged), ["new"]);
         assert_eq!(paths(&after.unstaged), ["f"]);
@@ -363,7 +418,11 @@ mod tests {
     #[test]
     fn unstage_a_renamed_file_puts_back_its_old_path() {
         let TestRepository { dir, .. } = committed();
-        fs::rename(dir.path().join("f"), dir.path().join("moved")).unwrap();
+        fs::rename(
+            dir.path().join("f"),
+            dir.path().join("moved"),
+        )
+        .unwrap();
         apply(&order(&dir, Action::Stage, Files::All)).unwrap();
         let renamed = status(&dir).staged;
         assert!(
@@ -371,8 +430,14 @@ mod tests {
             "{renamed:?}"
         );
         let one = Files::One(renamed.into_iter().next().unwrap());
-        assert_eq!(apply(&order(&dir, Action::Unstage, one)).unwrap(), 2);
-        assert_eq!(status(&dir).staged, Vec::<ChangedFile>::new());
+        assert_eq!(
+            apply(&order(&dir, Action::Unstage, one)).unwrap(),
+            2
+        );
+        assert_eq!(
+            status(&dir).staged,
+            Vec::<ChangedFile>::new()
+        );
     }
 
     #[test]
@@ -384,6 +449,9 @@ mod tests {
         apply(&order(&dir, Action::Stage, one.clone())).unwrap();
         assert_eq!(paths(&status(&dir).staged), ["first"]);
         apply(&order(&dir, Action::Unstage, one)).unwrap();
-        assert_eq!(status(&dir).staged, Vec::<ChangedFile>::new());
+        assert_eq!(
+            status(&dir).staged,
+            Vec::<ChangedFile>::new()
+        );
     }
 }

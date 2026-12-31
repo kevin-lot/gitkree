@@ -58,10 +58,15 @@ pub struct Order {
 ///
 /// # Errors
 /// When the name is not valid, when the tag exists, when the commit does not exist, or when the push fails.
-pub fn create(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
+pub fn create(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     if !Tag::is_valid_name(order.name.as_str()) {
-        return Err(Refusal::InvalidName(order.name.to_string()));
+        return Err(Refusal::InvalidName(
+            order.name.to_string(),
+        ));
     }
     let commit = repo
         .find_object(order.at, Some(ObjectType::Commit))
@@ -73,7 +78,11 @@ pub fn create(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
     }
     // The remote accepted the tag: a local one with this name is an old copy
     return repo
-        .tag_lightweight(order.name.as_str(), &commit, order.remote.is_some())
+        .tag_lightweight(
+            order.name.as_str(),
+            &commit,
+            order.remote.is_some(),
+        )
         .map(drop)
         .map_err(Refusal::Git);
 }
@@ -83,7 +92,10 @@ pub fn create(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When the repository does not have the tag, when it moved on the remote, or when the push fails.
-pub fn delete(project: &ProjectPath, order: &Deletion) -> Result<Oid, Refusal> {
+pub fn delete(
+    project: &ProjectPath,
+    order: &Deletion,
+) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = target(&repo, &order.name).or_error()?.ok_or(Refusal::Gone);
     let old = tip.or_error()?;
@@ -110,7 +122,12 @@ fn delete_on(
     let full = order.name.full();
     let lease = format!("--force-with-lease={full}:{old}");
     // A push of nothing deletes the tag
-    match push::send(repo, remote, &[&lease], &format!(":{full}")) {
+    match push::send(
+        repo,
+        remote,
+        &[&lease],
+        &format!(":{full}"),
+    ) {
         Err(push::Refusal::Rejected) => {}
         Err(refusal) => return Err(refusal.into()),
         Ok(()) => return Ok(()),
@@ -126,7 +143,11 @@ fn delete_on(
 }
 
 /// Creates the tag on the remote.
-fn push(repo: &Repository, order: &Order, remote: &RemoteName) -> Result<(), Refusal> {
+fn push(
+    repo: &Repository,
+    order: &Order,
+    remote: &RemoteName,
+) -> Result<(), Refusal> {
     let spec = format!("{}:{}", order.at, order.name.full());
     match push::send(repo, remote, &[], &spec) {
         // For a tag, git refuses only a name that the remote has
@@ -137,7 +158,10 @@ fn push(repo: &Repository, order: &Order, remote: &RemoteName) -> Result<(), Ref
 }
 
 /// The object of a local tag: a commit, or a tag with a message.
-fn target(repo: &Repository, name: &TagName) -> Result<Option<Oid>, Refusal> {
+fn target(
+    repo: &Repository,
+    name: &TagName,
+) -> Result<Option<Oid>, Refusal> {
     match repo.refname_to_id(name.full().as_str()) {
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
         Err(error) => return Err(Refusal::Git(error)),
@@ -166,7 +190,11 @@ mod tests {
     }
 
     impl Shop {
-        fn create(&self, name: &str, at: Oid) -> Result<(), Refusal> {
+        fn create(
+            &self,
+            name: &str,
+            at: Oid,
+        ) -> Result<(), Refusal> {
             let order = Order {
                 at,
                 name: tag_name(name),
@@ -175,7 +203,10 @@ mod tests {
             return create(&self.project(), &order);
         }
 
-        fn delete(&self, name: &str) -> Result<Oid, Refusal> {
+        fn delete(
+            &self,
+            name: &str,
+        ) -> Result<Oid, Refusal> {
             let order = Deletion {
                 name: tag_name(name),
                 remote: Some(remote_name(ORIGIN)),
@@ -187,15 +218,11 @@ mod tests {
             let dir = TempDir::new().unwrap();
             let server = Repository::init_bare(dir.path().join("server")).unwrap();
             let repo = Repository::init(dir.path().join("shop")).unwrap();
-            repo.remote(ORIGIN, server.path().to_str().unwrap())
-                .unwrap();
+            repo.remote(ORIGIN, server.path().to_str().unwrap()).unwrap();
             let commits = {
-                let tree = repo
-                    .find_tree(repo.index().unwrap().write_tree().unwrap())
-                    .unwrap();
+                let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
                 let ann = Signature::now("Ann", "ann@example.invalid").unwrap();
-                ["one", "two"]
-                    .map(|text| return repo.commit(None, &ann, &ann, text, &tree, &[]).unwrap())
+                ["one", "two"].map(|text| return repo.commit(None, &ann, &ann, text, &tree, &[]).unwrap())
             };
             return Self {
                 commits,
@@ -222,18 +249,29 @@ mod tests {
         shop.create("v1", one).unwrap();
         assert_eq!(shop.tag(), [Some(one), Some(one)]);
         let taken = shop.create("v1", two).unwrap_err();
-        assert!(matches!(taken, Refusal::Taken(_)), "{taken}");
+        assert!(
+            matches!(taken, Refusal::Taken(_)),
+            "{taken}"
+        );
         assert_eq!(shop.tag(), [Some(one), Some(one)]);
         let invalid = shop.create("-d", one).unwrap_err();
-        assert!(matches!(invalid, Refusal::InvalidName(_)), "{invalid}");
+        assert!(
+            matches!(invalid, Refusal::InvalidName(_)),
+            "{invalid}"
+        );
         shop.server.find_reference(V1).unwrap().delete().unwrap();
         shop.create("v1", two).unwrap();
-        assert_eq!(shop.tag(), [Some(two), Some(two)], "the old copy moves");
-        shop.repo
-            .remote_set_url(ORIGIN, "/no/such/repository")
-            .unwrap();
+        assert_eq!(
+            shop.tag(),
+            [Some(two), Some(two)],
+            "the old copy moves"
+        );
+        shop.repo.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
         let offline = shop.create("v2", one).unwrap_err();
-        assert!(matches!(offline, Refusal::Push(_)), "{offline}");
+        assert!(
+            matches!(offline, Refusal::Push(_)),
+            "{offline}"
+        );
         assert!(shop.repo.find_reference("refs/tags/v2").is_err());
     }
 
@@ -243,11 +281,12 @@ mod tests {
         let [one, two] = shop.commits;
         shop.create("v1", one).unwrap();
         let url = shop.server.path().to_str().unwrap();
-        shop.repo
-            .remote_set_url(ORIGIN, "/no/such/repository")
-            .unwrap();
+        shop.repo.remote_set_url(ORIGIN, "/no/such/repository").unwrap();
         let offline = shop.delete("v1").unwrap_err();
-        assert!(matches!(offline, Refusal::Push(_)), "{offline}");
+        assert!(
+            matches!(offline, Refusal::Push(_)),
+            "{offline}"
+        );
         assert_eq!(shop.tag(), [Some(one), Some(one)]);
         shop.repo.remote_set_url(ORIGIN, url).unwrap();
         assert_eq!(shop.delete("v1").unwrap(), one);
@@ -256,7 +295,11 @@ mod tests {
         assert!(matches!(gone, Refusal::Gone), "{gone}");
         shop.create("v1", one).unwrap();
         shop.server.find_reference(V1).unwrap().delete().unwrap();
-        assert_eq!(shop.delete("v1").unwrap(), one, "origin deleted it before");
+        assert_eq!(
+            shop.delete("v1").unwrap(),
+            one,
+            "origin deleted it before"
+        );
         assert_eq!(shop.tag(), [None, None]);
         // With this refspec, the fetch does not prune
         shop.repo
@@ -264,13 +307,20 @@ mod tests {
             .unwrap();
         shop.create("v1", one).unwrap();
         shop.server.find_reference(V1).unwrap().delete().unwrap();
-        assert_eq!(shop.delete("v1").unwrap(), one, "without a prune");
+        assert_eq!(
+            shop.delete("v1").unwrap(),
+            one,
+            "without a prune"
+        );
         assert_eq!(shop.tag(), [None, None]);
         shop.create("v2", two).unwrap();
         shop.create("v1", one).unwrap();
         shop.server.reference(V1, two, true, "test").unwrap();
         let moved = shop.delete("v1").unwrap_err();
-        assert!(matches!(moved, Refusal::Moved(_)), "{moved}");
+        assert!(
+            matches!(moved, Refusal::Moved(_)),
+            "{moved}"
+        );
         assert_eq!(shop.tag(), [Some(two), Some(two)]);
     }
 
@@ -287,13 +337,19 @@ mod tests {
         };
         create(&shop.project(), &order(one)).unwrap();
         let again = create(&shop.project(), &order(two)).unwrap_err();
-        assert!(matches!(again, Refusal::Git(_)), "{again}");
+        assert!(
+            matches!(again, Refusal::Git(_)),
+            "{again}"
+        );
         assert_eq!(shop.tag(), [Some(one), None]);
         let deletion = Deletion {
             name: tag_name("v1"),
             remote: None,
         };
-        assert_eq!(delete(&shop.project(), &deletion).unwrap(), one);
+        assert_eq!(
+            delete(&shop.project(), &deletion).unwrap(),
+            one
+        );
         assert_eq!(shop.tag(), [None, None]);
     }
 }

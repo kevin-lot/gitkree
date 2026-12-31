@@ -27,7 +27,10 @@ pub(crate) struct PushDialog {
 }
 
 impl PushDialog {
-    pub(crate) fn new(project: &ProjectPath, branch: BranchName) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        branch: BranchName,
+    ) -> Self {
         return Self {
             branch,
             plan: Planned::new(),
@@ -50,10 +53,12 @@ impl PushDialog {
 
 impl Content for PushDialog {
     fn ask(&mut self) -> Option<Request> {
-        return self
-            .plan
-            .starts()
-            .then(|| return Request::PlanForce(self.project.clone(), self.branch.clone()));
+        return self.plan.starts().then(|| {
+            return Request::PlanForce(
+                self.project.clone(),
+                self.branch.clone(),
+            );
+        });
     }
 
     fn layout(&self) -> Layout {
@@ -65,13 +70,23 @@ impl Content for PushDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.plan.show(ui, "Reading the commits…", |inside, plan| {
-            inside.label(plan_text(plan));
-            inside.label(RichText::new(safety_text(plan)).weak());
-        });
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
+        self.plan.show(
+            ui,
+            "Reading the commits…",
+            |inside, plan| {
+                inside.label(plan_text(plan));
+                inside.label(RichText::new(safety_text(plan)).weak());
+            },
+        );
         let answer = self.plan.ready().map(|plan| {
-            return Answer::Run(Request::ForcePush(self.project.clone(), plan.clone()));
+            return Answer::Run(Request::ForcePush(
+                self.project.clone(),
+                plan.clone(),
+            ));
         });
         return Body {
             answer,
@@ -131,9 +146,17 @@ mod tests {
     fn receive_ignores_the_plan_of_an_other_branch() {
         let project = &ProjectPath::new("/project");
         let mut shown = PushDialog::new(project, branch_name("feature"));
-        shown.receive(project, &branch_name("other"), Ok(plan()));
+        shown.receive(
+            project,
+            &branch_name("other"),
+            Ok(plan()),
+        );
         assert_eq!(shown.plan.ready(), None);
-        shown.receive(project, &branch_name("feature"), Ok(plan()));
+        shown.receive(
+            project,
+            &branch_name("feature"),
+            Ok(plan()),
+        );
         assert!(shown.plan.ready().is_some());
     }
 }

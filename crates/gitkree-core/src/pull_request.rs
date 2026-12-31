@@ -22,7 +22,11 @@ use crate::names::ORIGIN;
 use crate::paths::ProjectPath;
 
 /// The servers of GitHub. The one of SSH is for a network that closes the port 22.
-const HOSTS: [&str; 3] = ["github.com", "ssh.github.com", "www.github.com"];
+const HOSTS: [&str; 3] = [
+    "github.com",
+    "ssh.github.com",
+    "www.github.com",
+];
 /// The start of the names that GitHub gives to the last commits of the pull requests.
 const PULL_PREFIX: &str = "refs/pull/";
 
@@ -52,7 +56,10 @@ pub struct GitHubRepository(String);
 impl GitHubRepository {
     /// The page that creates the pull request of a branch.
     #[must_use]
-    pub fn creation_page(&self, branch: &BranchName) -> PageUrl {
+    pub fn creation_page(
+        &self,
+        branch: &BranchName,
+    ) -> PageUrl {
         let name = percent_encoded(branch.as_str());
         return PageUrl(format!(
             "https://github.com/{}/compare/{name}?expand=1",
@@ -62,8 +69,14 @@ impl GitHubRepository {
 
     /// The page of a pull request.
     #[must_use]
-    pub fn page(&self, number: RequestNumber) -> PageUrl {
-        return PageUrl(format!("https://github.com/{}/pull/{number}", self.0));
+    pub fn page(
+        &self,
+        number: RequestNumber,
+    ) -> PageUrl {
+        return PageUrl(format!(
+            "https://github.com/{}/pull/{number}",
+            self.0
+        ));
     }
 
     /// Reads the URL of a remote. None when it is not on GitHub. The result has no password.
@@ -73,16 +86,9 @@ impl GitHubRepository {
             None => url.split_once(':').or_none()?,
             Some((_, rest)) => rest.split_once('/').or_none()?,
         };
-        let server = place
-            .rsplit_once('@')
-            .map_or(place, |(_, name)| return name);
-        let host = server
-            .split_once(':')
-            .map_or(server, |(name, _)| return name);
-        if !HOSTS
-            .iter()
-            .any(|known| return known.eq_ignore_ascii_case(host))
-        {
+        let server = place.rsplit_once('@').map_or(place, |(_, name)| return name);
+        let host = server.split_once(':').map_or(server, |(name, _)| return name);
+        if !HOSTS.iter().any(|known| return known.eq_ignore_ascii_case(host)) {
             return None;
         }
         let full = path.trim_matches('/');
@@ -114,13 +120,19 @@ pub struct PullRequests {
 impl PullRequests {
     /// The number for a branch of [`Self::repository`].
     #[must_use]
-    pub fn number(&self, branch: &BranchName) -> Option<RequestNumber> {
+    pub fn number(
+        &self,
+        branch: &BranchName,
+    ) -> Option<RequestNumber> {
         return self.numbers.get(branch).copied();
     }
 
     /// Reads the text of `git ls-remote`. The pull request of a branch has the same last commit.
     #[must_use]
-    pub fn parse(repository: GitHubRepository, text: &str) -> Self {
+    pub fn parse(
+        repository: GitHubRepository,
+        text: &str,
+    ) -> Self {
         let mut pulls: HashMap<&str, RequestNumber> = HashMap::new();
         for line in lines(text) {
             let number = line
@@ -143,13 +155,13 @@ impl PullRequests {
             .filter_map(|line| {
                 let branch = line.name.strip_prefix(LOCAL_PREFIX).or_none()?;
                 let number = pulls.get(line.oid).or_none()?;
-                return Some((BranchName::new(branch).ok().or_none()?, *number));
+                return Some((
+                    BranchName::new(branch).ok().or_none()?,
+                    *number,
+                ));
             })
             .collect();
-        return Self {
-            numbers,
-            repository,
-        };
+        return Self { numbers, repository };
     }
 
     #[must_use]
@@ -159,7 +171,10 @@ impl PullRequests {
 
     /// Adds the numbers that were known before a push: GitHub moves a pull request some seconds after its branch.
     #[must_use]
-    pub fn with_known(mut self, known: &Self) -> Self {
+    pub fn with_known(
+        mut self,
+        known: &Self,
+    ) -> Self {
         if known.repository != self.repository {
             return self;
         }
@@ -184,7 +199,10 @@ impl RequestNumber {
 }
 
 impl Display for RequestNumber {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.fmt(f);
     }
 }
@@ -215,13 +233,21 @@ pub fn read(project: &ProjectPath) -> Result<Option<PullRequests>, ReadError> {
         Some(found) => found,
     };
     let mut command = git_program::network_command(&repo);
-    command.args(["ls-remote", ORIGIN, "refs/heads/*", "refs/pull/*/head"]);
+    command.args([
+        "ls-remote",
+        ORIGIN,
+        "refs/heads/*",
+        "refs/pull/*/head",
+    ]);
     let read = git_program::read(&mut command).or_error()?;
     if !read.is_success {
         let text = git_program::error_text(&read.messages, "git ls-remote failed");
         return Err(ReadError::Failed(text));
     }
-    return Ok(Some(PullRequests::parse(repository, &read.output)));
+    return Ok(Some(PullRequests::parse(
+        repository,
+        &read.output,
+    )));
 }
 
 /// True for a text that GitHub accepts as the name of an owner or of a repository.
@@ -263,12 +289,33 @@ mod tests {
 
     #[test]
     fn a_push_keeps_the_known_numbers_of_the_same_repository() {
-        let known = requests(SHOP, &["1 refs/heads/feat/cart", "1 refs/pull/42/head"]);
-        let read = requests(SHOP, &["2 refs/heads/feat/cart", "3 refs/heads/fix/typo"]);
-        assert_eq!(read.number(&branch_name("feat/cart")), None);
+        let known = requests(
+            SHOP,
+            &[
+                "1 refs/heads/feat/cart",
+                "1 refs/pull/42/head",
+            ],
+        );
+        let read = requests(
+            SHOP,
+            &[
+                "2 refs/heads/feat/cart",
+                "3 refs/heads/fix/typo",
+            ],
+        );
+        assert_eq!(
+            read.number(&branch_name("feat/cart")),
+            None
+        );
         let kept = read.clone().with_known(&known);
-        assert_eq!(kept.number(&branch_name("feat/cart")), number(42));
-        assert_eq!(kept.number(&branch_name("fix/typo")), None);
+        assert_eq!(
+            kept.number(&branch_name("feat/cart")),
+            number(42)
+        );
+        assert_eq!(
+            kept.number(&branch_name("fix/typo")),
+            None
+        );
         let other = PullRequests {
             repository: repository("bob/shop"),
             ..known
@@ -309,9 +356,17 @@ mod tests {
                 "3 refs/pull/0/head",
             ],
         );
-        let numbers = ["feat/cart", "feat/login", "fix/typo", "shop"]
-            .map(|name| return found.number(&branch_name(name)));
-        assert_eq!(numbers, [number(42), number(40), None, None]);
+        let numbers = [
+            "feat/cart",
+            "feat/login",
+            "fix/typo",
+            "shop",
+        ]
+        .map(|name| return found.number(&branch_name(name)));
+        assert_eq!(
+            numbers,
+            [number(42), number(40), None, None]
+        );
     }
 
     #[test]
@@ -341,7 +396,11 @@ mod tests {
             "https://github.com/ann/shop?a=1",
             "https://github.com/ann/..",
         ] {
-            assert_eq!(GitHubRepository::parse(url), None, "{url}");
+            assert_eq!(
+                GitHubRepository::parse(url),
+                None,
+                "{url}"
+            );
         }
     }
 
@@ -366,19 +425,27 @@ mod tests {
             shop.repo.reference(name, oid, false, "test").unwrap();
         }
         let clone = history();
-        clone
-            .repo
-            .remote(ORIGIN, "git@github.com:ann/shop.git")
-            .unwrap();
+        clone.repo.remote(ORIGIN, "git@github.com:ann/shop.git").unwrap();
         // The folder of the server in place of GitHub, for git only
         let folder = shop.dir.path().to_str().unwrap();
         let mut command = git_program::command(&clone.repo);
-        command.args(["ls-remote", folder, "refs/heads/*", "refs/pull/*/head"]);
+        command.args([
+            "ls-remote",
+            folder,
+            "refs/heads/*",
+            "refs/pull/*/head",
+        ]);
         let text = git_program::read(&mut command).unwrap();
         assert!(text.is_success, "{}", text.messages);
-        let found = PullRequests::parse(github(&clone.repo).unwrap(), &text.output);
+        let found = PullRequests::parse(
+            github(&clone.repo).unwrap(),
+            &text.output,
+        );
         assert_eq!(found.repository(), &repository(SHOP));
-        assert_eq!(found.number(&branch_name("feat/cart")), number(7));
+        assert_eq!(
+            found.number(&branch_name("feat/cart")),
+            number(7)
+        );
         assert_eq!(found.number(&branch_name("main")), None);
     }
 
@@ -387,7 +454,13 @@ mod tests {
     }
 
     /// The pull requests of the lines of a server, each one with a short text for its commit.
-    fn requests(name: &str, lines: &[&str]) -> PullRequests {
-        return PullRequests::parse(repository(name), &lines.join("\n").replace(' ', "\t"));
+    fn requests(
+        name: &str,
+        lines: &[&str],
+    ) -> PullRequests {
+        return PullRequests::parse(
+            repository(name),
+            &lines.join("\n").replace(' ', "\t"),
+        );
     }
 }

@@ -57,7 +57,12 @@ impl HiddenProjects {
 }
 
 /// Shows the line with the number of the projects.
-fn is_clicked(ui: &mut egui::Ui, count: usize, is_open: bool, click: Option<()>) -> bool {
+fn is_clicked(
+    ui: &mut egui::Ui,
+    count: usize,
+    is_open: bool,
+    click: Option<()>,
+) -> bool {
     let text = format!("{} {count} hidden", line_icon(is_open));
     // The empty text on the right puts the number on the left
     let line = button::quiet(&text, ui.visuals().weak_text_color())
@@ -86,13 +91,21 @@ const fn line_icon(is_open: bool) -> &'static str {
 }
 
 /// Shows the name of a hidden project. True after a click on "show".
-fn row(ui: &mut egui::Ui, project: &ProjectPath, query: Option<&Query>) -> bool {
+fn row(
+    ui: &mut egui::Ui,
+    project: &ProjectPath,
+    query: Option<&Query>,
+) -> bool {
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     // From the right: the name takes the width that the word leaves
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     return ui
         .allocate_ui_with_layout(size, layout, |line| {
-            let is_wanted = button::word(line, "show", "Put the project at the end of the list");
+            let is_wanted = button::word(
+                line,
+                "show",
+                "Put the project at the end of the list",
+            );
             let left = egui::Layout::left_to_right(egui::Align::Center);
             line.with_layout(left, |start| {
                 start.add_space(sidebar::TITLE_LEFT);
@@ -100,8 +113,7 @@ fn row(ui: &mut egui::Ui, project: &ProjectPath, query: Option<&Query>) -> bool 
                     egui::TextStyle::Body.resolve(start.style()),
                     start.visuals().weak_text_color(),
                 );
-                let name = Marker::new(start.visuals(), query)
-                    .job(&projects::name(project, None), &format);
+                let name = Marker::new(start.visuals(), query).job(&projects::name(project, None), &format);
                 start
                     .add(egui::Label::new(name).truncate())
                     .on_hover_text(project.to_string());
@@ -122,10 +134,17 @@ mod tests {
     fn a_click_on_the_line_opens_and_closes_the_names() {
         let hidden = ["/dev-folder/api", "/dev-folder/shop"].map(ProjectPath::new);
         let list = hidden.to_vec();
-        let mut window = show(WINDOW, HiddenProjects::default(), move |ui, shown| {
-            return shown.show(ui, &list, None);
-        });
-        for (icon, is_open) in [(icons::CLOSED, false), (icons::CHOICES, true)] {
+        let mut window = show(
+            WINDOW,
+            HiddenProjects::default(),
+            move |ui, shown| {
+                return shown.show(ui, &list, None);
+            },
+        );
+        for (icon, is_open) in [
+            (icons::CLOSED, false),
+            (icons::CHOICES, true),
+        ] {
             assert_eq!(window.has_text("api"), is_open);
             window.click_text(&format!("{icon} 2 hidden"));
         }
@@ -133,14 +152,21 @@ mod tests {
         window.click_text(&format!("{} 2 hidden", icons::CLOSED));
         let second = window.rects("show")[1].center();
         window.click_at(second);
-        assert_eq!(window.state_mut().answers(), hidden[1..]);
+        assert_eq!(
+            window.state_mut().answers(),
+            hidden[1..]
+        );
     }
 
     #[test]
     fn no_line_shows_without_a_hidden_project() {
-        let window = show(WINDOW, HiddenProjects::default(), |ui, shown| {
-            return shown.show(ui, &[], None);
-        });
+        let window = show(
+            WINDOW,
+            HiddenProjects::default(),
+            |ui, shown| {
+                return shown.show(ui, &[], None);
+            },
+        );
         assert_eq!(window.painted().len(), 0);
     }
 }

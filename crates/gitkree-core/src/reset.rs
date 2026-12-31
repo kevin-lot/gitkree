@@ -44,12 +44,11 @@ pub struct Order {
 ///
 /// # Errors
 /// When the branch moved, or when an operation of git is in progress. Nothing changes then.
-pub fn soft(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
-    let Order {
-        branch,
-        target,
-        tip,
-    } = order;
+pub fn soft(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<(), Refusal> {
+    let Order { branch, target, tip } = order;
     if tip == target {
         return Err(Refusal::UpToDate);
     }
@@ -97,10 +96,21 @@ mod tests {
             dir,
             repo,
         } = history();
-        repo.branch("free", &repo.find_commit(second).unwrap(), false)
-            .unwrap();
-        soft(&ProjectPath::new(dir.path()), &order("free", second, first)).unwrap();
-        assert_eq!(repo.refname_to_id("refs/heads/free").unwrap(), first);
+        repo.branch(
+            "free",
+            &repo.find_commit(second).unwrap(),
+            false,
+        )
+        .unwrap();
+        soft(
+            &ProjectPath::new(dir.path()),
+            &order("free", second, first),
+        )
+        .unwrap();
+        assert_eq!(
+            repo.refname_to_id("refs/heads/free").unwrap(),
+            first
+        );
         assert_eq!(
             repo.refname_to_id("refs/heads/main").unwrap(),
             second,
@@ -115,23 +125,36 @@ mod tests {
             dir,
             repo,
         } = history();
-        repo.branch("feature", &repo.find_commit(second).unwrap(), false)
-            .unwrap();
+        repo.branch(
+            "feature",
+            &repo.find_commit(second).unwrap(),
+            false,
+        )
+        .unwrap();
         let folder = dir.path().join(".git/linked");
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = WorktreeAddOptions::new();
-        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
-            .unwrap();
+        repo.worktree(
+            "linked",
+            &folder,
+            Some(options.reference(Some(&reference))),
+        )
+        .unwrap();
         soft(
             &ProjectPath::new(dir.path()),
             &order("feature", second, first),
         )
         .unwrap();
-        assert_eq!(fs::read_to_string(folder.join("f")).unwrap(), "second");
-        let staged = changes::uncommitted_files(&WorktreePath::new(&folder))
-            .unwrap()
-            .staged;
-        assert_eq!(staged.len(), 1, "the change of second is staged");
+        assert_eq!(
+            fs::read_to_string(folder.join("f")).unwrap(),
+            "second"
+        );
+        let staged = changes::uncommitted_files(&WorktreePath::new(&folder)).unwrap().staged;
+        assert_eq!(
+            staged.len(),
+            1,
+            "the change of second is staged"
+        );
         assert_eq!(
             changes::uncommitted_files(&WorktreePath::new(dir.path()))
                 .unwrap()
@@ -147,23 +170,53 @@ mod tests {
             dir,
             repo,
         } = history();
-        let moved = soft(&ProjectPath::new(dir.path()), &order("main", first, first)).unwrap_err();
-        assert!(matches!(moved, Refusal::UpToDate), "{moved}");
-        let stale = soft(&ProjectPath::new(dir.path()), &order("main", first, second)).unwrap_err();
+        let moved = soft(
+            &ProjectPath::new(dir.path()),
+            &order("main", first, first),
+        )
+        .unwrap_err();
         assert!(
-            matches!(stale, Refusal::Move(branch_move::Refusal::Moved)),
+            matches!(moved, Refusal::UpToDate),
+            "{moved}"
+        );
+        let stale = soft(
+            &ProjectPath::new(dir.path()),
+            &order("main", first, second),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                stale,
+                Refusal::Move(branch_move::Refusal::Moved)
+            ),
             "{stale}"
         );
-        fs::write(dir.path().join(".git/MERGE_HEAD"), format!("{first}\n")).unwrap();
-        let merging =
-            soft(&ProjectPath::new(dir.path()), &order("main", second, first)).unwrap_err();
-        assert!(matches!(merging, Refusal::InProgress("merge")), "{merging}");
+        fs::write(
+            dir.path().join(".git/MERGE_HEAD"),
+            format!("{first}\n"),
+        )
+        .unwrap();
+        let merging = soft(
+            &ProjectPath::new(dir.path()),
+            &order("main", second, first),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(merging, Refusal::InProgress("merge")),
+            "{merging}"
+        );
         fs::remove_file(dir.path().join(".git/MERGE_HEAD")).unwrap();
         let lost = Oid::from_bytes(&[7; 20]).unwrap();
-        let missing =
-            soft(&ProjectPath::new(dir.path()), &order("main", second, lost)).unwrap_err();
+        let missing = soft(
+            &ProjectPath::new(dir.path()),
+            &order("main", second, lost),
+        )
+        .unwrap_err();
         assert!(
-            matches!(missing, Refusal::Move(branch_move::Refusal::Git(_))),
+            matches!(
+                missing,
+                Refusal::Move(branch_move::Refusal::Git(_))
+            ),
             "{missing}"
         );
         assert_eq!(
@@ -180,12 +233,29 @@ mod tests {
             dir,
             repo,
         } = history();
-        soft(&ProjectPath::new(dir.path()), &order("main", second, first)).unwrap();
-        assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), first);
-        assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "second");
+        soft(
+            &ProjectPath::new(dir.path()),
+            &order("main", second, first),
+        )
+        .unwrap();
+        assert_eq!(
+            repo.refname_to_id("refs/heads/main").unwrap(),
+            first
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("f")).unwrap(),
+            "second"
+        );
         let changes = changes::uncommitted_files(&WorktreePath::new(dir.path())).unwrap();
-        assert_eq!(changes.staged.len(), 1, "the change of second is staged");
-        assert_eq!(changes.unstaged, Vec::<ChangedFile>::new());
+        assert_eq!(
+            changes.staged.len(),
+            1,
+            "the change of second is staged"
+        );
+        assert_eq!(
+            changes.unstaged,
+            Vec::<ChangedFile>::new()
+        );
         let reflog = repo.reflog("refs/heads/main").unwrap();
         assert_eq!(
             reflog.get(0).unwrap().id_old(),
@@ -194,7 +264,11 @@ mod tests {
         );
     }
 
-    fn order(branch: &str, tip: Oid, target: Oid) -> Order {
+    fn order(
+        branch: &str,
+        tip: Oid,
+        target: Oid,
+    ) -> Order {
         return Order {
             branch: branch_name(branch),
             target,

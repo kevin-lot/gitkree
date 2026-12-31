@@ -121,7 +121,11 @@ struct Badge {
 }
 
 impl Badge {
-    const fn color(&self, visuals: &egui::Visuals, normal: Color32) -> Color32 {
+    const fn color(
+        &self,
+        visuals: &egui::Visuals,
+        normal: Color32,
+    ) -> Color32 {
         if self.is_warning {
             return visuals.warn_fg_color;
         }
@@ -129,26 +133,27 @@ impl Badge {
     }
 
     /// Under the pointer, the word of the button comes first.
-    fn look(&self, visuals: &egui::Visuals, is_hovered: bool, color: Color32) -> BadgeLook {
-        return self
-            .button
-            .as_ref()
-            .filter(|_| return is_hovered)
-            .map_or_else(
-                || {
-                    return BadgeLook {
-                        color: self.color(visuals, color),
-                        text: self.text.clone(),
-                    };
-                },
-                |button| {
-                    let text = format!("{} {}", button.word, self.text);
-                    return BadgeLook {
-                        color: theme::ink(visuals, button.color),
-                        text: text.trim_start().to_owned(),
-                    };
-                },
-            );
+    fn look(
+        &self,
+        visuals: &egui::Visuals,
+        is_hovered: bool,
+        color: Color32,
+    ) -> BadgeLook {
+        return self.button.as_ref().filter(|_| return is_hovered).map_or_else(
+            || {
+                return BadgeLook {
+                    color: self.color(visuals, color),
+                    text: self.text.clone(),
+                };
+            },
+            |button| {
+                let text = format!("{} {}", button.word, self.text);
+                return BadgeLook {
+                    color: theme::ink(visuals, button.color),
+                    text: text.trim_start().to_owned(),
+                };
+            },
+        );
     }
 
     /// A badge without a button.
@@ -235,12 +240,12 @@ struct TitleButton {
 }
 
 /// The width that shows each row of a project without a cut.
-pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
+pub(crate) fn content_width(
+    ui: &egui::Ui,
+    snap: &RepoSnapshot,
+) -> f32 {
     let parts = parts(snap);
-    let slots = parts
-        .slots
-        .iter()
-        .map(|slot| return slot_width(ui, snap, slot));
+    let slots = parts.slots.iter().map(|slot| return slot_width(ui, snap, slot));
     let branches = parts.branches.iter().map(|item| {
         return row_width(ui, &free_look(ui.visuals(), snap, item));
     });
@@ -249,14 +254,24 @@ pub(crate) fn content_width(ui: &egui::Ui, snap: &RepoSnapshot) -> f32 {
 }
 
 /// The color of the dot of a branch, from its last commit. The main branch is gray, as in the graph.
-pub(crate) fn dot_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) -> Color32 {
+pub(crate) fn dot_color(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    tip: Oid,
+) -> Color32 {
     return tip_color(visuals, snap, tip).unwrap_or_else(|| return visuals.weak_text_color());
 }
 
 /// Shows on the right of a title that the user drags it. Gives the width that the name leaves for it.
-pub(crate) fn dragged_word(ui: &egui::Ui, title: egui::Rect) -> f32 {
+pub(crate) fn dragged_word(
+    ui: &egui::Ui,
+    title: egui::Rect,
+) -> f32 {
     let shown = ui.painter().text(
-        egui::pos2(title.right() - TITLE_GAP, title.center().y),
+        egui::pos2(
+            title.right() - TITLE_GAP,
+            title.center().y,
+        ),
         egui::Align2::RIGHT_CENTER,
         DRAGGED,
         egui::FontId::proportional(BADGE_FONT),
@@ -275,14 +290,19 @@ pub(crate) fn folder_name(folder: &WorktreePath) -> String {
 
 /// The middle of the letters of a text that is centered on `middle`. It is not `middle`: a line of text also has a place
 /// for the accents and for the tails.
-pub(crate) fn letters_middle(ui: &egui::Ui, font: egui::FontId, middle: f32) -> f32 {
+pub(crate) fn letters_middle(
+    ui: &egui::Ui,
+    font: egui::FontId,
+    middle: f32,
+) -> f32 {
     // Its letter goes from the line of the text to the top
-    let galley = ui
-        .painter()
-        .layout_no_wrap("h".to_owned(), font, Color32::PLACEHOLDER);
+    let galley = ui.painter().layout_no_wrap(
+        "h".to_owned(),
+        font,
+        Color32::PLACEHOLDER,
+    );
     // As egui, which paints a text on full pixels
-    let top =
-        ((middle - galley.size().y / 2.0) * ui.pixels_per_point()).round() / ui.pixels_per_point();
+    let top = ((middle - galley.size().y / 2.0) * ui.pixels_per_point()).round() / ui.pixels_per_point();
     return top + galley.mesh_bounds.center().y;
 }
 
@@ -333,7 +353,10 @@ pub(crate) fn remote_parts<'snap>(
 }
 
 /// Shows a part of the open project that has no title, with a line above it.
-pub(crate) fn section<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(crate) fn section<R>(
+    ui: &mut egui::Ui,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let line = ui.max_rect().x_range();
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
     let frame = egui::Frame::new().inner_margin(theme::SECTION_MARGIN);
@@ -347,11 +370,13 @@ pub(crate) fn section<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) 
 }
 
 /// The color of the branch of a last commit. The main branch has none.
-pub(crate) fn tip_color(visuals: &egui::Visuals, snap: &RepoSnapshot, tip: Oid) -> Option<Color32> {
+pub(crate) fn tip_color(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    tip: Oid,
+) -> Option<Color32> {
     let commit = snap.commit(tip).or_none()?;
-    return snap
-        .color(commit)
-        .map(|slot| return branch_color(visuals, slot));
+    return snap.color(commit).map(|slot| return branch_color(visuals, slot));
 }
 
 /// The button over a badge that has one. `right` is the end of the text of the badge.
@@ -364,10 +389,7 @@ fn badge_button(
     let asked = badge.button.as_ref().or_none()?;
     let half = BADGE_GAP / 2.0;
     let left = right - text_width(ui, &badge.text, BADGE_FONT) - half;
-    let rect = row
-        .rect
-        .with_min_x(left)
-        .with_max_x(row.rect.right().min(right + half));
+    let rect = row.rect.with_min_x(left).with_max_x(row.rect.right().min(right + half));
     // The icon and not the word: the button stays the same after its click
     let id = row.id.with(badge.text.chars().next());
     let button = Zone::click(asked.action.clone()).interact(ui, rect, id);
@@ -375,7 +397,10 @@ fn badge_button(
 }
 
 /// The texts on the right of the branch of a worktree: its changes, then its distance to its upstream.
-fn branch_badges(snap: &RepoSnapshot, slot: &Slot<'_>) -> Vec<Badge> {
+fn branch_badges(
+    snap: &RepoSnapshot,
+    slot: &Slot<'_>,
+) -> Vec<Badge> {
     // The branch of a rebase does not move before the end: its distance is old
     match slot.worktree.progress.as_ref().and_then(Progress::place) {
         None => {}
@@ -384,18 +409,16 @@ fn branch_badges(snap: &RepoSnapshot, slot: &Slot<'_>) -> Vec<Badge> {
             return vec![Badge::warning(text)];
         }
     }
-    let distance = slot
-        .item
-        .map_or_default(|item| return divergence_badges(snap, item));
-    return changes_badge(slot.worktree)
-        .into_iter()
-        .chain(distance)
-        .collect();
+    let distance = slot.item.map_or_default(|item| return divergence_badges(snap, item));
+    return changes_badge(slot.worktree).into_iter().chain(distance).collect();
 }
 
 /// The branch of `origin` that a row shows, or the one that its local branch follows. None for a branch that is not
 /// pushed.
-fn branch_on_origin(snap: &RepoSnapshot, item: &Item) -> Option<BranchName> {
+fn branch_on_origin(
+    snap: &RepoSnapshot,
+    item: &Item,
+) -> Option<BranchName> {
     let full = match (item.kind, item.local_branch()) {
         (ItemKind::RemoteBranch, _) => &item.name,
         (_, None) => return None,
@@ -435,7 +458,11 @@ fn branch_row(
     let touched = item_row(ui, look, &state, zone).hint(hint);
     match item.full_name() {
         None => {}
-        Some(full) => drag::start(&touched, snap, DragKind::Branch(full.clone())),
+        Some(full) => drag::start(
+            &touched,
+            snap,
+            DragKind::Branch(full.clone()),
+        ),
     }
     return offer
         .and_then(|found| return found.accept(&touched.response))
@@ -454,7 +481,14 @@ fn branches_content(
     let name = section_title(ui, &title, BRANCHES_TITLE);
     if has_origin(snap) {
         let hint = "Drag it to change the URL of origin".to_owned();
-        title_drag(ui, snap, DragKind::Origin, hint, &title, name.rect);
+        title_drag(
+            ui,
+            snap,
+            DragKind::Origin,
+            hint,
+            &title,
+            name.rect,
+        );
     }
     return rows(ui, |list| {
         let mut action = None;
@@ -469,7 +503,10 @@ fn branches_content(
 fn changes_badge(worktree: &WorktreeInfo) -> Option<Badge> {
     let conflicts = worktree.changes.conflicts().len();
     if conflicts > 0 {
-        return Some(Badge::warning(format!("{} {conflicts}", icons::CONFLICT)));
+        return Some(Badge::warning(format!(
+            "{} {conflicts}",
+            icons::CONFLICT
+        )));
     }
     let count = changes_count(worktree);
     return (count > 0).then(|| return Badge::text(format!("{} {count}", icons::CHANGES)));
@@ -495,7 +532,11 @@ fn changes_hint(worktree: &WorktreeInfo) -> Option<String> {
     match changes_count(worktree) {
         0 => return None,
         1 => return Some("1 file is not committed".to_owned()),
-        count => return Some(format!("{count} files are not committed")),
+        count => {
+            return Some(format!(
+                "{count} files are not committed"
+            ));
+        }
     }
 }
 
@@ -508,7 +549,10 @@ fn conflicts_hint(worktree: &WorktreeInfo) -> Option<String> {
 }
 
 /// The badges of the distance of a branch, such as "↑ 2" and "↓ 5". A count of zero gives no badge.
-fn divergence_badges(snap: &RepoSnapshot, item: &Item) -> Vec<Badge> {
+fn divergence_badges(
+    snap: &RepoSnapshot,
+    item: &Item,
+) -> Vec<Badge> {
     let distance = item.divergence.unwrap_or_default();
     let push = push_button(snap, item);
     let pull = pull_order(snap, item).map(|order| {
@@ -549,7 +593,11 @@ fn divergence_hint(divergence: Divergence) -> String {
 
 /// Tells if the user drags this thing of the project now.
 /// How a branch that no worktree has looks: a folder for a local one, a cloud for the one of a remote.
-fn free_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLook {
+fn free_look(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    item: &Item,
+) -> RowLook {
     let icon = match item.kind {
         ItemKind::LocalBranch | ItemKind::Worktree => icons::LOCAL_BRANCH,
         ItemKind::RemoteBranch => icons::REMOTE_BRANCH,
@@ -564,7 +612,10 @@ fn free_look(visuals: &egui::Visuals, snap: &RepoSnapshot, item: &Item) -> RowLo
 }
 
 /// The name of a branch that no worktree has. The branches of `origin` do not have its name: they have the cloud.
-fn free_name<'snap>(snap: &'snap RepoSnapshot, item: &'snap Item) -> &'snap str {
+fn free_name<'snap>(
+    snap: &'snap RepoSnapshot,
+    item: &'snap Item,
+) -> &'snap str {
     match item.kind {
         ItemKind::LocalBranch | ItemKind::Worktree => return &item.name,
         ItemKind::RemoteBranch => {
@@ -584,10 +635,19 @@ fn free_row(
     pulls: Option<&PullRequests>,
     item: &Item,
 ) -> Option<ProjectAction> {
-    let kind = format!("{}: {}", icons::item_hint(item.kind), item.name);
+    let kind = format!(
+        "{}: {}",
+        icons::item_hint(item.kind),
+        item.name
+    );
     let hint = item.divergence.map_or_else(
         || return kind.clone(),
-        |divergence| return format!("{kind}\n{}", divergence_hint(divergence)),
+        |divergence| {
+            return format!(
+                "{kind}\n{}",
+                divergence_hint(divergence)
+            );
+        },
     );
     let look = RowLook {
         link: pull_request_badge(snap, pulls, item),
@@ -600,7 +660,11 @@ fn has_origin(snap: &RepoSnapshot) -> bool {
     return snap.settings.remotes.iter().any(RemoteName::is_origin);
 }
 
-fn is_dragged(ui: &egui::Ui, snap: &RepoSnapshot, kind: &DragKind) -> bool {
+fn is_dragged(
+    ui: &egui::Ui,
+    snap: &RepoSnapshot,
+    kind: &DragKind,
+) -> bool {
     return drag::current(ui.ctx(), snap).is_some_and(|thing| return thing.kind == *kind);
 }
 
@@ -627,12 +691,26 @@ fn item_row(
     let text_color = row_color(visuals, look, is_marked);
     let middle = rect.center().y;
     // The icon is a little lower than the letters: the grip stays between the two
-    let letters = letters_middle(ui, egui::FontId::proportional(NAME_FONT), middle).max(middle);
-    touched.show_grip(ui, egui::pos2(rect.left() + NAME_LEFT, letters));
+    let letters = letters_middle(
+        ui,
+        egui::FontId::proportional(NAME_FONT),
+        middle,
+    )
+    .max(middle);
+    touched.show_grip(
+        ui,
+        egui::pos2(rect.left() + NAME_LEFT, letters),
+    );
     let mark = egui::pos2(rect.left() + NAME_LEFT + DOT_R, middle);
     let icon = |text: &str, color: Color32| {
         let font = egui::FontId::proportional(ICON_FONT);
-        painter.text(mark, egui::Align2::CENTER_CENTER, text, font, color);
+        painter.text(
+            mark,
+            egui::Align2::CENTER_CENTER,
+            text,
+            font,
+            color,
+        );
     };
     match look.mark {
         Mark::Branch(text, color) => icon(text, color),
@@ -649,7 +727,12 @@ fn item_row(
     let RowBadges {
         badges,
         color: badge_color,
-    } = row_badges(visuals, look, state, touched.response.contains_pointer());
+    } = row_badges(
+        visuals,
+        look,
+        state,
+        touched.response.contains_pointer(),
+    );
     for badge in badges.iter().rev() {
         let button = badge_button(ui, &touched.response, badge, button_end);
         button_end -= text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
@@ -690,7 +773,10 @@ fn missing_row(ui: &mut egui::Ui) {
     let size = egui::vec2(ui.available_width(), ITEM_ROW_H);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter_at(rect).text(
-        egui::pos2(rect.left() + NAME_LEFT + MARK_W, rect.center().y),
+        egui::pos2(
+            rect.left() + NAME_LEFT + MARK_W,
+            rect.center().y,
+        ),
         egui::Align2::LEFT_CENTER,
         MISSING,
         egui::FontId::proportional(NAME_FONT),
@@ -707,10 +793,7 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
         .map(|(place, worktree)| {
             let position = WorktreeIndex::new(place);
             return Slot {
-                item: snap
-                    .items
-                    .iter()
-                    .find(|item| return item.worktree == Some(position)),
+                item: snap.items.iter().find(|item| return item.worktree == Some(position)),
                 position,
                 worktree,
             };
@@ -725,7 +808,10 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
     // A local branch is just above the one of the remote
     branches.sort_by_key(|item| {
         let is_remote = item.kind == ItemKind::RemoteBranch;
-        return (free_name(snap, item).to_lowercase(), is_remote);
+        return (
+            free_name(snap, item).to_lowercase(),
+            is_remote,
+        );
     });
     return Parts { branches, slots };
 }
@@ -768,7 +854,10 @@ fn pull_hint(order: &PullOrder) -> String {
 }
 
 /// The pull of a local branch, when its upstream has commits that it does not have.
-fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
+fn pull_order(
+    snap: &RepoSnapshot,
+    item: &Item,
+) -> Option<PullOrder> {
     let branch = item.local_branch().or_none()?;
     let divergence = item
         .divergence
@@ -785,9 +874,7 @@ fn pull_order(snap: &RepoSnapshot, item: &Item) -> Option<PullOrder> {
         .items
         .iter()
         .find_map(|other| {
-            return other
-                .full_name()
-                .filter(|_| return other.name == upstream.as_str());
+            return other.full_name().filter(|_| return other.name == upstream.as_str());
         })
         .or_none()?;
     return Some(PullOrder {
@@ -842,18 +929,17 @@ fn pull_request_badge(
 
 /// The button of the commits to push. With commits to pull too, it pulls first, or replaces the commits
 /// that a rebase wrote again.
-fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
+fn push_button(
+    snap: &RepoSnapshot,
+    item: &Item,
+) -> Option<BadgeButton> {
     let branch = item.local_branch().or_none()?;
-    let distance = item
-        .divergence
-        .filter(|found| return found.ahead > 0)
-        .or_none()?;
+    let distance = item.divergence.filter(|found| return found.ahead > 0).or_none()?;
     if item.is_rewritten {
         return Some(BadgeButton {
             action: ProjectAction::Open(Topic::ForcePush(branch)),
             color: FORCE_COLOR,
-            hint: "The pushed commits were written again: replace them, after a confirmation"
-                .to_owned(),
+            hint: "The pushed commits were written again: replace them, after a confirmation".to_owned(),
             word: "force push…",
         });
     }
@@ -868,7 +954,10 @@ fn push_button(snap: &RepoSnapshot, item: &Item) -> Option<BadgeButton> {
     let order = pull_order(snap, item).or_none()?;
     return Some(BadgeButton {
         color: ACTION_COLOR,
-        hint: format!("The upstream has new commits. {}", pull_hint(&order)),
+        hint: format!(
+            "The upstream has new commits. {}",
+            pull_hint(&order)
+        ),
         word: "pull first",
         action: ProjectAction::Pull(order),
     });
@@ -909,7 +998,11 @@ fn row_badges(
 }
 
 /// The color of the name of a row. The one under the pointer stands out.
-fn row_color(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> Color32 {
+fn row_color(
+    visuals: &egui::Visuals,
+    look: &RowLook,
+    is_marked: bool,
+) -> Color32 {
     if look.is_warning {
         return visuals.warn_fg_color;
     }
@@ -920,9 +1013,12 @@ fn row_color(visuals: &egui::Visuals, look: &RowLook, is_marked: bool) -> Color3
 }
 
 /// What the row of an item does during the drag of a thing.
-fn row_drag(item: &Item, dragged: Option<&DragKind>, offer: Option<&Offer>) -> RowDrag {
-    let is_moved =
-        matches!(dragged, Some(DragKind::Branch(full)) if item.full_name() == Some(full));
+fn row_drag(
+    item: &Item,
+    dragged: Option<&DragKind>,
+    offer: Option<&Offer>,
+) -> RowDrag {
+    let is_moved = matches!(dragged, Some(DragKind::Branch(full)) if item.full_name() == Some(full));
     if is_moved {
         return RowDrag::Moved;
     }
@@ -951,7 +1047,10 @@ fn row_fill(
 }
 
 /// The width that a row needs for its name and its badges.
-fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
+fn row_width(
+    ui: &egui::Ui,
+    look: &RowLook,
+) -> f32 {
     let badges: f32 = look
         .badges
         .iter()
@@ -961,7 +1060,10 @@ fn row_width(ui: &egui::Ui, look: &RowLook) -> f32 {
 }
 
 /// Shows the rows of a section, with a space on each side.
-fn rows<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+fn rows<R>(
+    ui: &mut egui::Ui,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     return rows_frame().show(ui, content).inner;
 }
 
@@ -970,13 +1072,20 @@ fn rows_frame() -> egui::Frame {
 }
 
 /// The title of a section of branches or of stashes.
-fn section_title(ui: &mut egui::Ui, title: &Title, name: &str) -> egui::Response {
+fn section_title(
+    ui: &mut egui::Ui,
+    title: &Title,
+    name: &str,
+) -> egui::Response {
     let color = ui.visuals().weak_text_color();
     return title_name(ui, title, name, color, TITLE_GAP);
 }
 
 /// The color of the title of a worktree.
-fn slot_color(visuals: &egui::Visuals, worktree: &WorktreeInfo) -> Color32 {
+fn slot_color(
+    visuals: &egui::Visuals,
+    worktree: &WorktreeInfo,
+) -> Color32 {
     if worktree.prunable {
         return visuals.error_fg_color;
     }
@@ -1001,25 +1110,45 @@ fn slot_content(
     // Nothing removes the main worktree, and "prune" forgets one without a folder
     let kind = (slot.position != WorktreeIndex::MAIN && !worktree.prunable)
         .then(|| return DragKind::Worktree(worktree.path.clone()));
-    let is_moved = kind
-        .as_ref()
-        .is_some_and(|kind| return is_dragged(ui, snap, kind));
+    let is_moved = kind.as_ref().is_some_and(|kind| return is_dragged(ui, snap, kind));
     let title = title_place(ui);
-    let button = title_button(ui, &folder, prune_badge(worktree), title.rect);
+    let button = title_button(
+        ui,
+        &folder,
+        prune_badge(worktree),
+        title.rect,
+    );
     let label = offer.as_ref().map(|found| return found.label);
     let end = title_end(
         ui,
         label.or_else(|| return is_moved.then_some(DRAGGED)),
         button.width,
     );
-    let hint = format!("Worktree: {folder}{}", missing_hint(worktree));
+    let hint = format!(
+        "Worktree: {folder}{}",
+        missing_hint(worktree)
+    );
     let color = slot_color(ui.visuals(), worktree);
-    let name = title_name(ui, &title, &slot_title(slot), color, end).on_hover_text(&hint);
+    let name = title_name(
+        ui,
+        &title,
+        &slot_title(slot),
+        color,
+        end,
+    )
+    .on_hover_text(&hint);
     match kind {
         None => {}
         Some(kind) => {
             let drag_hint = format!("{hint}\nDrag it to remove the worktree");
-            title_drag(ui, snap, kind, drag_hint, &title, name.rect);
+            title_drag(
+                ui,
+                snap,
+                kind,
+                drag_hint,
+                &title,
+                name.rect,
+            );
         }
     }
     let dropped = title_drop(ui, &worktree.path, offer, &title);
@@ -1035,10 +1164,7 @@ fn slot_content(
 /// The tooltip of the item of a slot: the folder, the rebase, the conflicts, the changes, the distance to the upstream, then the
 /// distance to the main worktree.
 fn slot_hint(slot: &Slot<'_>) -> String {
-    let upstream = slot
-        .item
-        .and_then(|item| return item.divergence)
-        .map(divergence_hint);
+    let upstream = slot.item.and_then(|item| return item.divergence).map(divergence_hint);
     let lines: Vec<String> = [
         Some(format!(
             "Worktree: {}{}",
@@ -1064,9 +1190,7 @@ fn slot_item(
     pulls: Option<&PullRequests>,
     slot: &Slot<'_>,
 ) -> Option<ProjectAction> {
-    let link = slot
-        .item
-        .and_then(|item| return pull_request_badge(snap, pulls, item));
+    let link = slot.item.and_then(|item| return pull_request_badge(snap, pulls, item));
     let look = RowLook {
         link,
         ..slot_look(ui.visuals(), snap, slot)
@@ -1088,7 +1212,11 @@ fn slot_item(
 }
 
 /// How the item of a slot looks: its branch, "detached at <id>" in the warning color, or "no commit".
-fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> RowLook {
+fn slot_look(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    slot: &Slot<'_>,
+) -> RowLook {
     let badges = branch_badges(snap, slot);
     match slot.item {
         None => {
@@ -1115,7 +1243,10 @@ fn slot_look(visuals: &egui::Visuals, snap: &RepoSnapshot, slot: &Slot<'_>) -> R
                 is_warning: true,
                 link: None,
                 mark: Mark::Icon(icons::DETACHED),
-                name: format!("detached at {}", git::short_id(item.tip)),
+                name: format!(
+                    "detached at {}",
+                    git::short_id(item.tip)
+                ),
             };
         }
     }
@@ -1130,7 +1261,11 @@ fn slot_title(slot: &Slot<'_>) -> String {
 }
 
 /// The width that the section of a worktree needs for its title and for its branch.
-fn slot_width(ui: &egui::Ui, snap: &RepoSnapshot, slot: &Slot<'_>) -> f32 {
+fn slot_width(
+    ui: &egui::Ui,
+    snap: &RepoSnapshot,
+    slot: &Slot<'_>,
+) -> f32 {
     let button = prune_badge(slot.worktree).map_or(0.0, |badge| {
         return text_width(ui, &badge.text, BADGE_FONT) + BADGE_GAP;
     });
@@ -1155,7 +1290,10 @@ fn stash_hint(stash: &Stash) -> String {
 }
 
 /// How a stash looks: its message, its branch and its age.
-fn stash_look(stash: &Stash, now: i64) -> RowLook {
+fn stash_look(
+    stash: &Stash,
+    now: i64,
+) -> RowLook {
     let branch = stash
         .branch
         .as_ref()
@@ -1174,7 +1312,11 @@ fn stash_look(stash: &Stash, now: i64) -> RowLook {
 }
 
 /// Draws a stash. A click shows its files, and the user can drag it.
-fn stash_row(ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) -> Option<ProjectAction> {
+fn stash_row(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+    stash: &Stash,
+) -> Option<ProjectAction> {
     let kind = DragKind::Stash(stash.clone());
     let state = drag::current(ui.ctx(), snap)
         .filter(|thing| return thing.kind == kind)
@@ -1190,7 +1332,10 @@ fn stash_row(ui: &mut egui::Ui, snap: &RepoSnapshot, stash: &Stash) -> Option<Pr
 }
 
 /// The section of the stashes, the last one first.
-fn stashes_content(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectAction> {
+fn stashes_content(
+    ui: &mut egui::Ui,
+    snap: &RepoSnapshot,
+) -> Option<ProjectAction> {
     let title = title_place(ui);
     section_title(ui, &title, STASHES_TITLE);
     return rows(ui, |list| {
@@ -1203,7 +1348,10 @@ fn stashes_content(ui: &mut egui::Ui, snap: &RepoSnapshot) -> Option<ProjectActi
 }
 
 /// The switch of the main worktree to the branch of a row, after a double-click.
-fn switch(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
+fn switch(
+    response: &egui::Response,
+    item: &Item,
+) -> Option<ProjectAction> {
     return item
         .full_name()
         .filter(|_| return response.double_clicked())
@@ -1213,16 +1361,27 @@ fn switch(response: &egui::Response, item: &Item) -> Option<ProjectAction> {
 }
 
 /// The width of a text on one line.
-fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+fn text_width(
+    ui: &egui::Ui,
+    text: &str,
+    size: f32,
+) -> f32 {
     let font = egui::FontId::proportional(size);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        font,
+        Color32::PLACEHOLDER,
+    );
     return galley.size().x;
 }
 
 /// Draws a badge at the end of a title.
-fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect) -> TitleButton {
+fn title_button(
+    ui: &egui::Ui,
+    key: &str,
+    badge: Option<Badge>,
+    rect: egui::Rect,
+) -> TitleButton {
     let badge = match badge {
         // The name of a drop takes its place
         Some(badge) if !egui::DragAndDrop::has_any_payload(ui.ctx()) => badge,
@@ -1238,8 +1397,11 @@ fn title_button(ui: &egui::Ui, key: &str, badge: Option<Badge>, rect: egui::Rect
     let right = rect.right() - TITLE_GAP;
     let button = badge_button(ui, &line, &badge, right);
     let is_hovered = button.as_ref().is_some_and(|found| return found.is_pointed);
-    let BadgeLook { color, text } =
-        badge.look(ui.visuals(), is_hovered, ui.visuals().weak_text_color());
+    let BadgeLook { color, text } = badge.look(
+        ui.visuals(),
+        is_hovered,
+        ui.visuals().weak_text_color(),
+    );
     let shown = ui.painter().text(
         egui::pos2(right, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -1271,8 +1433,15 @@ fn title_drag(
         is_movable: true,
     };
     let touched = zone.interact(ui, rect, id).hint(hint);
-    let letters = letters_middle(ui, egui::FontId::proportional(BADGE_FONT), name.center().y);
-    touched.show_grip(ui, egui::pos2(rect.left() + TITLE_LEFT, letters));
+    let letters = letters_middle(
+        ui,
+        egui::FontId::proportional(BADGE_FONT),
+        name.center().y,
+    );
+    touched.show_grip(
+        ui,
+        egui::pos2(rect.left() + TITLE_LEFT, letters),
+    );
     drag::start(&touched, snap, kind);
     if is_moved {
         dragged_word(ui, rect);
@@ -1299,7 +1468,10 @@ fn title_drop(
         ui.painter().set(title.back, shape);
     }
     ui.painter().text(
-        egui::pos2(rect.right() - TITLE_GAP, rect.center().y),
+        egui::pos2(
+            rect.right() - TITLE_GAP,
+            rect.center().y,
+        ),
         egui::Align2::RIGHT_CENTER,
         offer.label,
         egui::FontId::proportional(BADGE_FONT),
@@ -1309,7 +1481,11 @@ fn title_drop(
 }
 
 /// The width that the title of a slot leaves at its end: for the text of a drag, or for its badge.
-fn title_end(ui: &egui::Ui, label: Option<&str>, button_w: f32) -> f32 {
+fn title_end(
+    ui: &egui::Ui,
+    label: Option<&str>,
+    button_w: f32,
+) -> f32 {
     return label.map_or(button_w, |shown| {
         return text_width(ui, shown, BADGE_FONT) + TITLE_GAP + BADGE_GAP;
     });
@@ -1324,9 +1500,7 @@ fn title_name(
     end: f32,
 ) -> egui::Response {
     let rect = title.rect;
-    let place = rect
-        .with_min_x(rect.left() + TITLE_LEFT)
-        .with_max_x(rect.right() - end);
+    let place = rect.with_min_x(rect.left() + TITLE_LEFT).with_max_x(rect.right() - end);
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let mut line = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(layout));
     let text = RichText::new(name).size(BADGE_FONT).color(color);
@@ -1344,7 +1518,10 @@ fn title_place(ui: &mut egui::Ui) -> Title {
 }
 
 /// The width that the title of a section needs, without the margins of the rows.
-fn title_width(ui: &egui::Ui, name: &str) -> f32 {
+fn title_width(
+    ui: &egui::Ui,
+    name: &str,
+) -> f32 {
     let margins = rows_frame().total_margin().sum().x;
     return text_width(ui, name, BADGE_FONT) + TITLE_LEFT + TITLE_GAP - margins;
 }
@@ -1404,18 +1581,27 @@ mod tests {
     #[test]
     fn a_branch_dropped_on_a_worktree_or_on_a_branch() {
         let mut window = window(snapshot());
-        let (fix, spike) = (window.center("fix"), window.center("spike"));
+        let (fix, spike) = (
+            window.center("fix"),
+            window.center("spike"),
+        );
         let folder = window.center(MAIN_TITLE);
         // From the top, "main" is the branch of the worktree, then the one of origin
         let mains = window.rects("main");
         let [main, remote] = [0, 1].map(|place| return mains[place].center());
         let mut drag_to = |start: egui::Pos2, end: egui::Pos2| {
             window.drag(start, end);
-            let labels =
-                ["switch", "rebase onto", "dragged"].map(|label| return window.rects(label).len());
-            assert_eq!(window.state_mut().answers(), [], "before the drop");
+            let labels = ["switch", "rebase onto", "dragged"].map(|label| return window.rects(label).len());
+            assert_eq!(
+                window.state_mut().answers(),
+                [],
+                "before the drop"
+            );
             window.release(end);
-            return (window.state_mut().answers().pop(), labels);
+            return (
+                window.state_mut().answers().pop(),
+                labels,
+            );
         };
         let rebase = |branch: &str, onto: &str| {
             return Some(ProjectAction::Open(Topic::Rebase {
@@ -1431,20 +1617,32 @@ mod tests {
             ));
         };
         let of_fix = [2, 2, 1];
-        assert_eq!(drag_to(fix, spike), (switch("/wt/spike"), of_fix));
-        assert_eq!(drag_to(fix, folder), (switch("/wt/main"), of_fix));
+        assert_eq!(
+            drag_to(fix, spike),
+            (switch("/wt/spike"), of_fix)
+        );
+        assert_eq!(
+            drag_to(fix, folder),
+            (switch("/wt/main"), of_fix)
+        );
         assert_eq!(
             drag_to(fix, main),
             (rebase("fix", "refs/heads/main"), of_fix)
         );
         assert_eq!(
             drag_to(fix, remote),
-            (rebase("fix", "refs/remotes/origin/main"), of_fix)
+            (
+                rebase("fix", "refs/remotes/origin/main"),
+                of_fix
+            )
         );
         // A worktree has main: no switch, and a branch of origin cannot be rebased
         assert_eq!(
             drag_to(main, fix),
-            (rebase("main", "refs/heads/fix"), [0, 2, 1])
+            (
+                rebase("main", "refs/heads/fix"),
+                [0, 2, 1]
+            )
         );
         assert_eq!(drag_to(main, spike), (None, [0, 2, 1]));
         assert_eq!(drag_to(remote, fix), (None, [0, 0, 1]));
@@ -1454,17 +1652,26 @@ mod tests {
     #[test]
     fn a_missing_worktree_keeps_its_branch_under_a_message_with_a_prune() {
         let mut snap = snapshot();
-        snap.items
-            .push(item("refs/heads/login", ItemKind::Worktree, Some(2)));
+        snap.items.push(item(
+            "refs/heads/login",
+            ItemKind::Worktree,
+            Some(2),
+        ));
         let missing = snap.worktrees[2].path.clone();
         let mut shown = window(snap);
-        let tops =
-            ["gone", MISSING, "login", BRANCHES_TITLE].map(|text| return shown.center(text).y);
+        let tops = ["gone", MISSING, "login", BRANCHES_TITLE].map(|text| return shown.center(text).y);
         assert!(tops.is_sorted(), "{tops:?}");
         assert_eq!(shown.rects("prune").len(), 1);
-        let (start, title) = (shown.center("fix"), shown.center("gone"));
+        let (start, title) = (
+            shown.center("fix"),
+            shown.center("gone"),
+        );
         shown.drag(start, title);
-        assert_eq!(shown.rects("switch").len(), 2, "not without a folder");
+        assert_eq!(
+            shown.rects("switch").len(),
+            2,
+            "not without a folder"
+        );
         shown.release(title);
         assert_eq!(shown.state_mut().answers(), []);
         shown.click_text("prune");
@@ -1478,11 +1685,17 @@ mod tests {
 
     #[test]
     fn branches_have_a_title_to_drag_for_an_origin_without_a_branch() {
-        for (remotes, is_shown) in [(Vec::new(), false), (vec![remote_name(ORIGIN)], true)] {
+        for (remotes, is_shown) in [
+            (Vec::new(), false),
+            (vec![remote_name(ORIGIN)], true),
+        ] {
             let mut snap = snapshot();
             snap.items.clear();
             snap.settings.remotes = remotes;
-            assert_eq!(window(snap).has_text(BRANCHES_TITLE), is_shown);
+            assert_eq!(
+                window(snap).has_text(BRANCHES_TITLE),
+                is_shown
+            );
         }
     }
 
@@ -1490,7 +1703,12 @@ mod tests {
     fn branches_have_the_order_of_their_names_with_the_local_one_first() {
         let mut snap = snapshot();
         snap.settings.remotes = ["fork", "origin"].map(remote_name).to_vec();
-        let remote = ["fork/feat/cart", "origin/feat/cart", "origin/Zoom"].map(|name| {
+        let remote = [
+            "fork/feat/cart",
+            "origin/feat/cart",
+            "origin/Zoom",
+        ]
+        .map(|name| {
             return item(
                 &format!("refs/remotes/{name}"),
                 ItemKind::RemoteBranch,
@@ -1498,7 +1716,11 @@ mod tests {
             );
         });
         let local = ["feat/cart", "shop"].map(|name| {
-            return item(&format!("refs/heads/{name}"), ItemKind::LocalBranch, None);
+            return item(
+                &format!("refs/heads/{name}"),
+                ItemKind::LocalBranch,
+                None,
+            );
         });
         snap.items = remote.into_iter().chain(local).collect();
         let shown: Vec<_> = parts(&snap)
@@ -1559,7 +1781,10 @@ mod tests {
         };
         let mut snap = snapshot();
         snap.items[2].name = "origin/a-branch-with-a-name-that-is-very-long".to_owned();
-        assert!(width(snap) > width(snapshot()), "a remote branch counts");
+        assert!(
+            width(snap) > width(snapshot()),
+            "a remote branch counts"
+        );
     }
 
     #[test]
@@ -1568,17 +1793,11 @@ mod tests {
         // The branch at 0 has counts, and the one at 2 has none
         for position in [0, 2] {
             let mut snap = snapshot();
-            snap.items[0].divergence = Some(Divergence {
-                ahead: 12,
-                behind: 3,
-            });
+            snap.items[0].divergence = Some(Divergence { ahead: 12, behind: 3 });
             snap.items[position].name = long.to_owned();
             let window = narrow(snap);
             let texts = window.painted();
-            let row = texts
-                .iter()
-                .find(|found| return found.text == long)
-                .unwrap();
+            let row = texts.iter().find(|found| return found.text == long).unwrap();
             let (right, end) = (row.rect.right(), row.clip.right());
             assert!(right <= end, "{right} {end}");
         }
@@ -1591,7 +1810,10 @@ mod tests {
             divergence_hint(of(1, 5)),
             "1 commit to push, 5 commits to pull"
         );
-        assert_eq!(divergence_hint(of(0, 0)), "Up to date with its upstream");
+        assert_eq!(
+            divergence_hint(of(0, 0)),
+            "Up to date with its upstream"
+        );
         assert_eq!(
             versus_main_hint(of(1, 2)),
             "1 commit that the main worktree does not have, 2 commits of the main worktree that it \
@@ -1602,9 +1824,10 @@ mod tests {
     #[test]
     fn divergence_badges_have_a_button_for_each_case() {
         let mut snap = snapshot();
-        snap.settings
-            .upstreams
-            .insert(branch_name("fix"), Upstream::new("origin/main"));
+        snap.settings.upstreams.insert(
+            branch_name("fix"),
+            Upstream::new("origin/main"),
+        );
         let mut badges = |ahead: usize, behind: usize, is_rewritten: bool| {
             snap.items[0].divergence = Some(Divergence { ahead, behind });
             snap.items[0].is_rewritten = is_rewritten;
@@ -1612,7 +1835,10 @@ mod tests {
                 .into_iter()
                 .map(|badge| {
                     let button = badge.button.unwrap();
-                    return (format!("{} {}", button.word, badge.text), button.action);
+                    return (
+                        format!("{} {}", button.word, badge.text),
+                        button.action,
+                    );
                 })
                 .collect::<Vec<_>>();
         };
@@ -1626,7 +1852,10 @@ mod tests {
         let rebase = pull(Some("refs/remotes/origin/main"));
         assert_eq!(badges(0, 0, false), [], "up to date");
         let push = ProjectAction::Push(branch_name("fix"));
-        assert_eq!(badges(2, 0, false), [(format!("push {up} 2"), push)]);
+        assert_eq!(
+            badges(2, 0, false),
+            [(format!("push {up} 2"), push)]
+        );
         assert_eq!(
             badges(0, 5, false),
             [(format!("pull {down} 5"), pull(None))]
@@ -1634,7 +1863,10 @@ mod tests {
         assert_eq!(
             badges(2, 5, false),
             [
-                (format!("pull first {up} 2"), rebase.clone()),
+                (
+                    format!("pull first {up} 2"),
+                    rebase.clone()
+                ),
                 (format!("pull {down} 5"), rebase.clone()),
             ]
         );
@@ -1648,7 +1880,11 @@ mod tests {
         );
     }
 
-    fn item(key: &str, kind: ItemKind, worktree: Option<usize>) -> Item {
+    fn item(
+        key: &str,
+        kind: ItemKind,
+        worktree: Option<usize>,
+    ) -> Item {
         return Item {
             divergence: None,
             is_rewritten: false,
@@ -1680,15 +1916,18 @@ mod tests {
     /// A project of GitHub, whose branch `fix` has 2 commits to push.
     fn on_github() -> RepoSnapshot {
         let mut snap = snapshot();
-        snap.items[0].divergence = Some(Divergence {
-            ahead: 2,
-            behind: 0,
-        });
+        snap.items[0].divergence = Some(Divergence { ahead: 2, behind: 0 });
         snap.settings = Settings {
             github: GitHubRepository::parse(SHOP_URL),
             main_branches: vec![branch_name("main")],
-            remotes: vec![remote_name("origin"), remote_name("fork")],
-            upstreams: HashMap::from([(branch_name("fix"), Upstream::new("origin/fix"))]),
+            remotes: vec![
+                remote_name("origin"),
+                remote_name("fork"),
+            ],
+            upstreams: HashMap::from([(
+                branch_name("fix"),
+                Upstream::new("origin/fix"),
+            )]),
             ..Settings::default()
         };
         return snap;
@@ -1723,13 +1962,24 @@ mod tests {
         let slots: Vec<_> = found
             .slots
             .iter()
-            .map(|slot| return (slot.position, slot.item.map(|held| return held.key.clone())))
+            .map(|slot| {
+                return (
+                    slot.position,
+                    slot.item.map(|held| return held.key.clone()),
+                );
+            })
             .collect();
         assert_eq!(
             slots,
             [
-                (WorktreeIndex::MAIN, Some(item_key("refs/heads/main"))),
-                (WorktreeIndex::new(1), Some(item_key("/wt/spike"))),
+                (
+                    WorktreeIndex::MAIN,
+                    Some(item_key("refs/heads/main"))
+                ),
+                (
+                    WorktreeIndex::new(1),
+                    Some(item_key("/wt/spike"))
+                ),
                 (WorktreeIndex::new(2), None),
             ],
             "a missing worktree keeps its slot"
@@ -1747,14 +1997,8 @@ mod tests {
     #[test]
     fn project_items_show_the_changes_and_the_distance_to_the_upstream() {
         let mut snap = snapshot();
-        snap.items[1].divergence = Some(Divergence {
-            ahead: 3,
-            behind: 4,
-        });
-        snap.worktrees[1].versus_main = Some(Divergence {
-            ahead: 1,
-            behind: 2,
-        });
+        snap.items[1].divergence = Some(Divergence { ahead: 3, behind: 4 });
+        snap.worktrees[1].versus_main = Some(Divergence { ahead: 1, behind: 2 });
         snap.worktrees[1].branch = None;
         snap.worktrees[1].changes.unstaged = vec![ChangedFile {
             kind: ChangeKind::Modified,
@@ -1776,7 +2020,11 @@ mod tests {
             (BRANCHES_TITLE.to_owned(), 1),
             ("origin/main".to_owned(), 0),
         ] {
-            assert_eq!(window.rects(&wanted).len(), times, "{wanted}");
+            assert_eq!(
+                window.rects(&wanted).len(),
+                times,
+                "{wanted}"
+            );
         }
     }
 
@@ -1796,7 +2044,11 @@ mod tests {
         assert_eq!(order(0, 5), Some(None));
         let upstream = ref_name("refs/remotes/origin/main");
         assert_eq!(order(2, 5), Some(Some(upstream)));
-        assert_eq!(pull_order(&snap, &snap.items[2]), None, "a remote branch");
+        assert_eq!(
+            pull_order(&snap, &snap.items[2]),
+            None,
+            "a remote branch"
+        );
     }
 
     #[test]
@@ -1804,25 +2056,55 @@ mod tests {
         let mut snap = on_github();
         let word = |shown: &RepoSnapshot, place: usize| {
             let pulls = shown.settings.github.as_ref().map(pull_requests);
-            return pull_request_badge(shown, pulls.as_ref(), &shown.items[place])
-                .map(|badge| return format!("{} {}", badge.button.unwrap().word, badge.text));
+            return pull_request_badge(
+                shown,
+                pulls.as_ref(),
+                &shown.items[place],
+            )
+            .map(|badge| {
+                return format!(
+                    "{} {}",
+                    badge.button.unwrap().word,
+                    badge.text
+                );
+            });
         };
         let open = Some("open #42".to_owned());
         assert_eq!(word(&snap, 0), open);
         assert_eq!(word(&snap, 2), None, "the main branch");
         snap.items[2].name = "origin/fix".to_owned();
-        assert_eq!(word(&snap, 2), open, "a branch of the remote");
+        assert_eq!(
+            word(&snap, 2),
+            open,
+            "a branch of the remote"
+        );
         snap.items[2].name = "origin/feat/cart".to_owned();
-        assert_eq!(word(&snap, 2), Some("create PR".to_owned()));
+        assert_eq!(
+            word(&snap, 2),
+            Some("create PR".to_owned())
+        );
         snap.items[2].name = "fork/fix".to_owned();
-        assert_eq!(word(&snap, 2), None, "a different remote");
-        snap.settings
-            .upstreams
-            .insert(branch_name("fix"), Upstream::new("origin/main"));
-        assert_eq!(word(&snap, 0), None, "it follows the main branch");
+        assert_eq!(
+            word(&snap, 2),
+            None,
+            "a different remote"
+        );
+        snap.settings.upstreams.insert(
+            branch_name("fix"),
+            Upstream::new("origin/main"),
+        );
+        assert_eq!(
+            word(&snap, 0),
+            None,
+            "it follows the main branch"
+        );
         let mut gone = on_github();
         gone.items[0].divergence = None;
-        assert_eq!(word(&gone, 0), None, "not on the server");
+        assert_eq!(
+            word(&gone, 0),
+            None,
+            "not on the server"
+        );
         let item = &on_github().items[0];
         assert_eq!(
             pull_request_badge(&on_github(), None, item),
@@ -1841,10 +2123,20 @@ mod tests {
     fn pull_request_shows_under_the_pointer_and_opens_its_page() {
         let mut window = window(on_github());
         let arrow = format!("{} 2", icons::AHEAD);
-        let (name, before) = (window.center("fix"), window.rect(&arrow));
-        assert!(!window.has_text("#42"), "only under the pointer");
+        let (name, before) = (
+            window.center("fix"),
+            window.rect(&arrow),
+        );
+        assert!(
+            !window.has_text("#42"),
+            "only under the pointer"
+        );
         window.move_to(name);
-        assert_eq!(window.rect(&arrow), before, "the arrow keeps its place");
+        assert_eq!(
+            window.rect(&arrow),
+            before,
+            "the arrow keeps its place"
+        );
         let link = window.rect("#42");
         assert!(link.right() < before.left());
         window.move_to(link.center());
@@ -1852,7 +2144,10 @@ mod tests {
         window.click_at(link.center());
         let shop = GitHubRepository::parse(SHOP_URL).unwrap();
         let page = shop.page(RequestNumber::parse("42").unwrap());
-        assert_eq!(window.state_mut().answers(), [ProjectAction::Browse(page)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [ProjectAction::Browse(page)]
+        );
         window.move_to(before.center());
         assert!(window.has_text(&format!("push {arrow}")) && window.has_text("#42"));
         window.move_to(window.center(MAIN_TITLE));
@@ -1868,15 +2163,18 @@ mod tests {
     #[test]
     fn pull_shows_under_the_pointer_and_takes_the_clicks() {
         let mut snap = snapshot();
-        snap.items[0].divergence = Some(Divergence {
-            ahead: 0,
-            behind: 5,
-        });
+        snap.items[0].divergence = Some(Divergence { ahead: 0, behind: 5 });
         let mut window = window(snap);
         let badge = format!("{} 5", icons::BEHIND);
         let word = format!("pull {badge}");
-        let (arrow, name) = (window.center(&badge), window.center("fix"));
-        assert!(!window.has_text(&word), "only under the pointer");
+        let (arrow, name) = (
+            window.center(&badge),
+            window.center("fix"),
+        );
+        assert!(
+            !window.has_text(&word),
+            "only under the pointer"
+        );
         window.move_to(arrow);
         assert!(window.has_text(&word));
         assert!(!window.has_text(&badge), "one time");
@@ -1895,7 +2193,10 @@ mod tests {
         window.click_at(name);
         let actions = window.state_mut().answers();
         assert!(
-            matches!(actions.as_slice(), [ProjectAction::Show(_)]),
+            matches!(
+                actions.as_slice(),
+                [ProjectAction::Show(_)]
+            ),
             "{actions:?}"
         );
         window.press_button(arrow, egui::PointerButton::Secondary);
@@ -1911,7 +2212,11 @@ mod tests {
             path: RepoFilePath::new("a"),
         }];
         spike.versus_main = Some(Divergence::default());
-        let mut branch = item("refs/heads/spike", ItemKind::Worktree, Some(1));
+        let mut branch = item(
+            "refs/heads/spike",
+            ItemKind::Worktree,
+            Some(1),
+        );
         branch.divergence = Some(Divergence::default());
         let slot = Slot {
             item: Some(&branch),
@@ -1936,18 +2241,21 @@ mod tests {
             };
         };
         snap.worktrees[1].changes.unstaged = vec![
-            file(ChangeKind::Conflicted { has_marks: false }, "a"),
+            file(
+                ChangeKind::Conflicted { has_marks: false },
+                "a",
+            ),
             file(ChangeKind::Modified, "b"),
         ];
         let text = |shown: &RepoSnapshot| {
             let badges = branch_badges(shown, &parts(shown).slots[1]);
             assert!(badges.iter().all(|badge| return badge.is_warning));
-            return badges
-                .into_iter()
-                .map(|badge| return badge.text)
-                .collect::<Vec<_>>();
+            return badges.into_iter().map(|badge| return badge.text).collect::<Vec<_>>();
         };
-        assert_eq!(text(&snap), [format!("{} 1", icons::CONFLICT)]);
+        assert_eq!(
+            text(&snap),
+            [format!("{} 1", icons::CONFLICT)]
+        );
         snap.worktrees[1].progress = Some(Progress {
             branch: None,
             commit: None,
@@ -1956,14 +2264,20 @@ mod tests {
             operation: Operation::Rebase,
             total: 3,
         });
-        assert_eq!(text(&snap), [format!("{} 2 / 3", icons::CONFLICT)]);
+        assert_eq!(
+            text(&snap),
+            [format!("{} 2 / 3", icons::CONFLICT)]
+        );
         let hint = slot_hint(&parts(&snap).slots[1]);
         let lines = [
             "Rebase in progress: commit 2 of 3",
             "1 file is in conflict",
             "2 files are not committed",
         ];
-        assert!(hint.contains(&lines.join("\n")), "{hint}");
+        assert!(
+            hint.contains(&lines.join("\n")),
+            "{hint}"
+        );
     }
 
     #[test]
@@ -1992,9 +2306,21 @@ mod tests {
             graph: graph::Layout::default(),
             index: HashMap::new(),
             items: vec![
-                item("refs/heads/fix", ItemKind::LocalBranch, None),
-                item("refs/heads/main", ItemKind::Worktree, Some(0)),
-                item("refs/remotes/origin/main", ItemKind::RemoteBranch, None),
+                item(
+                    "refs/heads/fix",
+                    ItemKind::LocalBranch,
+                    None,
+                ),
+                item(
+                    "refs/heads/main",
+                    ItemKind::Worktree,
+                    Some(0),
+                ),
+                item(
+                    "refs/remotes/origin/main",
+                    ItemKind::RemoteBranch,
+                    None,
+                ),
                 item("/wt/spike", ItemKind::Worktree, Some(1)),
             ],
             name: "main".to_owned(),
@@ -2014,16 +2340,26 @@ mod tests {
     #[test]
     fn stashes_show_their_files_with_a_click_and_go_into_a_worktree_with_a_drag() {
         let mut snap = snapshot();
-        assert!(!window(snapshot()).has_text(STASHES_TITLE), "no stash");
+        assert!(
+            !window(snapshot()).has_text(STASHES_TITLE),
+            "no stash"
+        );
         snap.stashes = vec![stash("form")];
         let mut window = window(snap);
         assert!(window.has_text(STASHES_TITLE) && window.has_text("shop"));
         window.click_text("form");
         let shown = ProjectAction::Show(stash("form").oid);
         assert_eq!(window.state_mut().answers(), [shown]);
-        let (start, end) = (window.center("form"), window.center("spike"));
+        let (start, end) = (
+            window.center("form"),
+            window.center("spike"),
+        );
         window.drag(start, end);
-        assert_eq!(window.rects("apply").len(), 2, "each worktree");
+        assert_eq!(
+            window.rects("apply").len(),
+            2,
+            "each worktree"
+        );
         assert!(window.has_text(DRAGGED));
         window.release(end);
         let folder = WorktreePath::new("/wt/spike");
@@ -2038,7 +2374,10 @@ mod tests {
                 let mut window = window(snapshot());
                 window.set_pixels_per_point(scale);
                 window.move_to(window.center(name));
-                let (grip, letters) = (window.grip().unwrap(), window.rect(name));
+                let (grip, letters) = (
+                    window.grip().unwrap(),
+                    window.rect(name),
+                );
                 let above = (grip.top() - letters.top()) * scale;
                 let below = (letters.bottom() - grip.bottom()) * scale;
                 assert!(
@@ -2052,7 +2391,11 @@ mod tests {
     #[test]
     fn the_titles_start_over_the_dots_and_the_names_have_one_column() {
         let mut snap = snapshot();
-        snap.items[3] = item("refs/heads/topic", ItemKind::Worktree, Some(1));
+        snap.items[3] = item(
+            "refs/heads/topic",
+            ItemKind::Worktree,
+            Some(1),
+        );
         snap.items[3].name = "topic".to_owned();
         let window = window(snap);
         let lefts = |texts: &[&str]| {
@@ -2077,7 +2420,10 @@ mod tests {
             starts.len() == 5 && names.len() == 4,
             "{starts:?} {names:?}"
         );
-        for (column, wanted) in [(starts, TITLE_LEFT), (names, TITLE_LEFT + MARK_W)] {
+        for (column, wanted) in [
+            (starts, TITLE_LEFT),
+            (names, TITLE_LEFT + MARK_W),
+        ] {
             // A letter does not start at the very left of its place
             assert!(
                 column.iter().all(|x| return (x - wanted).abs() < 1.5),
@@ -2137,7 +2483,11 @@ mod tests {
                 })
                 .count();
         };
-        assert_eq!(fills(&window), 0, "a click does nothing");
+        assert_eq!(
+            fills(&window),
+            0,
+            "a click does nothing"
+        );
         window.drag_at(origin);
         window.run();
         let pressed = drag::current(&window.ctx, &snap);
@@ -2146,7 +2496,11 @@ mod tests {
         let kind = drag::current(&window.ctx, &snap).map(|thing| return thing.kind.clone());
         assert_eq!(kind, Some(DragKind::Origin));
         assert!(window.has_text(DRAGGED));
-        assert_eq!(fills(&window), 0, "only the pointer shows the drag");
+        assert_eq!(
+            fills(&window),
+            0,
+            "only the pointer shows the drag"
+        );
     }
 
     fn window(snap: RepoSnapshot) -> Harness<'static, Tested<RepoSnapshot, ProjectAction>> {
@@ -2156,7 +2510,10 @@ mod tests {
         });
     }
 
-    fn worktree(name: &str, prunable: bool) -> WorktreeInfo {
+    fn worktree(
+        name: &str,
+        prunable: bool,
+    ) -> WorktreeInfo {
         return WorktreeInfo {
             branch: None,
             changes: WorktreeStatus::default(),

@@ -36,7 +36,18 @@ use crate::stash;
 use crate::stash::Stash;
 
 /// The characters that can start a comment in a message, as `core.commentChar=auto`.
-const COMMENT_MARKS: [char; 10] = ['#', ';', '@', '!', '$', '%', '^', '&', '|', ':'];
+const COMMENT_MARKS: [char; 10] = [
+    '#',
+    ';',
+    '@',
+    '!',
+    '$',
+    '%',
+    '^',
+    '&',
+    '|',
+    ':',
+];
 /// The steps that `git` joins with the commit before them.
 const JOIN_STEPS: [&str; 4] = ["f", "fixup", "s", "squash"];
 /// The steps of a rebase that open an editor on a message.
@@ -255,15 +266,12 @@ impl State {
             .lines()
             .rev()
             .take_while(|line| return JOIN_STEPS.contains(&first_word(line)));
-        return group
-            .chain(done.lines().last())
-            .chain(todo.lines())
-            .any(|line| {
-                let mut words = line.split_whitespace();
-                let step = words.next().unwrap_or_default();
-                // `fixup -c` and `merge -c` edit the message
-                return MESSAGE_STEPS.contains(&step) || words.next() == Some("-c");
-            });
+        return group.chain(done.lines().last()).chain(todo.lines()).any(|line| {
+            let mut words = line.split_whitespace();
+            let step = words.next().unwrap_or_default();
+            // `fixup -c` and `merge -c` edit the message
+            return MESSAGE_STEPS.contains(&step) || words.next() == Some("-c");
+        });
     }
 
     fn branch(&self) -> Option<BranchName> {
@@ -299,7 +307,10 @@ impl State {
     }
 
     /// The message that a group of `fixup` steps keeps: the one of the commit before the group. None out of a group.
-    fn joined_message(&self, repo: &Repository) -> Option<String> {
+    fn joined_message(
+        &self,
+        repo: &Repository,
+    ) -> Option<String> {
         let done = self.read("done").or_none()?;
         let is_joined = |line: &&str| return JOIN_STEPS.contains(&first_word(line));
         done.lines().last().filter(is_joined).or_none()?;
@@ -314,7 +325,10 @@ impl State {
     }
 
     /// The message of the next commit.
-    fn message(&self, repo: &Repository) -> String {
+    fn message(
+        &self,
+        repo: &Repository,
+    ) -> String {
         // For a `fixup`, the file has the comments of `git`
         return self
             .joined_message(repo)
@@ -322,11 +336,17 @@ impl State {
             .unwrap_or_default();
     }
 
-    fn oid(&self, file: &str) -> Option<Oid> {
+    fn oid(
+        &self,
+        file: &str,
+    ) -> Option<Oid> {
         return self.read(file).or_none()?.parse().ok();
     }
 
-    fn read(&self, file: &str) -> Option<String> {
+    fn read(
+        &self,
+        file: &str,
+    ) -> Option<String> {
         let text = fs::read_to_string(self.folder.join(file)).ok().or_none()?;
         return Some(text.trim().to_owned());
     }
@@ -344,7 +364,10 @@ pub(crate) fn progress(repo: &Repository) -> Option<Progress> {
 ///
 /// # Errors
 /// When `git` refuses the step.
-pub fn run(project: &ProjectPath, order: &Order) -> Result<Outcome, Refusal> {
+pub fn run(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<Outcome, Refusal> {
     match order {
         Order::Abort(worktree, operation) => return abort(worktree, *operation),
         Order::AbortStash(worktree, stash) => return abort_stash(worktree, stash),
@@ -356,7 +379,10 @@ pub fn run(project: &ProjectPath, order: &Order) -> Result<Outcome, Refusal> {
     }
 }
 
-fn abort(worktree: &WorktreePath, operation: Operation) -> Result<Outcome, Refusal> {
+fn abort(
+    worktree: &WorktreePath,
+    operation: Operation,
+) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     check_operation(&repo, operation).or_error()?;
     let sequence = Sequence::find(&repo).filter(|_| return operation != Operation::Rebase);
@@ -373,7 +399,10 @@ fn abort(worktree: &WorktreePath, operation: Operation) -> Result<Outcome, Refus
 }
 
 /// The user confirmed the loss of the changes. Without a conflict, they can be a different work.
-fn abort_stash(worktree: &WorktreePath, stash: &Stash) -> Result<Outcome, Refusal> {
+fn abort_stash(
+    worktree: &WorktreePath,
+    stash: &Stash,
+) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     let is_operation = checkout::operation(repo.state()).is_some();
     if is_operation || !has_conflicts(worktree).or_error()? {
@@ -385,7 +414,10 @@ fn abort_stash(worktree: &WorktreePath, stash: &Stash) -> Result<Outcome, Refusa
     return Ok(Outcome::Aborted);
 }
 
-fn apply_stash(worktree: &WorktreePath, stash: &Stash) -> Result<Outcome, Refusal> {
+fn apply_stash(
+    worktree: &WorktreePath,
+    stash: &Stash,
+) -> Result<Outcome, Refusal> {
     stash::apply_anyway(worktree, stash.oid).or_error()?;
     if has_conflicts(worktree).or_error()? {
         return Ok(Outcome::Stopped(None));
@@ -394,11 +426,11 @@ fn apply_stash(worktree: &WorktreePath, stash: &Stash) -> Result<Outcome, Refusa
 }
 
 /// Refuses a worktree whose HEAD is not on this branch any more.
-fn check_head(repo: &Repository, branch: &BranchName) -> Result<(), Refusal> {
-    let head = repo
-        .find_reference("HEAD")
-        .map_err(Refusal::Git)
-        .or_error()?;
+fn check_head(
+    repo: &Repository,
+    branch: &BranchName,
+) -> Result<(), Refusal> {
+    let head = repo.find_reference("HEAD").map_err(Refusal::Git).or_error()?;
     if head.symbolic_target().ok().flatten() == Some(branch.full().as_str()) {
         return Ok(());
     }
@@ -406,7 +438,10 @@ fn check_head(repo: &Repository, branch: &BranchName) -> Result<(), Refusal> {
 }
 
 /// Refuses a step of an operation that ended in the meantime.
-fn check_operation(repo: &Repository, operation: Operation) -> Result<(), Refusal> {
+fn check_operation(
+    repo: &Repository,
+    operation: Operation,
+) -> Result<(), Refusal> {
     if progress(repo).is_some_and(|found| return found.operation == operation) {
         return Ok(());
     }
@@ -462,9 +497,14 @@ fn config_mark(repo: &Repository) -> String {
         .unwrap_or_else(|| return "#".to_owned());
 }
 
-fn continue_rebase(worktree: &WorktreePath, repo: &Repository) -> Result<Outcome, Refusal> {
+fn continue_rebase(
+    worktree: &WorktreePath,
+    repo: &Repository,
+) -> Result<Outcome, Refusal> {
     let state = State::find(repo)
-        .ok_or(Refusal::NotInProgress(Operation::Rebase))
+        .ok_or(Refusal::NotInProgress(
+            Operation::Rebase,
+        ))
         .or_error()?;
     let written = comment_mark(&state.read("message").unwrap_or_default());
     // Without a mark in the message, `git` reads the config
@@ -473,17 +513,14 @@ fn continue_rebase(worktree: &WorktreePath, repo: &Repository) -> Result<Outcome
         return Err(Refusal::Message);
     }
     let before = progress(repo);
-    let start = state
-        .branch()
-        .zip(state.oid("orig-head"))
-        .map(|(branch, tip)| {
-            return Start {
-                branch,
-                commit: None,
-                commits: before.as_ref().map_or(0, |found| return found.total),
-                tip,
-            };
-        });
+    let start = state.branch().zip(state.oid("orig-head")).map(|(branch, tip)| {
+        return Start {
+            branch,
+            commit: None,
+            commits: before.as_ref().map_or(0, |found| return found.total),
+            tip,
+        };
+    });
     let mut command = marked_command(repo, written.as_deref());
     let result = run_git(command.args(["rebase", "--continue"]));
     return outcome(worktree, result, start, before.as_ref());
@@ -506,18 +543,14 @@ fn continue_sequence(
         return Err(Refusal::Message);
     }
     let before = sequence.progress(repo);
-    let start = before
-        .branch
-        .clone()
-        .zip(sequence.start(repo))
-        .map(|(branch, tip)| {
-            return Start {
-                branch,
-                commit: waiting.filter(|_| return before.total == 1),
-                commits: before.total,
-                tip,
-            };
-        });
+    let start = before.branch.clone().zip(sequence.start(repo)).map(|(branch, tip)| {
+        return Start {
+            branch,
+            commit: waiting.filter(|_| return before.total == 1),
+            commits: before.total,
+            tip,
+        };
+    });
     let step = go_on_step(repo, waiting).map_err(Refusal::Git).or_error()?;
     let mut command = marked_command(repo, written.as_deref());
     let result = run_git(command.args([operation.name(), step]));
@@ -542,7 +575,10 @@ fn free_mark(messages: &[String]) -> char {
 }
 
 /// Goes on after the user resolved the files.
-fn go_on(worktree: &WorktreePath, operation: Operation) -> Result<Outcome, Refusal> {
+fn go_on(
+    worktree: &WorktreePath,
+    operation: Operation,
+) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     check_operation(&repo, operation).or_error()?;
     check_staged(worktree).or_error()?;
@@ -556,7 +592,10 @@ fn go_on(worktree: &WorktreePath, operation: Operation) -> Result<Outcome, Refus
 
 /// The option of `git` that goes on. As a rebase, a resolution without a change drops the commit: `git` refuses to write
 /// it.
-fn go_on_step(repo: &Repository, waiting: Option<Oid>) -> Result<&'static str, git2::Error> {
+fn go_on_step(
+    repo: &Repository,
+    waiting: Option<Oid>,
+) -> Result<&'static str, git2::Error> {
     if waiting.is_some() && !has_staged(repo).or_error()? {
         return Ok("--skip");
     }
@@ -578,7 +617,10 @@ fn has_staged(repo: &Repository) -> Result<bool, git2::Error> {
 }
 
 /// True when `git` would take a line of the user out of the message, as a comment.
-fn loses_a_line(message: &str, mark: &str) -> bool {
+fn loses_a_line(
+    message: &str,
+    mark: &str,
+) -> bool {
     let hint = format!("{mark} Conflicts:");
     // With `commit.cleanup=scissors`, this line comes before the hint
     let scissors = format!("{mark} ------------------------ >8 ------------------------");
@@ -589,19 +631,28 @@ fn loses_a_line(message: &str, mark: &str) -> bool {
 }
 
 /// A command that reads the comments of the messages with this mark. None keeps the one of the user.
-fn marked_command(repo: &Repository, mark: Option<&str>) -> Command {
+fn marked_command(
+    repo: &Repository,
+    mark: Option<&str>,
+) -> Command {
     let mut command = command(repo);
     match mark {
         None => {}
         Some(found) => {
-            command.args(["-c", &format!("core.commentChar={found}")]);
+            command.args([
+                "-c",
+                &format!("core.commentChar={found}"),
+            ]);
         }
     }
     return command;
 }
 
 /// The messages of the commits.
-fn messages(repo: &Repository, commits: &[Oid]) -> Result<Vec<String>, git2::Error> {
+fn messages(
+    repo: &Repository,
+    commits: &[Oid],
+) -> Result<Vec<String>, git2::Error> {
     return commits
         .iter()
         .map(|oid| {
@@ -612,11 +663,11 @@ fn messages(repo: &Repository, commits: &[Oid]) -> Result<Vec<String>, git2::Err
 }
 
 /// The move of a branch from its last commit before the operation.
-fn moved(repo: &Repository, start: Start) -> Option<Moved> {
-    let new = repo
-        .refname_to_id(start.branch.full().as_str())
-        .ok()
-        .or_none()?;
+fn moved(
+    repo: &Repository,
+    start: Start,
+) -> Option<Moved> {
+    let new = repo.refname_to_id(start.branch.full().as_str()).ok().or_none()?;
     return Some(Moved {
         branch: start.branch,
         commit: start.commit,
@@ -627,7 +678,11 @@ fn moved(repo: &Repository, start: Start) -> Option<Moved> {
 }
 
 /// The branch at this commit, except the one of the rebase. A local branch comes first.
-fn name_of(repo: &Repository, oid: Oid, rebased: Option<&BranchName>) -> String {
+fn name_of(
+    repo: &Repository,
+    oid: Oid,
+    rebased: Option<&BranchName>,
+) -> String {
     let mut names: Vec<Candidate> = repo
         .branches(None)
         .into_iter()
@@ -689,9 +744,7 @@ fn rebase_progress(repo: &Repository) -> Option<Progress> {
     return Some(Progress {
         commit: commit.map(|found| return squash::summary(&found)),
         number: number.unwrap_or(1),
-        onto: state
-            .oid("onto")
-            .map(|oid| return name_of(repo, oid, branch.as_ref())),
+        onto: state.oid("onto").map(|oid| return name_of(repo, oid, branch.as_ref())),
         operation: Operation::Rebase,
         total: total.unwrap_or(1),
         branch,
@@ -703,35 +756,35 @@ fn run_git(command: &mut Command) -> Result<(), Refusal> {
     if ended.is_success {
         return Ok(());
     }
-    let text = git_program::error_text(&ended.messages, "git failed, without a message");
+    let text = git_program::error_text(
+        &ended.messages,
+        "git failed, without a message",
+    );
     return Err(Refusal::Failed(text));
 }
 
-fn start_pick(worktree: &WorktreePath, pick: &Pick) -> Result<Outcome, Refusal> {
+fn start_pick(
+    worktree: &WorktreePath,
+    pick: &Pick,
+) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     check_head(&repo, &pick.branch).or_error()?;
-    let tip = repo
-        .refname_to_id("HEAD")
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let tip = repo.refname_to_id("HEAD").map_err(Refusal::Git).or_error()?;
     for commit in &pick.commits {
         pick::pickable(&repo, *commit, tip).or_error()?;
         rebase::check_branch(&repo, &pick.branch, *commit).or_error()?;
     }
-    let texts = messages(&repo, &pick.commits)
-        .map_err(Refusal::Git)
-        .or_error()?;
-    let mut command = marked_command(&repo, Some(&free_mark(&texts).to_string()));
+    let texts = messages(&repo, &pick.commits).map_err(Refusal::Git).or_error()?;
+    let mut command = marked_command(
+        &repo,
+        Some(&free_mark(&texts).to_string()),
+    );
     // As the cherry-pick in memory: a commit that was empty stays
     command.args(["cherry-pick", "--allow-empty"]);
     command.args(pick.commits.iter().map(ToString::to_string));
     let start = Start {
         branch: pick.branch.clone(),
-        commit: pick
-            .commits
-            .first()
-            .copied()
-            .filter(|_| return pick.commits.len() == 1),
+        commit: pick.commits.first().copied().filter(|_| return pick.commits.len() == 1),
         commits: pick.commits.len(),
         tip,
     };
@@ -744,19 +797,23 @@ fn start_rebase(
     worktree: &WorktreePath,
     plan: &Plan,
 ) -> Result<Outcome, Refusal> {
-    rebase::check_plan(&git::open_main(project).or_error()?, plan).or_error()?;
+    rebase::check_plan(
+        &git::open_main(project).or_error()?,
+        plan,
+    )
+    .or_error()?;
     let repo = git::open(worktree).or_error()?;
     check_head(&repo, &plan.branch).or_error()?;
     let onto = plan.onto.as_str();
-    let last_skipped = plan
-        .skipped
-        .last()
-        .map(|commit| return commit.oid.to_string());
+    let last_skipped = plan.skipped.last().map(|commit| return commit.oid.to_string());
     let commits = rebase::own_commits(&repo, plan.tip, plan.onto_tip, false)
         .map_err(Refusal::Git)
         .or_error()?;
     let texts = messages(&repo, &commits).map_err(Refusal::Git).or_error()?;
-    let mut command = marked_command(&repo, Some(&free_mark(&texts).to_string()));
+    let mut command = marked_command(
+        &repo,
+        Some(&free_mark(&texts).to_string()),
+    );
     command
         // As the rebase in memory: the other branches stay
         .args(["-c", "rebase.updateRefs=false"])
@@ -780,13 +837,13 @@ fn start_rebase(
 }
 
 /// Starts a revert with the message of the user in place of the one of `git`.
-fn start_revert(worktree: &WorktreePath, revert: &Revert) -> Result<Outcome, Refusal> {
+fn start_revert(
+    worktree: &WorktreePath,
+    revert: &Revert,
+) -> Result<Outcome, Refusal> {
     let repo = git::open(worktree).or_error()?;
     check_head(&repo, &revert.branch).or_error()?;
-    let tip = repo
-        .refname_to_id("HEAD")
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let tip = repo.refname_to_id("HEAD").map_err(Refusal::Git).or_error()?;
     if tip != revert.tip {
         return Err(rebase::Refusal::Moved.into());
     }
@@ -804,12 +861,15 @@ fn start_revert(worktree: &WorktreePath, revert: &Revert) -> Result<Outcome, Ref
     match outcome(worktree, result, Some(start), None).or_error()? {
         // `git` can resolve more than the check
         Outcome::Done(moved) => {
-            let words = ["commit", "--amend", "--quiet", "--message", &revert.text];
+            let words = [
+                "commit",
+                "--amend",
+                "--quiet",
+                "--message",
+                &revert.text,
+            ];
             run_git(marked_command(&repo, Some(&mark.to_string())).args(words)).or_error()?;
-            let new = repo
-                .refname_to_id("HEAD")
-                .map_err(Refusal::Git)
-                .or_error()?;
+            let new = repo.refname_to_id("HEAD").map_err(Refusal::Git).or_error()?;
             return Ok(Outcome::Done(
                 moved.map(|found| return Moved { new, ..found }),
             ));
@@ -857,7 +917,10 @@ mod tests {
 
     impl Shop {
         fn continued(&self) -> Result<Outcome, Refusal> {
-            return self.run(&Order::Continue(self.cart.clone(), Operation::Rebase));
+            return self.run(&Order::Continue(
+                self.cart.clone(),
+                Operation::Rebase,
+            ));
         }
 
         fn main(&self) -> WorktreePath {
@@ -883,26 +946,39 @@ mod tests {
         }
 
         /// Corrects the file in conflict, as the user in their IDE.
-        fn resolve(&self, text: &str) {
+        fn resolve(
+            &self,
+            text: &str,
+        ) {
             resolve(&self.cart, text);
         }
 
-        fn run(&self, order: &Order) -> Result<Outcome, Refusal> {
+        fn run(
+            &self,
+            order: &Order,
+        ) -> Result<Outcome, Refusal> {
             return run(&self.project(), order);
         }
 
         /// Starts the rebase that the check refuses.
         fn start(&self) -> Outcome {
             let project = self.project();
-            let plan =
-                rebase::plan(&project, &branch_name("cart"), &ref_name("refs/heads/main")).unwrap();
+            let plan = rebase::plan(
+                &project,
+                &branch_name("cart"),
+                &ref_name("refs/heads/main"),
+            )
+            .unwrap();
             let refusal = rebase::apply(&project, &plan).unwrap_err();
             assert!(
                 matches!(&refusal, rebase::Refusal::Stopped(stop) if [stop.number, stop.total] == [2, 3]),
                 "{refusal}"
             );
             return self
-                .run(&Order::StartRebase(self.cart.clone(), plan))
+                .run(&Order::StartRebase(
+                    self.cart.clone(),
+                    plan,
+                ))
                 .unwrap();
         }
 
@@ -919,8 +995,15 @@ mod tests {
             }
             let main = WorktreePath::new(dir.path());
             let cart = WorktreePath::new(dir.path().join("cart"));
-            fs::write(dir.path().join(".git/info/exclude"), "cart\n").unwrap();
-            git(&main, &["worktree", "add", "-b", "cart", "cart"]);
+            fs::write(
+                dir.path().join(".git/info/exclude"),
+                "cart\n",
+            )
+            .unwrap();
+            git(
+                &main,
+                &["worktree", "add", "-b", "cart", "cart"],
+            );
             commit(&cart, "add", "add");
             git(&cart, &["branch", "other"]);
             write(&cart, "f", "count");
@@ -946,7 +1029,12 @@ mod tests {
         let shop = Shop::with_message("count\n\n#12 is the ticket\n");
         let old = tip(&shop.main(), "main");
         let pick = shop.pick();
-        let refusal = pick::apply(&shop.project(), &pick.commits, &pick.branch).unwrap_err();
+        let refusal = pick::apply(
+            &shop.project(),
+            &pick.commits,
+            &pick.branch,
+        )
+        .unwrap_err();
         assert!(
             matches!(&refusal, pick::Refusal::Rebase(rebase::Refusal::Stopped(found)) if [found.number, found.total] == [2, 3]),
             "{refusal}"
@@ -954,10 +1042,16 @@ mod tests {
         assert_eq!(tip(&shop.main(), "main"), old);
         let start = Order::StartPick(shop.main(), pick);
         let at = |number: usize| return picking(Some("count"), [number, 3]);
-        assert_eq!(shop.run(&start).unwrap(), Outcome::Stopped(Some(at(2))));
+        assert_eq!(
+            shop.run(&start).unwrap(),
+            Outcome::Stopped(Some(at(2)))
+        );
         let go = Order::Continue(shop.main(), Operation::CherryPick);
         let early = shop.run(&go).unwrap_err();
-        assert_eq!(early.to_string(), "these files are not staged: f");
+        assert_eq!(
+            early.to_string(),
+            "these files are not staged: f"
+        );
         resolve(&shop.main(), "both");
         let end = shop.run(&go).unwrap();
         let moved = Moved {
@@ -974,7 +1068,10 @@ mod tests {
             "count\n\n#12 is the ticket\n"
         );
         let late = shop.run(&go).unwrap_err();
-        assert_eq!(late.to_string(), "no cherry-pick is in progress");
+        assert_eq!(
+            late.to_string(),
+            "no cherry-pick is in progress"
+        );
     }
 
     #[test]
@@ -982,15 +1079,30 @@ mod tests {
         let shop = Shop::new();
         git(
             &shop.cart,
-            &["commit", "--quiet", "--allow-empty", "--message", "release"],
+            &[
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message",
+                "release",
+            ],
         );
         let mut pick = shop.pick();
         pick.commits.push(tip(&shop.cart, "cart"));
         shop.run(&Order::StartPick(shop.main(), pick)).unwrap();
         resolve(&shop.main(), "both");
-        let end = shop.run(&Order::Continue(shop.main(), Operation::CherryPick));
-        assert!(matches!(end, Ok(Outcome::Done(Some(_)))), "{end:?}");
-        assert_eq!(message(&shop.main(), "HEAD"), "release\n");
+        let end = shop.run(&Order::Continue(
+            shop.main(),
+            Operation::CherryPick,
+        ));
+        assert!(
+            matches!(end, Ok(Outcome::Done(Some(_)))),
+            "{end:?}"
+        );
+        assert_eq!(
+            message(&shop.main(), "HEAD"),
+            "release\n"
+        );
     }
 
     #[test]
@@ -1000,13 +1112,31 @@ mod tests {
         let old = tip(&main, "main");
         let repo = git::open(&main).unwrap();
         run_git(command(&repo).args(["cherry-pick", "main~1..cart"])).unwrap_err();
-        assert_eq!(progress(&repo), Some(picking(Some("count"), [2, 3])));
+        assert_eq!(
+            progress(&repo),
+            Some(picking(Some("count"), [2, 3]))
+        );
         resolve(&main, "both");
-        git(&main, &["commit", "--quiet", "--message", "mine"]);
-        assert_eq!(progress(&repo), Some(picking(None, [3, 3])));
-        let abort = shop.run(&Order::Abort(main.clone(), Operation::CherryPick));
-        assert!(matches!(abort, Err(Refusal::OtherCommit)), "{abort:?}");
-        let end = shop.run(&Order::Continue(main.clone(), Operation::CherryPick));
+        git(
+            &main,
+            &["commit", "--quiet", "--message", "mine"],
+        );
+        assert_eq!(
+            progress(&repo),
+            Some(picking(None, [3, 3]))
+        );
+        let abort = shop.run(&Order::Abort(
+            main.clone(),
+            Operation::CherryPick,
+        ));
+        assert!(
+            matches!(abort, Err(Refusal::OtherCommit)),
+            "{abort:?}"
+        );
+        let end = shop.run(&Order::Continue(
+            main.clone(),
+            Operation::CherryPick,
+        ));
         assert!(
             matches!(&end, Ok(Outcome::Done(Some(moved))) if moved.old == old),
             "{end:?}"
@@ -1020,16 +1150,28 @@ mod tests {
         let shop = Shop::new();
         let old = tip(&shop.main(), "main");
         let mut pick = shop.pick();
-        shop.run(&Order::StartPick(shop.main(), pick.clone()))
-            .unwrap();
+        shop.run(&Order::StartPick(
+            shop.main(),
+            pick.clone(),
+        ))
+        .unwrap();
         resolve(&shop.main(), "price");
         let go = Order::Continue(shop.main(), Operation::CherryPick);
-        assert!(matches!(shop.run(&go), Ok(Outcome::Done(Some(_)))));
+        assert!(matches!(
+            shop.run(&go),
+            Ok(Outcome::Done(Some(_)))
+        ));
         assert_eq!(tip(&shop.main(), "HEAD~2"), old);
-        git(&shop.main(), &["reset", "--quiet", "--hard", "HEAD~2"]);
+        git(
+            &shop.main(),
+            &["reset", "--quiet", "--hard", "HEAD~2"],
+        );
         pick.commits = vec![pick.commits[1]];
         let alone = shop
-            .run(&Order::StartPick(shop.main(), pick.clone()))
+            .run(&Order::StartPick(
+                shop.main(),
+                pick.clone(),
+            ))
             .unwrap();
         assert_eq!(
             alone,
@@ -1043,7 +1185,10 @@ mod tests {
             new: old,
             old,
         };
-        assert_eq!(shop.run(&go).unwrap(), Outcome::Done(Some(moved)));
+        assert_eq!(
+            shop.run(&go).unwrap(),
+            Outcome::Done(Some(moved))
+        );
     }
 
     #[test]
@@ -1051,7 +1196,10 @@ mod tests {
         let shop = Shop::new();
         let old = tip(&shop.cart, "cart");
         let other = tip(&shop.cart, "other");
-        assert_eq!(shop.start(), Outcome::Stopped(Some(stopped())));
+        assert_eq!(
+            shop.start(),
+            Outcome::Stopped(Some(stopped()))
+        );
         let conflict = ChangedFile {
             kind: ChangeKind::Conflicted { has_marks: true },
             old_path: None,
@@ -1070,7 +1218,10 @@ mod tests {
             "each conflict needs a click"
         );
         let early = shop.continued().unwrap_err();
-        assert_eq!(early.to_string(), "these files are not staged: f");
+        assert_eq!(
+            early.to_string(),
+            "these files are not staged: f"
+        );
         write(&shop.cart, "f", "count and price");
         let resolved = changes::uncommitted_files(&shop.cart).unwrap().unstaged;
         assert_eq!(
@@ -1078,7 +1229,11 @@ mod tests {
             ChangeKind::Conflicted { has_marks: false }
         );
         shop.resolve("count and price");
-        write(&shop.cart, "notes", "a file that git does not track");
+        write(
+            &shop.cart,
+            "notes",
+            "a file that git does not track",
+        );
         let ended = shop.continued().unwrap();
         let moved = Moved {
             branch: branch_name("cart"),
@@ -1088,12 +1243,22 @@ mod tests {
             old,
         };
         assert_eq!(ended, Outcome::Done(Some(moved)));
-        assert_eq!(tip(&shop.cart, "HEAD~3"), tip(&shop.main(), "main"));
+        assert_eq!(
+            tip(&shop.cart, "HEAD~3"),
+            tip(&shop.main(), "main")
+        );
         assert_eq!(read(&shop.cart, "f"), "count and price");
-        assert_eq!(tip(&shop.cart, "other"), other, "no other branch moves");
+        assert_eq!(
+            tip(&shop.cart, "other"),
+            other,
+            "no other branch moves"
+        );
         let end = shop.continued().unwrap_err();
         assert!(
-            matches!(end, Refusal::NotInProgress(Operation::Rebase)),
+            matches!(
+                end,
+                Refusal::NotInProgress(Operation::Rebase)
+            ),
             "{end}"
         );
     }
@@ -1104,7 +1269,10 @@ mod tests {
         let shop = Shop::with_message(text);
         shop.start();
         shop.resolve("both");
-        assert!(matches!(shop.continued(), Ok(Outcome::Done(_))));
+        assert!(matches!(
+            shop.continued(),
+            Ok(Outcome::Done(_))
+        ));
         let repo = git::open(&shop.cart).unwrap();
         let commit = repo.find_commit(tip(&shop.cart, "HEAD~1")).unwrap();
         assert_eq!(commit.message().unwrap(), text);
@@ -1113,7 +1281,10 @@ mod tests {
         run_git(command(&cart).args(["rebase", "main"])).unwrap_err();
         terminal.resolve("both");
         let refusal = terminal.continued().unwrap_err();
-        assert!(matches!(refusal, Refusal::Message), "{refusal}");
+        assert!(
+            matches!(refusal, Refusal::Message),
+            "{refusal}"
+        );
     }
 
     #[test]
@@ -1121,24 +1292,30 @@ mod tests {
         let shop = Shop::new();
         shop.start();
         shop.resolve("both");
-        let todo = shop
-            .dir
-            .path()
-            .join(".git/worktrees/cart/rebase-merge/git-rebase-todo");
+        let todo = shop.dir.path().join(".git/worktrees/cart/rebase-merge/git-rebase-todo");
         let steps = fs::read_to_string(&todo).unwrap();
         for step in ["reword", "squash", "fixup -c"] {
             fs::write(&todo, steps.replacen("pick", step, 1)).unwrap();
             let refusal = shop.continued().unwrap_err();
-            assert!(matches!(refusal, Refusal::Message), "{step}: {refusal}");
+            assert!(
+                matches!(refusal, Refusal::Message),
+                "{step}: {refusal}"
+            );
         }
         fs::write(&todo, steps).unwrap();
         let done = todo.with_file_name("done");
         let last = fs::read_to_string(&done).unwrap();
         fs::write(&done, "pick a\nsquash b\nfixup c\n").unwrap();
         let group = shop.continued().unwrap_err();
-        assert!(matches!(group, Refusal::Message), "{group}");
+        assert!(
+            matches!(group, Refusal::Message),
+            "{group}"
+        );
         fs::write(&done, last).unwrap();
-        assert!(matches!(shop.continued(), Ok(Outcome::Done(_))));
+        assert!(matches!(
+            shop.continued(),
+            Ok(Outcome::Done(_))
+        ));
     }
 
     #[test]
@@ -1150,36 +1327,70 @@ mod tests {
         shop.start();
         shop.resolve("both");
         shop.continued().unwrap();
-        git(&shop.cart, &["reset", "--quiet", "--hard", "ORIG_HEAD"]);
-        assert!(matches!(shop.start(), Outcome::Stopped(Some(_))));
+        git(
+            &shop.cart,
+            &[
+                "reset",
+                "--quiet",
+                "--hard",
+                "ORIG_HEAD",
+            ],
+        );
+        assert!(matches!(
+            shop.start(),
+            Outcome::Stopped(Some(_))
+        ));
         let files = changes::uncommitted_files(&shop.cart).unwrap();
         assert_eq!(files.conflicts(), []);
-        assert!(matches!(shop.continued(), Ok(Outcome::Done(_))));
+        assert!(matches!(
+            shop.continued(),
+            Ok(Outcome::Done(_))
+        ));
     }
 
     #[test]
     fn a_rebase_with_a_fixup_goes_on_without_the_comments_of_git() {
         let shop = Shop::with_message("fixup! add");
-        git(&shop.main(), &["config", "core.commentString", "//"]);
+        git(
+            &shop.main(),
+            &["config", "core.commentString", "//"],
+        );
         // The conflict is at the second one: the first one leaves the comments of git in its commit
-        git(&shop.cart, &["reset", "--quiet", "--hard", "HEAD~2"]);
+        git(
+            &shop.cart,
+            &["reset", "--quiet", "--hard", "HEAD~2"],
+        );
         commit(&shop.cart, "add", "fixup! add");
         commit(&shop.cart, "f", "fixup! add");
         commit(&shop.cart, "last", "last");
         let repo = git::open(&shop.cart).unwrap();
         let mut start = command(&repo);
-        start.args(["rebase", "--interactive", "--autosquash", "main"]);
+        start.args([
+            "rebase",
+            "--interactive",
+            "--autosquash",
+            "main",
+        ]);
         run_git(&mut start).unwrap_err();
         shop.resolve("both");
-        assert!(matches!(shop.continued(), Ok(Outcome::Done(_))));
+        assert!(matches!(
+            shop.continued(),
+            Ok(Outcome::Done(_))
+        ));
         let joined = repo.find_commit(tip(&shop.cart, "HEAD~1")).unwrap();
         assert_eq!(joined.message().unwrap(), "add\n");
         let other = Shop::new();
-        git(&other.main(), &["config", "core.commentString", "//"]);
+        git(
+            &other.main(),
+            &["config", "core.commentString", "//"],
+        );
         let cart = git::open(&other.cart).unwrap();
         run_git(command(&cart).args(["rebase", "main"])).unwrap_err();
         other.resolve("both");
-        assert!(matches!(other.continued(), Ok(Outcome::Done(_))));
+        assert!(matches!(
+            other.continued(),
+            Ok(Outcome::Done(_))
+        ));
         let picked = cart.find_commit(tip(&other.cart, "HEAD~1")).unwrap();
         assert_eq!(picked.message().unwrap(), "count\n");
     }
@@ -1189,8 +1400,14 @@ mod tests {
         let shop = Shop::new();
         shop.start();
         shop.resolve("price");
-        assert!(matches!(shop.continued(), Ok(Outcome::Done(_))));
-        assert_eq!(tip(&shop.cart, "HEAD~2"), tip(&shop.main(), "main"));
+        assert!(matches!(
+            shop.continued(),
+            Ok(Outcome::Done(_))
+        ));
+        assert_eq!(
+            tip(&shop.cart, "HEAD~2"),
+            tip(&shop.main(), "main")
+        );
     }
 
     #[test]
@@ -1211,10 +1428,9 @@ mod tests {
         let start = Order::StartRevert(shop.cart.clone(), conflict.clone());
         let stopped = match shop.run(&start).unwrap() {
             Outcome::Stopped(Some(found)) => found,
-            other @ (Outcome::Aborted
-            | Outcome::Applied
-            | Outcome::Done(_)
-            | Outcome::Stopped(None)) => panic!("{other:?}"),
+            other @ (Outcome::Aborted | Outcome::Applied | Outcome::Done(_) | Outcome::Stopped(None)) => {
+                panic!("{other:?}")
+            }
         };
         assert_eq!(stopped.operation, Operation::Revert);
         assert_eq!(stopped.commit.as_deref(), Some("count"));
@@ -1230,18 +1446,30 @@ mod tests {
                 old: before,
             }));
         };
-        assert_eq!(shop.run(&go).unwrap(), moved(conflict.commit, old));
+        assert_eq!(
+            shop.run(&go).unwrap(),
+            moved(conflict.commit, old)
+        );
         assert_eq!(message(&shop.cart, "HEAD"), text);
         assert_eq!(tip(&shop.cart, "HEAD~1"), old);
         let late = shop.run(&start).unwrap_err();
         assert!(
-            matches!(late, Refusal::Rebase(rebase::Refusal::Moved)),
+            matches!(
+                late,
+                Refusal::Rebase(rebase::Refusal::Moved)
+            ),
             "{late}"
         );
         // `git` can do it alone when the check could not
-        let (free, before) = (revert("cart~2"), tip(&shop.cart, "cart"));
+        let (free, before) = (
+            revert("cart~2"),
+            tip(&shop.cart, "cart"),
+        );
         let commit = free.commit;
-        let end = shop.run(&Order::StartRevert(shop.cart.clone(), free));
+        let end = shop.run(&Order::StartRevert(
+            shop.cart.clone(),
+            free,
+        ));
         assert_eq!(end.unwrap(), moved(commit, before));
         assert_eq!(message(&shop.cart, "HEAD"), text);
         assert_eq!(tip(&shop.cart, "HEAD~1"), before);
@@ -1251,21 +1479,35 @@ mod tests {
     fn a_started_rebase_leaves_out_the_commits_of_a_squash_merge() {
         let shop = Shop::new();
         // The two first commits of the branch, as one commit
-        git(&shop.main(), &["reset", "--quiet", "--hard", "HEAD~1"]);
+        git(
+            &shop.main(),
+            &["reset", "--quiet", "--hard", "HEAD~1"],
+        );
         write(&shop.main(), "add", "add");
         commit(&shop.main(), "f", "count");
         git(&shop.main(), &["add", "add"]);
-        git(&shop.main(), &["commit", "--quiet", "--amend", "--no-edit"]);
+        git(
+            &shop.main(),
+            &[
+                "commit",
+                "--quiet",
+                "--amend",
+                "--no-edit",
+            ],
+        );
         commit(&shop.main(), "last", "other");
         let onto = ref_name("refs/heads/main");
-        let plan = rebase::plan(&shop.project(), &branch_name("cart"), &onto).unwrap();
+        let plan = rebase::plan(
+            &shop.project(),
+            &branch_name("cart"),
+            &onto,
+        )
+        .unwrap();
         assert_eq!(plan.skipped.len(), 2);
         let order = Order::StartRebase(shop.cart.clone(), plan);
         let place = match shop.run(&order).unwrap() {
             Outcome::Stopped(Some(found)) => [found.number, found.total],
-            Outcome::Aborted | Outcome::Applied | Outcome::Done(_) | Outcome::Stopped(None) => {
-                [0, 0]
-            }
+            Outcome::Aborted | Outcome::Applied | Outcome::Done(_) | Outcome::Stopped(None) => [0, 0],
         };
         assert_eq!(place, [1, 1]);
     }
@@ -1280,7 +1522,12 @@ mod tests {
         write(&shop.cart, "mine", "stash");
         git(
             &shop.cart,
-            &["stash", "push", "--quiet", "--include-untracked"],
+            &[
+                "stash",
+                "push",
+                "--quiet",
+                "--include-untracked",
+            ],
         );
         let main = shop.main();
         let repo = git::open(&main).unwrap();
@@ -1289,21 +1536,44 @@ mod tests {
         let abort = Order::AbortStash(main.clone(), stash.clone());
         write(&main, "notes", "work");
         let refused = shop.run(&start).unwrap_err().to_string();
-        assert_eq!(refused, "the worktree has changes that are not committed");
+        assert_eq!(
+            refused,
+            "the worktree has changes that are not committed"
+        );
         fs::remove_file(main.as_path().join("notes")).unwrap();
         let early = shop.run(&abort).unwrap_err();
-        assert!(matches!(early, Refusal::NoConflict), "{early}");
-        assert_eq!(shop.run(&start).unwrap(), Outcome::Stopped(None));
+        assert!(
+            matches!(early, Refusal::NoConflict),
+            "{early}"
+        );
+        assert_eq!(
+            shop.run(&start).unwrap(),
+            Outcome::Stopped(None)
+        );
         assert!(read(&main, "f").contains("<<<<<<<"));
         write(&main, "mine", "a change of the user");
-        assert_eq!(shop.run(&abort).unwrap(), Outcome::Aborted);
+        assert_eq!(
+            shop.run(&abort).unwrap(),
+            Outcome::Aborted
+        );
         assert_eq!(read(&main, "f"), "price");
         let left = changes::uncommitted_files(&main).unwrap().unstaged;
         assert_eq!(left.len(), 1, "{left:?}");
-        assert_eq!(read(&main, "mine"), "a change of the user");
+        assert_eq!(
+            read(&main, "mine"),
+            "a change of the user"
+        );
         fs::remove_file(main.as_path().join("mine")).unwrap();
-        assert_eq!(shop.run(&start).unwrap(), Outcome::Stopped(None), "again");
-        assert_eq!(stash::list(&repo).unwrap(), [stash], "the stash stays");
+        assert_eq!(
+            shop.run(&start).unwrap(),
+            Outcome::Stopped(None),
+            "again"
+        );
+        assert_eq!(
+            stash::list(&repo).unwrap(),
+            [stash],
+            "the stash stays"
+        );
     }
 
     #[test]
@@ -1312,20 +1582,39 @@ mod tests {
         let main = shop.main();
         let old = tip(&main, "main");
         let abort = Order::Abort(main.clone(), Operation::CherryPick);
-        shop.run(&Order::StartPick(main.clone(), shop.pick()))
-            .unwrap();
+        shop.run(&Order::StartPick(
+            main.clone(),
+            shop.pick(),
+        ))
+        .unwrap();
         assert_ne!(tip(&main, "main"), old);
         let other = Order::Abort(main.clone(), Operation::Revert);
         let refused = shop.run(&other).unwrap_err();
-        assert_eq!(refused.to_string(), "no revert is in progress");
+        assert_eq!(
+            refused.to_string(),
+            "no revert is in progress"
+        );
         resolve(&main, "both");
         write(&main, "f", "a change after the stage");
-        write(&main, "notes", "a file that git does not track");
-        assert_eq!(shop.run(&abort).unwrap(), Outcome::Aborted);
+        write(
+            &main,
+            "notes",
+            "a file that git does not track",
+        );
+        assert_eq!(
+            shop.run(&abort).unwrap(),
+            Outcome::Aborted
+        );
         assert_eq!(tip(&main, "main"), old);
         assert_eq!(read(&main, "f"), "price");
-        assert_eq!(read(&main, "notes"), "a file that git does not track");
-        assert_eq!(progress(&git::open(&main).unwrap()), None);
+        assert_eq!(
+            read(&main, "notes"),
+            "a file that git does not track"
+        );
+        assert_eq!(
+            progress(&git::open(&main).unwrap()),
+            None
+        );
     }
 
     #[test]
@@ -1333,13 +1622,27 @@ mod tests {
         let shop = Shop::new();
         let main = shop.main();
         git(&main, &["rm", "--quiet", "f"]);
-        git(&main, &["commit", "--quiet", "--message", "delete"]);
+        git(
+            &main,
+            &[
+                "commit",
+                "--quiet",
+                "--message",
+                "delete",
+            ],
+        );
         let old = tip(&main, "main");
-        shop.run(&Order::StartPick(main.clone(), shop.pick()))
-            .unwrap();
+        shop.run(&Order::StartPick(
+            main.clone(),
+            shop.pick(),
+        ))
+        .unwrap();
         assert!(main.as_path().join("f").exists());
         let abort = Order::Abort(main.clone(), Operation::CherryPick);
-        assert_eq!(shop.run(&abort).unwrap(), Outcome::Aborted);
+        assert_eq!(
+            shop.run(&abort).unwrap(),
+            Outcome::Aborted
+        );
         assert_eq!(tip(&main, "main"), old);
         assert!(!main.as_path().join("f").exists());
         assert!(changes::uncommitted_files(&main).unwrap().is_empty());
@@ -1352,21 +1655,36 @@ mod tests {
         let abort = Order::Abort(shop.cart.clone(), Operation::Rebase);
         let early = shop.run(&abort).unwrap_err();
         assert!(
-            matches!(early, Refusal::NotInProgress(Operation::Rebase)),
+            matches!(
+                early,
+                Refusal::NotInProgress(Operation::Rebase)
+            ),
             "{early}"
         );
         shop.start();
         shop.resolve("both");
         write(&shop.main(), "f", "stash");
-        git(&shop.main(), &["stash", "push", "--quiet"]);
+        git(
+            &shop.main(),
+            &["stash", "push", "--quiet"],
+        );
         let main = git::open(&shop.main()).unwrap();
         let [saved] = stash::list(&main).unwrap().try_into().unwrap();
         let other = Order::AbortStash(shop.cart.clone(), saved);
         let stash = shop.run(&other).unwrap_err();
-        assert!(matches!(stash, Refusal::NoConflict), "{stash}");
-        assert_eq!(shop.run(&abort).unwrap(), Outcome::Aborted);
+        assert!(
+            matches!(stash, Refusal::NoConflict),
+            "{stash}"
+        );
         assert_eq!(
-            [tip(&shop.cart, "HEAD"), tip(&shop.cart, "cart")],
+            shop.run(&abort).unwrap(),
+            Outcome::Aborted
+        );
+        assert_eq!(
+            [
+                tip(&shop.cart, "HEAD"),
+                tip(&shop.cart, "cart")
+            ],
             [old, old]
         );
         assert_eq!(read(&shop.cart, "f"), "count");
@@ -1374,18 +1692,31 @@ mod tests {
         assert_eq!(progress(&repo), None);
     }
 
-    fn commit(worktree: &WorktreePath, name: &str, text: &str) {
+    fn commit(
+        worktree: &WorktreePath,
+        name: &str,
+        text: &str,
+    ) {
         write(worktree, name, text);
         git(worktree, &["add", name]);
-        git(worktree, &["commit", "--quiet", "--message", text]);
+        git(
+            worktree,
+            &["commit", "--quiet", "--message", text],
+        );
     }
 
-    fn git(worktree: &WorktreePath, words: &[&str]) {
+    fn git(
+        worktree: &WorktreePath,
+        words: &[&str],
+    ) {
         let repo = git::open(worktree).unwrap();
         run_git(command(&repo).args(words)).unwrap();
     }
 
-    fn message(worktree: &WorktreePath, name: &str) -> String {
+    fn message(
+        worktree: &WorktreePath,
+        name: &str,
+    ) -> String {
         let repo = git::open(worktree).unwrap();
         let commit = repo.find_commit(tip(worktree, name)).unwrap();
         return commit.message().unwrap().to_owned();
@@ -1395,11 +1726,17 @@ mod tests {
     fn messages_with_scissors_are_continued() {
         for operation in [Operation::CherryPick, Operation::Rebase] {
             let shop = Shop::new();
-            git(&shop.main(), &["config", "commit.cleanup", "scissors"]);
+            git(
+                &shop.main(),
+                &["config", "commit.cleanup", "scissors"],
+            );
             let worktree = match operation {
                 Operation::CherryPick | Operation::Revert => {
-                    shop.run(&Order::StartPick(shop.main(), shop.pick()))
-                        .unwrap();
+                    shop.run(&Order::StartPick(
+                        shop.main(),
+                        shop.pick(),
+                    ))
+                    .unwrap();
                     shop.main()
                 }
                 Operation::Rebase => {
@@ -1408,14 +1745,27 @@ mod tests {
                 }
             };
             resolve(&worktree, "both");
-            let end = shop.run(&Order::Continue(worktree.clone(), operation));
-            assert!(matches!(end, Ok(Outcome::Done(Some(_)))), "{end:?}");
-            assert_eq!(message(&worktree, "HEAD~1"), "count\n", "{operation:?}");
+            let end = shop.run(&Order::Continue(
+                worktree.clone(),
+                operation,
+            ));
+            assert!(
+                matches!(end, Ok(Outcome::Done(Some(_)))),
+                "{end:?}"
+            );
+            assert_eq!(
+                message(&worktree, "HEAD~1"),
+                "count\n",
+                "{operation:?}"
+            );
         }
     }
 
     /// A cherry-pick on `main` that waits at this place.
-    fn picking(commit: Option<&str>, [number, total]: [usize; 2]) -> Progress {
+    fn picking(
+        commit: Option<&str>,
+        [number, total]: [usize; 2],
+    ) -> Progress {
         return Progress {
             branch: Some(branch_name("main")),
             commit: commit.map(str::to_owned),
@@ -1432,21 +1782,37 @@ mod tests {
             let shop = Shop::new();
             let repo = git::open(&shop.cart).unwrap();
             // An update of a branch counts as a commit
-            git(&shop.cart, &["config", "rebase.updateRefs", "false"]);
+            git(
+                &shop.cart,
+                &["config", "rebase.updateRefs", "false"],
+            );
             run_git(command(&repo).args(["rebase", backend, "main"])).unwrap_err();
-            assert_eq!(progress(&repo), Some(stopped()), "{backend}");
+            assert_eq!(
+                progress(&repo),
+                Some(stopped()),
+                "{backend}"
+            );
             shop.resolve("both");
             let end = shop.continued().unwrap();
-            assert!(matches!(end, Outcome::Done(Some(_))), "{backend}: {end:?}");
+            assert!(
+                matches!(end, Outcome::Done(Some(_))),
+                "{backend}: {end:?}"
+            );
         }
     }
 
-    fn read(worktree: &WorktreePath, name: &str) -> String {
+    fn read(
+        worktree: &WorktreePath,
+        name: &str,
+    ) -> String {
         return fs::read_to_string(worktree.as_path().join(name)).unwrap();
     }
 
     /// Corrects the file in conflict, as the user in their IDE.
-    fn resolve(worktree: &WorktreePath, text: &str) {
+    fn resolve(
+        worktree: &WorktreePath,
+        text: &str,
+    ) {
         write(worktree, "f", text);
         let files = changes::uncommitted_files(worktree).unwrap().unstaged;
         let order = stage::Order {
@@ -1468,12 +1834,19 @@ mod tests {
         };
     }
 
-    fn tip(worktree: &WorktreePath, name: &str) -> Oid {
+    fn tip(
+        worktree: &WorktreePath,
+        name: &str,
+    ) -> Oid {
         let repo = git::open(worktree).unwrap();
         return repo.revparse_single(name).unwrap().id();
     }
 
-    fn write(worktree: &WorktreePath, name: &str, text: &str) {
+    fn write(
+        worktree: &WorktreePath,
+        name: &str,
+        text: &str,
+    ) {
         fs::write(worktree.as_path().join(name), text).unwrap();
     }
 }

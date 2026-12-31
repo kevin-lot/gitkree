@@ -36,7 +36,12 @@ pub(crate) struct ShownCounts {
 impl ShownCounts {
     /// Asks for the counts of these change sets, if they are new or old. The numbers of an old request stay until the
     /// new ones come.
-    pub(crate) fn ask(&mut self, worker: &Worker, project: &ProjectPath, sets: Vec<ChangeSet>) {
+    pub(crate) fn ask(
+        &mut self,
+        worker: &Worker,
+        project: &ProjectPath,
+        sets: Vec<ChangeSet>,
+    ) {
         // A new request stops the last one: with a slow count, the numbers would never come
         let is_known = self.is_running || !self.is_old;
         if self.sets == sets && is_known {
@@ -45,7 +50,10 @@ impl ShownCounts {
         self.is_old = false;
         self.is_running = true;
         self.sets.clone_from(&sets);
-        worker.send(Request::LineCounts(project.clone(), sets));
+        worker.send(Request::LineCounts(
+            project.clone(),
+            sets,
+        ));
     }
 
     /// The files can be different now. A commit does not change, but its last read can have an error.
@@ -55,7 +63,10 @@ impl ShownCounts {
         });
     }
 
-    pub(crate) fn of(&self, change_set: &ChangeSet) -> Option<&LineCounts> {
+    pub(crate) fn of(
+        &self,
+        change_set: &ChangeSet,
+    ) -> Option<&LineCounts> {
         return self.by_set.get(change_set);
     }
 
@@ -73,7 +84,10 @@ impl ShownCounts {
 }
 
 /// The text of a file, such as "+6 −3" or "binary". None without a line.
-pub(crate) fn file_text(ui: &egui::Ui, count: FileCount) -> Option<Arc<Galley>> {
+pub(crate) fn file_text(
+    ui: &egui::Ui,
+    count: FileCount,
+) -> Option<Arc<Galley>> {
     let job = match count {
         FileCount::Binary => {
             let format = TextFormat::simple(FONT, ui.visuals().weak_text_color());
@@ -85,7 +99,10 @@ pub(crate) fn file_text(ui: &egui::Ui, count: FileCount) -> Option<Arc<Galley>> 
 }
 
 /// The added lines, then the deleted ones. A zero does not show.
-pub(crate) fn lines_job(visuals: &egui::Visuals, lines: LineCount) -> LayoutJob {
+pub(crate) fn lines_job(
+    visuals: &egui::Visuals,
+    lines: LineCount,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut add = |sign: char, count: usize, color: Color32| {
         if count > 0 {
@@ -93,7 +110,11 @@ pub(crate) fn lines_job(visuals: &egui::Visuals, lines: LineCount) -> LayoutJob 
             let space = " ".repeat(usize::from(is_second));
             let gap = theme::TINY * f32::from(u8::from(is_second));
             let format = TextFormat::simple(FONT, theme::ink(visuals, color));
-            job.append(&format!("{space}{sign}{count}"), gap, format);
+            job.append(
+                &format!("{space}{sign}{count}"),
+                gap,
+                format,
+            );
         }
     };
     add('+', lines.added, theme::GREEN);
@@ -133,15 +154,33 @@ mod tests {
             let mut counts = ShownCounts::default();
             counts.ask(&worker, &project, sets.clone());
             counts.ask(&worker, &project, sets.clone());
-            assert_eq!(answers(&worker), 1, "one request for two frames");
-            let found = HashMap::from([(change_set.clone(), LineCounts::default())]);
+            assert_eq!(
+                answers(&worker),
+                1,
+                "one request for two frames"
+            );
+            let found = HashMap::from([(
+                change_set.clone(),
+                LineCounts::default(),
+            )]);
             counts.receive(&sets, Ok(found));
             counts.ask(&worker, &project, sets.clone());
-            assert_eq!(answers(&worker), 0, "the files are the same");
+            assert_eq!(
+                answers(&worker),
+                0,
+                "the files are the same"
+            );
             counts.mark_old();
             counts.ask(&worker, &project, sets.clone());
-            assert_eq!(answers(&worker), again, "{change_set:?}");
-            assert!(counts.of(&change_set).is_some(), "the old numbers stay");
+            assert_eq!(
+                answers(&worker),
+                again,
+                "{change_set:?}"
+            );
+            assert!(
+                counts.of(&change_set).is_some(),
+                "the old numbers stay"
+            );
         }
     }
 

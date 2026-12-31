@@ -44,7 +44,10 @@ impl Command {
         return self.name;
     }
 
-    pub(crate) fn run(&self, ctx: &egui::Context) {
+    pub(crate) fn run(
+        &self,
+        ctx: &egui::Context,
+    ) {
         (self.action)(ctx);
     }
 
@@ -54,7 +57,10 @@ impl Command {
 }
 
 /// The keys as they are on the keyboard, such as "Ctrl +": egui writes "Ctrl+Plus".
-pub(crate) fn shortcut_text(ctx: &egui::Context, shortcut: KeyboardShortcut) -> String {
+pub(crate) fn shortcut_text(
+    ctx: &egui::Context,
+    shortcut: KeyboardShortcut,
+) -> String {
     let names = ModifierNames {
         concat: " ",
         is_short: true,
@@ -92,7 +98,10 @@ mod tests {
                 OperatingSystem::Nix,
                 ["Ctrl Q", "Ctrl +", "Ctrl −", "Ctrl 0"],
             ),
-            (OperatingSystem::Mac, ["Cmd Q", "Cmd +", "Cmd −", "Cmd 0"]),
+            (
+                OperatingSystem::Mac,
+                ["Cmd Q", "Cmd +", "Cmd −", "Cmd 0"],
+            ),
         ] {
             ctx.set_os(os);
             let found = iter::once(QUIT)

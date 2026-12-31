@@ -35,7 +35,11 @@ pub(crate) struct RebaseDialog {
 }
 
 impl RebaseDialog {
-    pub(crate) fn new(project: &ProjectPath, branch: BranchName, onto: RefName) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        branch: BranchName,
+        onto: RefName,
+    ) -> Self {
         return Self {
             branch,
             is_pull: false,
@@ -46,7 +50,11 @@ impl RebaseDialog {
     }
 
     /// The dialog of the pull of a branch that has commits of its own: `onto` is its upstream.
-    pub(crate) fn of_pull(project: &ProjectPath, branch: BranchName, onto: RefName) -> Self {
+    pub(crate) fn of_pull(
+        project: &ProjectPath,
+        branch: BranchName,
+        onto: RefName,
+    ) -> Self {
         let mut dialog = Self::new(project, branch, onto);
         dialog.is_pull = true;
         return dialog;
@@ -71,33 +79,52 @@ impl Content for RebaseDialog {
         if !self.plan.starts() {
             return None;
         }
-        let (project, branch, onto) =
-            (self.project.clone(), self.branch.clone(), self.onto.clone());
+        let (project, branch, onto) = (
+            self.project.clone(),
+            self.branch.clone(),
+            self.onto.clone(),
+        );
         if self.is_pull {
             return Some(Request::PlanPull(project, branch, onto));
         }
-        return Some(Request::PlanRebase(project, branch, onto));
+        return Some(Request::PlanRebase(
+            project,
+            branch,
+            onto,
+        ));
     }
 
     fn layout(&self) -> Layout {
         return Layout {
             id: egui::Id::unique("rebase"),
             main: "Rebase".to_owned(),
-            title: format!("Rebase {} onto {}", self.branch, self.onto.short()),
+            title: format!(
+                "Rebase {} onto {}",
+                self.branch,
+                self.onto.short()
+            ),
             width: window::WIDTH,
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.plan
-            .show(ui, waiting_text(self.is_pull), |inside, plan| {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
+        self.plan.show(
+            ui,
+            waiting_text(self.is_pull),
+            |inside, plan| {
                 inside.label(plan_text(plan));
                 commit_list(inside, plan);
-            });
-        let answer = self
-            .plan
-            .ready()
-            .map(|plan| return Answer::Run(Request::Rebase(self.project.clone(), plan.clone())));
+            },
+        );
+        let answer = self.plan.ready().map(|plan| {
+            return Answer::Run(Request::Rebase(
+                self.project.clone(),
+                plan.clone(),
+            ));
+        });
         return Body {
             answer,
             enter: Enter::Click,
@@ -132,7 +159,10 @@ pub(crate) fn pushed_warning(count: usize) -> String {
 }
 
 /// The skipped commits, then the ones to write again. Without a skipped commit, the text is sufficient.
-fn commit_list(ui: &mut egui::Ui, plan: &Plan) {
+fn commit_list(
+    ui: &mut egui::Ui,
+    plan: &Plan,
+) {
     if plan.skipped.is_empty() {
         return;
     }
@@ -140,13 +170,11 @@ fn commit_list(ui: &mut egui::Ui, plan: &Plan) {
         return RichText::new(&commit.summary).weak().strikethrough();
     });
     let written = plan.written.iter().map(RichText::new);
-    egui::ScrollArea::vertical()
-        .max_height(LIST_H)
-        .show(ui, |list| {
-            for text in skipped.chain(written) {
-                list.add(egui::Label::new(text).truncate());
-            }
-        });
+    egui::ScrollArea::vertical().max_height(LIST_H).show(ui, |list| {
+        for text in skipped.chain(written) {
+            list.add(egui::Label::new(text).truncate());
+        }
+    });
 }
 
 /// What the rebase of a plan does. It warns when a remote has the commits.
@@ -160,9 +188,9 @@ fn plan_text(plan: &Plan) -> String {
         (0, _) => {
             format!("{written} of {branch} will be written again after {onto}, with new ids.")
         }
-        (_, 0) => format!(
-            "{onto} already has all the changes of {branch}, in {places}. The branch moves forward to {onto}."
-        ),
+        (_, 0) => {
+            format!("{onto} already has all the changes of {branch}, in {places}. The branch moves forward to {onto}.")
+        }
         (skipped, _) => format!(
             "{written} of {branch} will be written again after {onto}, with new ids.\n\nSkipped: {}. {onto} \
              already has the changes, in {places}.",
@@ -172,7 +200,10 @@ fn plan_text(plan: &Plan) -> String {
     if plan.pushed == 0 {
         return text;
     }
-    return format!("{text}\n\n{}", pushed_warning(plan.pushed));
+    return format!(
+        "{text}\n\n{}",
+        pushed_warning(plan.pushed)
+    );
 }
 
 /// What the dialog waits for.
@@ -233,7 +264,10 @@ mod tests {
         );
     }
 
-    fn plan(commits: usize, pushed: usize) -> Plan {
+    fn plan(
+        commits: usize,
+        pushed: usize,
+    ) -> Plan {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         return Plan {
             branch: branch_name("feature"),
@@ -262,15 +296,19 @@ mod tests {
             all.starts_with("main already has all the changes of feature, in 02020202."),
             "{all}"
         );
-        assert!(all.contains("Warning: 2 commits"), "{all}");
+        assert!(
+            all.contains("Warning: 2 commits"),
+            "{all}"
+        );
         shown.written = vec!["cart".to_owned()];
         shown.skipped.push(skipped(3));
         let some = plan_text(&shown);
-        assert!(some.starts_with("1 commit of feature"), "{some}");
         assert!(
-            some.contains(
-                "Skipped: 3 commits. main already has the changes, in 02020202, 03030303."
-            ),
+            some.starts_with("1 commit of feature"),
+            "{some}"
+        );
+        assert!(
+            some.contains("Skipped: 3 commits. main already has the changes, in 02020202, 03030303."),
             "{some}"
         );
     }
@@ -279,7 +317,10 @@ mod tests {
     fn plan_text_warns_when_the_commits_are_pushed() {
         assert!(plan_text(&plan(0, 0)).contains("moves forward to main"));
         let local = plan_text(&plan(1, 0));
-        assert!(local.starts_with("1 commit of feature"), "{local}");
+        assert!(
+            local.starts_with("1 commit of feature"),
+            "{local}"
+        );
         assert!(!local.contains("Warning"), "{local}");
         let pushed = plan_text(&plan(3, 2));
         assert!(

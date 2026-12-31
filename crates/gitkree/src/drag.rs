@@ -85,7 +85,10 @@ pub(crate) struct Offer {
 impl Offer {
     /// Gives the action when the user drops the thing on the place. With the pointer on a place that refuses it, the
     /// name that follows the pointer tells why.
-    pub(crate) fn accept(self, response: &egui::Response) -> Option<ProjectAction> {
+    pub(crate) fn accept(
+        self,
+        response: &egui::Response,
+    ) -> Option<ProjectAction> {
         match self.action {
             Err(reason) => {
                 if response.contains_pointer() {
@@ -101,7 +104,11 @@ impl Offer {
     }
 
     /// A drop that opens a dialog.
-    pub(crate) const fn open(label: &'static str, color: Color32, topic: Topic) -> Self {
+    pub(crate) const fn open(
+        label: &'static str,
+        color: Color32,
+        topic: Topic,
+    ) -> Self {
         return Self {
             action: Ok(ProjectAction::Open(topic)),
             color,
@@ -112,7 +119,10 @@ impl Offer {
 
 /// What a drop on the name of a branch does: a local branch is rebased onto it, and commits are applied on
 /// a local branch that does not have them.
-pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
+pub(crate) fn branch_offer(
+    item: &Item,
+    dragged: &Dragged,
+) -> Option<Offer> {
     match &dragged.kind {
         DragKind::Branch(full) => {
             let branch = full.local_branch().or_none()?;
@@ -122,13 +132,20 @@ pub(crate) fn branch_offer(item: &Item, dragged: &Dragged) -> Option<Offer> {
                 .cloned()
                 .or_none()?;
             let topic = Topic::Rebase { branch, onto };
-            return Some(Offer::open("rebase onto", REBASE_COLOR, topic));
+            return Some(Offer::open(
+                "rebase onto",
+                REBASE_COLOR,
+                topic,
+            ));
         }
         DragKind::Commits(commits) => {
             let branch = item.local_branch().or_none()?;
             return (!dragged.holders.contains(&branch.full())).then(|| {
                 return Offer {
-                    action: Ok(ProjectAction::Pick(commits.clone(), branch)),
+                    action: Ok(ProjectAction::Pick(
+                        commits.clone(),
+                        branch,
+                    )),
                     color: PICK_COLOR,
                     label: "cherry-pick",
                 };
@@ -147,13 +164,18 @@ pub(crate) fn commits_name(commits: &[Oid]) -> String {
 }
 
 /// What is dragged now, when it is of this project.
-pub(crate) fn current(ctx: &egui::Context, snap: &RepoSnapshot) -> Option<Arc<Dragged>> {
-    return egui::DragAndDrop::payload::<Dragged>(ctx)
-        .filter(|dragged| return dragged.project == snap.path);
+pub(crate) fn current(
+    ctx: &egui::Context,
+    snap: &RepoSnapshot,
+) -> Option<Arc<Dragged>> {
+    return egui::DragAndDrop::payload::<Dragged>(ctx).filter(|dragged| return dragged.project == snap.path);
 }
 
 /// The start of a text that is longer than `most` characters.
-pub(crate) fn cut(text: &str, most: usize) -> String {
+pub(crate) fn cut(
+    text: &str,
+    most: usize,
+) -> String {
     if text.chars().count() <= most {
         return text.to_owned();
     }
@@ -163,10 +185,8 @@ pub(crate) fn cut(text: &str, most: usize) -> String {
 
 /// Draws the name of the dragged thing next to the pointer, and the text of [`explain`] under it.
 pub(crate) fn ghost(ctx: &egui::Context) {
-    let thing =
-        egui::DragAndDrop::payload::<Dragged>(ctx).map(|dragged| return ghost_name(&dragged.kind));
-    let project = egui::DragAndDrop::payload::<project_order::Dragged>(ctx)
-        .map(|dragged| return dragged.name.clone());
+    let thing = egui::DragAndDrop::payload::<Dragged>(ctx).map(|dragged| return ghost_name(&dragged.kind));
+    let project = egui::DragAndDrop::payload::<project_order::Dragged>(ctx).map(|dragged| return dragged.name.clone());
     let pointer = ctx.pointer_interact_pos();
     let reason = ctx
         .data_mut(|data| return data.remove_temp::<Option<DropRefusal>>(reason_id()))
@@ -199,11 +219,18 @@ pub(crate) fn local_name(full: &RefName) -> &str {
     return full
         .remote_branch()
         .and_then(|remote| return remote.split_once('/'))
-        .map_or_else(|| return full.short(), |(_, branch)| return branch);
+        .map_or_else(
+            || return full.short(),
+            |(_, branch)| return branch,
+        );
 }
 
 /// Starts the drag of a thing of a project.
-pub(crate) fn start<A>(touched: &Touched<A>, snap: &RepoSnapshot, kind: DragKind) {
+pub(crate) fn start<A>(
+    touched: &Touched<A>,
+    snap: &RepoSnapshot,
+    kind: DragKind,
+) {
     touched.carry(|| {
         return Dragged {
             holders: holders(snap, &kind),
@@ -224,7 +251,10 @@ pub(crate) fn worktree_offer(
         DragKind::Branch(full) => {
             return holder(snap, full).is_none().then(|| {
                 return Offer {
-                    action: Ok(ProjectAction::SwitchIn(folder.clone(), full.clone())),
+                    action: Ok(ProjectAction::SwitchIn(
+                        folder.clone(),
+                        full.clone(),
+                    )),
                     color: SWITCH_COLOR,
                     label: "switch",
                 };
@@ -245,17 +275,31 @@ pub(crate) fn worktree_offer(
 }
 
 /// Tells why a place under the pointer does not accept the dragged thing. [`ghost`] shows it in the same frame.
-fn explain(ctx: &egui::Context, reason: DropRefusal) {
+fn explain(
+    ctx: &egui::Context,
+    reason: DropRefusal,
+) {
     ctx.data_mut(|data| return data.insert_temp(reason_id(), Some(reason)));
 }
 
-fn ghost_at(ctx: &egui::Context, name: &str, reason: Option<&str>, pos: egui::Pos2) {
-    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drag_ghost"));
+fn ghost_at(
+    ctx: &egui::Context,
+    name: &str,
+    reason: Option<&str>,
+    pos: egui::Pos2,
+) {
+    let layer = egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("drag_ghost"),
+    );
     let painter = ctx.layer_painter(layer);
     let visuals = ctx.global_style().visuals.clone();
     let font = egui::FontId::proportional(13.0);
-    let mut job =
-        LayoutJob::simple_singleline(name.to_owned(), font.clone(), visuals.strong_text_color());
+    let mut job = LayoutJob::simple_singleline(
+        name.to_owned(),
+        font.clone(),
+        visuals.strong_text_color(),
+    );
     match reason {
         None => {}
         Some(text) => {
@@ -276,7 +320,11 @@ fn ghost_at(ctx: &egui::Context, name: &str, reason: Option<&str>, pos: egui::Po
         visuals.window_stroke,
         egui::StrokeKind::Inside,
     );
-    painter.galley(text.min, galley, visuals.strong_text_color());
+    painter.galley(
+        text.min,
+        galley,
+        visuals.strong_text_color(),
+    );
 }
 
 /// The name of the thing that follows the pointer.
@@ -291,7 +339,10 @@ fn ghost_name(kind: &DragKind) -> String {
 }
 
 /// The full names of the branches that have one of the commits.
-fn holders(snap: &RepoSnapshot, kind: &DragKind) -> Vec<RefName> {
+fn holders(
+    snap: &RepoSnapshot,
+    kind: &DragKind,
+) -> Vec<RefName> {
     match kind {
         DragKind::Branch(_) | DragKind::Origin | DragKind::Stash(_) | DragKind::Worktree(_) => {
             return Vec::new();
@@ -343,15 +394,30 @@ mod tests {
             return branch_offer(item, thing).map(|found| return found.action);
         };
         for (item, name) in snap.items.iter().zip(["feat/cart", "fix"]) {
-            let picked = Some(Ok(ProjectAction::Pick(vec![oid], branch_name(name))));
+            let picked = Some(Ok(ProjectAction::Pick(
+                vec![oid],
+                branch_name(name),
+            )));
             assert_eq!(on(item, &dragged), picked);
         }
         let mut remote = snap.items[1].clone();
         remote.key = item_key("refs/remotes/origin/fix");
-        assert_eq!(on(&remote, &dragged), None, "a remote branch");
+        assert_eq!(
+            on(&remote, &dragged),
+            None,
+            "a remote branch"
+        );
         dragged.holders = vec![ref_name("refs/heads/fix")];
-        assert_eq!(on(&snap.items[1], &dragged), None, "it has the commit");
-        let on_title = worktree_offer(&snap, &WorktreePath::new("/wt/cart"), &dragged.kind);
+        assert_eq!(
+            on(&snap.items[1], &dragged),
+            None,
+            "it has the commit"
+        );
+        let on_title = worktree_offer(
+            &snap,
+            &WorktreePath::new("/wt/cart"),
+            &dragged.kind,
+        );
         assert_eq!(on_title, None, "the name of a worktree");
     }
 
@@ -360,7 +426,10 @@ mod tests {
         let snap = snapshot();
         let ctx = theme::tests::context();
         let kind = DragKind::Branch(ref_name("refs/heads/fix"));
-        for (project, expected) in [("/wt/shop", Some(kind.clone())), ("/other", None)] {
+        for (project, expected) in [
+            ("/wt/shop", Some(kind.clone())),
+            ("/other", None),
+        ] {
             egui::DragAndDrop::set_payload(
                 &ctx,
                 Dragged {
@@ -382,14 +451,20 @@ mod tests {
             kind: DragKind::Stash(stash("form")),
             project: snap.path.clone(),
         };
-        assert_eq!(branch_offer(&snap.items[0], &dragged), None);
+        assert_eq!(
+            branch_offer(&snap.items[0], &dragged),
+            None
+        );
         let folder = WorktreePath::new("/wt/cart");
         let on_title = worktree_offer(&snap, &folder, &dragged.kind).unwrap();
         let applied = ProjectAction::Stash(Order::Apply(folder, stash("form")));
         assert_eq!(on_title.action, Ok(applied));
         assert_eq!(ghost_name(&dragged.kind), "form");
         let long = DragKind::Stash(stash(&"é".repeat(60)));
-        assert_eq!(ghost_name(&long), format!("{}…", "é".repeat(48)));
+        assert_eq!(
+            ghost_name(&long),
+            format!("{}…", "é".repeat(48))
+        );
     }
 
     #[test]
@@ -400,7 +475,10 @@ mod tests {
         };
         let cart = Some(WorktreePath::new("/wt/cart"));
         assert_eq!(folder("refs/heads/feat/cart"), cart);
-        assert_eq!(folder("refs/remotes/origin/feat/cart"), cart);
+        assert_eq!(
+            folder("refs/remotes/origin/feat/cart"),
+            cart
+        );
         assert_eq!(folder("refs/heads/fix"), None);
         assert_eq!(folder("refs/remotes/origin/new"), None);
     }

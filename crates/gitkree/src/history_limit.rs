@@ -44,7 +44,10 @@ mod tests {
             HistoryLimit::Commits1000000,
         ] {
             let (number, _) = limit.text().split_once("   ").unwrap();
-            assert_eq!(number.replace(' ', ""), limit.commits().to_string());
+            assert_eq!(
+                number.replace(' ', ""),
+                limit.commits().to_string()
+            );
         }
     }
 }

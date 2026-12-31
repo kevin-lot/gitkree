@@ -38,15 +38,14 @@ pub enum Effect {
 }
 
 impl Effect {
-    fn of(file: &ChangedFile, status: &WorktreeStatus) -> Self {
+    fn of(
+        file: &ChangedFile,
+        status: &WorktreeStatus,
+    ) -> Self {
         if file.kind == ChangeKind::Added {
             return Self::Delete;
         }
-        if status
-            .staged
-            .iter()
-            .any(|staged| return staged.path == file.path)
-        {
+        if status.staged.iter().any(|staged| return staged.path == file.path) {
             return Self::Staged;
         }
         return Self::LastCommit;
@@ -96,7 +95,11 @@ pub struct Order {
 impl Order {
     /// The order for an unstaged file of a worktree with this status.
     #[must_use]
-    pub fn new(worktree: &WorktreePath, file: &ChangedFile, status: &WorktreeStatus) -> Self {
+    pub fn new(
+        worktree: &WorktreePath,
+        file: &ChangedFile,
+        status: &WorktreeStatus,
+    ) -> Self {
         return Self {
             effect: Effect::of(file, status),
             path: file.path.clone(),
@@ -123,25 +126,28 @@ pub fn apply(order: &Order) -> Result<(), Refusal> {
     let mut index = repo.index().map_err(Refusal::Git).or_error()?;
     match order.effect {
         Effect::Delete => {
-            return fs::remove_file(order.worktree.as_path().join(order.path.as_path()))
-                .map_err(Refusal::Delete);
+            return fs::remove_file(order.worktree.as_path().join(order.path.as_path())).map_err(Refusal::Delete);
         }
         Effect::LastCommit | Effect::Staged => return restore(&repo, order, &mut index),
     }
 }
 
 /// True after `git add --intent-to-add`: the index has the path, but not the text.
-fn has_no_text(order: &Order, index: &Index) -> bool {
-    return index
-        .get_path(order.path.as_path(), 0)
-        .is_some_and(|entry| {
-            return IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended)
-                .contains(IndexEntryExtendedFlag::INTENT_TO_ADD);
-        });
+fn has_no_text(
+    order: &Order,
+    index: &Index,
+) -> bool {
+    return index.get_path(order.path.as_path(), 0).is_some_and(|entry| {
+        return IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended)
+            .contains(IndexEntryExtendedFlag::INTENT_TO_ADD);
+    });
 }
 
 /// What the write of the file would delete, or a link that it would follow out of the worktree.
-fn in_the_way_of(order: &Order, index: &Index) -> Option<RepoFilePath> {
+fn in_the_way_of(
+    order: &Order,
+    index: &Index,
+) -> Option<RepoFilePath> {
     let is_folder = order
         .worktree
         .as_path()
@@ -155,16 +161,15 @@ fn in_the_way_of(order: &Order, index: &Index) -> Option<RepoFilePath> {
 }
 
 /// Refuses a file that libgit2 cannot write as git does. Nothing is written yet.
-fn refuse(repo: &Repository, order: &Order, index: &Index) -> Result<(), Refusal> {
+fn refuse(
+    repo: &Repository,
+    order: &Order,
+    index: &Index,
+) -> Result<(), Refusal> {
     if checkout::is_sparse(repo) {
         return Err(Refusal::Sparse);
     }
-    let has_backslash = order
-        .path
-        .as_path()
-        .as_os_str()
-        .as_encoded_bytes()
-        .contains(&b'\\');
+    let has_backslash = order.path.as_path().as_os_str().as_encoded_bytes().contains(&b'\\');
     if has_backslash {
         return Err(Refusal::Backslash);
     }
@@ -203,7 +208,11 @@ fn refuse(repo: &Repository, order: &Order, index: &Index) -> Result<(), Refusal
 }
 
 /// Writes the file of the index on the disk.
-fn restore(repo: &Repository, order: &Order, index: &mut Index) -> Result<(), Refusal> {
+fn restore(
+    repo: &Repository,
+    order: &Order,
+    index: &mut Index,
+) -> Result<(), Refusal> {
     refuse(repo, order, index).or_error()?;
     // libgit2 writes through a link, in its target
     if stage::is_on_disk(&order.worktree, &order.path) {
@@ -257,7 +266,11 @@ mod tests {
         assert_eq!(order.effect, Effect::Staged);
         apply(&order).unwrap();
         assert_eq!(read(&test, "f"), "staged");
-        assert_eq!(status(&test).staged.len(), 1, "the staged change stays");
+        assert_eq!(
+            status(&test).staged.len(),
+            1,
+            "the staged change stays"
+        );
     }
 
     #[test]
@@ -293,7 +306,10 @@ mod tests {
         let (folder, name) = id.split_at(2);
         let objects = test.repo.path().join("objects");
         fs::remove_file(objects.join(folder).join(name)).unwrap();
-        assert!(matches!(apply(&order(&test, "f")), Err(Refusal::Git(_))));
+        assert!(matches!(
+            apply(&order(&test, "f")),
+            Err(Refusal::Git(_))
+        ));
         assert_eq!(read(&test, "f"), "changed");
     }
 
@@ -303,19 +319,32 @@ mod tests {
         write(&test, "f", "changed");
         let old = order(&test, "f");
         add(&test, "f");
-        assert!(matches!(apply(&old), Err(Refusal::Changed)), "staged");
+        assert!(
+            matches!(apply(&old), Err(Refusal::Changed)),
+            "staged"
+        );
         write(&test, "f", "changed again");
-        assert!(matches!(apply(&old), Err(Refusal::Changed)), "in two lists");
+        assert!(
+            matches!(apply(&old), Err(Refusal::Changed)),
+            "in two lists"
+        );
         assert_eq!(read(&test, "f"), "changed again");
     }
 
     #[test]
     fn a_file_with_a_filter_driver_is_refused() {
         let test = fixture::history();
-        write(&test, ".gitattributes", "f filter=lfs\n");
+        write(
+            &test,
+            ".gitattributes",
+            "f filter=lfs\n",
+        );
         let mut config = test.repo.config().unwrap();
         config
-            .set_str("filter.lfs.smudge", "git-lfs smudge -- %f")
+            .set_str(
+                "filter.lfs.smudge",
+                "git-lfs smudge -- %f",
+            )
             .unwrap();
         write(&test, "f", "changed");
         let refusal = apply(&order(&test, "f")).unwrap_err();
@@ -335,7 +364,10 @@ mod tests {
             "f working-tree-encoding=UTF-16LE\n",
         );
         write(&test, "f", "changed");
-        assert!(matches!(apply(&order(&test, "f")), Err(Refusal::Encoding)));
+        assert!(matches!(
+            apply(&order(&test, "f")),
+            Err(Refusal::Encoding)
+        ));
         assert_eq!(read(&test, "f"), "changed");
     }
 
@@ -361,12 +393,18 @@ mod tests {
         apply(&order(&test, "f")).unwrap();
         assert!(!file.symlink_metadata().unwrap().is_symlink());
         assert_eq!(read(&test, "f"), "second");
-        assert_eq!(read(&test, "target"), "a file of the user");
+        assert_eq!(
+            read(&test, "target"),
+            "a file of the user"
+        );
         fs::remove_file(&file).unwrap();
         fs::hard_link(&target, &file).unwrap();
         apply(&order(&test, "f")).unwrap();
         assert_eq!(read(&test, "f"), "second");
-        assert_eq!(read(&test, "target"), "a file of the user");
+        assert_eq!(
+            read(&test, "target"),
+            "a file of the user"
+        );
     }
 
     #[test]
@@ -387,7 +425,10 @@ mod tests {
         add(&test, "a\\b");
         write(&test, "a\\b", "changed");
         let refusal = apply(&order(&test, "a\\b")).unwrap_err();
-        assert!(matches!(refusal, Refusal::Backslash), "{refusal}");
+        assert!(
+            matches!(refusal, Refusal::Backslash),
+            "{refusal}"
+        );
         assert_eq!(read(&test, "a\\b"), "changed");
     }
 
@@ -413,7 +454,10 @@ mod tests {
             .unwrap();
         assert!(added.success());
         let refusal = apply(&order(&test, "new")).unwrap_err();
-        assert!(matches!(refusal, Refusal::NoText), "{refusal}");
+        assert!(
+            matches!(refusal, Refusal::NoText),
+            "{refusal}"
+        );
         assert_eq!(read(&test, "new"), "new");
     }
 
@@ -429,23 +473,36 @@ mod tests {
         assert_eq!(read(&test, "f"), "changed");
     }
 
-    fn add(test: &TestHistory, name: &str) {
+    fn add(
+        test: &TestHistory,
+        name: &str,
+    ) {
         let mut index = test.repo.index().unwrap();
         index.add_path(Path::new(name)).unwrap();
         index.write().unwrap();
     }
 
-    fn order(test: &TestHistory, name: &str) -> Order {
+    fn order(
+        test: &TestHistory,
+        name: &str,
+    ) -> Order {
         let status = status(test);
         let file = status
             .not_staged()
             .iter()
             .find(|file| return file.path == RepoFilePath::new(name))
             .unwrap();
-        return Order::new(&WorktreePath::new(test.dir.path()), file, &status);
+        return Order::new(
+            &WorktreePath::new(test.dir.path()),
+            file,
+            &status,
+        );
     }
 
-    fn read(test: &TestHistory, name: &str) -> String {
+    fn read(
+        test: &TestHistory,
+        name: &str,
+    ) -> String {
         return fs::read_to_string(test.dir.path().join(name)).unwrap();
     }
 
@@ -461,7 +518,11 @@ mod tests {
             .collect();
     }
 
-    fn write(test: &TestHistory, name: &str, content: &str) {
+    fn write(
+        test: &TestHistory,
+        name: &str,
+        content: &str,
+    ) {
         fs::write(test.dir.path().join(name), content).unwrap();
     }
 }

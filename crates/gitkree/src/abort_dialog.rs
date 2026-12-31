@@ -20,7 +20,10 @@ pub(crate) struct AbortDialog {
 }
 
 impl AbortDialog {
-    pub(crate) fn new(project: &ProjectPath, order: Order) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        order: Order,
+    ) -> Self {
         return Self {
             order,
             project: project.clone(),
@@ -38,7 +41,10 @@ impl Content for AbortDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         let folder = folder_name(self.order.worktree());
         ui.label(back_text(&self.order));
         ui.label(format!(

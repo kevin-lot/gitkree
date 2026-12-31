@@ -21,7 +21,10 @@ pub(crate) struct DiscardDialog {
 }
 
 impl DiscardDialog {
-    pub(crate) fn new(project: &ProjectPath, order: Order) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        order: Order,
+    ) -> Self {
         return Self {
             order,
             project: project.clone(),
@@ -40,9 +43,15 @@ impl Content for DiscardDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         let texts = texts(self.order.effect);
-        ui.label(format!("{} {}", self.order.path, texts.result));
+        ui.label(format!(
+            "{} {}",
+            self.order.path, texts.result
+        ));
         ui.label(RichText::new(texts.warning).weak());
         let request = Request::Discard(self.project.clone(), self.order.clone());
         return Body {
@@ -127,8 +136,13 @@ mod tests {
                 path: RepoFilePath::new("cart.rs"),
                 worktree: WorktreePath::new("/shop"),
             };
-            let dialog = Window::new(DiscardDialog::new(&ProjectPath::new("/shop"), order));
-            let window = show(WINDOW, dialog, |ui, shown| return shown.show(ui.ctx()));
+            let dialog = Window::new(DiscardDialog::new(
+                &ProjectPath::new("/shop"),
+                order,
+            ));
+            let window = show(WINDOW, dialog, |ui, shown| {
+                return shown.show(ui.ctx());
+            });
             assert!(window.has_text(title));
             assert!(window.has_text(&format!("cart.rs {result}")));
         }

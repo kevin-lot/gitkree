@@ -18,7 +18,10 @@ const GIT: &str = ".git";
 /// The system refuses to read a folder.
 #[derive(Debug, thiserror::Error)]
 #[error("cannot read {0}: {1}")]
-pub struct ReadError(pub ScannedFolder, #[source] pub io::Error);
+pub struct ReadError(
+    pub ScannedFolder,
+    #[source] pub io::Error,
+);
 
 /// True for the main worktree of a repository.
 #[must_use]
@@ -44,9 +47,7 @@ pub fn repositories(folder: &ScannedFolder) -> Result<Vec<ProjectPath>, ReadErro
         }
     }
     found.sort_by_key(|path| {
-        let name = path
-            .file_name()
-            .map(|name| return name.to_ascii_lowercase());
+        let name = path.file_name().map(|name| return name.to_ascii_lowercase());
         return (name, path.clone());
     });
     return Ok(found.into_iter().filter_map(project).collect());
@@ -96,12 +97,18 @@ mod tests {
         ] {
             fs::create_dir_all(dir.path().join(path)).unwrap();
         }
-        fs::write(dir.path().join("linked/.git"), "gitdir: ../shop").unwrap();
+        fs::write(
+            dir.path().join("linked/.git"),
+            "gitdir: ../shop",
+        )
+        .unwrap();
         fs::write(dir.path().join("file"), "").unwrap();
         assert_eq!(names(&folder), ["Shop", "website"]);
         let old = ScannedFolder::new(dir.path().join("old"));
         assert_eq!(names(&old), ["kata"]);
-        assert!(!folder.has(&ProjectPath::new(dir.path().join("old/kata"))));
+        assert!(!folder.has(&ProjectPath::new(
+            dir.path().join("old/kata")
+        )));
     }
 
     #[test]
@@ -112,17 +119,22 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let dotfiles = Repository::init(dev.join("dotfiles")).unwrap();
         let mut config = dotfiles.config().unwrap();
-        config
-            .set_str("core.worktree", &home.to_string_lossy())
-            .unwrap();
+        config.set_str("core.worktree", &home.to_string_lossy()).unwrap();
         Repository::init_bare(dev.join("shop/.git")).unwrap();
         Repository::init(dev.join("website")).unwrap();
         let found = repositories(&ScannedFolder::new(dev.clone())).unwrap();
-        let roots = [dev.join("shop/.git"), dev.join("website")].map(ProjectPath::new);
+        let roots = [
+            dev.join("shop/.git"),
+            dev.join("website"),
+        ]
+        .map(ProjectPath::new);
         assert_eq!(found, roots);
         for project in &found {
             assert!(ScannedFolder::new(dev.clone()).has(project));
-            assert_eq!(git::load(project, 1).unwrap().path, *project);
+            assert_eq!(
+                git::load(project, 1).unwrap().path,
+                *project
+            );
         }
     }
 

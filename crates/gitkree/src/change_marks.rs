@@ -37,9 +37,16 @@ pub(crate) struct ChangeMark {
 
 impl ChangeMark {
     /// The first line on the screen of the mark, and the one after its last.
-    fn lines(&self, rows: &Rows) -> [f32; 2] {
+    fn lines(
+        &self,
+        rows: &Rows,
+    ) -> [f32; 2] {
         let last = self.rows.end.saturating_sub(1);
-        return [rows.lines(self.rows.start).start, rows.lines(last).end].map(diff_rows::count_f32);
+        return [
+            rows.lines(self.rows.start).start,
+            rows.lines(last).end,
+        ]
+        .map(diff_rows::count_f32);
     }
 }
 
@@ -87,18 +94,21 @@ impl ChangeMarks {
             ui.painter().rect_filled(shown, 0, color);
         }
         // In a long diff, a pixel of the bar is a lot of rows: the bar alone misses the change
-        let is_clicked = ui.rect_contains_pointer(bar)
-            && ui.input(|input| return input.pointer.primary_clicked());
+        let is_clicked = ui.rect_contains_pointer(bar) && ui.input(|input| return input.pointer.primary_clicked());
         let pointer = ui.input(|input| return input.pointer.interact_pos());
         let clicked = pointer.filter(|_| return is_clicked).and_then(|place| {
-            return self.line_at(rows, place.y - bar.top(), bar.height(), dims_moved);
+            return self.line_at(
+                rows,
+                place.y - bar.top(),
+                bar.height(),
+                dims_moved,
+            );
         });
         match clicked {
             None => {}
             Some(line) => {
                 let highest = area.content_size.y - inside.height();
-                let offset =
-                    ((line + 0.5) * diff_rows::LINE_H - inside.height() / 2.0).clamp(0.0, highest);
+                let offset = ((line + 0.5) * diff_rows::LINE_H - inside.height() / 2.0).clamp(0.0, highest);
                 ui.data_mut(|data| return data.insert_temp(clicked_id(ui), offset));
                 ui.ctx().request_repaint();
             }
@@ -106,7 +116,13 @@ impl ChangeMarks {
     }
 
     /// The line on the screen of the change that is the nearest to a place in the bar. A place without a mark gives none.
-    fn line_at(&self, rows: &Rows, y: f32, height: f32, dims_moved: bool) -> Option<f32> {
+    fn line_at(
+        &self,
+        rows: &Rows,
+        y: f32,
+        height: f32,
+        dims_moved: bool,
+    ) -> Option<f32> {
         let is_mark = self
             .places(rows, height, dims_moved)
             .iter()
@@ -124,7 +140,12 @@ impl ChangeMarks {
     }
 
     /// The places of the marks in a bar. The marks that are very near are one mark: a diff can have thousands of them.
-    fn places(&self, rows: &Rows, height: f32, dims_moved: bool) -> Vec<Place> {
+    fn places(
+        &self,
+        rows: &Rows,
+        height: f32,
+        dims_moved: bool,
+    ) -> Vec<Place> {
         let line_h = height / diff_rows::count_f32(rows.total()).max(1.0);
         let mut places: Vec<Place> = Vec::new();
         for mark in &self.marks {
@@ -134,9 +155,7 @@ impl ChangeMarks {
             let bottom = (end * line_h).max(top + MIN_H);
             let is_gray = dims_moved && mark.is_moved;
             let same = places.last_mut().filter(|last| {
-                return last.side == mark.side
-                    && last.is_gray == is_gray
-                    && top <= last.y.max + MIN_H;
+                return last.side == mark.side && last.is_gray == is_gray && top <= last.y.max + MIN_H;
             });
             match same {
                 None => places.push(Place {
@@ -169,7 +188,10 @@ struct Place {
 }
 
 /// The area of a diff, at the change of the mark that the user clicked in the frame before.
-pub(crate) fn follow_click(ui: &egui::Ui, area: ScrollArea) -> ScrollArea {
+pub(crate) fn follow_click(
+    ui: &egui::Ui,
+    area: ScrollArea,
+) -> ScrollArea {
     match ui.data_mut(|data| return data.remove_temp::<f32>(clicked_id(ui))) {
         None => return area,
         Some(offset) => return area.vertical_scroll_offset(offset),
@@ -181,7 +203,10 @@ fn clicked_id(ui: &egui::Ui) -> egui::Id {
     return ui.scope_id().with("clicked mark");
 }
 
-fn mark_color(visuals: &egui::Visuals, place: &Place) -> Color32 {
+fn mark_color(
+    visuals: &egui::Visuals,
+    place: &Place,
+) -> Color32 {
     if place.is_gray {
         return visuals.weak_text_color();
     }
@@ -192,7 +217,10 @@ fn mark_color(visuals: &egui::Visuals, place: &Place) -> Color32 {
 }
 
 /// The changed rows of a side, in groups.
-fn runs<'line>(lines: impl Iterator<Item = Option<&'line Line>>, side: Side) -> Vec<ChangeMark> {
+fn runs<'line>(
+    lines: impl Iterator<Item = Option<&'line Line>>,
+    side: Side,
+) -> Vec<ChangeMark> {
     let kind = match side {
         Side::Added => LineKind::Added,
         Side::Deleted => LineKind::Deleted,
@@ -227,7 +255,10 @@ mod tests {
 
     #[test]
     fn a_moved_line_has_its_own_mark() {
-        let lines = [line(LineKind::Added, false), line(LineKind::Added, true)];
+        let lines = [
+            line(LineKind::Added, false),
+            line(LineKind::Added, true),
+        ];
         let marks = unified(&lines);
         let grays = |dims_moved: bool| {
             return marks
@@ -237,10 +268,17 @@ mod tests {
                 .collect::<Vec<_>>();
         };
         assert_eq!(grays(true), [false, true]);
-        assert_eq!(grays(false), [false], "one mark: the two lines are green");
+        assert_eq!(
+            grays(false),
+            [false],
+            "one mark: the two lines are green"
+        );
     }
 
-    fn line(kind: LineKind, is_moved: bool) -> Line {
+    fn line(
+        kind: LineKind,
+        is_moved: bool,
+    ) -> Line {
         return Line {
             changed: Vec::new(),
             has_crlf_mark: false,
@@ -261,7 +299,10 @@ mod tests {
         let marks = unified(&lines);
         let rows = one_line(10_000);
         let found = [50.0, 50.2, 10.0].map(|y| return marks.line_at(&rows, y, 100.0, false));
-        assert_eq!(found, [Some(5_000.0), Some(5_020.0), None]);
+        assert_eq!(
+            found,
+            [Some(5_000.0), Some(5_020.0), None]
+        );
     }
 
     #[test]
@@ -308,7 +349,10 @@ mod tests {
         let rows = Rows::new(iter::once(11).chain([1; 9]));
         let places = marks.places(&rows, 100.0, false);
         assert_eq!(places[0].y, Rangef::new(75.0, 80.0));
-        assert_eq!(marks.line_at(&rows, 76.0, 100.0, false), Some(15.0));
+        assert_eq!(
+            marks.line_at(&rows, 76.0, 100.0, false),
+            Some(15.0)
+        );
     }
 
     /// Rows with one line on the screen each.
@@ -317,6 +361,9 @@ mod tests {
     }
 
     fn unified(lines: &[Line]) -> ChangeMarks {
-        return ChangeMarks::new(lines.iter().map(Some), lines.iter().map(Some));
+        return ChangeMarks::new(
+            lines.iter().map(Some),
+            lines.iter().map(Some),
+        );
     }
 }

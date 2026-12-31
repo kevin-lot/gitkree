@@ -34,9 +34,7 @@ impl FolderPicker {
     pub(crate) fn open(&mut self) {
         let answer = rfd::AsyncFileDialog::new().pick_folder();
         self.start(async move {
-            return answer
-                .await
-                .map(|folder| return ScannedFolder::new(folder.path()));
+            return answer.await.map(|folder| return ScannedFolder::new(folder.path()));
         });
     }
 
@@ -52,8 +50,10 @@ impl FolderPicker {
         }
     }
 
-    fn start<F>(&mut self, dialog: F)
-    where
+    fn start<F>(
+        &mut self,
+        dialog: F,
+    ) where
         F: Future<Output = Option<ScannedFolder>> + 'static,
     {
         self.dialog = Some(Box::pin(dialog));

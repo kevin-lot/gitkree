@@ -45,7 +45,10 @@ const KINDS: &[Names] = &[
     },
     Names {
         kind: Some(WordKind::Comment),
-        scopes: &["comment", "punctuation.definition.comment"],
+        scopes: &[
+            "comment",
+            "punctuation.definition.comment",
+        ],
     },
     Names {
         kind: Some(WordKind::Constant),
@@ -80,7 +83,10 @@ const KINDS: &[Names] = &[
     },
     Names {
         kind: Some(WordKind::Tag),
-        scopes: &["entity.name.tag", "support.type.property-name"],
+        scopes: &[
+            "entity.name.tag",
+            "support.type.property-name",
+        ],
     },
     Names {
         kind: Some(WordKind::Text),
@@ -88,7 +94,11 @@ const KINDS: &[Names] = &[
     },
     Names {
         kind: Some(WordKind::Variable),
-        scopes: &["support.class", "support.type", "variable"],
+        scopes: &[
+            "support.class",
+            "support.type",
+            "variable",
+        ],
     },
 ];
 
@@ -138,7 +148,10 @@ pub struct Syntax {
 impl Syntax {
     /// The words of a line of the diff that have a color, from the left. The other words have the color of the text.
     #[must_use]
-    pub fn words(&self, line: &Line) -> &[Word] {
+    pub fn words(
+        &self,
+        line: &Line,
+    ) -> &[Word] {
         let (side, number) = match line.kind {
             LineKind::Added | LineKind::Context => (&self.new, line.new_number),
             LineKind::Deleted => (&self.old, line.old_number),
@@ -194,23 +207,28 @@ pub fn read(
         FileDiff::Text(text) => text.lines,
     };
     let old_path = file.old_path.as_ref().unwrap_or(&file.path);
-    let has_deleted = lines
-        .iter()
-        .any(|line| return line.kind == LineKind::Deleted);
+    let has_deleted = lines.iter().any(|line| return line.kind == LineKind::Deleted);
     // Only the deleted lines show the old text
     let old = side(&lines, LineKind::Deleted).filter(|_| return has_deleted);
     // The grammars are slow: 1 s for 6000 lines
     return Ok(thread::scope(|scope| {
         let old_words = scope.spawn(|| return words(old_path.as_path(), old, stop));
         return Syntax {
-            new: words(file.path.as_path(), side(&lines, LineKind::Added), stop),
+            new: words(
+                file.path.as_path(),
+                side(&lines, LineKind::Added),
+                stop,
+            ),
             old: old_words.join().unwrap_or_default(),
         };
     }));
 }
 
 /// The language of a file, from its name or from its first line.
-fn grammar(path: &Path, first_line: &str) -> Option<&'static SyntaxReference> {
+fn grammar(
+    path: &Path,
+    first_line: &str,
+) -> Option<&'static SyntaxReference> {
     let texts = [path.file_name(), path.extension()];
     return texts
         .into_iter()
@@ -236,12 +254,13 @@ fn kind(scopes: &ScopeStack) -> Option<WordKind> {
 }
 
 /// The words of a line. None when the grammar has an error.
-fn line_words(line: &str, state: &mut ParseState, scopes: &mut ScopeStack) -> Option<Vec<Word>> {
+fn line_words(
+    line: &str,
+    state: &mut ParseState,
+    scopes: &mut ScopeStack,
+) -> Option<Vec<Word>> {
     // The grammars need the end of the line
-    let operations = state
-        .parse_line(&format!("{line}\n"), &GRAMMARS)
-        .ok()
-        .or_none()?;
+    let operations = state.parse_line(&format!("{line}\n"), &GRAMMARS).ok().or_none()?;
     let mut found: Vec<Word> = Vec::new();
     let mut start = 0;
     let mut add = |end: usize, names: &ScopeStack| {
@@ -255,10 +274,7 @@ fn line_words(line: &str, state: &mut ParseState, scopes: &mut ScopeStack) -> Op
             .last_mut()
             .filter(|last| return last.kind == word_kind && last.range.end == range.start);
         match same {
-            None => found.push(Word {
-                kind: word_kind,
-                range,
-            }),
+            None => found.push(Word { kind: word_kind, range }),
             Some(last) => last.range.end = range.end,
         }
     };
@@ -271,7 +287,10 @@ fn line_words(line: &str, state: &mut ParseState, scopes: &mut ScopeStack) -> Op
 }
 
 /// The lines of a version of the file: the ones of this kind, and the ones that do not change.
-fn side(lines: &[Line], changed: LineKind) -> impl Iterator<Item = &str> {
+fn side(
+    lines: &[Line],
+    changed: LineKind,
+) -> impl Iterator<Item = &str> {
     return lines
         .iter()
         .filter(move |line| return line.kind == changed || line.kind == LineKind::Context)
@@ -330,7 +349,10 @@ mod tests {
     #[test]
     fn a_comment_that_starts_above_the_change_has_its_color() {
         let start = format!("/*\n{}", "let a = 1;\n".repeat(20));
-        let found = changed(&format!("{start}old */\n"), &format!("{start}new */\n"));
+        let found = changed(
+            &format!("{start}old */\n"),
+            &format!("{start}new */\n"),
+        );
         let line = |kind: LineKind| {
             return Line {
                 changed: Vec::new(),
@@ -346,31 +368,54 @@ mod tests {
             kind: WordKind::Comment,
             range: 0..6,
         }];
-        assert_eq!(found.words(&line(LineKind::Added)), comment);
-        assert_eq!(found.words(&line(LineKind::Deleted)), comment);
+        assert_eq!(
+            found.words(&line(LineKind::Added)),
+            comment
+        );
+        assert_eq!(
+            found.words(&line(LineKind::Deleted)),
+            comment
+        );
         assert_eq!(found.words(&line(LineKind::Hunk)), []);
     }
 
     #[test]
     fn a_line_that_is_cut_does_not_change_the_colors_of_the_next_ones() {
-        let long = format!("let a = \"{}\";\n", "b".repeat(MAX_LINE_CHARS));
+        let long = format!(
+            "let a = \"{}\";\n",
+            "b".repeat(MAX_LINE_CHARS)
+        );
         let found = changed("", &format!("{long}fn price() {{}}\n"));
         let kinds: Vec<WordKind> = found.new[1].iter().map(|word| return word.kind).collect();
-        assert_eq!(kinds, [WordKind::Keyword, WordKind::Entity]);
+        assert_eq!(
+            kinds,
+            [WordKind::Keyword, WordKind::Entity]
+        );
     }
 
     #[test]
     fn a_new_file_has_no_old_word() {
-        let lines = words(Path::new("cart.rs"), ["let a = 1;"].into_iter(), &running());
+        let lines = words(
+            Path::new("cart.rs"),
+            ["let a = 1;"].into_iter(),
+            &running(),
+        );
         assert_eq!(lines.len(), 1);
         assert_eq!(
-            words(Path::new("cart.rs"), [].into_iter(), &running()),
+            words(
+                Path::new("cart.rs"),
+                [].into_iter(),
+                &running()
+            ),
             Vec::<Vec<Word>>::new()
         );
     }
 
     /// The words of `cart.rs` in a commit that changes its text.
-    fn changed(old: &str, new: &str) -> Syntax {
+    fn changed(
+        old: &str,
+        new: &str,
+    ) -> Syntax {
         let test = history();
         let [_, second] = test.commits;
         let commit = |text: &str, parent: git2::Oid| {
@@ -382,7 +427,14 @@ mod tests {
             let author = above.author();
             return test
                 .repo
-                .commit(None, &author, &author, "cart", &tree, &[&above])
+                .commit(
+                    None,
+                    &author,
+                    &author,
+                    "cart",
+                    &tree,
+                    &[&above],
+                )
                 .unwrap();
         };
         let last = commit(new, commit(old, second));
@@ -392,7 +444,13 @@ mod tests {
             path: RepoFilePath::new("cart.rs"),
         };
         let project = ProjectPath::new(test.dir.path());
-        return read(&project, &ChangeSet::Commit(last), &file, &running()).unwrap();
+        return read(
+            &project,
+            &ChangeSet::Commit(last),
+            &file,
+            &running(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -439,19 +497,21 @@ mod tests {
                 text: "let a = 1;",
             },
         ];
-        for Case {
-            expected,
-            file,
-            text,
-        } in cases
-        {
-            let found = words(Path::new(file), [text].into_iter(), &running());
+        for Case { expected, file, text } in cases {
+            let found = words(
+                Path::new(file),
+                [text].into_iter(),
+                &running(),
+            );
             let shown: Vec<String> = found
                 .iter()
                 .flatten()
                 .map(|word| {
                     let name = format!("{:?}", word.kind).to_lowercase();
-                    return format!("{name}:{}", text.get(word.range.clone()).unwrap().trim());
+                    return format!(
+                        "{name}:{}",
+                        text.get(word.range.clone()).unwrap().trim()
+                    );
                 })
                 .collect();
             assert_eq!(shown.join("|"), expected, "{file}");
@@ -486,7 +546,11 @@ mod tests {
     fn words_stops_early() {
         let lines = ["let a = 1;"; 3].into_iter();
         assert_eq!(
-            words(Path::new("cart.rs"), lines, &AtomicBool::new(true)),
+            words(
+                Path::new("cart.rs"),
+                lines,
+                &AtomicBool::new(true)
+            ),
             Vec::<Vec<Word>>::new()
         );
     }

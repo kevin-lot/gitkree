@@ -13,7 +13,10 @@ use crate::icons;
 
 /// Gives the worktrees, the items and the graph of a repository.
 pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
-    let mut out = format!("{} ({}) — git dir {}\n", snap.name, snap.path, snap.git_dir);
+    let mut out = format!(
+        "{} ({}) — git dir {}\n",
+        snap.name, snap.path, snap.git_dir
+    );
     for (position, worktree) in snap.worktrees.iter().enumerate() {
         writeln!(
             out,
@@ -43,12 +46,12 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
     }
     let commit_rows = snap.graph.rows.iter().skip(snap.uncommitted.len());
     for (commit, row) in snap.commits.iter().zip(commit_rows) {
-        let lanes = lanes_text(node_symbol(commit), row, snap.graph.max_lanes);
-        let refs: Vec<&str> = commit
-            .refs
-            .iter()
-            .map(|label| return label.name.short())
-            .collect();
+        let lanes = lanes_text(
+            node_symbol(commit),
+            row,
+            snap.graph.max_lanes,
+        );
+        let refs: Vec<&str> = commit.refs.iter().map(|label| return label.name.short()).collect();
         writeln!(
             out,
             "  {lanes}  {} mask={:03b} [{}] {}",
@@ -63,7 +66,11 @@ pub(crate) fn text(snap: &RepoSnapshot) -> Result<String, fmt::Error> {
 }
 
 /// One character for each lane: `node` is at the lane of the row.
-fn lanes_text(node: char, row: &Row, max_lanes: usize) -> String {
+fn lanes_text(
+    node: char,
+    row: &Row,
+    max_lanes: usize,
+) -> String {
     return (0..max_lanes)
         .map(LaneIndex::new)
         .map(|lane| {
@@ -123,7 +130,13 @@ mod tests {
             passing: vec![LaneIndex::new(0), LaneIndex::new(3)],
             ..Row::default()
         };
-        assert_eq!(lanes_text(node_symbol(&commit(1)), &row, 4), "|* |");
-        assert_eq!(lanes_text(node_symbol(&commit(2)), &row, 4), "|M |");
+        assert_eq!(
+            lanes_text(node_symbol(&commit(1)), &row, 4),
+            "|* |"
+        );
+        assert_eq!(
+            lanes_text(node_symbol(&commit(2)), &row, 4),
+            "|M |"
+        );
     }
 }

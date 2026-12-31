@@ -36,7 +36,11 @@ pub(crate) struct RewriteDialog {
 }
 
 impl RewriteDialog {
-    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, order: Order) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        snap: &RepoSnapshot,
+        order: Order,
+    ) -> Self {
         return Self {
             is_new: true,
             pushed: pushed(snap, &order),
@@ -57,8 +61,17 @@ impl Content for RewriteDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        ui.label(RichText::new(format!("On the branch {}", self.order.branch)).weak());
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
+        ui.label(
+            RichText::new(format!(
+                "On the branch {}",
+                self.order.branch
+            ))
+            .weak(),
+        );
         let id = egui::Id::unique(("rewrite message", self.order.tip));
         let mut enter = Enter::Click;
         let is_ready = match text_mut(&mut self.order.edit) {
@@ -94,19 +107,25 @@ struct Texts {
 }
 
 /// The number of the commits that the change writes again and that a remote has. A revert only adds a commit.
-pub(crate) fn pushed(snap: &RepoSnapshot, order: &Order) -> usize {
+pub(crate) fn pushed(
+    snap: &RepoSnapshot,
+    order: &Order,
+) -> usize {
     let oldest = match &order.edit {
         Edit::Message { commit, .. } | Edit::MoveUp(commit) => Some(*commit),
         Edit::MoveDown(commit) => parent(snap, *commit),
         Edit::Revert { .. } => None,
         Edit::Squash { oldest, .. } => Some(*oldest),
     };
-    return oldest
-        .and_then(|oid| return parent(snap, oid))
-        .map_or(0, |base| return snap.pushed_count(order.tip, base));
+    return oldest.and_then(|oid| return parent(snap, oid)).map_or(0, |base| {
+        return snap.pushed_count(order.tip, base);
+    });
 }
 
-fn parent(snap: &RepoSnapshot, oid: Oid) -> Option<Oid> {
+fn parent(
+    snap: &RepoSnapshot,
+    oid: Oid,
+) -> Option<Oid> {
     let commit = snap.commit(oid).or_none()?;
     return commit.parents.first().copied();
 }
@@ -123,10 +142,22 @@ const fn text_mut(edit: &mut Edit) -> Option<&mut String> {
 
 fn texts(edit: &Edit) -> Texts {
     let (title, button) = match edit {
-        Edit::Message { commit, .. } => (format!("Message of {}", git::short_id(*commit)), "Save"),
-        Edit::MoveDown(commit) => (format!("Move {} down", git::short_id(*commit)), "Move"),
-        Edit::MoveUp(commit) => (format!("Move {} up", git::short_id(*commit)), "Move"),
-        Edit::Revert { commit, .. } => (format!("Revert {}", git::short_id(*commit)), "Revert"),
+        Edit::Message { commit, .. } => (
+            format!("Message of {}", git::short_id(*commit)),
+            "Save",
+        ),
+        Edit::MoveDown(commit) => (
+            format!("Move {} down", git::short_id(*commit)),
+            "Move",
+        ),
+        Edit::MoveUp(commit) => (
+            format!("Move {} up", git::short_id(*commit)),
+            "Move",
+        ),
+        Edit::Revert { commit, .. } => (
+            format!("Revert {}", git::short_id(*commit)),
+            "Revert",
+        ),
         Edit::Squash { newest, oldest, .. } => {
             let title = format!(
                 "Squash from {} to {}",
@@ -164,11 +195,18 @@ mod tests {
         let project = ProjectPath::new("/wt/shop");
         let dialog = RewriteDialog::new(&project, &snap, revert(""));
         let size = egui::vec2(800.0, 500.0);
-        let mut window = show(size, Window::new(dialog), |ui, shown| {
-            return shown.show(ui.ctx());
-        });
+        let mut window = show(
+            size,
+            Window::new(dialog),
+            |ui, shown| {
+                return shown.show(ui.ctx());
+            },
+        );
         let confirm = |shown: &mut Harness<'_, Tested<Window<RewriteDialog>, Answer>>| {
-            shown.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+            shown.key_press_modifiers(
+                egui::Modifiers::COMMAND,
+                egui::Key::Enter,
+            );
             shown.run_ok();
             return shown.state_mut().answers();
         };
@@ -177,7 +215,10 @@ mod tests {
         window.event(egui::Event::Text("undo".to_owned()));
         window.press(egui::Key::Enter);
         assert_eq!(window.state_mut().answers(), []);
-        let run = Answer::Run(Request::Rewrite(project, revert("undo\n")));
+        let run = Answer::Run(Request::Rewrite(
+            project,
+            revert("undo\n"),
+        ));
         assert_eq!(confirm(&mut window), [run]);
     }
 
@@ -195,7 +236,11 @@ mod tests {
         let count = |edit: Edit| return pushed(&snap, &order(edit));
         assert_eq!(count(Edit::MoveUp(oid(3))), 0);
         assert_eq!(count(Edit::MoveDown(oid(4))), 0);
-        assert_eq!(count(Edit::MoveDown(oid(3))), 1, "2 moves up");
+        assert_eq!(
+            count(Edit::MoveDown(oid(3))),
+            1,
+            "2 moves up"
+        );
         let text = String::new;
         assert_eq!(
             count(Edit::Revert {
@@ -219,21 +264,36 @@ mod tests {
         let snap = snapshot();
         let size = egui::vec2(800.0, 500.0);
         let long = "line\n".repeat(200);
-        for (text, expected) in [(" ", false), ("better", true), (long.as_str(), true)] {
+        for (text, expected) in [
+            (" ", false),
+            ("better", true),
+            (long.as_str(), true),
+        ] {
             let edit = Edit::Message {
                 commit: oid(3),
                 text: text.to_owned(),
             };
             let project = ProjectPath::new("/wt/shop");
             let dialog = RewriteDialog::new(&project, &snap, order(edit.clone()));
-            let mut window = show(size, Window::new(dialog), |ui, shown| {
-                return shown.show(ui.ctx());
-            });
+            let mut window = show(
+                size,
+                Window::new(dialog),
+                |ui, shown| {
+                    return shown.show(ui.ctx());
+                },
+            );
             let save = window.center("Save");
-            assert!(save.x < size.x && save.y < size.y, "{save}");
+            assert!(
+                save.x < size.x && save.y < size.y,
+                "{save}"
+            );
             window.click_at(save);
             let run = expected.then(|| return Answer::Run(Request::Rewrite(project, order(edit))));
-            assert_eq!(window.state_mut().answers(), Vec::from_iter(run), "{text}");
+            assert_eq!(
+                window.state_mut().answers(),
+                Vec::from_iter(run),
+                "{text}"
+            );
         }
     }
 }

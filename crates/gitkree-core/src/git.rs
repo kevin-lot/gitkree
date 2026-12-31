@@ -206,14 +206,20 @@ pub struct RepoSnapshot {
 impl RepoSnapshot {
     /// The number of the color of a commit: the one of its branch. A commit of the main branch has none.
     #[must_use]
-    pub fn color(&self, commit: &CommitRow) -> Option<ColorIndex> {
+    pub fn color(
+        &self,
+        commit: &CommitRow,
+    ) -> Option<ColorIndex> {
         let owner = commit.owner.or_none()?;
         return self.colors.get(owner.get()).copied().flatten();
     }
 
     /// A commit of the snapshot.
     #[must_use]
-    pub fn commit(&self, oid: Oid) -> Option<&CommitRow> {
+    pub fn commit(
+        &self,
+        oid: Oid,
+    ) -> Option<&CommitRow> {
         let row = self.index.get(&oid).or_none()?;
         return self.commits.get(row.get());
     }
@@ -221,7 +227,11 @@ impl RepoSnapshot {
     /// The commits from `tip` to `oldest`, the last one first. None when `oldest` is not in this line, or when
     /// one of them does not have one parent.
     #[must_use]
-    pub fn commit_line(&self, tip: Oid, oldest: Oid) -> Option<Vec<&CommitRow>> {
+    pub fn commit_line(
+        &self,
+        tip: Oid,
+        oldest: Oid,
+    ) -> Option<Vec<&CommitRow>> {
         let mut line = Vec::new();
         let mut next = tip;
         loop {
@@ -238,7 +248,11 @@ impl RepoSnapshot {
     /// The commits from `tip` to `oldest` by the first parents, the last one first. A merge can be one of them.
     /// None when `oldest` is not in this line.
     #[must_use]
-    pub fn first_parent_line(&self, tip: Oid, oldest: Oid) -> Option<Vec<&CommitRow>> {
+    pub fn first_parent_line(
+        &self,
+        tip: Oid,
+        oldest: Oid,
+    ) -> Option<Vec<&CommitRow>> {
         let mut line = Vec::new();
         let mut next = tip;
         loop {
@@ -253,7 +267,10 @@ impl RepoSnapshot {
 
     /// The row of a commit in the graph.
     #[must_use]
-    pub fn graph_row(&self, oid: Oid) -> Option<RowIndex> {
+    pub fn graph_row(
+        &self,
+        oid: Oid,
+    ) -> Option<RowIndex> {
         return self.index.get(&oid).map(|row| {
             return RowIndex::new(row.get().saturating_add(self.uncommitted.len()));
         });
@@ -261,7 +278,10 @@ impl RepoSnapshot {
 
     /// The branches and the worktrees that have a commit.
     #[must_use]
-    pub fn items_with(&self, oid: Oid) -> Vec<&Item> {
+    pub fn items_with(
+        &self,
+        oid: Oid,
+    ) -> Vec<&Item> {
         let end = match self.index.get(&oid) {
             None => return Vec::new(),
             Some(&row) => row,
@@ -269,11 +289,7 @@ impl RepoSnapshot {
         // The children are before their parents
         let mut found = HashSet::from([oid]);
         for commit in self.commits.iter().take(end.get()).rev() {
-            if commit
-                .parents
-                .iter()
-                .any(|parent| return found.contains(parent))
-            {
+            if commit.parents.iter().any(|parent| return found.contains(parent)) {
                 found.insert(commit.oid);
             }
         }
@@ -286,7 +302,11 @@ impl RepoSnapshot {
 
     /// The number of the commits that `tip` has, that `base` does not have, and that a remote branch has.
     #[must_use]
-    pub fn pushed_count(&self, tip: Oid, base: Oid) -> usize {
+    pub fn pushed_count(
+        &self,
+        tip: Oid,
+        base: Oid,
+    ) -> usize {
         let remotes = self
             .items
             .iter()
@@ -302,7 +322,10 @@ impl RepoSnapshot {
     }
 
     /// The commits that the `tips` have, and the tips.
-    fn ancestors(&self, tips: impl IntoIterator<Item = Oid>) -> HashSet<Oid> {
+    fn ancestors(
+        &self,
+        tips: impl IntoIterator<Item = Oid>,
+    ) -> HashSet<Oid> {
         let mut found: HashSet<Oid> = tips.into_iter().collect();
         // The children are before their parents
         for commit in &self.commits {
@@ -326,7 +349,10 @@ impl ShortId {
 }
 
 impl Display for ShortId {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return f.pad(&self.0);
     }
 }
@@ -380,10 +406,7 @@ impl WorktreeInfo {
     /// The branch that the worktree keeps: the one of its HEAD, or the one of its rebase.
     #[must_use]
     pub fn held_branch(&self) -> Option<&BranchName> {
-        let rebased = self
-            .progress
-            .as_ref()
-            .and_then(|found| return found.branch.as_ref());
+        let rebased = self.progress.as_ref().and_then(|found| return found.branch.as_ref());
         return self.branch.as_ref().or(rebased);
     }
 }
@@ -443,11 +466,12 @@ pub(crate) fn head_branch(head: &Reference<'_>) -> Option<BranchName> {
 ///
 /// # Errors
 /// When `project` is not in a repository, or when the repository cannot be read.
-pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, LoadError> {
+pub fn load(
+    project: &ProjectPath,
+    max_commits: usize,
+) -> Result<RepoSnapshot, LoadError> {
     let repo = open_main(project).or_error()?;
-    let mut worktrees = collect_worktrees(&repo)
-        .map_err(LoadError::ReadWorktrees)
-        .or_error()?;
+    let mut worktrees = collect_worktrees(&repo).map_err(LoadError::ReadWorktrees).or_error()?;
     set_versus_main(&repo, &mut worktrees);
     let root = match worktrees.first() {
         None => return Err(LoadError::NoMainWorktree),
@@ -457,9 +481,7 @@ pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, L
         || return root.to_string(),
         |folder| return folder.to_string_lossy().into_owned(),
     );
-    let refs = collect_refs(&repo)
-        .map_err(LoadError::ReadRefs)
-        .or_error()?;
+    let refs = collect_refs(&repo).map_err(LoadError::ReadRefs).or_error()?;
     let tips: Vec<Oid> = refs
         .branches
         .iter()
@@ -488,10 +510,7 @@ pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, L
 
     set_worktrees(&mut commits, &index, &worktrees);
     let changed = changed_worktrees(&worktrees);
-    let heads_of_changes: Vec<Oid> = changed
-        .iter()
-        .map(|worktree| return worktree.head)
-        .collect();
+    let heads_of_changes: Vec<Oid> = changed.iter().map(|worktree| return worktree.head).collect();
     let main = first_parents(&commits, &index, main_tip);
     let owners = owners(&commits, &index, &items, &main);
     for (commit, owner) in commits.iter_mut().zip(owners) {
@@ -519,10 +538,7 @@ pub fn load(project: &ProjectPath, max_commits: usize) -> Result<RepoSnapshot, L
         .collect();
 
     let settings = settings::read(&repo);
-    let with_commits = commits
-        .iter()
-        .filter_map(|commit| return commit.owner)
-        .collect();
+    let with_commits = commits.iter().filter_map(|commit| return commit.owner).collect();
 
     return Ok(RepoSnapshot {
         colors: colors::assign(&items, &with_commits, &settings),
@@ -567,9 +583,7 @@ pub(crate) fn open(worktree: &WorktreePath) -> Result<Repository, OpenError> {
 
 /// Opens the main repository, also if `project` is a linked worktree.
 pub(crate) fn open_main(project: &ProjectPath) -> Result<Repository, OpenError> {
-    let repo = Repository::discover(project.as_path())
-        .map_err(OpenError)
-        .or_error()?;
+    let repo = Repository::discover(project.as_path()).map_err(OpenError).or_error()?;
     if repo.is_worktree() {
         return Repository::open(repo.commondir()).map_err(OpenError);
     }
@@ -641,7 +655,10 @@ fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
 
 /// The selectable items: the local and the remote branches, and the worktrees without a branch.
 /// A local branch that a worktree has is a worktree item.
-fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item> {
+fn collect_items(
+    branches: Vec<Branch>,
+    worktrees: &[WorktreeInfo],
+) -> Vec<Item> {
     let mut items: Vec<Item> = branches
         .into_iter()
         .map(|branch| {
@@ -650,8 +667,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
                     .iter()
                     .position(|worktree| {
                         return worktree.head.is_some()
-                            && worktree.held_branch().map(BranchName::as_str)
-                                == Some(branch.full.short());
+                            && worktree.held_branch().map(BranchName::as_str) == Some(branch.full.short());
                     })
                     .map(WorktreeIndex::new),
                 RefKind::RemoteBranch | RefKind::Tag => None,
@@ -675,9 +691,7 @@ fn collect_items(branches: Vec<Branch>, worktrees: &[WorktreeInfo]) -> Vec<Item>
     // The worktrees without a branch (detached HEAD)
     for (position, worktree) in worktrees.iter().enumerate() {
         let position = WorktreeIndex::new(position);
-        let has_item = items
-            .iter()
-            .any(|item| return item.worktree == Some(position));
+        let has_item = items.iter().any(|item| return item.worktree == Some(position));
         match (has_item, worktree.head) {
             (false, Some(tip)) => {
                 items.push(Item {
@@ -721,10 +735,7 @@ fn collect_refs(repo: &Repository) -> Result<Refs, git2::Error> {
                 tip,
             });
         }
-        labels
-            .entry(tip)
-            .or_default()
-            .push(RefLabel { kind, name: full });
+        labels.entry(tip).or_default().push(RefLabel { kind, name: full });
     }
     return Ok(Refs { branches, labels });
 }
@@ -765,11 +776,12 @@ fn collect_worktrees(main: &Repository) -> Result<Vec<WorktreeInfo>, git2::Error
 }
 
 /// The distance of a local branch to its upstream, when the upstream branch exists.
-fn divergence(repo: &Repository, name: &BranchName, tip: Oid) -> Option<Divergence> {
-    let branch = repo
-        .find_branch(name.as_str(), BranchType::Local)
-        .ok()
-        .or_none()?;
+fn divergence(
+    repo: &Repository,
+    name: &BranchName,
+    tip: Oid,
+) -> Option<Divergence> {
+    let branch = repo.find_branch(name.as_str(), BranchType::Local).ok().or_none()?;
     let upstream = branch.upstream().ok().or_none()?;
     let target = upstream.get().target().or_none()?;
     let (ahead, behind) = repo.graph_ahead_behind(tip, target).ok().or_none()?;
@@ -815,7 +827,10 @@ fn head_info(repo: &Repository) -> HeadInfo {
 
 /// The tip of the main branch: the default branch of `origin` (`origin_head` is its full name), else
 /// `main`, else `master`. The local branch comes before the branch of `origin`.
-fn main_tip(branches: &[Branch], origin_head: Option<&str>) -> Option<Oid> {
+fn main_tip(
+    branches: &[Branch],
+    origin_head: Option<&str>,
+) -> Option<Oid> {
     let default = origin_head.and_then(|full| return full.strip_prefix(ORIGIN_PREFIX));
     let names = default.into_iter().chain(MAIN_NAMES);
     let fulls = names.flat_map(|name| {
@@ -853,13 +868,14 @@ where
             .filter(|oid| return !main.contains(oid))
             .and_then(|oid| return index.get(&oid).copied())
         {
-            let closer = distances
-                .get(row.get())
-                .is_some_and(|&known| return distance < known);
+            let closer = distances.get(row.get()).is_some_and(|&known| return distance < known);
             if !closer {
                 break;
             }
-            match (owners.get_mut(row.get()), distances.get_mut(row.get())) {
+            match (
+                owners.get_mut(row.get()),
+                distances.get_mut(row.get()),
+            ) {
                 (Some(owner), Some(known)) => {
                     *owner = Some(ItemIndex::new(position));
                     *known = distance;
@@ -887,7 +903,10 @@ fn ref_kind(full: &RefName) -> Option<RefKind> {
 }
 
 /// Gives each local branch its distance to its upstream.
-fn set_divergences(repo: &Repository, items: &mut [Item]) {
+fn set_divergences(
+    repo: &Repository,
+    items: &mut [Item],
+) {
     for item in items {
         let branch = match item.local_branch() {
             None => continue,
@@ -902,7 +921,10 @@ fn set_divergences(repo: &Repository, items: &mut [Item]) {
 }
 
 /// Gives each linked worktree its distance to the main worktree.
-fn set_versus_main(repo: &Repository, worktrees: &mut [WorktreeInfo]) {
+fn set_versus_main(
+    repo: &Repository,
+    worktrees: &mut [WorktreeInfo],
+) {
     let main_head = worktrees.first().and_then(|main| return main.head);
     for worktree in worktrees.iter_mut().skip(1) {
         worktree.versus_main = worktree
@@ -919,10 +941,7 @@ fn set_worktrees(
     index: &HashMap<Oid, CommitIndex>,
     worktrees: &[WorktreeInfo],
 ) {
-    let heads: Vec<Option<Oid>> = worktrees
-        .iter()
-        .map(|worktree| return worktree.head)
-        .collect();
+    let heads: Vec<Option<Oid>> = worktrees.iter().map(|worktree| return worktree.head).collect();
     let masks = reach_masks(commits, index, &heads);
     for (commit, mask) in commits.iter_mut().zip(masks) {
         commit.wt_mask = mask;
@@ -948,9 +967,7 @@ fn walk(
     max_commits: usize,
 ) -> Result<History, git2::Error> {
     let mut revwalk = repo.revwalk().or_error()?;
-    revwalk
-        .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
-        .or_error()?;
+    revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).or_error()?;
     for tip in tips {
         revwalk.push(*tip).or_error()?;
     }
@@ -998,7 +1015,11 @@ fn walk(
 }
 
 /// Reads a linked worktree. `git_folder` is its place in the `.git` folder: it stays when the folder is missing.
-fn worktree_info(name: WorktreeName, worktree: &Worktree, git_folder: &Path) -> WorktreeInfo {
+fn worktree_info(
+    name: WorktreeName,
+    worktree: &Worktree,
+    git_folder: &Path,
+) -> WorktreeInfo {
     let prunable = worktree.validate().is_err();
     let mut info = WorktreeInfo {
         name,
@@ -1006,14 +1027,16 @@ fn worktree_info(name: WorktreeName, worktree: &Worktree, git_folder: &Path) -> 
         branch: None,
         changes: WorktreeStatus::default(),
         head: None,
-        locked: matches!(worktree.is_locked(), Ok(WorktreeLockStatus::Locked(_))),
+        locked: matches!(
+            worktree.is_locked(),
+            Ok(WorktreeLockStatus::Locked(_))
+        ),
         prunable,
         progress: None,
         versus_main: None,
     };
     // Without its folder, libgit2 does not open the worktree itself
-    let opened =
-        Repository::open_from_worktree(worktree).or_else(|_| return Repository::open(git_folder));
+    let opened = Repository::open_from_worktree(worktree).or_else(|_| return Repository::open(git_folder));
     match opened {
         Err(_) => {}
         Ok(repo) => {
@@ -1042,7 +1065,10 @@ mod tests {
     use crate::fixture::ref_name;
     use crate::resolve::Operation;
 
-    fn branch(full: &str, tip: u8) -> Branch {
+    fn branch(
+        full: &str,
+        tip: u8,
+    ) -> Branch {
         let full = ref_name(full);
         return Branch {
             kind: ref_kind(&full).expect("the test gives a branch"),
@@ -1075,7 +1101,10 @@ mod tests {
         );
     }
 
-    fn commit(byte: u8, parents: &[u8]) -> CommitRow {
+    fn commit(
+        byte: u8,
+        parents: &[u8],
+    ) -> CommitRow {
         return CommitRow {
             oid: oid(byte),
             short: short_id(oid(byte)),
@@ -1105,7 +1134,11 @@ mod tests {
         };
         assert_eq!(ids(4, 2), Some(vec![oid(4), oid(2)]));
         assert_eq!(ids(4, 3), None, "not in the line");
-        assert_eq!(ids(4, 1), None, "the first commit has no parent");
+        assert_eq!(
+            ids(4, 1),
+            None,
+            "the first commit has no parent"
+        );
         assert_eq!(ids(5, 3), None, "a merge");
     }
 
@@ -1117,9 +1150,16 @@ mod tests {
                 return line.iter().map(|commit| return commit.oid).collect();
             });
         };
-        assert_eq!(ids(5, 1), Some(vec![oid(5), oid(3), oid(1)]));
+        assert_eq!(
+            ids(5, 1),
+            Some(vec![oid(5), oid(3), oid(1)])
+        );
         assert_eq!(ids(4, 4), Some(vec![oid(4)]));
-        assert_eq!(ids(5, 2), None, "the second parent of the merge");
+        assert_eq!(
+            ids(5, 2),
+            None,
+            "the second parent of the merge"
+        );
     }
 
     #[test]
@@ -1137,7 +1177,10 @@ mod tests {
             .map(|(row, row_commit)| return (row_commit.oid, CommitIndex::new(row)))
             .collect();
         let chain = first_parents(&commits, &index, Some(oid(1)));
-        assert_eq!(chain, HashSet::from([oid(1), oid(2), oid(4)]));
+        assert_eq!(
+            chain,
+            HashSet::from([oid(1), oid(2), oid(4)])
+        );
         assert!(first_parents(&commits, &index, None).is_empty());
         assert!(
             first_parents(&commits, &index, Some(oid(9))).is_empty(),
@@ -1155,9 +1198,21 @@ mod tests {
             commit(1, &[]),
         ];
         let items = [
-            ("refs/heads/one", ItemKind::LocalBranch, 4),
-            ("refs/heads/two", ItemKind::LocalBranch, 5),
-            ("refs/remotes/origin/two", ItemKind::RemoteBranch, 3),
+            (
+                "refs/heads/one",
+                ItemKind::LocalBranch,
+                4,
+            ),
+            (
+                "refs/heads/two",
+                ItemKind::LocalBranch,
+                5,
+            ),
+            (
+                "refs/remotes/origin/two",
+                ItemKind::RemoteBranch,
+                3,
+            ),
         ]
         .map(|(key, kind, tip)| {
             return Item {
@@ -1205,7 +1260,10 @@ mod tests {
         });
         assert!(worktree.has_row());
         worktree.prunable = true;
-        assert!(!worktree.has_row(), "nothing can continue the revert");
+        assert!(
+            !worktree.has_row(),
+            "nothing can continue the revert"
+        );
     }
     #[test]
     fn items_are_sorted_and_a_checked_out_branch_is_a_worktree() {
@@ -1221,14 +1279,28 @@ mod tests {
         let items = collect_items(branches, &worktrees);
         let got: Vec<_> = items
             .iter()
-            .map(|item| return (item.name.as_str(), item.kind, item.worktree))
+            .map(|item| {
+                return (
+                    item.name.as_str(),
+                    item.kind,
+                    item.worktree,
+                );
+            })
             .collect();
         assert_eq!(
             got,
             [
                 ("Fix", ItemKind::LocalBranch, None),
-                ("main", ItemKind::Worktree, Some(WorktreeIndex::new(0))),
-                ("origin/main", ItemKind::RemoteBranch, None),
+                (
+                    "main",
+                    ItemKind::Worktree,
+                    Some(WorktreeIndex::new(0))
+                ),
+                (
+                    "origin/main",
+                    ItemKind::RemoteBranch,
+                    None
+                ),
                 (
                     "spike (detached)",
                     ItemKind::Worktree,
@@ -1253,8 +1325,17 @@ mod tests {
                 .collect();
         };
         assert_eq!(names(4), ["refs/heads/one"]);
-        assert_eq!(names(2), ["refs/heads/one", "refs/heads/two"]);
-        assert_eq!(names(3), ["refs/heads/two", "refs/remotes/origin/two"]);
+        assert_eq!(
+            names(2),
+            ["refs/heads/one", "refs/heads/two"]
+        );
+        assert_eq!(
+            names(3),
+            [
+                "refs/heads/two",
+                "refs/remotes/origin/two"
+            ]
+        );
         assert_eq!(names(9), Vec::<&str>::new());
         assert_eq!(snap.pushed_count(oid(4), oid(2)), 0);
         assert_eq!(snap.pushed_count(oid(5), oid(1)), 1);
@@ -1293,19 +1374,22 @@ mod tests {
         commit_at("refs/heads/main", Some(root));
         commit_at("refs/heads/alone", Some(root));
         // libgit2 finds the upstream with the fetch refspec of the remote
-        repo.remote("origin", "https://example.invalid/a.git")
-            .unwrap();
+        repo.remote(
+            "origin",
+            "https://example.invalid/a.git",
+        )
+        .unwrap();
         let mut config = repo.config().unwrap();
         config.set_str("branch.main.remote", "origin").unwrap();
-        config
-            .set_str("branch.main.merge", "refs/heads/main")
-            .unwrap();
+        config.set_str("branch.main.merge", "refs/heads/main").unwrap();
         config.set_str("branch.gone.remote", "origin").unwrap();
-        config
-            .set_str("branch.gone.merge", "refs/heads/gone")
-            .unwrap();
-        repo.branch("gone", &repo.find_commit(root).unwrap(), false)
-            .unwrap();
+        config.set_str("branch.gone.merge", "refs/heads/gone").unwrap();
+        repo.branch(
+            "gone",
+            &repo.find_commit(root).unwrap(),
+            false,
+        )
+        .unwrap();
         let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
         let of = |name: &str| {
             return snap
@@ -1314,14 +1398,19 @@ mod tests {
                 .find(|item| return item.name == name)
                 .map(|item| return item.divergence);
         };
-        let main = Divergence {
-            ahead: 1,
-            behind: 2,
-        };
+        let main = Divergence { ahead: 1, behind: 2 };
         assert_eq!(of("main"), Some(Some(main)));
         assert_eq!(of("alone"), Some(None), "no upstream");
-        assert_eq!(of("gone"), Some(None), "the upstream branch is missing");
-        assert_eq!(of("origin/main"), Some(None), "a remote branch");
+        assert_eq!(
+            of("gone"),
+            Some(None),
+            "the upstream branch is missing"
+        );
+        assert_eq!(
+            of("origin/main"),
+            Some(None),
+            "a remote branch"
+        );
     }
 
     #[test]
@@ -1347,10 +1436,21 @@ mod tests {
                 .unwrap();
         };
         let root = repo
-            .commit(Some("HEAD"), &author, &author, "root", &tree, &[])
+            .commit(
+                Some("HEAD"),
+                &author,
+                &author,
+                "root",
+                &tree,
+                &[],
+            )
             .unwrap();
-        repo.branch("feature", &repo.find_commit(root).unwrap(), false)
-            .unwrap();
+        repo.branch(
+            "feature",
+            &repo.find_commit(root).unwrap(),
+            false,
+        )
+        .unwrap();
         commit_on("refs/heads/feature", root);
         commit_on("HEAD", root);
         let reference = repo.find_reference("refs/heads/feature").unwrap();
@@ -1367,10 +1467,7 @@ mod tests {
             .iter()
             .map(|worktree| return worktree.versus_main)
             .collect();
-        let feature = Divergence {
-            ahead: 1,
-            behind: 1,
-        };
+        let feature = Divergence { ahead: 1, behind: 1 };
         assert_eq!(distances, [None, Some(feature)]);
     }
 
@@ -1383,7 +1480,14 @@ mod tests {
             .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
             .unwrap();
         let root = repo
-            .commit(Some("HEAD"), &author, &author, "root", &tree, &[])
+            .commit(
+                Some("HEAD"),
+                &author,
+                &author,
+                "root",
+                &tree,
+                &[],
+            )
             .unwrap();
         let folder = dir.path().join("linked");
         // The branch of the new worktree has its name
@@ -1392,15 +1496,17 @@ mod tests {
         let snap = load(&ProjectPath::new(dir.path()), 10).unwrap();
         let missing = &snap.worktrees[1];
         assert!(missing.prunable);
-        assert_eq!(missing.branch, Some(branch_name("linked")));
+        assert_eq!(
+            missing.branch,
+            Some(branch_name("linked"))
+        );
         assert_eq!(missing.head, Some(root));
         assert!(missing.changes.is_empty());
-        let held = snap
-            .items
-            .iter()
-            .find(|item| return item.name == "linked")
-            .unwrap();
-        assert_eq!(held.worktree, Some(WorktreeIndex::new(1)));
+        let held = snap.items.iter().find(|item| return item.name == "linked").unwrap();
+        assert_eq!(
+            held.worktree,
+            Some(WorktreeIndex::new(1))
+        );
     }
 
     #[test]
@@ -1419,15 +1525,27 @@ mod tests {
                 .collect();
             let parents: Vec<_> = parents.iter().collect();
             return repo
-                .commit(Some(reference), &author, &author, "test", &tree, &parents)
+                .commit(
+                    Some(reference),
+                    &author,
+                    &author,
+                    "test",
+                    &tree,
+                    &parents,
+                )
                 .unwrap();
         };
         let root = commit_at("refs/heads/trunk", 100, &[]);
         let trunk = commit_at("refs/heads/trunk", 200, &[root]);
         // The branch is newer than the main branch: without the main lane, it takes lane 0
         let feature = commit_at("refs/heads/feature", 300, &[root]);
-        repo.reference("refs/remotes/origin/trunk", trunk, false, "test")
-            .unwrap();
+        repo.reference(
+            "refs/remotes/origin/trunk",
+            trunk,
+            false,
+            "test",
+        )
+        .unwrap();
         repo.reference_symbolic(
             "refs/remotes/origin/HEAD",
             "refs/remotes/origin/trunk",
@@ -1457,13 +1575,23 @@ mod tests {
             .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
             .unwrap();
         let head = repo
-            .commit(Some("HEAD"), &author, &author, "test", &tree, &[])
+            .commit(
+                Some("HEAD"),
+                &author,
+                &author,
+                "test",
+                &tree,
+                &[],
+            )
             .unwrap();
         let linked = dir.path().join(".git/linked");
         repo.worktree("linked", &linked, None).unwrap();
         let clean = load(&ProjectPath::new(dir.path()), 10).unwrap();
         assert_eq!(
-            (clean.uncommitted.len(), clean.graph_row(head)),
+            (
+                clean.uncommitted.len(),
+                clean.graph_row(head)
+            ),
             (0, Some(RowIndex::new(0)))
         );
         // The files of a linked worktree are not the ones of the main worktree
@@ -1476,7 +1604,10 @@ mod tests {
                 worktree: WorktreeIndex::new(1)
             }]
         );
-        assert_eq!(changed.graph_row(head), Some(RowIndex::new(1)));
+        assert_eq!(
+            changed.graph_row(head),
+            Some(RowIndex::new(1))
+        );
         assert_eq!(changed.graph.rows.len(), 2);
     }
 
@@ -1499,7 +1630,10 @@ mod tests {
             Some(oid(2)),
             "main before master"
         );
-        assert_eq!(main_tip(&branches[..1], None), Some(oid(1)));
+        assert_eq!(
+            main_tip(&branches[..1], None),
+            Some(oid(1))
+        );
         assert_eq!(main_tip(&branches[2..], None), None);
     }
 
@@ -1540,15 +1674,29 @@ mod tests {
                 worktree: None,
             };
         };
-        let items = [tip("feat-b", 1), tip("feat-a", 3), tip("main", 4)];
+        let items = [
+            tip("feat-b", 1),
+            tip("feat-a", 3),
+            tip("main", 4),
+        ];
         let main = HashSet::from([oid(4), oid(5)]);
         let found = owners(&commits, &index, &items, &main);
         let [first, second] = [0, 1].map(|item| return Some(ItemIndex::new(item)));
-        assert_eq!(found, [first, first, second, None, None]);
+        assert_eq!(
+            found,
+            [first, first, second, None, None]
+        );
         // The order of the items does not change the result
-        let reversed = [tip("feat-a", 3), tip("feat-b", 1), tip("main", 4)];
+        let reversed = [
+            tip("feat-a", 3),
+            tip("feat-b", 1),
+            tip("main", 4),
+        ];
         let reversed_owners = owners(&commits, &index, &reversed, &main);
-        assert_eq!(reversed_owners, [second, second, first, None, None]);
+        assert_eq!(
+            reversed_owners,
+            [second, second, first, None, None]
+        );
     }
 
     #[test]
@@ -1565,24 +1713,42 @@ mod tests {
             .enumerate()
             .map(|(row, commit)| return (commit.oid, CommitIndex::new(row)))
             .collect();
-        let masks = reach_masks(&commits, &index, &[Some(oid(3)), Some(oid(4)), None]);
+        let masks = reach_masks(
+            &commits,
+            &index,
+            &[Some(oid(3)), Some(oid(4)), None],
+        );
         assert_eq!(masks, [0b10, 0b01, 0b11, 0b11]);
     }
 
     #[test]
     fn ref_kind_keeps_only_the_branches_and_the_tags() {
         for (full, kind) in [
-            ("refs/heads/main", Some(RefKind::LocalBranch)),
+            (
+                "refs/heads/main",
+                Some(RefKind::LocalBranch),
+            ),
             ("refs/remotes/origin/HEAD", None),
-            ("refs/remotes/origin/main", Some(RefKind::RemoteBranch)),
+            (
+                "refs/remotes/origin/main",
+                Some(RefKind::RemoteBranch),
+            ),
             ("refs/stash", None),
             ("refs/tags/v1", Some(RefKind::Tag)),
         ] {
-            assert_eq!(ref_kind(&ref_name(full)), kind, "{full}");
+            assert_eq!(
+                ref_kind(&ref_name(full)),
+                kind,
+                "{full}"
+            );
         }
     }
 
-    fn worktree(name: &str, branch: Option<&str>, head: Option<u8>) -> WorktreeInfo {
+    fn worktree(
+        name: &str,
+        branch: Option<&str>,
+        head: Option<u8>,
+    ) -> WorktreeInfo {
         return WorktreeInfo {
             name: WorktreeName::new(name.to_owned()),
             path: WorktreePath::new(format!("/wt/{name}")),
