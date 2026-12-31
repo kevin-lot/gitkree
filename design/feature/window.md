@@ -57,9 +57,12 @@ The gear opens the options.
 |---|---|
 | Theme | Auto (the default), Light, Dark |
 | Contrast | Normal (the default), High |
+| Text | Sharp (the default), Smooth |
 
 - Auto follows a change of the system at once. When the system gives no theme, Auto is dark.
-- A click on a choice shows the theme at once. "Save" keeps it. "Cancel" and Esc bring the old theme back.
+- Sharp puts the lines of the letters on the pixels. Smooth keeps the shape of the font: on a screen with few pixels,
+  Sharp makes the letters higher.
+- A click on a choice shows it at once. "Save" keeps it. "Cancel" and Esc bring the old look back.
 
 ### Commits
 The options have the largest number of commits that each project loads. Each choice shows the memory and the time of a

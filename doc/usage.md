@@ -14,7 +14,8 @@ Click "Folders…", or drag a folder into the window, to choose the folders that
 each repository that is directly in one of them: for `~/dev/my-repo`, add `~/dev`. A new repository shows when you come
 back to the window.
 
-The gear opens the options: the theme, the number of commits to load, and the folder of the new worktrees.
+The gear opens the options: the theme, the look of the text, the number of commits to load, and the folder of
+the new worktrees.
 
 The menu changes the size of all the window, with Ctrl+Plus, Ctrl+Minus and Ctrl+0, and quits the app, with Ctrl+Q
 (Cmd on macOS). On Linux, the button with three lines at the bottom of the sidebar opens it. On macOS, it is in the menu

@@ -303,7 +303,7 @@ impl GitkreeApp {
         if saved.options.theme.follows_system() {
             system_theme.wait();
         }
-        theme::choose(&cc.egui_ctx, saved.options.theme);
+        theme::choose(&cc.egui_ctx, saved.options.look());
         let worker = Worker::spawn(
             cc.egui_ctx.clone(),
             saved.options.history.commits(),
@@ -3055,11 +3055,11 @@ impl eframe::App for GitkreeApp {
         drag::ghost(ui.ctx());
 
         self.show_dialog(ui.ctx());
-        // The open dialog shows the theme before the user saves it
-        let shown = self.dialog.as_ref().and_then(Dialog::theme);
+        // The open dialog shows the look before the user saves it
+        let shown = self.dialog.as_ref().and_then(Dialog::look);
         theme::choose(
             ui.ctx(),
-            shown.unwrap_or(self.saved.options.theme),
+            shown.unwrap_or_else(|| return self.saved.options.look()),
         );
         self.is_typing = ui.ctx().egui_wants_keyboard_input() && !Search::has_focus(ui.ctx());
         match self.notifications.show(ui.ctx(), footer_h) {

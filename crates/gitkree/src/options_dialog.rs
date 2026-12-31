@@ -16,6 +16,8 @@ use crate::history_limit::HistoryLimit;
 use crate::name_field::NameField;
 use crate::theme;
 use crate::theme::Choice;
+use crate::theme::Look;
+use crate::theme::TextEdges;
 use crate::window;
 use crate::window::Answer;
 use crate::window::Body;
@@ -69,18 +71,37 @@ const MODES: [ListChoice<ThemePreference>; 3] = [
     },
 ];
 const PATTERN_FONT: f32 = 11.0;
+/// How the letters are drawn, the default first.
+const TEXTS: [ListChoice<TextEdges>; 2] = [
+    ListChoice {
+        text: "Sharp",
+        value: TextEdges::Sharp,
+    },
+    ListChoice {
+        text: "Smooth",
+        value: TextEdges::Smooth,
+    },
+];
 
 /// The choices of the user for all the projects. eframe saves them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Options {
     pub history: HistoryLimit,
+    pub text: TextEdges,
     pub theme: Choice,
     /// The pattern of the folder of the new worktrees. None gives the pattern by default.
     pub worktrees: Option<String>,
 }
 
 impl Options {
+    pub(crate) const fn look(&self) -> Look {
+        return Look {
+            text: self.text,
+            theme: self.theme,
+        };
+    }
+
     /// The pattern of the folder of the new worktrees. A saved one that is not correct is not used.
     pub(crate) fn worktrees_pattern(&self) -> WorktreePattern {
         return self
@@ -93,16 +114,21 @@ impl Options {
 
 pub(crate) struct OptionsDialog {
     history: HistoryLimit,
-    theme: Choice,
+    look: Look,
     /// The pattern of the folder of the new worktrees. Empty: the one by default.
     worktrees: NameField,
 }
 
 impl OptionsDialog {
+    /// The look that the user tries.
+    pub(crate) const fn look(&self) -> Look {
+        return self.look;
+    }
+
     pub(crate) fn new(options: &Options) -> Self {
         return Self {
             history: options.history,
-            theme: options.theme,
+            look: options.look(),
             worktrees: NameField::new(
                 options.worktrees.clone().unwrap_or_else(|| {
                     return worktree_pattern::DEFAULT.to_owned();
@@ -111,16 +137,12 @@ impl OptionsDialog {
         };
     }
 
-    /// The theme that the user tries.
-    pub(crate) const fn theme(&self) -> Choice {
-        return self.theme;
-    }
-
     fn options(&self) -> Options {
         let pattern = self.pattern();
         return Options {
             history: self.history,
-            theme: self.theme,
+            text: self.look.text,
+            theme: self.look.theme,
             worktrees: (pattern != worktree_pattern::DEFAULT).then(|| return pattern.to_owned()),
         };
     }
@@ -148,8 +170,8 @@ impl Content for OptionsDialog {
         &mut self,
         ui: &mut egui::Ui,
     ) -> Body {
-        let mut mode = self.theme.mode();
-        let mut has_contrast = self.theme.has_contrast();
+        let mut mode = self.look.theme.mode();
+        let mut has_contrast = self.look.theme.has_contrast();
         let is_mode_clicked = choice_line(ui, "Theme", &MODES, &mut mode);
         let is_contrast_clicked = choice_line(
             ui,
@@ -157,7 +179,8 @@ impl Content for OptionsDialog {
             &CONTRASTS,
             &mut has_contrast,
         );
-        self.theme = Choice::new(mode, has_contrast);
+        self.look.theme = Choice::new(mode, has_contrast);
+        let is_text_clicked = choice_line(ui, "Text", &TEXTS, &mut self.look.text);
         theme::separator(ui);
         let is_limit_clicked = choice_line(
             ui,
@@ -169,7 +192,7 @@ impl Content for OptionsDialog {
         theme::separator(ui);
         let id = egui::Id::unique("worktrees pattern");
         let is_inserted = pattern_line(ui, id, self.worktrees.text_mut());
-        if is_mode_clicked || is_contrast_clicked || is_limit_clicked || is_inserted {
+        if is_mode_clicked || is_contrast_clicked || is_text_clicked || is_limit_clicked || is_inserted {
             self.worktrees.focus();
         }
         let field = self.worktrees.show_with(ui, |edit| {
@@ -294,14 +317,14 @@ mod tests {
     use crate::window::Window;
 
     #[test]
-    fn enter_saves_after_a_click_on_a_theme_and_on_a_contrast() {
+    fn enter_saves_after_a_click_on_each_choice_of_the_look() {
         let opened = Window::new(OptionsDialog::new(&Options::default()));
         let mut window = show(WINDOW, opened, |ui, shown| {
             return shown.show(ui.ctx());
         });
         window.click_text("Auto");
         window.click_text("Light");
-        let theme = window.state().data.content().theme();
+        let theme = window.state().data.content().look().theme;
         assert_eq!(
             theme,
             Choice::Light,
@@ -309,9 +332,12 @@ mod tests {
         );
         window.click_text("Normal");
         window.click_text("High");
+        window.click_text("Sharp");
+        window.click_text("Smooth");
         window.press(Key::Enter);
         let saved = Options {
             history: HistoryLimit::default(),
+            text: TextEdges::Smooth,
             theme: Choice::LightContrast,
             worktrees: None,
         };
@@ -367,15 +393,22 @@ mod tests {
     }
 
     #[test]
-    fn options_have_the_theme_that_the_dialog_shows() {
-        let mut shown = OptionsDialog::new(&Options {
-            history: HistoryLimit::default(),
+    fn options_have_the_look_that_the_dialog_shows() {
+        let saved = Look {
+            text: TextEdges::Smooth,
             theme: Choice::Dark,
-            worktrees: None,
+        };
+        let mut shown = OptionsDialog::new(&Options {
+            text: saved.text,
+            theme: saved.theme,
+            ..Options::default()
         });
-        assert_eq!(shown.theme(), Choice::Dark);
-        shown.theme = Choice::Light;
-        assert_eq!(shown.options().theme, Choice::Light);
+        assert_eq!(shown.look(), saved);
+        shown.look = Look {
+            text: TextEdges::Sharp,
+            theme: Choice::Light,
+        };
+        assert_eq!(shown.options().look(), shown.look);
     }
 
     #[test]
@@ -413,9 +446,8 @@ mod tests {
     #[test]
     fn worktrees_pattern_ignores_a_folder_without_a_branch() {
         let options = Options {
-            history: HistoryLimit::default(),
-            theme: Choice::default(),
             worktrees: Some("/trees".to_owned()),
+            ..Options::default()
         };
         assert_eq!(
             options.worktrees_pattern(),
