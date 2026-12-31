@@ -114,6 +114,8 @@ const LIGHT_CONTRAST: Grays = Grays {
 };
 /// The background of a row of a menu goes out of the row: less space to the side of the menu, and between two rows.
 const MENU_ROW_OUT: f32 = TINY / 2.0;
+/// Around a text of a menu: with the part of the background that goes out of the row, it is [`SMALL`].
+const MENU_TEXT_MARGIN: Margin = Margin::symmetric(6, 0);
 const MODAL_MARGIN: Margin = Margin::same(24);
 const REGULAR: &str = "inter";
 const STRONG: &str = "inter-strong";
@@ -233,8 +235,7 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
 
 /// Gives the rows of a menu the same corners as the menu, and their margins. Each submenu needs it.
 pub(crate) fn menu_rows(ui: &mut egui::Ui) {
-    // With the part that goes out of the row, the text has `SMALL` on its sides
-    ui.spacing_mut().button_padding.x = SMALL - MENU_ROW_OUT;
+    ui.spacing_mut().button_padding.x = MENU_TEXT_MARGIN.leftf();
     let widgets = &mut ui.visuals_mut().widgets;
     for widget in [
         &mut widgets.inactive,
@@ -245,6 +246,13 @@ pub(crate) fn menu_rows(ui: &mut egui::Ui) {
         widget.corner_radius = RADIUS_MENU;
         widget.expansion = MENU_ROW_OUT;
     }
+}
+
+/// A text of a menu that is not a button. It starts over the texts of the rows.
+pub(crate) fn menu_text(ui: &mut egui::Ui, text: RichText) {
+    egui::Frame::new()
+        .inner_margin(MENU_TEXT_MARGIN)
+        .show(ui, |inside| return inside.label(text.weak()));
 }
 
 /// A dialog over the window, with space around its content.
@@ -515,9 +523,11 @@ pub(crate) mod tests {
     fn menu_rows_have_more_space_around_the_text_than_around_the_background() {
         let mut window = paint(WINDOW, (), |ui, ()| {
             menu_rows(ui);
+            menu_text(ui, RichText::new("Zoom"));
             let _row = ui.button("Zoom in");
         });
         let text = window.rect("Zoom in");
+        assert!((window.rect("Zoom").left() - text.left()).abs() < 1.0);
         window.move_to(text.center());
         let hovered = window
             .ctx

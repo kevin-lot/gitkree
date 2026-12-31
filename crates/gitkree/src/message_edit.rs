@@ -233,7 +233,6 @@ fn branch_choice(
         .truncate();
     let (shown, list) = MenuButton::from_button(button).ui(ui, |menu| {
         theme::menu_rows(menu);
-        menu.spacing_mut().button_padding.x = theme::SMALL;
         let mut chosen = None;
         for target in targets {
             let is_current = target.branch == current.branch;
