@@ -37,8 +37,8 @@ use crate::paths::WorktreePath;
 use crate::rebase;
 use crate::stage;
 
-/// The config of an apply: the lines and the renames as libgit2, which looks for the conflicts. `stash.index` would take
-/// the staged files out of the index after a failure.
+/// The config of an apply: the lines and the renames as libgit2, which looks for the conflicts. `stash.index` would
+/// take the staged files out of the index after a failure.
 const APPLY_CONFIG: [&str; 8] = [
     "-c",
     "diff.algorithm=myers",
@@ -137,9 +137,12 @@ struct Title {
     name: String,
 }
 
-/// Applies a stash that has a conflict: `git` puts its marks in the files. The worktree must have no change, so that the
-/// user can put it back.
-pub(crate) fn apply_anyway(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+/// Applies a stash that has a conflict: `git` puts its marks in the files. The worktree must have no change, so that
+/// the user can put it back.
+pub(crate) fn apply_anyway(
+    worktree: &WorktreePath,
+    stash: Oid,
+) -> Result<(), Refusal> {
     let repo = git::open(worktree).or_error()?;
     refuse_operation(&repo).or_error()?;
     if !changes::uncommitted_files(worktree).or_error()?.is_empty() {
@@ -165,14 +168,14 @@ pub(crate) fn list(repo: &Repository) -> Result<Vec<Stash>, git2::Error> {
         return Ok(Vec::new());
     }
     let log = repo.reflog(STASH).or_error()?;
-    return Ok(log
-        .iter()
-        .filter_map(|entry| return read(repo, &entry))
-        .collect());
+    return Ok(log.iter().filter_map(|entry| return read(repo, &entry)).collect());
 }
 
 /// The place of a stash in the list: the number of `stash@{2}`.
-pub(crate) fn position(repo: &Repository, stash: Oid) -> Result<Option<usize>, git2::Error> {
+pub(crate) fn position(
+    repo: &Repository,
+    stash: Oid,
+) -> Result<Option<usize>, git2::Error> {
     if repo.find_reference(STASH).is_err() {
         return Ok(None);
     }
@@ -181,15 +184,15 @@ pub(crate) fn position(repo: &Repository, stash: Oid) -> Result<Option<usize>, g
 }
 
 /// Deletes the new files that an apply of the stash gave and that `git` does not track. A file that changed stays.
-pub(crate) fn remove_untracked(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+pub(crate) fn remove_untracked(
+    worktree: &WorktreePath,
+    stash: Oid,
+) -> Result<(), Refusal> {
     let repo = git::open(worktree).or_error()?;
     let commit = repo.find_commit(stash).map_err(Refusal::Git).or_error()?;
     for path in untracked(&commit).map_err(Refusal::Git).or_error()? {
         let file = worktree.as_path().join(path.as_path());
-        if is_same(&commit, &path, &file)
-            .map_err(Refusal::Git)
-            .or_error()?
-        {
+        if is_same(&commit, &path, &file).map_err(Refusal::Git).or_error()? {
             fs::remove_file(file).map_err(Refusal::Remove).or_error()?;
         }
     }
@@ -200,7 +203,10 @@ pub(crate) fn remove_untracked(worktree: &WorktreePath, stash: Oid) -> Result<()
 ///
 /// # Errors
 /// When the action could lose a change of the user. Nothing changes then.
-pub fn run(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
+pub fn run(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<(), Refusal> {
     match order {
         Order::Apply(worktree, stash) => return apply(worktree, stash.oid),
         Order::Create(worktree, message) => return create(worktree, message),
@@ -212,7 +218,10 @@ pub fn run(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When a file has a conflict, or when the stash would write over a change that is not staged. Nothing changes then.
-fn apply(worktree: &WorktreePath, stash: Oid) -> Result<(), Refusal> {
+fn apply(
+    worktree: &WorktreePath,
+    stash: Oid,
+) -> Result<(), Refusal> {
     let repo = git::open(worktree).or_error()?;
     refuse_operation(&repo).or_error()?;
     let commit = repo.find_commit(stash).map_err(Refusal::Git).or_error()?;
@@ -234,13 +243,20 @@ fn conflicts(index: &Index) -> Result<Vec<RepoFilePath>, Refusal> {
     return rebase::conflicts(index).map_err(Refusal::Git);
 }
 
-fn contents(repo: &Repository, stash: &Commit<'_>) -> Result<Contents, git2::Error> {
+fn contents(
+    repo: &Repository,
+    stash: &Commit<'_>,
+) -> Result<Contents, git2::Error> {
     let base = stash.parent(0).or_error()?.tree().or_error()?;
     let tree = stash.tree().or_error()?;
     let mut options = DiffOptions::new();
     options.include_typechange(true);
     let diff = repo
-        .diff_tree_to_tree(Some(&base), Some(&tree), Some(&mut options))
+        .diff_tree_to_tree(
+            Some(&base),
+            Some(&tree),
+            Some(&mut options),
+        )
         .or_error()?;
     let mut found = Contents {
         added: Vec::new(),
@@ -264,7 +280,10 @@ fn contents(repo: &Repository, stash: &Commit<'_>) -> Result<Contents, git2::Err
 ///
 /// # Errors
 /// When no file is staged, or when a staged file has other changes too. Nothing changes then.
-fn create(worktree: &WorktreePath, message: &str) -> Result<(), Refusal> {
+fn create(
+    worktree: &WorktreePath,
+    message: &str,
+) -> Result<(), Refusal> {
     let mut repo = git::open(worktree).or_error()?;
     // A stash would end the merge
     refuse_operation(&repo).or_error()?;
@@ -285,7 +304,10 @@ fn create(worktree: &WorktreePath, message: &str) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When the repository does not have it any more.
-fn drop_entry(project: &ProjectPath, stash: Oid) -> Result<(), Refusal> {
+fn drop_entry(
+    project: &ProjectPath,
+    stash: Oid,
+) -> Result<(), Refusal> {
     let mut repo = git::open_main(project).or_error()?;
     match position(&repo, stash).map_err(Refusal::Git).or_error()? {
         None => return Err(Refusal::Gone),
@@ -294,7 +316,10 @@ fn drop_entry(project: &ProjectPath, stash: Oid) -> Result<(), Refusal> {
 }
 
 /// The first lines of the messages of `git`.
-fn first_lines(messages: &str, default: &str) -> String {
+fn first_lines(
+    messages: &str,
+    default: &str,
+) -> String {
     let lines: Vec<&str> = messages
         .lines()
         .map(str::trim)
@@ -309,7 +334,10 @@ fn first_lines(messages: &str, default: &str) -> String {
 
 /// Forgets the stash of a `git stash push` that failed. `git` saves the stash before it changes the files: they are
 /// still there, and the stash is only a copy of the index.
-fn forget_copy(repo: &mut Repository, before: Option<Oid>) -> Result<(), git2::Error> {
+fn forget_copy(
+    repo: &mut Repository,
+    before: Option<Oid>,
+) -> Result<(), git2::Error> {
     let last = match repo.refname_to_id(STASH) {
         Err(_) => return Ok(()),
         Ok(last) if before == Some(last) => return Ok(()),
@@ -337,11 +365,12 @@ fn in_the_way_of(
 }
 
 /// Tells if the file on the disk is the one that `git` did not track in the stash. A link is never the same.
-fn is_same(stash: &Commit<'_>, path: &RepoFilePath, file: &Path) -> Result<bool, git2::Error> {
-    if !file
-        .symlink_metadata()
-        .is_ok_and(|data| return data.is_file())
-    {
+fn is_same(
+    stash: &Commit<'_>,
+    path: &RepoFilePath,
+    file: &Path,
+) -> Result<bool, git2::Error> {
+    if !file.symlink_metadata().is_ok_and(|data| return data.is_file()) {
         return Ok(false);
     }
     let tree = stash.parent(2).or_error()?.tree().or_error()?;
@@ -350,14 +379,26 @@ fn is_same(stash: &Commit<'_>, path: &RepoFilePath, file: &Path) -> Result<bool,
 }
 
 /// The files after the stash, on a tree of the index.
-fn merge(repo: &Repository, stash: &Commit<'_>, staged: Oid) -> Result<Index, git2::Error> {
+fn merge(
+    repo: &Repository,
+    stash: &Commit<'_>,
+    staged: Oid,
+) -> Result<Index, git2::Error> {
     let base = stash.parent(0).or_error()?.tree().or_error()?;
     let ours = repo.find_tree(staged).or_error()?;
-    return repo.merge_trees(&base, &ours, &stash.tree().or_error()?, None);
+    return repo.merge_trees(
+        &base,
+        &ours,
+        &stash.tree().or_error()?,
+        None,
+    );
 }
 
 /// Runs `git stash push`, without a trace of a stash that fails.
-fn push(repo: &mut Repository, message: &str) -> Result<(), Refusal> {
+fn push(
+    repo: &mut Repository,
+    message: &str,
+) -> Result<(), Refusal> {
     let before = repo.refname_to_id(STASH).ok();
     let mut command = command(repo);
     command
@@ -367,7 +408,10 @@ fn push(repo: &mut Repository, message: &str) -> Result<(), Refusal> {
     if !message.is_empty() {
         command.args(["--message", message]);
     }
-    let result = run_git(&mut command, "git stash push failed, without a message");
+    let result = run_git(
+        &mut command,
+        "git stash push failed, without a message",
+    );
     if result.is_err() {
         forget_copy(repo, before).map_err(Refusal::Git).or_error()?;
     }
@@ -375,7 +419,10 @@ fn push(repo: &mut Repository, message: &str) -> Result<(), Refusal> {
 }
 
 /// Reads an entry of the reflog. None when its commit is missing.
-fn read(repo: &Repository, entry: &ReflogEntry<'_>) -> Option<Stash> {
+fn read(
+    repo: &Repository,
+    entry: &ReflogEntry<'_>,
+) -> Option<Stash> {
     let oid = entry.id_new();
     let commit = repo.find_commit(oid).ok().or_none()?;
     let text = String::from_utf8_lossy(entry.message_bytes().unwrap_or_default()).into_owned();
@@ -397,12 +444,16 @@ fn refuse_conflict(
     index: &mut Index,
 ) -> Result<(), Refusal> {
     if index.has_conflicts() {
-        return Err(Refusal::Conflict(conflicts(index).or_error()?));
+        return Err(Refusal::Conflict(
+            conflicts(index).or_error()?,
+        ));
     }
     let ours = index.write_tree().map_err(Refusal::Git).or_error()?;
     let merged = merge(repo, stash, ours).map_err(Refusal::Git).or_error()?;
     if merged.has_conflicts() {
-        return Err(Refusal::Conflict(conflicts(&merged).or_error()?));
+        return Err(Refusal::Conflict(
+            conflicts(&merged).or_error()?,
+        ));
     }
     return Ok(());
 }
@@ -413,8 +464,7 @@ fn refuse_mixed(worktree: &WorktreePath) -> Result<(), Refusal> {
     if files.staged.is_empty() {
         return Err(Refusal::NoStagedFile);
     }
-    let unstaged: HashSet<&RepoFilePath> =
-        files.unstaged.iter().flat_map(stage::paths_of).collect();
+    let unstaged: HashSet<&RepoFilePath> = files.unstaged.iter().flat_map(stage::paths_of).collect();
     let mixed: Vec<RepoFilePath> = files
         .staged
         .iter()
@@ -465,22 +515,32 @@ fn refuse_overwrite(
     return Err(Refusal::Exists(in_the_way));
 }
 
-fn run_apply(repo: &Repository, stash: Oid) -> Result<(), Refusal> {
+fn run_apply(
+    repo: &Repository,
+    stash: Oid,
+) -> Result<(), Refusal> {
     let id = stash.to_string();
     let mut command = command(repo);
-    command
-        .args(APPLY_CONFIG)
-        .args(["stash", "apply", "--quiet", &id]);
-    return run_git(&mut command, "git stash apply failed, without a message");
+    command.args(APPLY_CONFIG).args(["stash", "apply", "--quiet", &id]);
+    return run_git(
+        &mut command,
+        "git stash apply failed, without a message",
+    );
 }
 
 /// Runs a command. `default` is the reason when `git` writes nothing.
-fn run_git(command: &mut Command, default: &str) -> Result<(), Refusal> {
+fn run_git(
+    command: &mut Command,
+    default: &str,
+) -> Result<(), Refusal> {
     let ended = git_program::run(command).or_error()?;
     if ended.is_success {
         return Ok(());
     }
-    return Err(Refusal::Failed(first_lines(&ended.messages, default)));
+    return Err(Refusal::Failed(first_lines(
+        &ended.messages,
+        default,
+    )));
 }
 
 /// Reads `On <branch>: <message>` or `WIP on <branch>: <commit>`. A different text is the name.
@@ -499,9 +559,7 @@ fn title(text: &str) -> Title {
     let parts = [("WIP on ", "WIP "), ("On ", "")]
         .into_iter()
         .find_map(|(prefix, word)| {
-            return start
-                .strip_prefix(prefix)
-                .map(|branch| return (branch, word));
+            return start.strip_prefix(prefix).map(|branch| return (branch, word));
         });
     return parts.map_or_else(whole, |(branch, word)| {
         return Title {
@@ -519,13 +577,18 @@ fn untracked(stash: &Commit<'_>) -> Result<Vec<RepoFilePath>, git2::Error> {
     }
     let tree = stash.parent(2).or_error()?.tree().or_error()?;
     let mut found = Vec::new();
-    tree.walk(TreeWalkMode::PreOrder, |folder, entry| {
-        if entry.kind() == Some(ObjectType::Blob) {
-            let name = String::from_utf8_lossy(entry.name_bytes()).into_owned();
-            found.push(RepoFilePath::new(Path::new(folder).join(name)));
-        }
-        return TreeWalkResult::Ok;
-    })
+    tree.walk(
+        TreeWalkMode::PreOrder,
+        |folder, entry| {
+            if entry.kind() == Some(ObjectType::Blob) {
+                let name = String::from_utf8_lossy(entry.name_bytes()).into_owned();
+                found.push(RepoFilePath::new(
+                    Path::new(folder).join(name),
+                ));
+            }
+            return TreeWalkResult::Ok;
+        },
+    )
     .or_error()?;
     return Ok(found);
 }
@@ -552,16 +615,37 @@ mod tests {
         let [two, one] = list(&repo).unwrap().try_into().unwrap();
         assert_eq!([&one.name, &two.name], ["one", "two"]);
         let dropped = git_command::stash(&project, &Order::Drop(one.clone()));
-        assert_eq!(dropped[0].short(), "git stash drop 'stash@{1}'");
+        assert_eq!(
+            dropped[0].short(),
+            "git stash drop 'stash@{1}'"
+        );
         run(&project, &Order::Drop(one.clone())).unwrap();
         assert_eq!(list(&repo).unwrap(), from_ref(&two));
         let again = drop_entry(&project, one.oid).unwrap_err();
-        assert!(matches!(again, Refusal::Gone), "{again}");
-        assert_eq!(git_command::stash(&project, &Order::Drop(one.clone())), []);
+        assert!(
+            matches!(again, Refusal::Gone),
+            "{again}"
+        );
+        assert_eq!(
+            git_command::stash(&project, &Order::Drop(one.clone())),
+            []
+        );
         let words = git_command::store_stash(&one);
         let id = git::short_id(one.oid);
-        assert_eq!(words, format!("git stash store -m 'On main: one' {id}"));
-        git(&repo, &["stash", "store", "-m", &one.text, id.as_str()]);
+        assert_eq!(
+            words,
+            format!("git stash store -m 'On main: one' {id}")
+        );
+        git(
+            &repo,
+            &[
+                "stash",
+                "store",
+                "-m",
+                &one.text,
+                id.as_str(),
+            ],
+        );
         assert_eq!(list(&repo).unwrap(), [one, two]);
     }
 
@@ -578,39 +662,67 @@ mod tests {
         assert_eq!(stash.branch, Some(branch_name("main")));
         assert!(stash.name.starts_with("WIP ") && stash.name.ends_with(" second"));
         apply(&WorktreePath::new(&cart), stash.oid).unwrap();
-        assert_eq!(fs::read_to_string(cart.join("f")).unwrap(), "form");
-        assert_eq!(fs::read_to_string(cart.join("new")).unwrap(), "new");
-        assert_eq!(read_file(&repo, "f"), "second", "only the other worktree");
-        assert_eq!(list(&repo).unwrap(), [stash], "the stash stays");
+        assert_eq!(
+            fs::read_to_string(cart.join("f")).unwrap(),
+            "form"
+        );
+        assert_eq!(
+            fs::read_to_string(cart.join("new")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            read_file(&repo, "f"),
+            "second",
+            "only the other worktree"
+        );
+        assert_eq!(
+            list(&repo).unwrap(),
+            [stash],
+            "the stash stays"
+        );
     }
 
     #[test]
     fn a_stash_that_fails_leaves_no_copy() {
         let TestHistory {
-            dir: _dir,
-            mut repo,
-            ..
+            dir: _dir, mut repo, ..
         } = shop();
         write(&repo, "f", "staged");
         stage(&repo, &["f"]);
         write(&repo, "f", "again");
         // Without the check of `create`: git saves the stash, then cannot change the file
         let error = push(&mut repo, "form").unwrap_err();
-        assert!(matches!(error, Refusal::Failed(_)), "{error}");
+        assert!(
+            matches!(error, Refusal::Failed(_)),
+            "{error}"
+        );
         assert_eq!(list(&repo).unwrap(), []);
         assert_eq!(read_file(&repo, "f"), "again");
         let status = changes::uncommitted_files(&folder(&repo)).unwrap();
-        assert_eq!([status.staged.len(), status.unstaged.len()], [1, 1]);
+        assert_eq!(
+            [
+                status.staged.len(),
+                status.unstaged.len()
+            ],
+            [1, 1]
+        );
     }
 
     #[test]
     fn apply_finds_the_conflicts_of_the_check() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         let commit = |text: &str| {
             write(&repo, "f", text);
-            git(&repo, &["commit", "--all", "--quiet", "--message", "f"]);
+            git(
+                &repo,
+                &[
+                    "commit",
+                    "--all",
+                    "--quiet",
+                    "--message",
+                    "f",
+                ],
+            );
         };
         // The default algorithm of git has a conflict here
         commit("b\na\n}\n}\na\n");
@@ -625,23 +737,39 @@ mod tests {
 
     #[test]
     fn apply_follows_the_renames_and_keeps_the_staged_files() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         let lines = "one\ntwo\nthree\nfour\nfive\n";
         for name in ["old/a", "old/b", "other"] {
             write(&repo, name, &format!("{name}\n{lines}"));
         }
         git(&repo, &["add", "."]);
-        git(&repo, &["commit", "--quiet", "--message", "files"]);
-        write(&repo, "old/a", &format!("old/a\n{lines}six\n"));
+        git(
+            &repo,
+            &[
+                "commit",
+                "--quiet",
+                "--message",
+                "files",
+            ],
+        );
+        write(
+            &repo,
+            "old/a",
+            &format!("old/a\n{lines}six\n"),
+        );
         write(&repo, "old/new", "new");
         stage(&repo, &["old/a", "old/new"]);
         create(&folder(&repo), "form").unwrap();
         let stash = list(&repo).unwrap()[0].oid;
         git(&repo, &["mv", "old", "lib"]);
-        git(&repo, &["commit", "--quiet", "--message", "move"]);
-        for (key, value) in [("merge.renames", "false"), ("stash.index", "true")] {
+        git(
+            &repo,
+            &["commit", "--quiet", "--message", "move"],
+        );
+        for (key, value) in [
+            ("merge.renames", "false"),
+            ("stash.index", "true"),
+        ] {
             repo.config().unwrap().set_str(key, value).unwrap();
         }
         write(&repo, "other", "staged");
@@ -659,16 +787,18 @@ mod tests {
 
     #[test]
     fn apply_refuses_an_ignored_file_in_place_of_a_folder() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         write(&repo, "notes/a", "new");
         stage(&repo, &["notes/a"]);
         create(&folder(&repo), "form").unwrap();
         let stash = list(&repo).unwrap()[0].oid;
         let notes = repo.workdir().unwrap().join("notes");
         assert!(!notes.exists());
-        fs::write(repo.path().join("info/exclude"), "notes\n").unwrap();
+        fs::write(
+            repo.path().join("info/exclude"),
+            "notes\n",
+        )
+        .unwrap();
         write(&repo, "notes", "mine");
         let error = apply(&folder(&repo), stash).unwrap_err();
         assert_eq!(
@@ -683,9 +813,7 @@ mod tests {
 
     #[test]
     fn apply_refuses_to_write_over_a_file() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         write(&repo, "f", "form");
         write(&repo, "new", "new");
         stage(&repo, &["f", "new"]);
@@ -699,15 +827,27 @@ mod tests {
         refused("the stash changes files with changes that are not staged: f");
         stage(&repo, &["f"]);
         refused("the stash has a conflict in: f");
-        assert_eq!(read_file(&repo, "f"), "mine", "no mark of a conflict");
+        assert_eq!(
+            read_file(&repo, "f"),
+            "mine",
+            "no mark of a conflict"
+        );
         write(&repo, "f", "second");
         stage(&repo, &["f"]);
         // git would write over an ignored file
-        fs::write(repo.path().join("info/exclude"), "new\n").unwrap();
+        fs::write(
+            repo.path().join("info/exclude"),
+            "new\n",
+        )
+        .unwrap();
         write(&repo, "new", "mine");
         refused("the stash creates files that exist: new");
         assert_eq!(read_file(&repo, "new"), "mine");
-        assert_eq!(read_file(&repo, "f"), "second", "nothing changes");
+        assert_eq!(
+            read_file(&repo, "f"),
+            "second",
+            "nothing changes"
+        );
         fs::remove_file(repo.workdir().unwrap().join("new")).unwrap();
         apply(&folder(&repo), stash).unwrap();
         assert_eq!(read_file(&repo, "f"), "form");
@@ -715,13 +855,19 @@ mod tests {
 
     #[test]
     fn apply_refuses_untracked_files_that_exist() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         write(&repo, "f", "form");
         write(&repo, "dir/new", "new");
         write(&repo, "other", "other");
-        git(&repo, &["stash", "push", "--quiet", "--include-untracked"]);
+        git(
+            &repo,
+            &[
+                "stash",
+                "push",
+                "--quiet",
+                "--include-untracked",
+            ],
+        );
         let [stash] = list(&repo).unwrap().try_into().unwrap();
         assert!(stash.has_untracked);
         write(&repo, "dir/new", "mine");
@@ -730,7 +876,11 @@ mod tests {
             error.to_string(),
             "the stash creates files that exist: dir/new"
         );
-        assert_eq!(read_file(&repo, "f"), "second", "nothing changes");
+        assert_eq!(
+            read_file(&repo, "f"),
+            "second",
+            "nothing changes"
+        );
         fs::remove_file(repo.workdir().unwrap().join("dir/new")).unwrap();
         apply(&folder(&repo), stash.oid).unwrap();
         let texts = ["f", "dir/new", "other"].map(|name| return read_file(&repo, name));
@@ -739,14 +889,18 @@ mod tests {
 
     #[test]
     fn create_ignores_the_whitespace_rules_of_the_user() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         let text = "a line with spaces at its end  \n";
         write(&repo, "f", text);
         git(
             &repo,
-            &["commit", "--all", "--quiet", "--message", "spaces"],
+            &[
+                "commit",
+                "--all",
+                "--quiet",
+                "--message",
+                "spaces",
+            ],
         );
         for rule in ["error", "fix"] {
             let mut config = repo.config().unwrap();
@@ -785,14 +939,16 @@ mod tests {
 
     #[test]
     fn create_takes_the_staged_files_only() {
-        let TestHistory {
-            dir: _dir, repo, ..
-        } = shop();
+        let TestHistory { dir: _dir, repo, .. } = shop();
         write(&repo, "f", "form");
         write(&repo, "loose", "loose");
         stage(&repo, &["f"]);
         assert!(!repo.path().join("logs/refs/stash").exists());
-        assert_eq!(list(&repo).unwrap(), [], "the read writes nothing");
+        assert_eq!(
+            list(&repo).unwrap(),
+            [],
+            "the read writes nothing"
+        );
         assert!(!repo.path().join("logs/refs/stash").exists());
         create(&folder(&repo), " -new form\n").unwrap();
         assert_eq!(read_file(&repo, "f"), "second");
@@ -807,12 +963,18 @@ mod tests {
         return WorktreePath::new(repo.workdir().unwrap());
     }
 
-    fn git(repo: &Repository, words: &[&str]) {
+    fn git(
+        repo: &Repository,
+        words: &[&str],
+    ) {
         let ended = git_program::run(command(repo).args(words)).unwrap();
         assert!(ended.is_success, "{}", ended.messages);
     }
 
-    fn read_file(repo: &Repository, name: &str) -> String {
+    fn read_file(
+        repo: &Repository,
+        name: &str,
+    ) -> String {
         return fs::read_to_string(repo.workdir().unwrap().join(name)).unwrap();
     }
 
@@ -825,7 +987,10 @@ mod tests {
         return history;
     }
 
-    fn stage(repo: &Repository, names: &[&str]) {
+    fn stage(
+        repo: &Repository,
+        names: &[&str],
+    ) {
         let mut index = repo.index().unwrap();
         index.read(true).unwrap();
         for name in names {
@@ -843,7 +1008,10 @@ mod tests {
             };
         };
         for (text, expected) in [
-            ("On feat/cart: a: b", on(Some("feat/cart"), "a: b")),
+            (
+                "On feat/cart: a: b",
+                on(Some("feat/cart"), "a: b"),
+            ),
             (
                 "WIP on shop: 12ab first",
                 on(Some("shop"), "WIP 12ab first"),
@@ -859,7 +1027,11 @@ mod tests {
         }
     }
 
-    fn write(repo: &Repository, name: &str, text: &str) {
+    fn write(
+        repo: &Repository,
+        name: &str,
+        text: &str,
+    ) {
         let path = repo.workdir().unwrap().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();

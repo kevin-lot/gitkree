@@ -60,15 +60,17 @@ pub(crate) fn command(repo: &Repository) -> Command {
 
 /// The error of `git` and the lines before it, on one line and without the passwords of the URLs. The
 /// warnings of ssh come first, and the advice of `git` comes after its error. `default` is for no message.
-pub(crate) fn error_text(messages: &str, default: &str) -> String {
-    let lines: Vec<&str> = messages
-        .lines()
-        .filter(|line| return !line.trim().is_empty())
-        .collect();
+pub(crate) fn error_text(
+    messages: &str,
+    default: &str,
+) -> String {
+    let lines: Vec<&str> = messages.lines().filter(|line| return !line.trim().is_empty()).collect();
     let end = lines
         .iter()
         .position(|line| return is_end(line))
-        .map_or(lines.len(), |position| return position.saturating_add(1));
+        .map_or(lines.len(), |position| {
+            return position.saturating_add(1);
+        });
     let words: Vec<String> = lines
         .iter()
         .take(end)
@@ -95,7 +97,12 @@ pub(crate) fn network_command(repo: &Repository) -> Command {
     let mut network = command(repo);
     network
         // A dead HTTPS connection must end
-        .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120"])
+        .args([
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=120",
+        ])
         .env("GIT_ASKPASS", "")
         .env("GIT_TERMINAL_PROMPT", "0")
         // The errors are in English: `error_text` reads them. The hooks keep the locale of the user
@@ -104,7 +111,10 @@ pub(crate) fn network_command(repo: &Repository) -> Command {
     let configured = configured_ssh(repo);
     // GIT_SSH is a program without options: git uses it only without a command
     if configured.is_some() || env::var_os("GIT_SSH").is_none() {
-        network.env("GIT_SSH_COMMAND", ssh_command(configured.as_deref()));
+        network.env(
+            "GIT_SSH_COMMAND",
+            ssh_command(configured.as_deref()),
+        );
     }
     return network;
 }
@@ -133,7 +143,10 @@ pub(crate) fn run(command: &mut Command) -> Result<Ended, RunError> {
 }
 
 /// Runs the command as [`run`]. The user sees `words` in place of its words after the folder.
-pub(crate) fn run_as(command: &mut Command, words: Option<Vec<String>>) -> Result<Ended, RunError> {
+pub(crate) fn run_as(
+    command: &mut Command,
+    words: Option<Vec<String>>,
+) -> Result<Ended, RunError> {
     // Not a pipe: a program that stays in the background would keep it open
     let messages = tempfile::tempfile().map_err(RunError::Output).or_error()?;
     let stdout = messages.try_clone().map_err(RunError::Output).or_error()?;
@@ -154,9 +167,7 @@ pub(crate) fn run_as(command: &mut Command, words: Option<Vec<String>>) -> Resul
 /// A `git` command that can sign. The app has no terminal: a key with a passphrase must fail, or ask in a window.
 pub(crate) fn signing_command(repo: &Repository) -> Command {
     let mut signing = command(repo);
-    signing
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .env_remove("GPG_TTY");
+    signing.env("SSH_ASKPASS_REQUIRE", "force").env_remove("GPG_TTY");
     return signing;
 }
 
@@ -167,9 +178,7 @@ pub(crate) fn without_password(word: &str) -> String {
         Some(parts) => parts,
     };
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let place = host
-        .rsplit_once('@')
-        .map_or(host, |(_, place)| return place);
+    let place = host.rsplit_once('@').map_or(host, |(_, place)| return place);
     return format!("{start}://{place}{path}");
 }
 
@@ -195,7 +204,10 @@ fn is_end(line: &str) -> bool {
 
 /// The SSH command of the user, with the options that stop the questions.
 fn ssh_command(configured: Option<&str>) -> String {
-    return format!("{} {SSH_OPTIONS}", configured.unwrap_or("ssh"));
+    return format!(
+        "{} {SSH_OPTIONS}",
+        configured.unwrap_or("ssh")
+    );
 }
 
 /// The text that a command wrote in a file.
@@ -223,21 +235,27 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path().join("clone")).unwrap();
         let include = dir.path().join("include");
-        fs::write(&include, "[core]\n\tsshCommand = ssh -i work\n").unwrap();
-        let mut config = repo
-            .config()
-            .unwrap()
-            .open_level(ConfigLevel::Local)
-            .unwrap();
+        fs::write(
+            &include,
+            "[core]\n\tsshCommand = ssh -i work\n",
+        )
+        .unwrap();
+        let mut config = repo.config().unwrap().open_level(ConfigLevel::Local).unwrap();
         config
             .set_str(
                 "includeIf.hasconfig:remote.*.url:git@example.invalid:work/**.path",
                 include.to_str().unwrap(),
             )
             .unwrap();
-        repo.remote("origin", "git@example.invalid:work/a.git")
-            .unwrap();
-        assert_eq!(configured_ssh(&repo).as_deref(), Some("ssh -i work"));
+        repo.remote(
+            "origin",
+            "git@example.invalid:work/a.git",
+        )
+        .unwrap();
+        assert_eq!(
+            configured_ssh(&repo).as_deref(),
+            Some("ssh -i work")
+        );
     }
 
     #[test]
@@ -274,7 +292,10 @@ mod tests {
 
     #[test]
     fn ssh_command_keeps_the_command_of_the_user() {
-        assert_eq!(ssh_command(None), format!("ssh {SSH_OPTIONS}"));
+        assert_eq!(
+            ssh_command(None),
+            format!("ssh {SSH_OPTIONS}")
+        );
         assert_eq!(
             ssh_command(Some("ssh -i key")),
             format!("ssh -i key {SSH_OPTIONS}")

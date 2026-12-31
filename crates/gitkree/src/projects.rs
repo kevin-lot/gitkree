@@ -16,7 +16,10 @@ pub(crate) struct Projects {
 }
 
 impl Projects {
-    pub(crate) fn get(&self, path: &ProjectPath) -> Option<&Loaded<Rc<RepoSnapshot>, LoadError>> {
+    pub(crate) fn get(
+        &self,
+        path: &ProjectPath,
+    ) -> Option<&Loaded<Rc<RepoSnapshot>, LoadError>> {
         return self.loaded.get(path);
     }
 
@@ -29,17 +32,26 @@ impl Projects {
         self.loaded.insert(path, Loaded::of(result.map(Rc::from)));
     }
 
-    pub(crate) fn remove(&mut self, path: &ProjectPath) {
+    pub(crate) fn remove(
+        &mut self,
+        path: &ProjectPath,
+    ) {
         self.loaded.remove(path);
     }
 
     /// The snapshot of a project, when the worker read it.
-    pub(crate) fn snapshot(&self, path: &ProjectPath) -> Option<&Rc<RepoSnapshot>> {
+    pub(crate) fn snapshot(
+        &self,
+        path: &ProjectPath,
+    ) -> Option<&Rc<RepoSnapshot>> {
         return self.get(path).and_then(Loaded::ready);
     }
 
     /// A project that the worker reads again keeps its snapshot until the new one.
-    pub(crate) fn start(&mut self, path: ProjectPath) {
+    pub(crate) fn start(
+        &mut self,
+        path: ProjectPath,
+    ) {
         self.loaded.entry(path).or_insert(Loaded::Loading);
     }
 }
@@ -71,13 +83,19 @@ mod tests {
         let mut projects = Projects::default();
         assert!(projects.get(path).is_none());
         projects.start(path.clone());
-        assert!(matches!(projects.get(path), Some(Loaded::Loading)));
+        assert!(matches!(
+            projects.get(path),
+            Some(Loaded::Loading)
+        ));
         assert!(projects.snapshot(path).is_none());
         let snap = Box::new(commit_menu::tests::snapshot());
         projects.receive(path.clone(), Ok(snap));
         projects.start(path.clone());
         assert!(projects.snapshot(path).is_some());
-        projects.receive(path.clone(), Err(LoadError::NoMainWorktree));
+        projects.receive(
+            path.clone(),
+            Err(LoadError::NoMainWorktree),
+        );
         assert!(projects.snapshot(path).is_none());
         assert!(projects.get(path).is_some_and(Loaded::is_error));
         projects.remove(path);

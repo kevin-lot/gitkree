@@ -78,7 +78,11 @@ mod tests {
         });
         assert_eq!(widths, [400.0, 500.0, 400.0]);
         let chosen = window.state().data.chosen;
-        assert_eq!(chosen, Some(400.0), "only the user changes it");
+        assert_eq!(
+            chosen,
+            Some(400.0),
+            "only the user changes it"
+        );
     }
 
     #[test]
@@ -92,7 +96,10 @@ mod tests {
         let after = first.state().data.chosen;
         assert_eq!(after.map(f32::round), Some(520.0));
         // A new build of the app: another memory
-        assert_eq!(window(after).state().data.width.round(), 520.0);
+        assert_eq!(
+            window(after).state().data.width.round(),
+            520.0
+        );
     }
 
     fn window(chosen: Option<f32>) -> Harness<'static, Tested<Panel, ()>> {
@@ -101,14 +108,18 @@ mod tests {
             lowest: 300.0,
             width: 0.0,
         };
-        return paint(egui::vec2(1000.0, 600.0), opened, |ui, shown| {
-            let side = SidePanel {
-                first: 380.0,
-                lowest: shown.lowest,
-                name: "side",
-                panel: egui::Panel::left("side"),
-            };
-            shown.width = side.show(ui, &mut shown.chosen, |_| {});
-        });
+        return paint(
+            egui::vec2(1000.0, 600.0),
+            opened,
+            |ui, shown| {
+                let side = SidePanel {
+                    first: 380.0,
+                    lowest: shown.lowest,
+                    name: "side",
+                    panel: egui::Panel::left("side"),
+                };
+                shown.width = side.show(ui, &mut shown.chosen, |_| {});
+            },
+        );
     }
 }

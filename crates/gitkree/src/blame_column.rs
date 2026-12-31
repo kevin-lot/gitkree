@@ -75,9 +75,17 @@ impl<'view> Column<'view> {
     ) -> Option<Version> {
         let weak = ui.visuals().weak_text_color();
         let write = |text: &str| {
-            let start = egui::pos2(rect.left() + theme::SMALL, rect.center().y);
-            ui.painter()
-                .text(start, egui::Align2::LEFT_CENTER, text, FONT, weak);
+            let start = egui::pos2(
+                rect.left() + theme::SMALL,
+                rect.center().y,
+            );
+            ui.painter().text(
+                start,
+                egui::Align2::LEFT_CENTER,
+                text,
+                FONT,
+                weak,
+            );
         };
         let oid = match self.author(at, first) {
             None | Some(Author::Nobody) => return None,
@@ -96,37 +104,52 @@ impl<'view> Column<'view> {
             Some(commit) => commit,
         };
         let age = time_marks::age(commit.time, self.now);
-        let hint = format!("{}\n{}, {age}", commit.summary, commit.author.name);
+        let hint = format!(
+            "{}\n{}, {age}",
+            commit.summary, commit.author.name
+        );
         let zone = Zone {
             click: self.blame.and_then(|blame| return blame.version(oid)),
             is_movable: false,
         };
         let touched = zone
-            .interact(ui, rect, ui.scope_id().with(("blame", at)))
+            .interact(
+                ui,
+                rect,
+                ui.scope_id().with(("blame", at)),
+            )
             .hint(hint);
         if touched.is_pointed {
             let fill = ui.visuals().widgets.hovered.weak_bg_fill;
             ui.painter().rect_filled(rect, theme::RADIUS_MENU, fill);
         }
-        let ends = [time_marks::short_age(commit.time, self.now)];
-        commit_line::show(ui, rect, self.snap, commit, &FONT, &ends);
+        let ends = [time_marks::short_age(
+            commit.time,
+            self.now,
+        )];
+        commit_line::show(
+            ui,
+            rect,
+            self.snap,
+            commit,
+            &FONT,
+            &ends,
+        );
         return touched.action.cloned();
     }
 
     /// The author of a line, when the line above has a different one. The line `first` always has its author: it is
     /// the first one on the screen.
-    fn author(&self, at: usize, first: usize) -> Option<Author> {
+    fn author(
+        &self,
+        at: usize,
+        first: usize,
+    ) -> Option<Author> {
         let author = |position: usize| {
             let line = self.lines.get(position);
-            return self
-                .blame
-                .zip(line)
-                .map(|(blame, found)| return blame.author(found));
+            return self.blame.zip(line).map(|(blame, found)| return blame.author(found));
         };
-        let above = at
-            .checked_sub(1)
-            .filter(|_| return at != first)
-            .and_then(author);
+        let above = at.checked_sub(1).filter(|_| return at != first).and_then(author);
         return author(at).filter(|found| return Some(*found) != above);
     }
 }

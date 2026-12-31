@@ -52,10 +52,13 @@ impl ProjectFilter {
     }
 
     /// Shows the field on the full width. True when Enter asks for the first project of the list.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> bool {
-        let shown = egui::Frame::new()
-            .inner_margin(theme::BAR_MARGIN)
-            .show(ui, |inside| return self.show_field(inside));
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> bool {
+        let shown = egui::Frame::new().inner_margin(theme::BAR_MARGIN).show(ui, |inside| {
+            return self.show_field(inside);
+        });
         let field = shown.inner;
         let is_left_with = |key: Key| {
             return field.lost_focus() && ui.input(|input| return input.key_pressed(key));
@@ -72,7 +75,10 @@ impl ProjectFilter {
         return mem::replace(&mut self.was_on, is_on) && !is_on;
     }
 
-    fn show_field(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    fn show_field(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> egui::Response {
         let has_text = !self.field.text_mut().is_empty();
         let end = end(ui.ctx(), has_text);
         let icon = RichText::new(icons::SEARCH).size(button::ICON_FONT);
@@ -102,7 +108,10 @@ pub(crate) fn is_asked(ctx: &egui::Context) -> bool {
 }
 
 /// The right of the field: its shortcut, or the cross of a text.
-fn end(ctx: &egui::Context, has_text: bool) -> RichText {
+fn end(
+    ctx: &egui::Context,
+    has_text: bool,
+) -> RichText {
     if has_text {
         return RichText::new(icons::CLOSE).size(button::ICON_FONT);
     }

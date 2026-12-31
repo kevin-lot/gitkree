@@ -29,7 +29,11 @@ pub(crate) struct MessageField<'text> {
 
 impl MessageField<'_> {
     /// Draws the field. True when the user pressed Ctrl+Enter in it.
-    pub(crate) fn show(self, ui: &mut egui::Ui, text: &mut String) -> bool {
+    pub(crate) fn show(
+        self,
+        ui: &mut egui::Ui,
+        text: &mut String,
+    ) -> bool {
         let Self {
             hint,
             id,
@@ -50,9 +54,7 @@ impl MessageField<'_> {
             .corner_radius(theme::RADIUS)
             .inner_margin(theme::FIELD_MARGIN)
             .show(ui, |frame| {
-                let area = egui::ScrollArea::vertical()
-                    .id_salt(id)
-                    .max_height(max_height);
+                let area = egui::ScrollArea::vertical().id_salt(id).max_height(max_height);
                 let field = TextEdit::multiline(text)
                     .desired_rows(ROWS)
                     .desired_width(f32::INFINITY)
@@ -60,7 +62,9 @@ impl MessageField<'_> {
                     .hint_text(hint)
                     .id(id);
                 return area
-                    .show(frame, |inside| return inside.add_enabled(is_enabled, field))
+                    .show(frame, |inside| {
+                        return inside.add_enabled(is_enabled, field);
+                    })
                     .inner;
             })
             .inner

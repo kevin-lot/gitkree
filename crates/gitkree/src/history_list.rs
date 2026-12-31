@@ -39,7 +39,11 @@ pub(crate) struct FileHistory {
 
 impl FileHistory {
     /// Tells if the list has this file of this change set.
-    pub(crate) fn has(&self, change_set: &ChangeSet, file: &ChangedFile) -> bool {
+    pub(crate) fn has(
+        &self,
+        change_set: &ChangeSet,
+        file: &ChangedFile,
+    ) -> bool {
         let commit = selected_commit(change_set);
         return self.state.ready().is_some_and(|versions| {
             return versions.iter().any(|version| {
@@ -48,7 +52,10 @@ impl FileHistory {
         });
     }
 
-    pub(crate) const fn new(project: ProjectPath, start: Option<Start>) -> Self {
+    pub(crate) const fn new(
+        project: ProjectPath,
+        start: Option<Start>,
+    ) -> Self {
         let state = match start {
             None => Loaded::Ready(Vec::new()),
             Some(_) => Loaded::Loading,
@@ -69,11 +76,7 @@ impl FileHistory {
         shown: &ChangeSet,
         step: Step,
     ) -> Option<Version> {
-        let rows = self
-            .state
-            .ready()
-            .map(|found| return rows(snap, found))
-            .or_none()?;
+        let rows = self.state.ready().map(|found| return rows(snap, found)).or_none()?;
         let next = match (position(&rows, shown), step) {
             (None, Step::Back) => return None,
             (None, Step::Forward) => 0,
@@ -99,7 +102,12 @@ impl FileHistory {
                     list.label(RichText::new(text).weak());
                     return None;
                 }
-                return self.show_rows(list, snap, &found, position(&found, shown));
+                return self.show_rows(
+                    list,
+                    snap,
+                    &found,
+                    position(&found, shown),
+                );
             })
             .flatten();
     }
@@ -119,19 +127,24 @@ impl FileHistory {
                 .id_salt("history")
                 .auto_shrink([false, true])
                 .max_height(theme::ROW_H * ROWS_SHOWN)
-                .show_rows(block, theme::ROW_H, found.len(), |list, range| {
-                    match selected.filter(|_| return self.reveals) {
-                        None => {}
-                        Some(row) => {
-                            graph_view::reveal_row(list, range.start, row, theme::ROW_H);
+                .show_rows(
+                    block,
+                    theme::ROW_H,
+                    found.len(),
+                    |list, range| {
+                        match selected.filter(|_| return self.reveals) {
+                            None => {}
+                            Some(row) => {
+                                graph_view::reveal_row(list, range.start, row, theme::ROW_H);
+                            }
                         }
-                    }
-                    let start = range.start;
-                    for (at, row) in found.get(range).unwrap_or_default().iter().enumerate() {
-                        let is_selected = selected == Some(start.saturating_add(at));
-                        clicked = row.show(list, snap, is_selected, now).or(clicked);
-                    }
-                });
+                        let start = range.start;
+                        for (at, row) in found.get(range).unwrap_or_default().iter().enumerate() {
+                            let is_selected = selected == Some(start.saturating_add(at));
+                            clicked = row.show(list, snap, is_selected, now).or(clicked);
+                        }
+                    },
+                );
         });
         return clicked.cloned();
     }
@@ -164,30 +177,42 @@ impl<'data> Row<'data> {
         ui.painter().rect_filled(rect, theme::RADIUS, fill);
         let ends = [
             time_marks::age(self.commit.time, now),
-            drag::cut(self.commit.author.name.as_str(), AUTHOR_MAX),
+            drag::cut(
+                self.commit.author.name.as_str(),
+                AUTHOR_MAX,
+            ),
         ];
         let font = egui::TextStyle::Body.resolve(ui.style());
-        commit_line::show(ui, rect, snap, self.commit, &font, &ends);
+        commit_line::show(
+            ui,
+            rect,
+            snap,
+            self.commit,
+            &font,
+            &ends,
+        );
         return touched.action;
     }
 }
 
 /// The place of the commit of a change set in the list.
-fn position(rows: &[Row<'_>], shown: &ChangeSet) -> Option<usize> {
+fn position(
+    rows: &[Row<'_>],
+    shown: &ChangeSet,
+) -> Option<usize> {
     let commit = selected_commit(shown).or_none()?;
-    return rows
-        .iter()
-        .position(|row| return row.version.commit == commit);
+    return rows.iter().position(|row| return row.version.commit == commit);
 }
 
 /// The versions whose commit is in the graph: the history can go further than the loaded commits.
-fn rows<'data>(snap: &'data RepoSnapshot, versions: &'data [Version]) -> Vec<Row<'data>> {
+fn rows<'data>(
+    snap: &'data RepoSnapshot,
+    versions: &'data [Version],
+) -> Vec<Row<'data>> {
     return versions
         .iter()
         .filter_map(|version| {
-            return snap
-                .commit(version.commit)
-                .map(|commit| return Row { commit, version });
+            return snap.commit(version.commit).map(|commit| return Row { commit, version });
         })
         .collect();
 }

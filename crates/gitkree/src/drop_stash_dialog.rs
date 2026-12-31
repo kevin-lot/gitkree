@@ -20,7 +20,10 @@ pub(crate) struct DropStashDialog {
 }
 
 impl DropStashDialog {
-    pub(crate) fn new(project: &ProjectPath, stash: Stash) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        stash: Stash,
+    ) -> Self {
         return Self {
             project: project.clone(),
             stash,
@@ -38,14 +41,20 @@ impl Content for DropStashDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         ui.label(format!(
             "gitkree deletes the stash \"{}\".",
             self.stash.name
         ));
         let undo = "The notification gives the command that brings it back.";
         ui.label(RichText::new(undo).weak());
-        let request = Request::Stash(self.project.clone(), Order::Drop(self.stash.clone()));
+        let request = Request::Stash(
+            self.project.clone(),
+            Order::Drop(self.stash.clone()),
+        );
         return Body {
             answer: Some(Answer::Run(request)),
             enter: Enter::Read,

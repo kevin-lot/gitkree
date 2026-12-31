@@ -72,7 +72,10 @@ pub struct Order {
 ///
 /// # Errors
 /// When no file is staged, or when `git` refuses, for example after a hook that fails.
-pub fn create(worktree: &WorktreePath, order: &Order) -> Result<Created, Refusal> {
+pub fn create(
+    worktree: &WorktreePath,
+    order: &Order,
+) -> Result<Created, Refusal> {
     if order.message.trim().is_empty() {
         return Err(Refusal::NoMessage);
     }
@@ -86,11 +89,7 @@ pub fn create(worktree: &WorktreePath, order: &Order) -> Result<Created, Refusal
         None => {}
         Some(path) => return Err(Refusal::Submodule(path)),
     }
-    if changes::uncommitted_files(worktree)
-        .or_error()?
-        .staged
-        .is_empty()
-    {
+    if changes::uncommitted_files(worktree).or_error()?.staged.is_empty() {
         return Err(Refusal::NoStagedFile);
     }
     match order.amended {
@@ -108,10 +107,7 @@ pub fn create(worktree: &WorktreePath, order: &Order) -> Result<Created, Refusal
 
 /// The branch of the worktree, also before its first commit.
 fn head_branch(repo: &Repository) -> Result<BranchName, Refusal> {
-    let head = repo
-        .find_reference("HEAD")
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let head = repo.find_reference("HEAD").map_err(Refusal::Git).or_error()?;
     let target = head
         .symbolic_target_bytes()
         .map(|name| return String::from_utf8_lossy(name).into_owned());
@@ -129,7 +125,10 @@ fn last_commit(repo: &Repository) -> Result<Oid, Refusal> {
     return repo.refname_to_id("HEAD").map_err(Refusal::Git);
 }
 
-fn run(repo: &Repository, order: &Order) -> Result<(), Refusal> {
+fn run(
+    repo: &Repository,
+    order: &Order,
+) -> Result<(), Refusal> {
     let input = git_program::input(&order.message)
         .map_err(Refusal::Message)
         .or_error()?;
@@ -174,9 +173,12 @@ mod tests {
     #[test]
     fn an_amend_replaces_the_last_commit_only() {
         let TestRepository { dir, repo } = repository();
-        let first = create(&WorktreePath::new(dir.path()), &order(MESSAGE))
-            .unwrap()
-            .oid;
+        let first = create(
+            &WorktreePath::new(dir.path()),
+            &order(MESSAGE),
+        )
+        .unwrap()
+        .oid;
         stage(&dir, &repo, "b");
         let mut amend = order("fix: a and b\n");
         amend.amended = Some(Oid::from_bytes(&[1; 20]).unwrap());
@@ -184,14 +186,25 @@ mod tests {
             create(&WorktreePath::new(dir.path()), &amend),
             Err(Refusal::Moved)
         ));
-        assert_eq!(repo.refname_to_id("HEAD").unwrap(), first, "no change");
+        assert_eq!(
+            repo.refname_to_id("HEAD").unwrap(),
+            first,
+            "no change"
+        );
         amend.amended = Some(first);
         let created = create(&WorktreePath::new(dir.path()), &amend).unwrap();
         assert_eq!(created.amended, Some(first));
         let commit = repo.head().unwrap().peel_to_commit().unwrap();
         assert_eq!(commit.id(), created.oid);
-        assert_eq!(commit.message().unwrap(), "fix: a and b\n");
-        assert_eq!(commit.parent_count(), 0, "the first commit is replaced");
+        assert_eq!(
+            commit.message().unwrap(),
+            "fix: a and b\n"
+        );
+        assert_eq!(
+            commit.parent_count(),
+            0,
+            "the first commit is replaced"
+        );
         let tree = commit.tree().unwrap();
         assert!(tree.get_name("a").is_some() && tree.get_name("b").is_some());
         // The undo of the app: the files of the amend are staged again
@@ -212,17 +225,30 @@ mod tests {
     fn create_commits_the_staged_files_only() {
         let TestRepository { dir, repo } = repository();
         fs::write(dir.path().join("b"), "not staged").unwrap();
-        let created = create(&WorktreePath::new(dir.path()), &order(MESSAGE)).unwrap();
+        let created = create(
+            &WorktreePath::new(dir.path()),
+            &order(MESSAGE),
+        )
+        .unwrap();
         let head = repo.head().unwrap();
-        assert_eq!(created.branch, branch_name(head.shorthand().unwrap()));
+        assert_eq!(
+            created.branch,
+            branch_name(head.shorthand().unwrap())
+        );
         let commit = head.peel_to_commit().unwrap();
         assert_eq!(commit.id(), created.oid);
         assert_eq!(commit.message().unwrap(), MESSAGE);
         let tree = commit.tree().unwrap();
         assert!(tree.get_name("a").is_some());
-        assert!(tree.get_name("b").is_none(), "not staged");
+        assert!(
+            tree.get_name("b").is_none(),
+            "not staged"
+        );
         assert!(matches!(
-            create(&WorktreePath::new(dir.path()), &order("again")),
+            create(
+                &WorktreePath::new(dir.path()),
+                &order("again")
+            ),
             Err(Refusal::NoStagedFile)
         ));
     }
@@ -241,17 +267,27 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-        let refusal = create(&WorktreePath::new(dir.path()), &order(MESSAGE)).unwrap_err();
-        assert_eq!(refusal.to_string(), "a: bad format\nfailed");
+        let refusal = create(
+            &WorktreePath::new(dir.path()),
+            &order(MESSAGE),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refusal.to_string(),
+            "a: bad format\nfailed"
+        );
         assert!(repo.head().is_err(), "no commit");
     }
 
     #[test]
     fn create_refuses_a_staged_submodule() {
         let TestRepository { dir, repo } = repository();
-        let first = create(&WorktreePath::new(dir.path()), &order(MESSAGE))
-            .unwrap()
-            .oid;
+        let first = create(
+            &WorktreePath::new(dir.path()),
+            &order(MESSAGE),
+        )
+        .unwrap()
+        .oid;
         stage(&dir, &repo, "c");
         let mut index = repo.index().unwrap();
         let mut entry = index.get_path(Path::new("c"), 0).unwrap();
@@ -264,29 +300,49 @@ mod tests {
             create(&WorktreePath::new(dir.path()), &order(MESSAGE)),
             Err(Refusal::Submodule(path)) if path == RepoFilePath::new("sub")
         ));
-        assert_eq!(repo.refname_to_id("HEAD").unwrap(), first, "no commit");
+        assert_eq!(
+            repo.refname_to_id("HEAD").unwrap(),
+            first,
+            "no commit"
+        );
     }
 
     #[test]
     fn create_refuses_an_empty_message_a_free_head_and_a_merge() {
         let TestRepository { dir, repo } = repository();
         assert!(matches!(
-            create(&WorktreePath::new(dir.path()), &order(" \n")),
+            create(
+                &WorktreePath::new(dir.path()),
+                &order(" \n")
+            ),
             Err(Refusal::NoMessage)
         ));
-        let first = create(&WorktreePath::new(dir.path()), &order(MESSAGE))
-            .unwrap()
-            .oid;
+        let first = create(
+            &WorktreePath::new(dir.path()),
+            &order(MESSAGE),
+        )
+        .unwrap()
+        .oid;
         stage(&dir, &repo, "c");
-        fs::write(repo.path().join("MERGE_HEAD"), format!("{first}\n")).unwrap();
+        fs::write(
+            repo.path().join("MERGE_HEAD"),
+            format!("{first}\n"),
+        )
+        .unwrap();
         assert!(matches!(
-            create(&WorktreePath::new(dir.path()), &order(MESSAGE)),
+            create(
+                &WorktreePath::new(dir.path()),
+                &order(MESSAGE)
+            ),
             Err(Refusal::InProgress("merge"))
         ));
         fs::remove_file(repo.path().join("MERGE_HEAD")).unwrap();
         repo.set_head_detached(first).unwrap();
         assert!(matches!(
-            create(&WorktreePath::new(dir.path()), &order(MESSAGE)),
+            create(
+                &WorktreePath::new(dir.path()),
+                &order(MESSAGE)
+            ),
             Err(Refusal::NoBranch)
         ));
     }
@@ -310,13 +366,20 @@ mod tests {
         config.set_str("commit.cleanup", "whitespace").unwrap();
         let hooks = repo.path().join("hooks");
         config
-            .set_str("core.hooksPath", hooks.to_str().unwrap())
+            .set_str(
+                "core.hooksPath",
+                hooks.to_str().unwrap(),
+            )
             .unwrap();
         stage(&dir, &repo, "a");
         return TestRepository { dir, repo };
     }
 
-    fn stage(dir: &TempDir, repo: &Repository, name: &str) {
+    fn stage(
+        dir: &TempDir,
+        repo: &Repository,
+        name: &str,
+    ) {
         fs::write(dir.path().join(name), name).unwrap();
         let mut index = repo.index().unwrap();
         index.add_path(Path::new(name)).unwrap();

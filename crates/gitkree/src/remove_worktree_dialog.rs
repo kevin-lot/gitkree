@@ -22,7 +22,11 @@ pub(crate) struct RemoveWorktreeDialog {
 }
 
 impl RemoveWorktreeDialog {
-    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, folder: WorktreePath) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        snap: &RepoSnapshot,
+        folder: WorktreePath,
+    ) -> Self {
         return Self {
             content_text: content_text(snap, &folder),
             folder,
@@ -41,14 +45,20 @@ impl Content for RemoveWorktreeDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        ui.label(format!("gitkree deletes the folder {}.", self.folder));
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
+        ui.label(format!(
+            "gitkree deletes the folder {}.",
+            self.folder
+        ));
         ui.label(&self.content_text);
-        ui.label(
-            RichText::new("A worktree with changes that are not committed, or locked, stays.")
-                .weak(),
+        ui.label(RichText::new("A worktree with changes that are not committed, or locked, stays.").weak());
+        let request = Request::RemoveWorktree(
+            self.project.clone(),
+            self.folder.clone(),
         );
-        let request = Request::RemoveWorktree(self.project.clone(), self.folder.clone());
         return Body {
             answer: Some(Answer::Run(request)),
             enter: Enter::Read,
@@ -57,18 +67,20 @@ impl Content for RemoveWorktreeDialog {
 }
 
 /// What stays: the branch of the worktree, and its changes that stop the removal.
-fn content_text(snap: &RepoSnapshot, folder: &WorktreePath) -> String {
-    let worktree = snap
-        .worktrees
-        .iter()
-        .find(|worktree| return worktree.path == *folder);
+fn content_text(
+    snap: &RepoSnapshot,
+    folder: &WorktreePath,
+) -> String {
+    let worktree = snap.worktrees.iter().find(|worktree| return worktree.path == *folder);
     let branch = worktree
         .and_then(|worktree| return worktree.branch.as_ref())
         .map_or_else(
             || return "It has no branch.".to_owned(),
             |branch| return format!("The branch {branch} stays."),
         );
-    let count = worktree.map_or(0, |worktree| return worktree.changes.count());
+    let count = worktree.map_or(0, |worktree| {
+        return worktree.changes.count();
+    });
     if count > 0 {
         return format!("{branch} It has {count} changed files: git refuses to remove it.");
     }
@@ -96,7 +108,10 @@ mod tests {
     fn content_text_gives_the_branch_and_the_changes() {
         let mut snap = snapshot();
         let folder = &WorktreePath::new("/linked");
-        assert_eq!(content_text(&snap, folder), "The branch feature stays.");
+        assert_eq!(
+            content_text(&snap, folder),
+            "The branch feature stays."
+        );
         snap.worktrees[0].changes.unstaged.push(ChangedFile {
             kind: ChangeKind::Added,
             old_path: None,
@@ -108,7 +123,10 @@ mod tests {
         );
         snap.worktrees[0].branch = None;
         snap.worktrees[0].changes = WorktreeStatus::default();
-        assert_eq!(content_text(&snap, folder), "It has no branch.");
+        assert_eq!(
+            content_text(&snap, folder),
+            "It has no branch."
+        );
     }
 
     fn snapshot() -> RepoSnapshot {

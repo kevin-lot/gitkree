@@ -46,8 +46,7 @@ fn compare(
     whitespace: Whitespace,
 ) -> Result<[Vec<Range<usize>>; 2], git2::Error> {
     let words = texts.map(words);
-    let [old_lines, new_lines] =
-        [0, 1].map(|side: usize| return one_word_on_each_line(texts, &words, side));
+    let [old_lines, new_lines] = [0, 1].map(|side: usize| return one_word_on_each_line(texts, &words, side));
     let mut options = DiffOptions::new();
     options.context_lines(0).force_text(true);
     let patch = Patch::from_buffers(
@@ -63,8 +62,16 @@ fn compare(
     for position in 0..patch.num_hunks() {
         let (hunk, _) = patch.hunk(position).or_error()?;
         let ranges = [
-            range_of(old_words, hunk.old_start(), hunk.old_lines()),
-            range_of(new_words, hunk.new_start(), hunk.new_lines()),
+            range_of(
+                old_words,
+                hunk.old_start(),
+                hunk.old_lines(),
+            ),
+            range_of(
+                new_words,
+                hunk.new_start(),
+                hunk.new_lines(),
+            ),
         ];
         for (side, range) in parts.iter_mut().zip(without_same_ends(texts, ranges)) {
             side.push(range);
@@ -86,7 +93,10 @@ fn compare(
 }
 
 /// At least half of the two texts is the same, without the spaces.
-fn is_similar(texts: [&str; 2], parts: &[Vec<Range<usize>>; 2]) -> bool {
+fn is_similar(
+    texts: [&str; 2],
+    parts: &[Vec<Range<usize>>; 2],
+) -> bool {
     let count = |text: &str| {
         return text
             .chars()
@@ -98,9 +108,7 @@ fn is_similar(texts: [&str; 2], parts: &[Vec<Range<usize>>; 2]) -> bool {
         .into_iter()
         .zip(parts)
         .flat_map(|(text, ranges)| {
-            return ranges
-                .iter()
-                .map(move |range| return count(text_in(text, range)));
+            return ranges.iter().map(move |range| return count(text_in(text, range)));
         })
         .sum();
     return changed.saturating_mul(2) <= all;
@@ -110,15 +118,17 @@ fn is_word(character: char) -> bool {
     return character.is_alphanumeric() || character == '_';
 }
 
-fn one_word_on_each_line(texts: [&str; 2], words: &[Vec<Range<usize>>; 2], side: usize) -> String {
+fn one_word_on_each_line(
+    texts: [&str; 2],
+    words: &[Vec<Range<usize>>; 2],
+    side: usize,
+) -> String {
     return texts
         .get(side)
         .zip(words.get(side))
         .into_iter()
         .flat_map(|(text, ranges)| {
-            return ranges
-                .iter()
-                .flat_map(|range| return [text_in(text, range), "\n"]);
+            return ranges.iter().flat_map(|range| return [text_in(text, range), "\n"]);
         })
         .collect();
 }
@@ -142,31 +152,37 @@ fn pairs(lines: &[Line]) -> Vec<[usize; 2]> {
 }
 
 /// The bytes of `count` words. The first word has the number 1, as a line in a diff.
-fn range_of(words: &[Range<usize>], first: u32, count: u32) -> Range<usize> {
+fn range_of(
+    words: &[Range<usize>],
+    first: u32,
+    count: u32,
+) -> Range<usize> {
     let [start, length] = [first, count].map(|number| {
         return usize::try_from(number).unwrap_or(usize::MAX);
     });
     let begin = start.saturating_sub(1);
-    let found = words
-        .get(begin..begin.saturating_add(length))
-        .unwrap_or_default();
-    return found
-        .first()
-        .zip(found.last())
-        .map_or(0..0, |(from, to)| return from.start..to.end);
+    let found = words.get(begin..begin.saturating_add(length)).unwrap_or_default();
+    return found.first().zip(found.last()).map_or(0..0, |(from, to)| {
+        return from.start..to.end;
+    });
 }
 
-fn text_in<'text>(text: &'text str, range: &Range<usize>) -> &'text str {
+fn text_in<'text>(
+    text: &'text str,
+    range: &Range<usize>,
+) -> &'text str {
     return text.get(range.clone()).unwrap_or_default();
 }
 
 /// Removes the characters that are the same at the two ends: in `login` and `logout`, only `in` and `out` change.
-fn without_same_ends(texts: [&str; 2], ranges: [Range<usize>; 2]) -> [Range<usize>; 2] {
+fn without_same_ends(
+    texts: [&str; 2],
+    ranges: [Range<usize>; 2],
+) -> [Range<usize>; 2] {
     let [old, new] = [0, 1].map(|side: usize| {
-        return texts
-            .get(side)
-            .zip(ranges.get(side))
-            .map_or("", |(text, range)| return text_in(text, range));
+        return texts.get(side).zip(ranges.get(side)).map_or("", |(text, range)| {
+            return text_in(text, range);
+        });
     });
     let start: usize = old
         .chars()
@@ -233,7 +249,10 @@ mod tests {
 
     #[test]
     fn find_gives_nothing_for_a_line_that_moves_or_that_is_different() {
-        for texts in [["-a = 1", "~a = 2"], ["-print(sum);", "+return sum + tax;"]] {
+        for texts in [
+            ["-a = 1", "~a = 2"],
+            ["-print(sum);", "+return sum + tax;"],
+        ] {
             assert_eq!(marked(&texts, Whitespace::Shown), texts);
         }
     }
@@ -313,7 +332,10 @@ mod tests {
     }
 
     /// The lines, with their changed parts between brackets.
-    fn marked(texts: &[&str], whitespace: Whitespace) -> Vec<String> {
+    fn marked(
+        texts: &[&str],
+        whitespace: Whitespace,
+    ) -> Vec<String> {
         let found = find(&lines(texts), whitespace).unwrap();
         return texts
             .iter()

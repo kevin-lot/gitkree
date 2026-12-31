@@ -43,7 +43,10 @@ pub enum Refusal {
 ///
 /// # Errors
 /// When it is locked, or when its folder exists. Nothing changes then.
-pub fn prune(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusal> {
+pub fn prune(
+    project: &ProjectPath,
+    folder: &WorktreePath,
+) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let worktree = unlocked(&repo, folder).or_error()?;
     if worktree.validate().is_ok() {
@@ -56,7 +59,10 @@ pub fn prune(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusal
 ///
 /// # Errors
 /// When it is locked, or when it has changes that are not committed. Nothing changes then.
-pub fn remove(project: &ProjectPath, folder: &WorktreePath) -> Result<(), Refusal> {
+pub fn remove(
+    project: &ProjectPath,
+    folder: &WorktreePath,
+) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let worktree = unlocked(&repo, folder).or_error()?;
     let submodules = initialized_submodules(folder).or_error()?;
@@ -93,11 +99,17 @@ fn initialized_submodules(folder: &WorktreePath) -> Result<Vec<RepoFilePath>, Re
 }
 
 /// The linked worktree whose folder is `folder`.
-fn linked(repo: &Repository, folder: &WorktreePath) -> Result<Option<Worktree>, git2::Error> {
+fn linked(
+    repo: &Repository,
+    folder: &WorktreePath,
+) -> Result<Option<Worktree>, git2::Error> {
     let names = repo.worktrees().or_error()?;
     for name in names.iter().flatten() {
         let worktree = repo.find_worktree(name).or_error()?;
-        if checkout::same_folder(&WorktreePath::new(worktree.path()), folder) {
+        if checkout::same_folder(
+            &WorktreePath::new(worktree.path()),
+            folder,
+        ) {
             return Ok(Some(worktree));
         }
     }
@@ -105,7 +117,10 @@ fn linked(repo: &Repository, folder: &WorktreePath) -> Result<Option<Worktree>, 
 }
 
 /// The linked worktree whose folder is `folder`, when it is not locked.
-fn unlocked(repo: &Repository, folder: &WorktreePath) -> Result<Worktree, Refusal> {
+fn unlocked(
+    repo: &Repository,
+    folder: &WorktreePath,
+) -> Result<Worktree, Refusal> {
     let worktree = linked(repo, folder)
         .map_err(Refusal::Git)
         .or_error()?
@@ -140,9 +155,19 @@ mod tests {
     #[test]
     fn a_clean_worktree_is_removed_and_its_branch_stays() {
         let Linked { dir, folder, repo } = with_linked();
-        remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap();
-        assert!(!folder.exists(), "the folder is deleted");
-        assert!(repo.find_worktree("linked").is_err(), "git forgets it");
+        remove(
+            &ProjectPath::new(dir.path()),
+            &WorktreePath::new(&folder),
+        )
+        .unwrap();
+        assert!(
+            !folder.exists(),
+            "the folder is deleted"
+        );
+        assert!(
+            repo.find_worktree("linked").is_err(),
+            "git forgets it"
+        );
         repo.find_reference("refs/heads/feature").unwrap();
     }
 
@@ -154,13 +179,19 @@ mod tests {
         let project = ProjectPath::new(dir.path());
         let missing = WorktreePath::new(&folder);
         let refused = prune(&project, &missing).unwrap_err();
-        assert!(matches!(refused, Refusal::NotMissing(_)), "{refused}");
+        assert!(
+            matches!(refused, Refusal::NotMissing(_)),
+            "{refused}"
+        );
         fs::remove_dir_all(&folder).unwrap();
         fs::remove_dir_all(&other).unwrap();
         let worktree = repo.find_worktree("linked").unwrap();
         worktree.lock(None).unwrap();
         let locked = prune(&project, &missing).unwrap_err();
-        assert!(matches!(locked, Refusal::Locked), "{locked}");
+        assert!(
+            matches!(locked, Refusal::Locked),
+            "{locked}"
+        );
         worktree.unlock().unwrap();
         prune(&project, &missing).unwrap();
         assert!(repo.find_worktree("linked").is_err());
@@ -176,13 +207,19 @@ mod tests {
         let linked = Repository::open(&folder).unwrap();
         let url = other.path().to_str().unwrap();
         linked.submodule(url, Path::new("sub"), true).unwrap();
-        let refused =
-            remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
+        let refused = remove(
+            &ProjectPath::new(dir.path()),
+            &WorktreePath::new(&folder),
+        )
+        .unwrap_err();
         assert!(
             matches!(&refused, Refusal::Submodules(paths) if paths == &[RepoFilePath::new("sub")]),
             "{refused}"
         );
-        assert!(folder.join("sub").exists(), "nothing changes");
+        assert!(
+            folder.join("sub").exists(),
+            "nothing changes"
+        );
     }
 
     #[test]
@@ -193,10 +230,16 @@ mod tests {
             &WorktreePath::new(dir.path()),
         )
         .unwrap_err();
-        assert!(matches!(main, Refusal::NotLinked(_)), "{main}");
+        assert!(
+            matches!(main, Refusal::NotLinked(_)),
+            "{main}"
+        );
         fs::write(folder.join("new"), "mine").unwrap();
-        let changed =
-            remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
+        let changed = remove(
+            &ProjectPath::new(dir.path()),
+            &WorktreePath::new(&folder),
+        )
+        .unwrap_err();
         assert!(
             matches!(&changed, Refusal::Uncommitted(paths) if paths == &[RepoFilePath::new("new")]),
             "{changed}"
@@ -206,10 +249,19 @@ mod tests {
             .unwrap()
             .lock(Some("on a USB disk"))
             .unwrap();
-        let locked =
-            remove(&ProjectPath::new(dir.path()), &WorktreePath::new(&folder)).unwrap_err();
-        assert!(matches!(locked, Refusal::Locked), "{locked}");
-        assert!(folder.join("f").exists(), "nothing changes");
+        let locked = remove(
+            &ProjectPath::new(dir.path()),
+            &WorktreePath::new(&folder),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(locked, Refusal::Locked),
+            "{locked}"
+        );
+        assert!(
+            folder.join("f").exists(),
+            "nothing changes"
+        );
     }
 
     /// A repository with one commit, and a linked worktree `linked` on the branch `feature`.
@@ -223,16 +275,31 @@ mod tests {
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
         let author = Signature::now("Test", "test@example.com").unwrap();
         let oid = repo
-            .commit(Some("HEAD"), &author, &author, "first", &tree, &[])
+            .commit(
+                Some("HEAD"),
+                &author,
+                &author,
+                "first",
+                &tree,
+                &[],
+            )
             .unwrap();
         drop(tree);
-        repo.branch("feature", &repo.find_commit(oid).unwrap(), false)
-            .unwrap();
+        repo.branch(
+            "feature",
+            &repo.find_commit(oid).unwrap(),
+            false,
+        )
+        .unwrap();
         let folder = dir.path().join("linked");
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = WorktreeAddOptions::new();
-        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
-            .unwrap();
+        repo.worktree(
+            "linked",
+            &folder,
+            Some(options.reference(Some(&reference))),
+        )
+        .unwrap();
         drop(reference);
         return Linked { dir, folder, repo };
     }

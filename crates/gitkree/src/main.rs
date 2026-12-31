@@ -129,10 +129,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         // `gitkree --dump <path>`: prints the loaded model, with no GUI
-        Some("--dump") => dump(&ProjectPath::new(args.get(1).map_or(".", String::as_str))),
-        Some("--version") => {
-            console::print(&format!("gitkree {VERSION}\n")).map_err(CommandError::Print)
-        }
+        Some("--dump") => dump(&ProjectPath::new(
+            args.get(1).map_or(".", String::as_str),
+        )),
+        Some("--version") => console::print(&format!("gitkree {VERSION}\n")).map_err(CommandError::Print),
         None | Some(_) => show_window(args).map_err(CommandError::Window),
     };
     match result {
@@ -181,13 +181,14 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let error = dump(&ProjectPath::new(dir.path())).unwrap_err();
         assert!(
-            matches!(error, CommandError::Load(LoadError::Open(_))),
+            matches!(
+                error,
+                CommandError::Load(LoadError::Open(_))
+            ),
             "{error}"
         );
         assert!(
-            error
-                .to_string()
-                .starts_with("cannot open the repository: "),
+            error.to_string().starts_with("cannot open the repository: "),
             "{error}"
         );
     }

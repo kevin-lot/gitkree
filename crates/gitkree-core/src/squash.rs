@@ -41,9 +41,13 @@ struct Squash<'list> {
     oid: Oid,
 }
 
-/// The first commits of `commits` whose changes `onto` already has. `commits` are the ones that only the branch has, the
-/// oldest first. A branch with a merge commit gives all of them or none: it has no first commits.
-pub(crate) fn skipped(repo: &Repository, commits: &[Oid], onto: Oid) -> Vec<Skipped> {
+/// The first commits of `commits` whose changes `onto` already has. `commits` are the ones that only the branch has,
+/// the oldest first. A branch with a merge commit gives all of them or none: it has no first commits.
+pub(crate) fn skipped(
+    repo: &Repository,
+    commits: &[Oid],
+    onto: Oid,
+) -> Vec<Skipped> {
     // A partial clone does not have all the files: the search then finds nothing, and prevents nothing
     return search_in_memory(repo, commits, onto).unwrap_or_default();
 }
@@ -54,10 +58,13 @@ pub(crate) fn summary(commit: &Commit<'_>) -> String {
 }
 
 /// The commits that only `onto` has, the oldest first.
-fn candidates(repo: &Repository, onto: Oid, branch: Oid) -> Result<Vec<Oid>, git2::Error> {
+fn candidates(
+    repo: &Repository,
+    onto: Oid,
+    branch: Oid,
+) -> Result<Vec<Oid>, git2::Error> {
     let mut walk = repo.revwalk().or_error()?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-        .or_error()?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).or_error()?;
     walk.push(onto).or_error()?;
     walk.hide(branch).or_error()?;
     return walk.collect();
@@ -69,9 +76,7 @@ fn changed_paths(
     old: &Tree<'_>,
     new: &Tree<'_>,
 ) -> Result<BTreeSet<RepoFilePath>, git2::Error> {
-    let diff = repo
-        .diff_tree_to_tree(Some(old), Some(new), None)
-        .or_error()?;
+    let diff = repo.diff_tree_to_tree(Some(old), Some(new), None).or_error()?;
     return Ok(diff
         .deltas()
         .flat_map(|delta| return [delta.old_file(), delta.new_file()])
@@ -105,7 +110,12 @@ fn first_commits(
             .get(found.len().saturating_sub(1))
             .map_or_else(|| return Ok(base), Commit::tree)
             .or_error()?;
-        left = prefixes(repo, &base, own.get(found.len()..).unwrap_or_default()).or_error()?;
+        left = prefixes(
+            repo,
+            &base,
+            own.get(found.len()..).unwrap_or_default(),
+        )
+        .or_error()?;
         later = squash.later;
     }
     return Ok(found);
@@ -113,33 +123,26 @@ fn first_commits(
 
 /// True when each commit is the only parent of the next one, and when the first one has a parent.
 fn is_line(commits: &[Commit<'_>]) -> bool {
-    return commits
-        .iter()
-        .all(|commit| return commit.parent_count() == 1)
-        && commits
-            .iter()
-            .zip(commits.iter().skip(1))
-            .all(|(commit, next)| {
-                return next.parent_id(0).is_ok_and(|id| return id == commit.id());
-            });
+    return commits.iter().all(|commit| return commit.parent_count() == 1)
+        && commits.iter().zip(commits.iter().skip(1)).all(|(commit, next)| {
+            return next.parent_id(0).is_ok_and(|id| return id == commit.id());
+        });
 }
 
 /// True when `squash` is reverted by one of the commits after it: the changes are not there any more.
-fn is_reverted(repo: &Repository, squash: &Commit<'_>, later: &[Oid]) -> Result<bool, git2::Error> {
+fn is_reverted(
+    repo: &Repository,
+    squash: &Commit<'_>,
+    later: &[Oid],
+) -> Result<bool, git2::Error> {
     let before = squash.parent(0).or_error()?.tree().or_error()?;
     let after = squash.tree().or_error()?;
     let paths = changed_paths(repo, &before, &after).or_error()?;
     // A revert is the opposite change
-    let opposite = [Prefix {
-        paths,
-        tree: before,
-    }];
+    let opposite = [Prefix { paths, tree: before }];
     for oid in later {
         let commit = repo.find_commit(*oid).or_error()?;
-        if squashed(repo, &after, &opposite, &commit)
-            .or_error()?
-            .is_some()
-        {
+        if squashed(repo, &after, &opposite, &commit).or_error()?.is_some() {
             return Ok(true);
         }
     }
@@ -159,9 +162,7 @@ fn next_squash<'list>(
             None => continue,
             Some(count) => count,
         };
-        let later = candidates
-            .get(position.saturating_add(1)..)
-            .unwrap_or_default();
+        let later = candidates.get(position.saturating_add(1)..).unwrap_or_default();
         if !is_reverted(repo, &commit, later).or_error()? {
             return Ok(Some(Squash {
                 count,
@@ -190,7 +191,11 @@ fn prefixes<'repo>(
 }
 
 /// Does the work of [`skipped`]. It writes objects in `repo`.
-fn search(repo: &Repository, commits: &[Oid], onto: Oid) -> Result<Vec<Skipped>, git2::Error> {
+fn search(
+    repo: &Repository,
+    commits: &[Oid],
+    onto: Oid,
+) -> Result<Vec<Skipped>, git2::Error> {
     let own: Vec<Commit<'_>> = commits
         .iter()
         .map(|oid| return repo.find_commit(*oid))
@@ -218,13 +223,14 @@ fn search_in_memory(
 ) -> Result<Vec<Skipped>, git2::Error> {
     let memory = Repository::open(repo.path()).or_error()?;
     let objects = memory.odb().or_error()?;
-    let _backend = objects
-        .add_new_mempack_backend(MEMORY_PRIORITY)
-        .or_error()?;
+    let _backend = objects.add_new_mempack_backend(MEMORY_PRIORITY).or_error()?;
     return search(&memory, commits, onto);
 }
 
-fn skip(commit: &Commit<'_>, into: Oid) -> Skipped {
+fn skip(
+    commit: &Commit<'_>,
+    into: Oid,
+) -> Skipped {
     return Skipped {
         into,
         oid: commit.id(),
@@ -243,15 +249,17 @@ fn squashed(
         return Ok(None);
     }
     let before = squash.parent(0).or_error()?.tree().or_error()?;
-    let paths = changed_paths(repo, &before, &squash.tree().or_error()?).or_error()?;
+    let paths = changed_paths(
+        repo,
+        &before,
+        &squash.tree().or_error()?,
+    )
+    .or_error()?;
     if paths.is_empty() {
         return Ok(None);
     }
     // Fast: most of the commits change other files
-    if !left
-        .iter()
-        .any(|prefix| return paths.is_subset(&prefix.paths))
-    {
+    if !left.iter().any(|prefix| return paths.is_subset(&prefix.paths)) {
         return Ok(None);
     }
     // Fast too: a file of the branch that nobody changed here means that its changes are not there
@@ -261,9 +269,7 @@ fn squashed(
         if !paths.is_subset(&prefix.paths) || !prefix.paths.is_subset(&known) {
             continue;
         }
-        let mut index = repo
-            .merge_trees(base, &before, &prefix.tree, None)
-            .or_error()?;
+        let mut index = repo.merge_trees(base, &before, &prefix.tree, None).or_error()?;
         if !index.has_conflicts() && index.write_tree_to(repo).or_error()? == squash.tree_id() {
             return Ok(Some(position.saturating_add(1)));
         }
@@ -308,19 +314,46 @@ mod tests {
     fn a_change_near_the_same_lines_does_not_hide_the_squash() {
         let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[at(10, "ten")], &[at(10, "TEN")]]);
-        let near = commit(&repo, &lines(&[at(12, "twelve")]), &[root]);
-        let squash = commit(&repo, &lines(&[at(10, "TEN"), at(12, "twelve")]), &[near]);
-        assert_eq!(found(&repo, &own, squash), [squash, squash]);
+        let own = branch(
+            &repo,
+            root,
+            &[&[at(10, "ten")], &[at(10, "TEN")]],
+        );
+        let near = commit(
+            &repo,
+            &lines(&[at(12, "twelve")]),
+            &[root],
+        );
+        let squash = commit(
+            &repo,
+            &lines(&[at(10, "TEN"), at(12, "twelve")]),
+            &[near],
+        );
+        assert_eq!(
+            found(&repo, &own, squash),
+            [squash, squash]
+        );
     }
 
     #[test]
     fn a_different_change_of_the_same_file_is_not_a_squash() {
         let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[at(10, "ten")], &[at(10, "TEN")]]);
-        let rival = commit(&repo, &lines(&[at(10, "rival")]), &[root]);
-        let near = commit(&repo, &lines(&[at(10, "rival"), at(3, "three")]), &[rival]);
+        let own = branch(
+            &repo,
+            root,
+            &[&[at(10, "ten")], &[at(10, "TEN")]],
+        );
+        let rival = commit(
+            &repo,
+            &lines(&[at(10, "rival")]),
+            &[root],
+        );
+        let near = commit(
+            &repo,
+            &lines(&[at(10, "rival"), at(3, "three")]),
+            &[rival],
+        );
         assert_eq!(found(&repo, &own, near), []);
         assert_eq!(found(&repo, &[], near), []);
     }
@@ -330,7 +363,11 @@ mod tests {
         let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
         let own = branch(&repo, root, &[&[at(10, "ten")]]);
-        let side = commit(&repo, &lines(&[at(3, "three")]), &[root]);
+        let side = commit(
+            &repo,
+            &lines(&[at(3, "three")]),
+            &[root],
+        );
         // The branch merges the other one, then continues
         let merge = commit(
             &repo,
@@ -341,24 +378,51 @@ mod tests {
         let last = commit(&repo, &text, &[merge]);
         let squash = commit(&repo, &text, &[side]);
         let commits = [own[0], merge, last];
-        assert_eq!(found(&repo, &commits, squash), [squash; 3]);
-        let part = commit(&repo, &lines(&[at(3, "three"), at(10, "ten")]), &[side]);
+        assert_eq!(
+            found(&repo, &commits, squash),
+            [squash; 3]
+        );
+        let part = commit(
+            &repo,
+            &lines(&[at(3, "three"), at(10, "ten")]),
+            &[side],
+        );
         assert_eq!(found(&repo, &commits, part), []);
         let alone = commit(&repo, "alone", &[]);
-        assert_eq!(found(&repo, &commits, alone), [], "no common commit");
+        assert_eq!(
+            found(&repo, &commits, alone),
+            [],
+            "no common commit"
+        );
     }
 
     #[test]
     fn a_reverted_squash_does_not_count_until_a_new_one() {
         let TestRepository { dir: _dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
-        let own = branch(&repo, root, &[&[at(10, "ten")], &[at(10, "TEN")]]);
+        let own = branch(
+            &repo,
+            root,
+            &[&[at(10, "ten")], &[at(10, "TEN")]],
+        );
         let squash = commit(&repo, &lines(&[at(10, "TEN")]), &[root]);
-        let near = commit(&repo, &lines(&[at(10, "TEN"), at(3, "three")]), &[squash]);
+        let near = commit(
+            &repo,
+            &lines(&[at(10, "TEN"), at(3, "three")]),
+            &[squash],
+        );
         assert_eq!(found(&repo, &own, near), [squash; 2]);
-        let revert = commit(&repo, &lines(&[at(3, "three")]), &[near]);
+        let revert = commit(
+            &repo,
+            &lines(&[at(3, "three")]),
+            &[near],
+        );
         assert_eq!(found(&repo, &own, revert), []);
-        let again = commit(&repo, &lines(&[at(10, "TEN"), at(3, "three")]), &[revert]);
+        let again = commit(
+            &repo,
+            &lines(&[at(10, "TEN"), at(3, "three")]),
+            &[revert],
+        );
         assert_eq!(found(&repo, &own, again), [again; 2]);
     }
 
@@ -367,8 +431,16 @@ mod tests {
         let TestRepository { dir, repo } = repository();
         let root = commit(&repo, &lines(&[]), &[]);
         let own = branch(&repo, root, &[&[at(10, "ten")]]);
-        let near = commit(&repo, &lines(&[at(3, "three")]), &[root]);
-        let rival = commit(&repo, &lines(&[at(3, "three"), at(17, "rival")]), &[near]);
+        let near = commit(
+            &repo,
+            &lines(&[at(3, "three")]),
+            &[root],
+        );
+        let rival = commit(
+            &repo,
+            &lines(&[at(3, "three"), at(17, "rival")]),
+            &[near],
+        );
         let count = || {
             return fs::read_dir(dir.path().join(".git/objects"))
                 .unwrap()
@@ -380,12 +452,19 @@ mod tests {
         assert_eq!(count(), before);
     }
 
-    const fn at(line: usize, text: &str) -> Change<'_> {
+    const fn at(
+        line: usize,
+        text: &str,
+    ) -> Change<'_> {
         return Change { line, text };
     }
 
     /// The commits of a branch: each one has these lines.
-    fn branch(repo: &Repository, root: Oid, changes: &[&[Change<'_>]]) -> Vec<Oid> {
+    fn branch(
+        repo: &Repository,
+        root: Oid,
+        changes: &[&[Change<'_>]],
+    ) -> Vec<Oid> {
         let mut last = root;
         return changes
             .iter()
@@ -396,7 +475,11 @@ mod tests {
             .collect();
     }
 
-    fn commit(repo: &Repository, text: &str, parents: &[Oid]) -> Oid {
+    fn commit(
+        repo: &Repository,
+        text: &str,
+        parents: &[Oid],
+    ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
         let blob = repo.blob(text.as_bytes()).unwrap();
         builder.insert("shop", blob, 0o100_644_i32).unwrap();
@@ -408,7 +491,14 @@ mod tests {
             .collect();
         let links: Vec<&Commit<'_>> = commits.iter().collect();
         return repo
-            .commit(None, &author, &author, text, &tree, &links)
+            .commit(
+                None,
+                &author,
+                &author,
+                text,
+                &tree,
+                &links,
+            )
             .unwrap();
     }
 
@@ -428,13 +518,28 @@ mod tests {
             ],
         );
         let first = commit(&repo, &lines(&[at(10, "b")]), &[root]);
-        let other = commit(&repo, &lines(&[at(10, "b"), at(3, "three")]), &[first]);
-        let second = commit(&repo, &lines(&[at(10, "c"), at(3, "three")]), &[other]);
-        assert_eq!(found(&repo, &own, second), [first, first, second]);
+        let other = commit(
+            &repo,
+            &lines(&[at(10, "b"), at(3, "three")]),
+            &[first],
+        );
+        let second = commit(
+            &repo,
+            &lines(&[at(10, "c"), at(3, "three")]),
+            &[other],
+        );
+        assert_eq!(
+            found(&repo, &own, second),
+            [first, first, second]
+        );
     }
 
     /// The commit of `onto` that has each skipped commit.
-    fn found(repo: &Repository, own: &[Oid], onto: Oid) -> Vec<Oid> {
+    fn found(
+        repo: &Repository,
+        own: &[Oid],
+        onto: Oid,
+    ) -> Vec<Oid> {
         let commits = search_in_memory(repo, own, onto).unwrap();
         for (commit, oid) in commits.iter().zip(own) {
             assert_eq!(commit.oid, *oid);
@@ -446,13 +551,10 @@ mod tests {
     fn lines(changes: &[Change<'_>]) -> String {
         return (1..=20_usize)
             .map(|number| {
-                let text = changes
-                    .iter()
-                    .find(|change| return change.line == number)
-                    .map_or_else(
-                        || return number.to_string(),
-                        |change| return change.text.to_owned(),
-                    );
+                let text = changes.iter().find(|change| return change.line == number).map_or_else(
+                    || return number.to_string(),
+                    |change| return change.text.to_owned(),
+                );
                 return format!("{text}\n");
             })
             .collect();

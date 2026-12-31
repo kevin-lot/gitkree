@@ -28,7 +28,10 @@ pub(crate) struct DeleteRemoteBranchDialog {
 }
 
 impl DeleteRemoteBranchDialog {
-    pub(crate) fn new(project: &ProjectPath, target: Target) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        target: Target,
+    ) -> Self {
         return Self {
             plan: Planned::new(),
             project: project.clone(),
@@ -63,11 +66,17 @@ impl DeleteRemoteBranchDialog {
     }
 
     /// The field for the name, when there is a plan to confirm.
-    fn show_field(&mut self, ui: &mut egui::Ui) {
+    fn show_field(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) {
         if self.plan.ready().is_none() {
             return;
         }
-        let label = ui.label(format!("Type {} to confirm", self.target.branch));
+        let label = ui.label(format!(
+            "Type {} to confirm",
+            self.target.branch
+        ));
         self.typed.show(ui).labelled_by(label.id);
     }
 }
@@ -75,7 +84,10 @@ impl DeleteRemoteBranchDialog {
 impl Content for DeleteRemoteBranchDialog {
     fn ask(&mut self) -> Option<Request> {
         return self.plan.starts().then(|| {
-            return Request::PlanDeleteOnRemote(self.project.clone(), self.target.clone());
+            return Request::PlanDeleteOnRemote(
+                self.project.clone(),
+                self.target.clone(),
+            );
         });
     }
 
@@ -96,15 +108,23 @@ impl Content for DeleteRemoteBranchDialog {
         return Layout {
             id,
             main: format!("Delete on {}", self.target.remote),
-            title: format!("Delete {} on {}", self.target.branch, self.target.remote),
+            title: format!(
+                "Delete {} on {}",
+                self.target.branch, self.target.remote
+            ),
             width: window::WIDTH,
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         if self.is_gone() {
             let Target { branch, remote } = &self.target;
-            ui.label(format!("{branch} was already deleted on {remote}."));
+            ui.label(format!(
+                "{branch} was already deleted on {remote}."
+            ));
             return Body {
                 answer: Some(Answer::Close),
                 enter: Enter::Read,
@@ -117,7 +137,10 @@ impl Content for DeleteRemoteBranchDialog {
         });
         self.show_field(ui);
         let answer = self.confirmed().map(|plan| {
-            return Answer::Run(Request::DeleteOnRemote(self.project.clone(), plan.clone()));
+            return Answer::Run(Request::DeleteOnRemote(
+                self.project.clone(),
+                plan.clone(),
+            ));
         });
         return Body {
             answer,
@@ -161,17 +184,28 @@ mod tests {
         for is_click in [false, true] {
             let mut window = received(Err(Refusal::Gone));
             assert!(window.has_text("feature was already deleted on fork."));
-            for text in ["Cancel", "Delete on fork", "Type feature to confirm"] {
+            for text in [
+                "Cancel",
+                "Delete on fork",
+                "Type feature to confirm",
+            ] {
                 assert!(!window.has_text(text), "{text}");
             }
-            assert_eq!(window.state_mut().answers(), [], "it stays open");
+            assert_eq!(
+                window.state_mut().answers(),
+                [],
+                "it stays open"
+            );
             if is_click {
                 window.click_text("Close");
             }
             if !is_click {
                 window.press(egui::Key::Enter);
             }
-            assert_eq!(window.state_mut().answers(), [Answer::Close]);
+            assert_eq!(
+                window.state_mut().answers(),
+                [Answer::Close]
+            );
         }
     }
 
@@ -198,10 +232,18 @@ mod tests {
     /// The dialog that waits for its plan.
     fn opened() -> Harness<'static, Tested<Window<DeleteRemoteBranchDialog>, Answer>> {
         let project = &ProjectPath::new("/project");
-        let dialog = Window::new(DeleteRemoteBranchDialog::new(project, target("feature")));
-        let mut window = show(WINDOW, dialog, |ui, shown| return shown.show(ui.ctx()));
+        let dialog = Window::new(DeleteRemoteBranchDialog::new(
+            project,
+            target("feature"),
+        ));
+        let mut window = show(WINDOW, dialog, |ui, shown| {
+            return shown.show(ui.ctx());
+        });
         let asked = Request::PlanDeleteOnRemote(project.clone(), target("feature"));
-        assert_eq!(window.state_mut().answers(), [Answer::Ask(asked)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::Ask(asked)]
+        );
         return window;
     }
 
@@ -215,9 +257,7 @@ mod tests {
     }
 
     /// The dialog after the answer of the worker.
-    fn received(
-        plan: Result<Plan, Refusal>,
-    ) -> Harness<'static, Tested<Window<DeleteRemoteBranchDialog>, Answer>> {
+    fn received(plan: Result<Plan, Refusal>) -> Harness<'static, Tested<Window<DeleteRemoteBranchDialog>, Answer>> {
         let mut window = opened();
         let project = &ProjectPath::new("/project");
         let dialog = window.state_mut().data.content_mut();
@@ -236,7 +276,10 @@ mod tests {
     #[test]
     fn the_field_waits_for_the_plan() {
         let text = "Type feature to confirm";
-        assert!(!opened().has_text(text), "during the fetch");
+        assert!(
+            !opened().has_text(text),
+            "during the fetch"
+        );
         assert!(!received(Err(Refusal::MainBranch)).has_text(text));
         assert!(received(Ok(plan())).has_text(text));
     }
@@ -248,8 +291,16 @@ mod tests {
         "feature".clone_into(shown.typed.text_mut());
         assert_eq!(shown.confirmed(), None, "no plan");
         shown.receive(project, &target("other"), Ok(plan()));
-        assert_eq!(shown.confirmed(), None, "the plan of an other branch");
-        shown.receive(project, &target("feature"), Err(Refusal::MainBranch));
+        assert_eq!(
+            shown.confirmed(),
+            None,
+            "the plan of an other branch"
+        );
+        shown.receive(
+            project,
+            &target("feature"),
+            Err(Refusal::MainBranch),
+        );
         assert_eq!(shown.confirmed(), None, "a refusal");
         shown.receive(project, &target("feature"), Ok(plan()));
         assert_eq!(shown.confirmed(), Some(&plan()));
@@ -265,7 +316,10 @@ mod tests {
         window.event(egui::Event::Text("feature".to_owned()));
         window.run();
         let typed = window.state().data.content().typed.written();
-        assert_eq!(typed, "feature", "the field has the focus");
+        assert_eq!(
+            typed, "feature",
+            "the field has the focus"
+        );
         window.press(egui::Key::Enter);
         assert_eq!(window.state_mut().answers(), []);
     }

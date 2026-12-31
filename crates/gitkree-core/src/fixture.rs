@@ -64,7 +64,14 @@ pub(crate) fn history() -> TestHistory {
             .collect();
         let parents: Vec<_> = parents.iter().collect();
         let oid = repo
-            .commit(Some("HEAD"), &author, &author, text, &tree, &parents)
+            .commit(
+                Some("HEAD"),
+                &author,
+                &author,
+                text,
+                &tree,
+                &parents,
+            )
             .unwrap();
         parent = Some(oid);
         oids.push(oid);
@@ -78,7 +85,10 @@ pub(crate) fn history() -> TestHistory {
 }
 
 /// True for a commit with a signature of SSH.
-pub(crate) fn is_signed(repo: &Repository, commit: Oid) -> bool {
+pub(crate) fn is_signed(
+    repo: &Repository,
+    commit: Oid,
+) -> bool {
     return repo
         .extract_signature(&commit, None)
         .is_ok_and(|parts| return parts.0.starts_with(b"-----BEGIN SSH SIGNATURE-----"));
@@ -116,6 +126,9 @@ pub(crate) fn tag_name(name: &str) -> TagName {
     return TagName::new(name).unwrap();
 }
 
-pub(crate) const fn text_file<'text>(name: &'text str, text: &'text str) -> TestFile<'text> {
+pub(crate) const fn text_file<'text>(
+    name: &'text str,
+    text: &'text str,
+) -> TestFile<'text> {
     return TestFile { name, text };
 }

@@ -72,7 +72,10 @@ pub(crate) struct EndButtons<'text> {
 
 impl<'text> EndButtons<'text> {
     /// The buttons of a dialog.
-    pub(crate) const fn new(main: &'text str, is_ready: bool) -> Self {
+    pub(crate) const fn new(
+        main: &'text str,
+        is_ready: bool,
+    ) -> Self {
         return Self {
             has_cancel: true,
             hint: None,
@@ -84,7 +87,10 @@ impl<'text> EndButtons<'text> {
         };
     }
 
-    pub(crate) fn show(self, ui: &mut egui::Ui) -> Option<EndChoice> {
+    pub(crate) fn show(
+        self,
+        ui: &mut egui::Ui,
+    ) -> Option<EndChoice> {
         return self.show_after(ui, |_| {});
     }
 
@@ -114,7 +120,10 @@ impl<'text> EndButtons<'text> {
                 None => {}
                 Some(other) => {
                     let button = line
-                        .add_enabled(other.is_ready && !self.is_busy, normal(other.text))
+                        .add_enabled(
+                            other.is_ready && !self.is_busy,
+                            normal(other.text),
+                        )
                         .on_hover_text(other.hint)
                         .on_disabled_hover_text(other.hint);
                     if button.clicked() {
@@ -128,7 +137,10 @@ impl<'text> EndButtons<'text> {
             if self.is_busy {
                 spinner(line);
             }
-            line.with_layout(egui::Layout::left_to_right(egui::Align::Center), left);
+            line.with_layout(
+                egui::Layout::left_to_right(egui::Align::Center),
+                left,
+            );
         });
         return choice;
     }
@@ -153,7 +165,10 @@ pub(crate) struct Link<'text> {
 }
 
 impl Link<'_> {
-    pub(crate) fn show(self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn show(
+        self,
+        ui: &mut egui::Ui,
+    ) -> egui::Response {
         let Self {
             color,
             font,
@@ -173,14 +188,15 @@ impl Link<'_> {
             job.wrap.break_anywhere = true;
         }
         let galley = ui.painter().layout_job(job);
-        let size = egui::vec2(galley.size().x + icon_w, galley.size().y);
+        let size = egui::vec2(
+            galley.size().x + icon_w,
+            galley.size().y,
+        );
         let response = Zone::click(()).allocate(ui, size).response;
         let rect = response.rect;
         response.widget_info(|| {
             // A commit can have an empty title
-            let name = Some(text)
-                .filter(|title| return !title.is_empty())
-                .unwrap_or(icon);
+            let name = Some(text).filter(|title| return !title.is_empty()).unwrap_or(icon);
             return egui::WidgetInfo::labeled(egui::Role::Link, true, name);
         });
         let is_pointed = response.hovered() || response.has_focus();
@@ -196,7 +212,10 @@ impl Link<'_> {
         if !icon.is_empty() {
             // The icon follows the last word
             ui.painter().text(
-                egui::pos2(last.right() + theme::SMALL, last.center().y),
+                egui::pos2(
+                    last.right() + theme::SMALL,
+                    last.center().y,
+                ),
                 egui::Align2::LEFT_CENTER,
                 icon,
                 egui::FontId::proportional(LINK_ICON_FONT),
@@ -216,7 +235,8 @@ pub(crate) struct OtherButton<'text> {
     pub text: &'text str,
 }
 
-/// A button without a frame that starts a long work. Its icon becomes a spinner during the work: the text does not move.
+/// A button without a frame that starts a long work. Its icon becomes a spinner during the work: the text does not
+/// move.
 pub(crate) struct WorkButton<'text> {
     pub color: Color32,
     pub height: f32,
@@ -227,7 +247,10 @@ pub(crate) struct WorkButton<'text> {
 }
 
 impl WorkButton<'_> {
-    pub(crate) fn show(self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn show(
+        self,
+        ui: &mut egui::Ui,
+    ) -> egui::Response {
         let Self {
             color,
             height,
@@ -238,9 +261,12 @@ impl WorkButton<'_> {
         let place = egui::IdSalt::new("icon of the work");
         let icon_size = egui::Vec2::splat(ICON_FONT);
         let words = RichText::new(text).size(FONT).color(color);
-        let button = egui::Button::new((egui::Atom::custom(place, icon_size), words))
-            .frame_when_inactive(false)
-            .min_size(egui::vec2(0.0, height));
+        let button = egui::Button::new((
+            egui::Atom::custom(place, icon_size),
+            words,
+        ))
+        .frame_when_inactive(false)
+        .min_size(egui::vec2(0.0, height));
         let shown = button.atom_ui(ui);
         let rect = shown.rect(place).unwrap_or(shown.response.rect);
         if is_busy {
@@ -266,7 +292,10 @@ struct DropColors {
 }
 
 /// Shows a button at the bottom of the sidebar. Its text has the same space on its sides as the field of the top.
-pub(crate) fn bar(ui: &mut egui::Ui, text: RichText) -> egui::Response {
+pub(crate) fn bar(
+    ui: &mut egui::Ui,
+    text: RichText,
+) -> egui::Response {
     let padding = ui.spacing().button_padding;
     ui.spacing_mut().button_padding.x = f32::from(theme::BAR_TEXT);
     let button = egui::Button::new(text)
@@ -278,9 +307,15 @@ pub(crate) fn bar(ui: &mut egui::Ui, text: RichText) -> egui::Response {
 }
 
 /// Shows [`bar`] with an icon alone.
-pub(crate) fn bar_icon(ui: &mut egui::Ui, icon: &str) -> egui::Response {
+pub(crate) fn bar_icon(
+    ui: &mut egui::Ui,
+    icon: &str,
+) -> egui::Response {
     let color = ui.visuals().weak_text_color();
-    return bar(ui, RichText::new(icon).size(ICON_FONT).color(color));
+    return bar(
+        ui,
+        RichText::new(icon).size(ICON_FONT).color(color),
+    );
 }
 
 /// Shows a text with the copy icon after it, and its tooltip. A click copies what `copied` gives. A long text is cut
@@ -305,8 +340,17 @@ pub(crate) fn copy(
 }
 
 /// Draws a button that accepts a dragged thing. Without a color, it is off.
-pub(crate) fn drop(ui: &egui::Ui, response: &egui::Response, label: &str, color: Option<Color32>) {
-    let DropColors { fill, text } = drop_colors(ui.visuals(), color, response.contains_pointer());
+pub(crate) fn drop(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    label: &str,
+    color: Option<Color32>,
+) {
+    let DropColors { fill, text } = drop_colors(
+        ui.visuals(),
+        color,
+        response.contains_pointer(),
+    );
     ui.painter().rect_filled(response.rect, theme::RADIUS, fill);
     ui.painter().text(
         response.rect.center(),
@@ -318,7 +362,11 @@ pub(crate) fn drop(ui: &egui::Ui, response: &egui::Response, label: &str, color:
 }
 
 /// Shows a button with an icon alone. A button that is on has the background of a selection.
-pub(crate) fn icon(ui: &mut egui::Ui, icon: &str, is_on: bool) -> egui::Response {
+pub(crate) fn icon(
+    ui: &mut egui::Ui,
+    icon: &str,
+    is_on: bool,
+) -> egui::Response {
     let mut text = RichText::new(icon).size(ICON_FONT);
     if !is_on {
         text = text.color(ui.visuals().weak_text_color());
@@ -346,9 +394,11 @@ pub(crate) fn primary(text: &str) -> egui::Button<'static> {
 }
 
 /// A button without a frame, such as "fetch": only the pointer shows its background.
-pub(crate) fn quiet(text: &str, color: Color32) -> egui::Button<'static> {
-    return egui::Button::new(RichText::new(text).size(FONT).color(color))
-        .frame_when_inactive(false);
+pub(crate) fn quiet(
+    text: &str,
+    color: Color32,
+) -> egui::Button<'static> {
+    return egui::Button::new(RichText::new(text).size(FONT).color(color)).frame_when_inactive(false);
 }
 
 /// Shows that a work is in progress, with the size of an icon.
@@ -357,22 +407,35 @@ pub(crate) fn spinner(ui: &mut egui::Ui) -> egui::Response {
 }
 
 /// The width of a drop button that is as wide as its text.
-pub(crate) fn width(ui: &egui::Ui, label: &str) -> f32 {
+pub(crate) fn width(
+    ui: &egui::Ui,
+    label: &str,
+) -> f32 {
     let font = egui::FontId::proportional(FONT);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        font,
+        Color32::PLACEHOLDER,
+    );
     return galley.size().x + 2.0 * PAD;
 }
 
 /// A word on the line of a project: only the pointer shows its background. True after a click.
-pub(crate) fn word(ui: &mut egui::Ui, text: &str, hint: &str) -> bool {
+pub(crate) fn word(
+    ui: &mut egui::Ui,
+    text: &str,
+    hint: &str,
+) -> bool {
     let color = ui.visuals().selection.stroke.color;
     return ui.add(quiet(text, color)).on_hover_text(hint).clicked();
 }
 
 /// The button that confirms: blue, or red.
-fn confirm_button(visuals: &egui::Visuals, text: &str, tone: Tone) -> egui::Button<'static> {
+fn confirm_button(
+    visuals: &egui::Visuals,
+    text: &str,
+    tone: Tone,
+) -> egui::Button<'static> {
     match tone {
         Tone::Danger => {
             let color = theme::ink(visuals, theme::RED);
@@ -383,7 +446,10 @@ fn confirm_button(visuals: &egui::Visuals, text: &str, tone: Tone) -> egui::Butt
 }
 
 /// The full texts, then what the click does. A very long text is cut: the copy has all of it.
-fn copy_hint(ui: &mut egui::Ui, text: &CopyText<'_>) {
+fn copy_hint(
+    ui: &mut egui::Ui,
+    text: &CopyText<'_>,
+) {
     ui.set_max_width(HINT_W);
     for hint in &text.hints {
         let mut job = LayoutJob::simple(
@@ -406,7 +472,11 @@ fn copy_hint(ui: &mut egui::Ui, text: &CopyText<'_>) {
     ui.label(text.action);
 }
 
-fn drop_colors(visuals: &egui::Visuals, color: Option<Color32>, is_pointed: bool) -> DropColors {
+fn drop_colors(
+    visuals: &egui::Visuals,
+    color: Option<Color32>,
+    is_pointed: bool,
+) -> DropColors {
     let color = match color {
         None => {
             return DropColors {
@@ -429,7 +499,10 @@ fn drop_colors(visuals: &egui::Visuals, color: Option<Color32>, is_pointed: bool
     };
 }
 
-fn link_icon_color(visuals: &egui::Visuals, is_pointed: bool) -> Color32 {
+fn link_icon_color(
+    visuals: &egui::Visuals,
+    is_pointed: bool,
+) -> Color32 {
     if is_pointed {
         return visuals.strong_text_color();
     }
@@ -472,12 +545,10 @@ mod tests {
             ],
             shown: "",
         };
-        let window = paint(WINDOW, text, |ui, shown| copy_hint(ui, shown));
-        let rows: Vec<usize> = window
-            .painted()
-            .iter()
-            .map(|found| return found.rows)
-            .collect();
+        let window = paint(WINDOW, text, |ui, shown| {
+            copy_hint(ui, shown);
+        });
+        let rows: Vec<usize> = window.painted().iter().map(|found| return found.rows).collect();
         assert_eq!(rows, [1, 1, HINT_ROWS, HINT_ROWS, 1]);
     }
 
@@ -491,13 +562,13 @@ mod tests {
             });
             let mut texts = window.painted();
             texts.sort_by(|one, other| return one.rect.left().total_cmp(&other.rect.left()));
-            return texts
-                .into_iter()
-                .map(|found| return found.text)
-                .collect::<Vec<_>>();
+            return texts.into_iter().map(|found| return found.text).collect::<Vec<_>>();
         };
         let dialog = EndButtons::new("Delete", true);
-        assert_eq!(shown(dialog), ["on main", "Cancel", "Delete"]);
+        assert_eq!(
+            shown(dialog),
+            ["on main", "Cancel", "Delete"]
+        );
         let form = EndButtons {
             has_cancel: false,
             ..EndButtons::new("Commit", false)
@@ -509,23 +580,30 @@ mod tests {
     fn link_puts_its_icon_after_the_last_word_and_the_pointer_underlines_each_line() {
         let long = "a title with a lot of words ".repeat(8);
         for is_wrapped in [false, true] {
-            let mut window = paint(egui::vec2(400.0, 300.0), long.clone(), |ui, text| {
-                let link = Link {
-                    color: ui.visuals().text_color(),
-                    font: egui::TextStyle::Body.resolve(ui.style()),
-                    icon: icons::EDIT,
-                    is_wrapped,
-                    text,
-                };
-                link.show(ui);
-            });
+            let mut window = paint(
+                egui::vec2(400.0, 300.0),
+                long.clone(),
+                |ui, text| {
+                    let link = Link {
+                        color: ui.visuals().text_color(),
+                        font: egui::TextStyle::Body.resolve(ui.style()),
+                        icon: icons::EDIT,
+                        is_wrapped,
+                        text,
+                    };
+                    link.show(ui);
+                },
+            );
             let lines = |shown: &Harness<'_, Tested<String, ()>>| {
                 return shown
                     .output()
                     .shapes
                     .iter()
                     .filter(|clipped| {
-                        return matches!(clipped.shape, egui::Shape::LineSegment { .. });
+                        return matches!(
+                            clipped.shape,
+                            egui::Shape::LineSegment { .. }
+                        );
                     })
                     .count();
             };
@@ -533,17 +611,32 @@ mod tests {
             let (title, pencil) = (&texts[0], &texts[1]);
             assert_eq!(title.is_cut, !is_wrapped);
             assert_eq!(title.rows > 1, is_wrapped);
-            assert!(pencil.rect.right() <= 400.0, "{:?}", pencil.rect);
+            assert!(
+                pencil.rect.right() <= 400.0,
+                "{:?}",
+                pencil.rect
+            );
             assert!(pencil.rect.bottom() <= title.rect.bottom() + 2.0);
             assert!(pencil.rect.bottom() > title.rect.bottom() - 16.0);
-            assert_eq!(lines(&window), 0, "no line without the pointer");
+            assert_eq!(
+                lines(&window),
+                0,
+                "no line without the pointer"
+            );
             let rows = title.rows;
-            let (inside, outside) = (title.rect.center(), egui::pos2(390.0, 290.0));
+            let (inside, outside) = (
+                title.rect.center(),
+                egui::pos2(390.0, 290.0),
+            );
             window.move_to(inside);
             assert_eq!(lines(&window), rows);
             window.click_at(inside);
             window.move_to(outside);
-            assert_eq!(lines(&window), 0, "a click leaves no line");
+            assert_eq!(
+                lines(&window),
+                0,
+                "a click leaves no line"
+            );
             window.press(egui::Key::Tab);
             assert_eq!(lines(&window), rows, "the focus");
         }
@@ -555,7 +648,10 @@ mod tests {
             spinner(ui);
         });
         let shown = window.get_by_role(egui::Role::ProgressIndicator);
-        assert_eq!(shown.rect().size(), egui::Vec2::splat(ICON_FONT));
+        assert_eq!(
+            shown.rect().size(),
+            egui::Vec2::splat(ICON_FONT)
+        );
     }
 
     #[test]
@@ -564,15 +660,22 @@ mod tests {
             let color = ui.visuals().weak_text_color();
             let text = "new branch";
             let texts = egui::vec2(width(ui, text), HEIGHT);
-            *sizes = [primary(text), normal(text), quiet(text, color)]
-                .into_iter()
-                .map(|button| return (ui.add(button).rect.size(), texts))
-                .collect();
+            *sizes = [
+                primary(text),
+                normal(text),
+                quiet(text, color),
+            ]
+            .into_iter()
+            .map(|button| return (ui.add(button).rect.size(), texts))
+            .collect();
             let options = icon(ui, icons::OPTIONS, false).rect.size();
             sizes.push((options, egui::vec2(ICON_W, HEIGHT)));
         });
         for (size, expected) in &window.state().data {
-            assert!((*size - *expected).length() < 1.0, "{size} {expected}");
+            assert!(
+                (*size - *expected).length() < 1.0,
+                "{size} {expected}"
+            );
         }
     }
 }

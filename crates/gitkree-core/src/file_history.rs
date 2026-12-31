@@ -57,7 +57,10 @@ struct Visit {
     version: Option<Version>,
 }
 
-pub(crate) fn has_file(commit: &Commit<'_>, path: &RepoFilePath) -> Result<bool, FilesError> {
+pub(crate) fn has_file(
+    commit: &Commit<'_>,
+    path: &RepoFilePath,
+) -> Result<bool, FilesError> {
     return entry(commit, path).map(|found| return found.is_some());
 }
 
@@ -132,7 +135,10 @@ pub(crate) fn version(
 }
 
 /// The file in a commit. None when the commit does not have it.
-fn entry(commit: &Commit<'_>, path: &RepoFilePath) -> Result<Option<Entry>, FilesError> {
+fn entry(
+    commit: &Commit<'_>,
+    path: &RepoFilePath,
+) -> Result<Option<Entry>, FilesError> {
     let tree = commit.tree().map_err(FilesError::ReadCommit).or_error()?;
     match tree.get_path(path.as_path()) {
         Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
@@ -161,7 +167,10 @@ fn old_path(
         .and_then(|file| return file.old_path));
 }
 
-fn step(commit: &Commit<'_>, path: &RepoFilePath) -> Step {
+fn step(
+    commit: &Commit<'_>,
+    path: &RepoFilePath,
+) -> Step {
     return Step {
         time: commit.time().seconds(),
         commit: commit.id(),
@@ -170,19 +179,17 @@ fn step(commit: &Commit<'_>, path: &RepoFilePath) -> Step {
 }
 
 /// Compares the file of a commit with the one of each parent.
-fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, FilesError> {
-    let commit = repo
-        .find_commit(at.commit)
-        .map_err(FilesError::ReadCommit)
-        .or_error()?;
+fn visit(
+    repo: &Repository,
+    project: &ProjectPath,
+    at: &Step,
+) -> Result<Visit, FilesError> {
+    let commit = repo.find_commit(at.commit).map_err(FilesError::ReadCommit).or_error()?;
     let here = entry(&commit, &at.path).or_error()?;
     let mut parents = Vec::new();
     let mut is_in_first = false;
     for position in 0..commit.parent_count() {
-        let parent = commit
-            .parent(position)
-            .map_err(FilesError::ReadParent)
-            .or_error()?;
+        let parent = commit.parent(position).map_err(FilesError::ReadParent).or_error()?;
         let there = entry(&parent, &at.path).or_error()?;
         // As git: a merge that takes the file of one parent changes nothing, and the other parents do not count
         if here == there {
@@ -196,14 +203,14 @@ fn visit(repo: &Repository, project: &ProjectPath, at: &Step) -> Result<Visit, F
         parents.push(step(&parent, &at.path));
     }
     if here.is_none() && !is_in_first {
-        return Ok(Visit {
-            parents,
-            version: None,
-        });
+        return Ok(Visit { parents, version: None });
     }
     let found = version(project, &commit, &at.path).or_error()?;
     // The first parent has the file with its old name
-    match (&found.file.old_path, parents.first_mut()) {
+    match (
+        &found.file.old_path,
+        parents.first_mut(),
+    ) {
         (None, _) | (_, None) => {}
         (Some(name), Some(parent)) => parent.path.clone_from(name),
     }
@@ -232,18 +239,35 @@ pub(crate) mod tests {
 
     impl TestProject {
         /// Commits all the files.
-        pub(crate) fn commit(&self, title: &str) {
+        pub(crate) fn commit(
+            &self,
+            title: &str,
+        ) {
             self.git(&["add", "--all"]);
-            self.git(&["commit", "-q", "--allow-empty", "-m", title]);
+            self.git(&[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                title,
+            ]);
         }
 
         /// Writes a file and commits it.
-        pub(crate) fn commit_file(&self, title: &str, name: &str, text: &str) {
+        pub(crate) fn commit_file(
+            &self,
+            title: &str,
+            name: &str,
+            text: &str,
+        ) {
             fs::write(self.dir.path().join(name), text).unwrap();
             self.commit(title);
         }
 
-        pub(crate) fn git(&self, words: &[&str]) {
+        pub(crate) fn git(
+            &self,
+            words: &[&str],
+        ) {
             assert!(self.is_done(words), "git {words:?}");
         }
 
@@ -259,7 +283,11 @@ pub(crate) mod tests {
             return ProjectPath::new(self.dir.path());
         }
 
-        pub(crate) fn start(&self, commit: &str, path: &str) -> Start {
+        pub(crate) fn start(
+            &self,
+            commit: &str,
+            path: &str,
+        ) -> Start {
             let repo = Repository::open(self.dir.path()).unwrap();
             let commit = repo.revparse_single(commit).unwrap().id();
             return Start {
@@ -269,7 +297,11 @@ pub(crate) mod tests {
         }
 
         /// The title of each commit, and the kind of its change.
-        fn history(&self, commit: &str, path: &str) -> Vec<String> {
+        fn history(
+            &self,
+            commit: &str,
+            path: &str,
+        ) -> Vec<String> {
             let repo = Repository::open(self.dir.path()).unwrap();
             return read(
                 &self.project(),
@@ -288,15 +320,26 @@ pub(crate) mod tests {
         }
 
         /// Runs git, and tells if it succeeds: a merge with a conflict does not.
-        fn is_done(&self, words: &[&str]) -> bool {
-            let count = fs::read_to_string(self.dir.path().join(".git/logs/HEAD"))
-                .map_or(0, |log| return log.lines().count());
-            let time = format!("{} +0000", 1_700_000_000_usize.saturating_add(count));
+        fn is_done(
+            &self,
+            words: &[&str],
+        ) -> bool {
+            let count =
+                fs::read_to_string(self.dir.path().join(".git/logs/HEAD")).map_or(0, |log| return log.lines().count());
+            let time = format!(
+                "{} +0000",
+                1_700_000_000_usize.saturating_add(count)
+            );
             return Command::new("git")
                 .current_dir(self.dir.path())
                 .env("GIT_AUTHOR_DATE", &time)
                 .env("GIT_COMMITTER_DATE", &time)
-                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                ])
                 .args(["-c", "commit.gpgSign=false"])
                 .args(words)
                 .output()
@@ -317,9 +360,17 @@ pub(crate) mod tests {
         test.commit_file("other", "other", "text");
         test.git(&["merge", "-q", "--no-edit", "clean"]);
         let expected = ["no cart Deleted", "cart Added"];
-        assert_eq!(test.history("HEAD", "cart"), expected, "a merge");
+        assert_eq!(
+            test.history("HEAD", "cart"),
+            expected,
+            "a merge"
+        );
         test.commit_file("form", "form", "text");
-        assert_eq!(test.history("HEAD", "cart"), expected, "a later commit");
+        assert_eq!(
+            test.history("HEAD", "cart"),
+            expected,
+            "a later commit"
+        );
     }
 
     #[test]
@@ -330,9 +381,16 @@ pub(crate) mod tests {
         test.git(&["mv", "cart", "basket"]);
         test.commit("basket");
         test.commit_file("tax", "basket", "tax");
-        let expected = ["tax Modified", "basket Renamed", "cart Added"];
+        let expected = [
+            "tax Modified",
+            "basket Renamed",
+            "cart Added",
+        ];
         assert_eq!(test.history("HEAD", "basket"), expected);
-        assert_eq!(test.history("HEAD~1", "basket"), expected[1..]);
+        assert_eq!(
+            test.history("HEAD~1", "basket"),
+            expected[1..]
+        );
         assert_eq!(
             test.history("HEAD~1", "cart"),
             ["basket Deleted", "cart Added"]
@@ -348,12 +406,18 @@ pub(crate) mod tests {
         test.git(&["switch", "-q", "main"]);
         test.commit_file("other", "other", "text");
         test.git(&["merge", "-q", "--no-edit", "tax"]);
-        assert_eq!(test.history("HEAD", "cart"), ["tax Modified", "cart Added"]);
+        assert_eq!(
+            test.history("HEAD", "cart"),
+            ["tax Modified", "cart Added"]
+        );
         test.git(&["switch", "-qc", "round"]);
         test.commit_file("round", "cart", "round\n");
         test.git(&["switch", "-q", "main"]);
         test.commit_file("price", "cart", "price\n");
-        assert!(!test.is_done(&["merge", "-q", "round"]), "a conflict");
+        assert!(
+            !test.is_done(&["merge", "-q", "round"]),
+            "a conflict"
+        );
         test.commit_file("both", "cart", "price\nround\n");
         assert_eq!(
             test.history("HEAD", "cart"),
@@ -371,7 +435,10 @@ pub(crate) mod tests {
     fn read_gives_nothing_for_a_file_that_the_commit_does_not_have() {
         let test = TestProject::new();
         test.commit_file("cart", "cart", "text");
-        assert_eq!(test.history("HEAD", "new"), Vec::<String>::new());
+        assert_eq!(
+            test.history("HEAD", "new"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -381,7 +448,11 @@ pub(crate) mod tests {
         test.git(&["rm", "-q", "cart"]);
         test.commit("no cart");
         test.commit_file("cart again", "cart", "new");
-        let expected = ["cart again Added", "no cart Deleted", "cart Added"];
+        let expected = [
+            "cart again Added",
+            "no cart Deleted",
+            "cart Added",
+        ];
         assert_eq!(test.history("HEAD", "cart"), expected);
     }
 
@@ -393,12 +464,22 @@ pub(crate) mod tests {
         }
         let start = test.start("HEAD", "cart");
         assert_eq!(
-            read(&test.project(), &start, 2, &AtomicBool::new(false))
-                .unwrap()
-                .len(),
+            read(
+                &test.project(),
+                &start,
+                2,
+                &AtomicBool::new(false)
+            )
+            .unwrap()
+            .len(),
             2
         );
-        let stopped = read(&test.project(), &start, 9, &AtomicBool::new(true));
+        let stopped = read(
+            &test.project(),
+            &start,
+            9,
+            &AtomicBool::new(true),
+        );
         assert_eq!(stopped.unwrap(), []);
     }
 }

@@ -44,7 +44,11 @@ pub(crate) struct WorktreeDialog {
 }
 
 impl WorktreeDialog {
-    pub(crate) fn new(project: &ProjectPath, place: Place, pattern: WorktreePattern) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        place: Place,
+        pattern: WorktreePattern,
+    ) -> Self {
         let name = match &place {
             Place::Branch(full) => worktree_pattern::directory(local_name(full)),
             Place::Commit(_) => String::new(),
@@ -64,8 +68,7 @@ impl WorktreeDialog {
             Place::Branch(_) => written.to_owned(),
             Place::Commit(_) => worktree_pattern::directory(written),
         };
-        let is_name =
-            !matches!(name.as_str(), "" | "." | "..") && !name.contains(['/', '\\', '\0']);
+        let is_name = !matches!(name.as_str(), "" | "." | "..") && !name.contains(['/', '\\', '\0']);
         if !is_name {
             return None;
         }
@@ -99,17 +102,24 @@ impl Content for WorktreeDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         let (label, rule) = match &self.place {
             Place::Branch(_) => ("Worktree name", "One name, without /"),
-            Place::Commit(_) => ("Branch name", "The worktree gets the name of the branch"),
+            Place::Commit(_) => (
+                "Branch name",
+                "The worktree gets the name of the branch",
+            ),
         };
         let name = ui.label(label);
         let field = self.name.show(ui).labelled_by(name.id);
         let folder = self.folder();
-        let hint = folder
-            .as_ref()
-            .map_or_else(|| return rule.to_owned(), |path| return path.to_string());
+        let hint = folder.as_ref().map_or_else(
+            || return rule.to_owned(),
+            |path| return path.to_string(),
+        );
         ui.label(RichText::new(hint).weak());
         let answer = folder.map(|path| {
             let request = self
@@ -144,12 +154,18 @@ mod tests {
             Place::Commit(at),
             WorktreePattern::default(),
         );
-        assert_eq!(shown.name.written(), "", "the app does not guess a name");
+        assert_eq!(
+            shown.name.written(),
+            "",
+            "the app does not guess a name"
+        );
         assert_eq!(shown.folder(), None);
         " fix/typo ".clone_into(shown.name.text_mut());
         assert_eq!(
             shown.folder(),
-            Some(WorktreePath::new(parent.join("fix-typo")))
+            Some(WorktreePath::new(
+                parent.join("fix-typo")
+            ))
         );
         let start = Start::Commit {
             at,
@@ -171,13 +187,17 @@ mod tests {
         );
         assert_eq!(
             shown.folder(),
-            Some(WorktreePath::new(parent.join("feat-cart")))
+            Some(WorktreePath::new(
+                parent.join("feat-cart")
+            ))
         );
         for name in ["", " ", ".", "..", "a/b", "../a", "/a"] {
             name.clone_into(shown.name.text_mut());
             assert_eq!(shown.folder(), None, "{name}");
         }
-        let remote = Place::Branch(ref_name("refs/remotes/origin/feat/cart"));
+        let remote = Place::Branch(ref_name(
+            "refs/remotes/origin/feat/cart",
+        ));
         let from_remote = WorktreeDialog::new(
             &ProjectPath::new("/dev/shop"),
             remote,
@@ -185,7 +205,9 @@ mod tests {
         );
         assert_eq!(
             from_remote.folder(),
-            Some(WorktreePath::new(parent.join("feat-cart")))
+            Some(WorktreePath::new(
+                parent.join("feat-cart")
+            ))
         );
     }
 }

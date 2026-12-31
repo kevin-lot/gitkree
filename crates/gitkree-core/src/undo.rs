@@ -44,7 +44,10 @@ pub struct Order {
 /// # Errors
 /// When the branch moved after the action, or when git refuses. Nothing changes then.
 /// An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &ProjectPath, order: &Order) -> Result<(), Refusal> {
+pub fn apply(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<(), Refusal> {
     if order.is_soft {
         let back = reset::Order {
             branch: order.branch.clone(),
@@ -103,27 +106,39 @@ mod tests {
             to: second,
         };
         apply(&ProjectPath::new(dir.path()), &order).unwrap();
-        assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), second);
-        assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "mine");
+        assert_eq!(
+            repo.refname_to_id("refs/heads/main").unwrap(),
+            second
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("f")).unwrap(),
+            "mine"
+        );
     }
 
     /// Commits the file `f` with this text on `main`.
-    fn commit(repo: &Repository, text: &str) -> Oid {
+    fn commit(
+        repo: &Repository,
+        text: &str,
+    ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
         let blob = repo.blob(text.as_bytes()).unwrap();
         builder.insert("f", blob, 0o100_644_i32).unwrap();
         let tree = repo.find_tree(builder.write().unwrap()).unwrap();
         let ann = Signature::now("Ann", "ann@example.invalid").unwrap();
-        let parent = repo
-            .head()
-            .ok()
-            .map(|head| return head.peel_to_commit().unwrap());
+        let parent = repo.head().ok().map(|head| return head.peel_to_commit().unwrap());
         let parents: Vec<_> = parent.iter().collect();
         let oid = repo
-            .commit(Some("HEAD"), &ann, &ann, text, &tree, &parents)
+            .commit(
+                Some("HEAD"),
+                &ann,
+                &ann,
+                text,
+                &tree,
+                &parents,
+            )
             .unwrap();
-        repo.checkout_head(Some(CheckoutBuilder::new().force()))
-            .unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
         return oid;
     }
 
@@ -142,16 +157,28 @@ mod tests {
         fs::write(dir.path().join("f"), "mine").unwrap();
         let changed = apply(&ProjectPath::new(dir.path()), &order).unwrap_err();
         assert!(
-            matches!(changed, Refusal::Rebase(rebase::Refusal::Uncommitted(_))),
+            matches!(
+                changed,
+                Refusal::Rebase(rebase::Refusal::Uncommitted(_))
+            ),
             "{changed}"
         );
         fs::write(dir.path().join("f"), "second").unwrap();
         apply(&ProjectPath::new(dir.path()), &order).unwrap();
-        assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), first);
-        assert_eq!(fs::read_to_string(dir.path().join("f")).unwrap(), "first");
+        assert_eq!(
+            repo.refname_to_id("refs/heads/main").unwrap(),
+            first
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("f")).unwrap(),
+            "first"
+        );
         let again = apply(&ProjectPath::new(dir.path()), &order).unwrap_err();
         assert!(
-            matches!(again, Refusal::Move(branch_move::Refusal::Moved)),
+            matches!(
+                again,
+                Refusal::Move(branch_move::Refusal::Moved)
+            ),
             "{again}"
         );
     }

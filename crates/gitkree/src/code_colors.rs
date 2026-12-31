@@ -59,8 +59,14 @@ struct Palette {
 }
 
 /// The color of a word in the theme.
-pub(crate) fn color(visuals: &Visuals, kind: WordKind) -> Color32 {
-    let palette = match (visuals.dark_mode, theme::has_contrast(visuals)) {
+pub(crate) fn color(
+    visuals: &Visuals,
+    kind: WordKind,
+) -> Color32 {
+    let palette = match (
+        visuals.dark_mode,
+        theme::has_contrast(visuals),
+    ) {
         (false, false) => LIGHT,
         (false, true) => LIGHT_CONTRAST,
         (true, false) => DARK,

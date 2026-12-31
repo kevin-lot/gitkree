@@ -25,7 +25,10 @@ pub(crate) fn show(ui: &mut egui::Ui) {
     });
 }
 
-fn row(menu: &mut egui::Ui, command: &Command) {
+fn row(
+    menu: &mut egui::Ui,
+    command: &Command,
+) {
     let shortcut = main_menu::shortcut_text(menu.ctx(), command.shortcut());
     let button = egui::Button::new(command.name()).shortcut_text(shortcut);
     if menu.add(button).clicked() {
@@ -87,15 +90,29 @@ mod tests {
     #[test]
     fn the_zoom_changes_with_a_click_or_the_keyboard() {
         let mut window = window();
-        for (command, zoom) in [("Zoom in", 1.1), ("Reset zoom", 1.0), ("Zoom out", 0.9)] {
+        for (command, zoom) in [
+            ("Zoom in", 1.1),
+            ("Reset zoom", 1.0),
+            ("Zoom out", 0.9),
+        ] {
             window.click_text(icons::MENU);
             window.click_text(command);
-            assert!((window.ctx.zoom_factor() - zoom).abs() < 0.01, "{command}");
+            assert!(
+                (window.ctx.zoom_factor() - zoom).abs() < 0.01,
+                "{command}"
+            );
         }
-        for (key, zoom) in [(Key::Num0, 1.0), (Key::Plus, 1.1), (Key::Minus, 1.0)] {
+        for (key, zoom) in [
+            (Key::Num0, 1.0),
+            (Key::Plus, 1.1),
+            (Key::Minus, 1.0),
+        ] {
             window.key_press_modifiers(Modifiers::COMMAND, key);
             window.run_ok();
-            assert!((window.ctx.zoom_factor() - zoom).abs() < 0.01, "{key:?}");
+            assert!(
+                (window.ctx.zoom_factor() - zoom).abs() < 0.01,
+                "{key:?}"
+            );
         }
     }
 

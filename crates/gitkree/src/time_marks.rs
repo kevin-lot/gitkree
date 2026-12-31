@@ -51,7 +51,10 @@ struct Unit {
 }
 
 /// The age of a commit in its longest unit, such as "2 hours ago".
-pub(crate) fn age(time: i64, now: i64) -> String {
+pub(crate) fn age(
+    time: i64,
+    now: i64,
+) -> String {
     let age = now.saturating_sub(time).max(0);
     if age < HOUR {
         return format!("{} min ago", age.div_euclid(MINUTE));
@@ -61,7 +64,10 @@ pub(crate) fn age(time: i64, now: i64) -> String {
 
 /// The text of the mark above each row that starts an age, from the result of [`oldest_times`].
 /// The graph calls it at each frame: it does not read all the commits.
-pub(crate) fn marks(oldest_times: &[i64], now: i64) -> BTreeMap<CommitIndex, String> {
+pub(crate) fn marks(
+    oldest_times: &[i64],
+    now: i64,
+) -> BTreeMap<CommitIndex, String> {
     let age_of = |time: &i64| return marked_age(now.saturating_sub(*time));
     let mut oldest = 0;
     let mut marks = BTreeMap::new();
@@ -89,7 +95,10 @@ pub(crate) fn oldest_times(times: impl Iterator<Item = i64>) -> Vec<i64> {
 }
 
 /// The age of a stash in a few characters: minutes, hours, then days.
-pub(crate) fn short_age(time: i64, now: i64) -> String {
+pub(crate) fn short_age(
+    time: i64,
+    now: i64,
+) -> String {
     let age = now.saturating_sub(time).max(0);
     if age < HOUR {
         return format!("{} min", age.div_euclid(MINUTE));
@@ -106,10 +115,7 @@ fn marked_age(age: i64) -> i64 {
     if years > 0 {
         return years.saturating_mul(YEAR);
     }
-    return AGES
-        .into_iter()
-        .rfind(|mark| return *mark <= age)
-        .unwrap_or(0);
+    return AGES.into_iter().rfind(|mark| return *mark <= age).unwrap_or(0);
 }
 
 /// The text of an age, in its longest unit.
@@ -138,7 +144,10 @@ mod tests {
     fn a_gap_has_only_the_mark_of_its_oldest_age() {
         assert_eq!(
             texts(&[20 * 60, 8 * DAY]),
-            BTreeMap::from([(CommitIndex::new(1), "1 week ago".to_owned())])
+            BTreeMap::from([(
+                CommitIndex::new(1),
+                "1 week ago".to_owned()
+            )])
         );
     }
 
@@ -147,7 +156,10 @@ mod tests {
         assert!(texts(&[HOUR - 1]).is_empty());
         assert_eq!(
             texts(&[HOUR]),
-            BTreeMap::from([(CommitIndex::new(0), "1 hour ago".to_owned())])
+            BTreeMap::from([(
+                CommitIndex::new(0),
+                "1 hour ago".to_owned()
+            )])
         );
     }
 
@@ -156,8 +168,14 @@ mod tests {
         assert_eq!(
             texts(&[DAY, HOUR, DAY, 3 * DAY]),
             BTreeMap::from([
-                (CommitIndex::new(0), "1 day ago".to_owned()),
-                (CommitIndex::new(3), "3 days ago".to_owned())
+                (
+                    CommitIndex::new(0),
+                    "1 day ago".to_owned()
+                ),
+                (
+                    CommitIndex::new(3),
+                    "3 days ago".to_owned()
+                )
             ])
         );
     }
@@ -165,10 +183,20 @@ mod tests {
     #[test]
     fn a_time_out_of_range_or_in_the_future_is_accepted() {
         assert_eq!(
-            marks(&oldest_times([NOW + DAY, i64::MAX].into_iter()), NOW),
+            marks(
+                &oldest_times([NOW + DAY, i64::MAX].into_iter()),
+                NOW
+            ),
             BTreeMap::new()
         );
-        assert_eq!(marks(&oldest_times([i64::MIN].into_iter()), NOW).len(), 1);
+        assert_eq!(
+            marks(
+                &oldest_times([i64::MIN].into_iter()),
+                NOW
+            )
+            .len(),
+            1
+        );
     }
 
     #[test]
@@ -186,10 +214,7 @@ mod tests {
 
     #[test]
     fn each_age_has_its_text() {
-        let ages: Vec<i64> = AGES
-            .into_iter()
-            .chain([YEAR, 2 * YEAR, 10 * YEAR])
-            .collect();
+        let ages: Vec<i64> = AGES.into_iter().chain([YEAR, 2 * YEAR, 10 * YEAR]).collect();
         let found: Vec<String> = texts(&ages).into_values().collect();
         assert_eq!(
             found,

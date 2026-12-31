@@ -15,7 +15,11 @@ pub(crate) struct NetworkQueues(BTreeMap<ProjectPath, VecDeque<Request>>);
 
 impl NetworkQueues {
     /// Adds an operation of the project. It gives the operation back when it can start now.
-    pub(crate) fn add(&mut self, project: ProjectPath, operation: Request) -> Option<Request> {
+    pub(crate) fn add(
+        &mut self,
+        project: ProjectPath,
+        operation: Request,
+    ) -> Option<Request> {
         match self.0.entry(project) {
             Entry::Occupied(mut queue) => {
                 queue.get_mut().push_back(operation);
@@ -29,7 +33,10 @@ impl NetworkQueues {
     }
 
     /// Ends the operation in progress of the project, and gives the next one to start.
-    pub(crate) fn end(&mut self, project: &ProjectPath) -> Option<Request> {
+    pub(crate) fn end(
+        &mut self,
+        project: &ProjectPath,
+    ) -> Option<Request> {
         let next = self.0.get_mut(project).and_then(VecDeque::pop_front);
         if next.is_none() {
             self.0.remove(project);
@@ -52,15 +59,25 @@ mod tests {
         let first = queues.add(shop.clone(), push("feat/login"));
         assert_eq!(first, Some(push("feat/login")));
         for name in ["feat/cart", "fix/typo", "feat/cart"] {
-            assert_eq!(queues.add(shop.clone(), push(name)), None);
+            assert_eq!(
+                queues.add(shop.clone(), push(name)),
+                None
+            );
         }
         let fetch = || return Request::Fetch(other.clone(), Trigger::Timer);
-        assert_eq!(queues.add(other.clone(), fetch()), Some(fetch()));
+        assert_eq!(
+            queues.add(other.clone(), fetch()),
+            Some(fetch())
+        );
         for name in ["feat/cart", "fix/typo", "feat/cart"] {
             assert_eq!(queues.end(&shop), Some(push(name)));
         }
         assert_eq!(queues.end(&shop), None);
         let again = queues.add(shop.clone(), push("fix/typo"));
-        assert_eq!(again, Some(push("fix/typo")), "the queue is free");
+        assert_eq!(
+            again,
+            Some(push("fix/typo")),
+            "the queue is free"
+        );
     }
 }

@@ -140,7 +140,10 @@ pub(crate) enum Choice {
 
 impl Choice {
     pub(crate) const fn follows_system(self) -> bool {
-        return matches!(self, Self::System | Self::SystemContrast);
+        return matches!(
+            self,
+            Self::System | Self::SystemContrast
+        );
     }
 
     pub(crate) const fn has_contrast(self) -> bool {
@@ -159,7 +162,10 @@ impl Choice {
         }
     }
 
-    pub(crate) const fn new(mode: ThemePreference, has_contrast: bool) -> Self {
+    pub(crate) const fn new(
+        mode: ThemePreference,
+        has_contrast: bool,
+    ) -> Self {
         match (mode, has_contrast) {
             (ThemePreference::Dark, false) => return Self::Dark,
             (ThemePreference::Dark, true) => return Self::DarkContrast,
@@ -201,14 +207,19 @@ pub(crate) const fn band(visuals: &egui::Visuals) -> Color32 {
 }
 
 /// Changes the theme. The next frame shows it.
-pub(crate) fn choose(ctx: &egui::Context, wanted: Choice) {
+pub(crate) fn choose(
+    ctx: &egui::Context,
+    wanted: Choice,
+) {
     let id = egui::Id::unique("theme");
     if ctx.data(|data| return data.get_temp(id)) == Some(wanted) {
         return;
     }
     ctx.data_mut(|data| return data.insert_temp(id, wanted));
     let [dark, light] = wanted.grays();
-    ctx.style_mut_of(Theme::Dark, |style| set_visuals(&mut style.visuals, dark));
+    ctx.style_mut_of(Theme::Dark, |style| {
+        set_visuals(&mut style.visuals, dark);
+    });
     ctx.style_mut_of(Theme::Light, |style| {
         set_visuals(&mut style.visuals, light);
     });
@@ -217,11 +228,14 @@ pub(crate) fn choose(ctx: &egui::Context, wanted: Choice) {
 }
 
 /// The color, nearer to the color of the texts in a theme with more contrast.
-pub(crate) fn contrasted(visuals: &egui::Visuals, color: Color32) -> Color32 {
-    if !has_contrast(visuals) {
-        return color;
+pub(crate) fn contrasted(
+    visuals: &egui::Visuals,
+    color: Color32,
+) -> Color32 {
+    if has_contrast(visuals) {
+        return color.lerp_to_gamma(visuals.text_color(), 0.25);
     }
-    return color.lerp_to_gamma(visuals.text_color(), 0.25);
+    return color;
 }
 
 /// The visuals of egui have no place for the choice: the color of the page tells it.
@@ -230,7 +244,10 @@ pub(crate) fn has_contrast(visuals: &egui::Visuals) -> bool {
 }
 
 /// The color of a text or of an icon on a [`tint`], or on the page.
-pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
+pub(crate) fn ink(
+    visuals: &egui::Visuals,
+    color: Color32,
+) -> Color32 {
     if visuals.dark_mode {
         return color.lerp_to_gamma(Color32::WHITE, INK);
     }
@@ -238,7 +255,10 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
 }
 
 /// Shows the rows of a list that scrolls. It cuts what goes out of it: the first and the last backgrounds need a space.
-pub(crate) fn menu_list(ui: &mut egui::Ui, rows: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn menu_list(
+    ui: &mut egui::Ui,
+    rows: impl FnOnce(&mut egui::Ui),
+) {
     menu_rows(ui);
     egui::Frame::new()
         .inner_margin(Margin {
@@ -265,14 +285,20 @@ pub(crate) fn menu_rows(ui: &mut egui::Ui) {
 }
 
 /// A text of a menu that is not a button. It starts over the texts of the rows.
-pub(crate) fn menu_text(ui: &mut egui::Ui, text: RichText) {
-    egui::Frame::new()
-        .inner_margin(MENU_TEXT_MARGIN)
-        .show(ui, |inside| return inside.label(text.weak()));
+pub(crate) fn menu_text(
+    ui: &mut egui::Ui,
+    text: RichText,
+) {
+    egui::Frame::new().inner_margin(MENU_TEXT_MARGIN).show(ui, |inside| {
+        return inside.label(text.weak());
+    });
 }
 
 /// A dialog over the window, with space around its content.
-pub(crate) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+pub(crate) fn modal(
+    ctx: &egui::Context,
+    id: egui::Id,
+) -> egui::Modal {
     let frame = egui::Frame::popup(&ctx.global_style())
         .corner_radius(RADIUS_DIALOG)
         .inner_margin(MODAL_MARGIN);
@@ -280,11 +306,17 @@ pub(crate) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
 }
 
 /// The color of a small text or of an icon on the page: the light page needs a darker one.
-pub(crate) fn readable(visuals: &egui::Visuals, color: Color32) -> Color32 {
+pub(crate) fn readable(
+    visuals: &egui::Visuals,
+    color: Color32,
+) -> Color32 {
     if visuals.dark_mode {
         return contrasted(visuals, color);
     }
-    return contrasted(visuals, color.lerp_to_gamma(Color32::BLACK, 0.5));
+    return contrasted(
+        visuals,
+        color.lerp_to_gamma(Color32::BLACK, 0.5),
+    );
 }
 
 /// A line between two blocks, with [`MEDIUM`] above and below it.
@@ -296,8 +328,12 @@ pub(crate) fn separator(ui: &mut egui::Ui) {
 /// Sets the fonts, the colors and the spaces of the app.
 pub(crate) fn set(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    ctx.style_mut_of(Theme::Dark, |style| set_style(style, &DARK));
-    ctx.style_mut_of(Theme::Light, |style| set_style(style, &LIGHT));
+    ctx.style_mut_of(Theme::Dark, |style| {
+        set_style(style, &DARK);
+    });
+    ctx.style_mut_of(Theme::Light, |style| {
+        set_style(style, &LIGHT);
+    });
 }
 
 /// The font of a text that stands out: the name of a project or of a worktree.
@@ -307,12 +343,18 @@ pub(crate) fn strong_font(style: &egui::Style) -> FontId {
 }
 
 /// The soft background of a thing that has this color.
-pub(crate) fn tint(visuals: &egui::Visuals, color: Color32) -> Color32 {
+pub(crate) fn tint(
+    visuals: &egui::Visuals,
+    color: Color32,
+) -> Color32 {
     return visuals.panel_fill.lerp_to_gamma(color, TINT);
 }
 
 /// The title of a dialog or of a panel, with the space below it.
-pub(crate) fn title(ui: &mut egui::Ui, text: impl Into<RichText>) {
+pub(crate) fn title(
+    ui: &mut egui::Ui,
+    text: impl Into<RichText>,
+) {
     ui.heading(text);
     ui.add_space(SMALL);
 }
@@ -321,19 +363,22 @@ pub(crate) fn title(ui: &mut egui::Ui, text: impl Into<RichText>) {
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, Variant::Regular);
-    let regular = FontData::from_static(include_bytes!("../fonts/Inter-Regular.ttf"));
-    let strong = FontData::from_static(include_bytes!("../fonts/Inter-SemiBold.ttf"));
-    fonts
-        .font_data
-        .insert(REGULAR.to_owned(), Arc::new(regular));
+    let regular = FontData::from_static(include_bytes!(
+        "../fonts/Inter-Regular.ttf"
+    ));
+    let strong = FontData::from_static(include_bytes!(
+        "../fonts/Inter-SemiBold.ttf"
+    ));
+    fonts.font_data.insert(REGULAR.to_owned(), Arc::new(regular));
     fonts.font_data.insert(STRONG.to_owned(), Arc::new(strong));
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     let mut stronger = proportional.clone();
     proportional.insert(0, REGULAR.to_owned());
     stronger.insert(0, STRONG.to_owned());
-    fonts
-        .families
-        .insert(FontFamily::Name(STRONG.into()), stronger);
+    fonts.families.insert(
+        FontFamily::Name(STRONG.into()),
+        stronger,
+    );
     // `add_to_fonts` adds the icons to the proportional texts only
     fonts
         .families
@@ -344,7 +389,10 @@ fn fonts() -> FontDefinitions {
 }
 
 /// Gives more space to the widgets than the egui defaults, and the colors of the app.
-fn set_style(style: &mut egui::Style, grays: &Grays) {
+fn set_style(
+    style: &mut egui::Style,
+    grays: &Grays,
+) {
     set_visuals(&mut style.visuals, grays);
     let heading = FontId::new(16.0, FontFamily::Name(STRONG.into()));
     style.text_styles.insert(egui::TextStyle::Heading, heading);
@@ -357,7 +405,10 @@ fn set_style(style: &mut egui::Style, grays: &Grays) {
     spacing.scroll = ScrollStyle::solid();
 }
 
-fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
+fn set_visuals(
+    visuals: &mut egui::Visuals,
+    grays: &Grays,
+) {
     // No vertical line on the left of an indented list
     visuals.indent_has_left_vline = false;
     // A hand on the buttons and on the other widgets that do an action
@@ -415,7 +466,10 @@ pub(crate) mod tests {
     }
 
     /// The contrast of WCAG 2 between two opaque colors, from 1 to 21.
-    pub(crate) fn contrast(first: Color32, second: Color32) -> f32 {
+    pub(crate) fn contrast(
+        first: Color32,
+        second: Color32,
+    ) -> f32 {
         let light = |color: Color32| {
             let [red, green, blue, _] = egui::Rgba::from(color).to_array();
             return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05;
@@ -454,7 +508,10 @@ pub(crate) mod tests {
             Choice::System,
             Choice::SystemContrast,
         ] {
-            assert_eq!(Choice::new(choice.mode(), choice.has_contrast()), choice);
+            assert_eq!(
+                Choice::new(choice.mode(), choice.has_contrast()),
+                choice
+            );
         }
     }
 
@@ -465,20 +522,29 @@ pub(crate) mod tests {
             choose(&ctx, wanted);
             return ctx.style_of(Theme::Light).visuals.panel_fill;
         };
-        assert_eq!(page(Choice::SystemContrast), LIGHT_CONTRAST.page);
+        assert_eq!(
+            page(Choice::SystemContrast),
+            LIGHT_CONTRAST.page
+        );
         assert_eq!(page(Choice::System), LIGHT.page);
     }
 
     #[test]
     fn contrast_themes_have_more_contrast() {
-        for (soft, strong) in [(&DARK, &DARK_CONTRAST), (&LIGHT, &LIGHT_CONTRAST)] {
+        for (soft, strong) in [
+            (&DARK, &DARK_CONTRAST),
+            (&LIGHT, &LIGHT_CONTRAST),
+        ] {
             for part in [
                 |grays: &Grays| return grays.line,
                 |grays: &Grays| return grays.text,
                 |grays: &Grays| return grays.weak,
             ] {
                 let less = contrast(part(soft), soft.page);
-                assert!(contrast(part(strong), strong.page) > less + 1.0, "{less}");
+                assert!(
+                    contrast(part(strong), strong.page) > less + 1.0,
+                    "{less}"
+                );
             }
         }
     }
@@ -507,18 +573,24 @@ pub(crate) mod tests {
         for family in only_text.families.values_mut() {
             family.retain(|font| return font == REGULAR || font == STRONG);
         }
-        only_text
-            .families
-            .retain(|_, family| return !family.is_empty());
-        only_text
-            .families
-            .insert(FontFamily::Monospace, vec![REGULAR.to_owned()]);
+        only_text.families.retain(|_, family| return !family.is_empty());
+        only_text.families.insert(
+            FontFamily::Monospace,
+            vec![REGULAR.to_owned()],
+        );
         ctx.set_fonts(only_text);
         let mut found = Vec::new();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            for family in [FontFamily::Proportional, FontFamily::Name(STRONG.into())] {
+            for family in [
+                FontFamily::Proportional,
+                FontFamily::Name(STRONG.into()),
+            ] {
                 let font = FontId::new(13.0, family);
-                for icon in [icons::AHEAD, icons::BEHIND, icons::OPTIONS] {
+                for icon in [
+                    icons::AHEAD,
+                    icons::BEHIND,
+                    icons::OPTIONS,
+                ] {
                     found.push(ui.fonts_mut(|fonts| return fonts.has_glyphs(&font, icon)));
                 }
             }
@@ -539,13 +611,7 @@ pub(crate) mod tests {
                 });
             });
         });
-        let hovered = window
-            .ctx
-            .global_style()
-            .visuals
-            .widgets
-            .hovered
-            .weak_bg_fill;
+        let hovered = window.ctx.global_style().visuals.widgets.hovered.weak_bg_fill;
         for name in ["Auto", "Dark"] {
             window.move_to(window.center(name));
             let is_full = window.output().shapes.iter().any(|clipped| {
@@ -566,13 +632,7 @@ pub(crate) mod tests {
         let text = window.rect("Zoom in");
         assert!((window.rect("Zoom").left() - text.left()).abs() < 1.0);
         window.move_to(text.center());
-        let hovered = window
-            .ctx
-            .global_style()
-            .visuals
-            .widgets
-            .hovered
-            .weak_bg_fill;
+        let hovered = window.ctx.global_style().visuals.widgets.hovered.weak_bg_fill;
         let has_space = window.output().shapes.iter().any(|clipped| {
             return matches!(&clipped.shape, egui::Shape::Rect(back) if back.fill == hovered
                 && (text.left() - back.rect.left() - SMALL).abs() < 1.5);
@@ -590,19 +650,27 @@ pub(crate) mod tests {
     #[test]
     fn the_texts_are_readable_in_each_theme() {
         assert!(contrast(ON_BLUE, BLUE) >= 4.5);
-        for ThemeCase {
-            choice,
-            least,
-            visuals,
-        } in each_theme()
-        {
+        for ThemeCase { choice, least, visuals } in each_theme() {
             for color in [AMBER, BLUE, GREEN, RED] {
-                let found = contrast(ink(&visuals, color), tint(&visuals, color));
-                assert!(found >= 4.5, "{choice:?} {color:?} {found}");
+                let found = contrast(
+                    ink(&visuals, color),
+                    tint(&visuals, color),
+                );
+                assert!(
+                    found >= 4.5,
+                    "{choice:?} {color:?} {found}"
+                );
             }
-            for back in [visuals.panel_fill, visuals.window_fill, band(&visuals)] {
+            for back in [
+                visuals.panel_fill,
+                visuals.window_fill,
+                band(&visuals),
+            ] {
                 let found = contrast(visuals.weak_text_color(), back);
-                assert!(found >= least, "{choice:?} {back:?} {found}");
+                assert!(
+                    found >= least,
+                    "{choice:?} {back:?} {found}"
+                );
             }
         }
     }

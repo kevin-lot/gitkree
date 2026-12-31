@@ -21,15 +21,17 @@ use crate::main_menu::Command;
 /// Puts the menus in the menu bar.
 pub(crate) fn install(ctx: &egui::Context) -> muda::Result<()> {
     let called = ctx.clone();
-    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        let asked = iter::once(main_menu::QUIT)
-            .chain(main_menu::VIEW)
-            .find(|command| return event.id == command.name());
-        match asked {
-            None => {}
-            Some(command) => command.run(&called),
-        }
-    })));
+    MenuEvent::set_event_handler(Some(Arc::new(
+        move |event: MenuEvent| {
+            let asked = iter::once(main_menu::QUIT)
+                .chain(main_menu::VIEW)
+                .find(|command| return event.id == command.name());
+            match asked {
+                None => {}
+                Some(command) => command.run(&called),
+            }
+        },
+    )));
     // macOS writes the name of the app over the first menu
     let app = Submenu::with_items(
         "Gitkree",
@@ -64,11 +66,19 @@ fn accelerator(shortcut: KeyboardShortcut) -> KeyAccelerator {
         .symbol_or_name()
         .replace('\u{2212}', "-")
         .to_lowercase();
-    return KeyAccelerator::new(Modifiers::META, Key::Character(character));
+    return KeyAccelerator::new(
+        Modifiers::META,
+        Key::Character(character),
+    );
 }
 
 fn item(command: &Command) -> muda::Result<MenuItem> {
-    let item = MenuItem::with_id(command.name(), command.name(), true, None);
+    let item = MenuItem::with_id(
+        command.name(),
+        command.name(),
+        true,
+        None,
+    );
     item.set_key_accelerator(Some(accelerator(command.shortcut())))
         .or_error()?;
     return Ok(item);

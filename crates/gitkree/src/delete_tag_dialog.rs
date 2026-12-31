@@ -26,7 +26,11 @@ pub(crate) struct DeleteTagDialog {
 }
 
 impl DeleteTagDialog {
-    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, tags: Vec<TagName>) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        snap: &RepoSnapshot,
+        tags: Vec<TagName>,
+    ) -> Self {
         return Self {
             project: project.clone(),
             remote: snap.settings.tags_remote().cloned(),
@@ -38,16 +42,12 @@ impl DeleteTagDialog {
     /// The deletion of the tag whose name is typed.
     fn order(&self) -> Option<Deletion> {
         let written = self.typed.written();
-        return self
-            .tags
-            .iter()
-            .find(|tag| return tag.as_str() == written)
-            .map(|tag| {
-                return Deletion {
-                    name: tag.clone(),
-                    remote: self.remote.clone(),
-                };
-            });
+        return self.tags.iter().find(|tag| return tag.as_str() == written).map(|tag| {
+            return Deletion {
+                name: tag.clone(),
+                remote: self.remote.clone(),
+            };
+        });
     }
 
     /// What the user must type.
@@ -56,7 +56,10 @@ impl DeleteTagDialog {
             [alone] => return format!("Type {alone} to confirm"),
             several => {
                 let names: Vec<&str> = several.iter().map(TagName::as_str).collect();
-                return format!("Type the name of the tag to delete: {}", names.join(", "));
+                return format!(
+                    "Type the name of the tag to delete: {}",
+                    names.join(", ")
+                );
             }
         }
     }
@@ -82,15 +85,21 @@ impl Content for DeleteTagDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         if self.remote.is_some() {
             ui.label("The tag goes away for the whole team.");
         }
         let label = ui.label(self.question());
         self.typed.show(ui).labelled_by(label.id);
-        let answer = self
-            .order()
-            .map(|order| return Answer::Run(Request::DeleteTag(self.project.clone(), order)));
+        let answer = self.order().map(|order| {
+            return Answer::Run(Request::DeleteTag(
+                self.project.clone(),
+                order,
+            ));
+        });
         return Body {
             answer,
             enter: Enter::Click,
@@ -105,16 +114,26 @@ mod tests {
     use crate::commit_menu::tests::snapshot;
     use crate::commit_menu::tests::tag_name;
 
-    fn dialog(remotes: &[&str], tags: &[&str]) -> DeleteTagDialog {
+    fn dialog(
+        remotes: &[&str],
+        tags: &[&str],
+    ) -> DeleteTagDialog {
         let mut snap = snapshot();
         snap.settings.remotes = remotes.iter().copied().map(remote_name).collect();
         let names = tags.iter().copied().map(tag_name).collect();
-        return DeleteTagDialog::new(&ProjectPath::new("/wt/shop"), &snap, names);
+        return DeleteTagDialog::new(
+            &ProjectPath::new("/wt/shop"),
+            &snap,
+            names,
+        );
     }
 
     #[test]
     fn order_is_the_tag_whose_name_is_typed() {
-        let mut shown = dialog(&["fork", "origin"], &["meteok-v0.4.0", "podkast-v1.10.0"]);
+        let mut shown = dialog(
+            &["fork", "origin"],
+            &["meteok-v0.4.0", "podkast-v1.10.0"],
+        );
         for typed in ["", "podkast", "v9"] {
             typed.clone_into(shown.typed.text_mut());
             assert_eq!(shown.order(), None, "{typed}");
@@ -131,7 +150,10 @@ mod tests {
     fn texts_tell_the_tags_and_the_remote() {
         let alone = dialog(&["origin"], &["v1"]);
         assert_eq!(alone.question(), "Type v1 to confirm");
-        assert_eq!(alone.layout().title, "Delete the tag v1");
+        assert_eq!(
+            alone.layout().title,
+            "Delete the tag v1"
+        );
         assert_eq!(alone.layout().main, "Delete on origin");
         let several = dialog(&[], &["v1", "v2"]);
         assert_eq!(

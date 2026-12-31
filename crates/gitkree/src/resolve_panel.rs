@@ -1,5 +1,5 @@
-//! The panel of a rebase or of a stash that has a conflict: it takes the place of the commit form. The user resolves the
-//! files in their IDE.
+//! The panel of a rebase or of a stash that has a conflict: it takes the place of the commit form. The user resolves
+//! the files in their IDE.
 
 use eframe::egui;
 use eframe::egui::Color32;
@@ -40,7 +40,10 @@ pub(crate) struct ResolvePanel<'snap> {
 }
 
 impl ResolvePanel<'_> {
-    pub(crate) fn show(&self, ui: &mut egui::Ui) -> Option<Step> {
+    pub(crate) fn show(
+        &self,
+        ui: &mut egui::Ui,
+    ) -> Option<Step> {
         match self.cause {
             Cause::Operation(progress, color) => {
                 let name = progress.operation.title();
@@ -64,7 +67,10 @@ impl ResolvePanel<'_> {
     }
 
     /// The buttons of the steps, from the right.
-    fn buttons(&self, ui: &mut egui::Ui) -> Option<Step> {
+    fn buttons(
+        &self,
+        ui: &mut egui::Ui,
+    ) -> Option<Step> {
         if matches!(self.cause, Cause::Unknown) {
             return None;
         }
@@ -113,20 +119,21 @@ impl ResolvePanel<'_> {
 }
 
 /// The branch that gets the commits, and the place of a rebase.
-fn branch_text(ui: &mut egui::Ui, progress: &Progress, color: Color32) {
-    let name = progress
-        .branch
-        .as_ref()
-        .map_or_else(|| return "detached HEAD".to_owned(), ToString::to_string);
+fn branch_text(
+    ui: &mut egui::Ui,
+    progress: &Progress,
+    color: Color32,
+) {
+    let name = progress.branch.as_ref().map_or_else(
+        || return "detached HEAD".to_owned(),
+        ToString::to_string,
+    );
     let before = match progress.operation {
         Operation::CherryPick => Some("onto".to_owned()),
         Operation::Rebase => None,
         Operation::Revert => Some("on".to_owned()),
     };
-    let after = progress
-        .onto
-        .as_ref()
-        .map(|onto| return format!("onto {onto}"));
+    let after = progress.onto.as_ref().map(|onto| return format!("onto {onto}"));
     ui.horizontal_wrapped(|line| {
         weak_label(line, before);
         line.label(RichText::new(name).color(color));
@@ -135,7 +142,10 @@ fn branch_text(ui: &mut egui::Ui, progress: &Progress, color: Color32) {
 }
 
 /// The commit where the operation stopped.
-fn commit_text(ui: &mut egui::Ui, progress: &Progress) {
+fn commit_text(
+    ui: &mut egui::Ui,
+    progress: &Progress,
+) {
     let place = progress.place().map_or_else(
         || return "Commit:".to_owned(),
         |[number, total]| return format!("Commit {number} of {total}:"),
@@ -146,7 +156,10 @@ fn commit_text(ui: &mut egui::Ui, progress: &Progress) {
     });
 }
 
-fn weak_label(ui: &mut egui::Ui, text: Option<String>) {
+fn weak_label(
+    ui: &mut egui::Ui,
+    text: Option<String>,
+) {
     match text {
         None => {}
         Some(found) => {
@@ -178,32 +191,48 @@ mod tests {
             let mut window = window(conflicts, has_unstaged, is_busy);
             assert!(window.has_text("Commit 2 of 3:") && window.has_text("Count the items"));
             window.click_text("Continue");
-            assert_eq!(window.state_mut().answers(), Vec::from_iter(expected));
+            assert_eq!(
+                window.state_mut().answers(),
+                Vec::from_iter(expected)
+            );
         }
         let mut stuck = window(1, true, false);
         stuck.click_text("Abort");
-        assert_eq!(stuck.state_mut().answers(), [Step::Abort]);
+        assert_eq!(
+            stuck.state_mut().answers(),
+            [Step::Abort]
+        );
     }
 
     #[test]
     fn a_stash_has_no_continue_and_an_unknown_cause_has_no_button() {
-        for (is_known, buttons) in [(true, [true, false]), (false, [false, false])] {
-            let shown = show(WINDOW, stash("form"), move |ui, found| {
-                let cause = if_known(is_known, found);
-                return ResolvePanel {
-                    cause,
-                    conflicts: 1,
-                    has_unstaged: false,
-                    is_busy: false,
-                }
-                .show(ui);
-            });
+        for (is_known, buttons) in [
+            (true, [true, false]),
+            (false, [false, false]),
+        ] {
+            let shown = show(
+                WINDOW,
+                stash("form"),
+                move |ui, found| {
+                    let cause = if_known(is_known, found);
+                    return ResolvePanel {
+                        cause,
+                        conflicts: 1,
+                        has_unstaged: false,
+                        is_busy: false,
+                    }
+                    .show(ui);
+                },
+            );
             let found = ["Abort", "Continue"].map(|text| return shown.has_text(text));
             assert_eq!(found, buttons);
         }
     }
 
-    const fn if_known(is_known: bool, found: &Stash) -> Cause<'_> {
+    const fn if_known(
+        is_known: bool,
+        found: &Stash,
+    ) -> Cause<'_> {
         if is_known {
             return Cause::Stash(found);
         }

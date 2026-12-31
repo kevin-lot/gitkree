@@ -67,7 +67,10 @@ impl Report {
         };
     }
 
-    pub(crate) fn with_undo(mut self, undo: undo::Order) -> Self {
+    pub(crate) fn with_undo(
+        mut self,
+        undo: undo::Order,
+    ) -> Self {
         self.undo = Some(undo);
         return self;
     }
@@ -113,15 +116,24 @@ pub(crate) fn committed(result: &Result<commit::Created, commit::Refusal>) -> Re
                 is_soft: true,
                 to: *old,
             };
-            return Report::done(format!("Amended the last commit of {branch}: {id}"))
-                .with_undo(back);
+            return Report::done(format!(
+                "Amended the last commit of {branch}: {id}"
+            ))
+            .with_undo(back);
         }
     }
 }
 
-pub(crate) fn deleted(branch: &BranchName, result: &Result<Oid, delete::Refusal>) -> Report {
+pub(crate) fn deleted(
+    branch: &BranchName,
+    result: &Result<Oid, delete::Refusal>,
+) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No deletion of {branch}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No deletion of {branch}: {refusal}"
+            ));
+        }
         Ok(tip) => {
             let id = git::short_id(*tip);
             return Report::done(format!(
@@ -137,7 +149,11 @@ pub(crate) fn deleted_on_remote(
 ) -> Report {
     let target = &plan.target;
     match result {
-        Err(refusal) => return Report::failed(format!("No deletion of {target}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No deletion of {target}: {refusal}"
+            ));
+        }
         Ok(()) => {
             let id = git::short_id(plan.tip);
             return Report::done(format!(
@@ -148,11 +164,16 @@ pub(crate) fn deleted_on_remote(
     }
 }
 
-pub(crate) fn deleted_tag(order: &tag::Deletion, result: &Result<Oid, tag::Refusal>) -> Report {
+pub(crate) fn deleted_tag(
+    order: &tag::Deletion,
+    result: &Result<Oid, tag::Refusal>,
+) -> Report {
     let name = &order.name;
     match (result, &order.remote) {
         (Err(refusal), _) => {
-            return Report::failed(format!("No deletion of the tag {name}: {refusal}"));
+            return Report::failed(format!(
+                "No deletion of the tag {name}: {refusal}"
+            ));
         }
         (Ok(old), None) => {
             let id = git::short_id(*old);
@@ -188,13 +209,22 @@ pub(crate) fn fetched(result: &Result<fetch::Changed, fetch::Refusal>) -> Report
     if parts.is_empty() {
         return Report::done("Fetched: nothing new".to_owned());
     }
-    return Report::done(format!("Fetched: {} changed", parts.join(" and ")));
+    return Report::done(format!(
+        "Fetched: {} changed",
+        parts.join(" and ")
+    ));
 }
 
-pub(crate) fn forced(plan: &ForcePlan, result: &Result<(), push::Refusal>) -> Report {
+pub(crate) fn forced(
+    plan: &ForcePlan,
+    result: &Result<(), push::Refusal>,
+) -> Report {
     match result {
         Err(refusal) => {
-            return Report::failed(format!("No force push of {}: {refusal}", plan.branch));
+            return Report::failed(format!(
+                "No force push of {}: {refusal}",
+                plan.branch
+            ));
         }
         Ok(()) => {
             return Report::done(format!(
@@ -214,28 +244,53 @@ pub(crate) fn picked(
     result: &Result<Picked, pick::Refusal>,
 ) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No cherry-pick on {branch}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No cherry-pick on {branch}: {refusal}"
+            ));
+        }
         Ok(done) => {
             let text = format!(
                 "Applied {} on {branch}. It was at {}",
                 commits_name(commits),
                 git::short_id(done.old_tip)
             );
-            return Report::done(text).with_undo(back(branch, [done.new_tip, done.old_tip]));
+            return Report::done(text).with_undo(back(
+                branch,
+                [done.new_tip, done.old_tip],
+            ));
         }
     }
 }
 
-pub(crate) fn pruned(folder: &WorktreePath, result: &Result<(), worktree::Refusal>) -> Report {
+pub(crate) fn pruned(
+    folder: &WorktreePath,
+    result: &Result<(), worktree::Refusal>,
+) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No prune of {folder}: {refusal}")),
-        Ok(()) => return Report::done(format!("Pruned the missing worktree {folder}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No prune of {folder}: {refusal}"
+            ));
+        }
+        Ok(()) => {
+            return Report::done(format!(
+                "Pruned the missing worktree {folder}"
+            ));
+        }
     }
 }
 
-pub(crate) fn pulled(branch: &BranchName, result: &Result<pull::Pulled, pull::Refusal>) -> Report {
+pub(crate) fn pulled(
+    branch: &BranchName,
+    result: &Result<pull::Pulled, pull::Refusal>,
+) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No pull of {branch}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No pull of {branch}: {refusal}"
+            ));
+        }
         Ok(done) if done.commits == 0 => {
             return Report::done(format!("Pulled {branch}: nothing new"));
         }
@@ -249,17 +304,37 @@ pub(crate) fn pulled(branch: &BranchName, result: &Result<pull::Pulled, pull::Re
     }
 }
 
-pub(crate) fn pushed(branch: &BranchName, result: &Result<usize, push::Refusal>) -> Report {
+pub(crate) fn pushed(
+    branch: &BranchName,
+    result: &Result<usize, push::Refusal>,
+) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No push of {branch}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No push of {branch}: {refusal}"
+            ));
+        }
         Ok(0) => return Report::done(format!("Pushed {branch}: nothing new")),
-        Ok(count) => return Report::done(format!("Pushed {branch}: {}", commits_text(*count))),
+        Ok(count) => {
+            return Report::done(format!(
+                "Pushed {branch}: {}",
+                commits_text(*count)
+            ));
+        }
     }
 }
 
-pub(crate) fn rebased(plan: &Plan, result: &Result<Rebased, Refusal>) -> Report {
+pub(crate) fn rebased(
+    plan: &Plan,
+    result: &Result<Rebased, Refusal>,
+) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No rebase of {}: {refusal}", plan.branch)),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No rebase of {}: {refusal}",
+                plan.branch
+            ));
+        }
         Ok(done) => {
             let text = format!(
                 "Rebased {} onto {}: {}. It was at {}",
@@ -268,22 +343,40 @@ pub(crate) fn rebased(plan: &Plan, result: &Result<Rebased, Refusal>) -> Report 
                 commits_text(done.commits),
                 git::short_id(plan.tip)
             );
-            return Report::done(text).with_undo(back(&plan.branch, [done.new_tip, plan.tip]));
+            return Report::done(text).with_undo(back(
+                &plan.branch,
+                [done.new_tip, plan.tip],
+            ));
         }
     }
 }
 
-pub(crate) fn removed(folder: &WorktreePath, result: &Result<(), worktree::Refusal>) -> Report {
+pub(crate) fn removed(
+    folder: &WorktreePath,
+    result: &Result<(), worktree::Refusal>,
+) -> Report {
     let path = folder;
     match result {
-        Err(refusal) => return Report::failed(format!("No removal of {path}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No removal of {path}: {refusal}"
+            ));
+        }
         Ok(()) => return Report::done(format!("Removed the worktree {path}")),
     }
 }
 
-pub(crate) fn reset(order: &Order, result: &Result<(), reset::Refusal>) -> Report {
+pub(crate) fn reset(
+    order: &Order,
+    result: &Result<(), reset::Refusal>,
+) -> Report {
     match result {
-        Err(refusal) => return Report::failed(format!("No reset of {}: {refusal}", order.branch)),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No reset of {}: {refusal}",
+                order.branch
+            ));
+        }
         Ok(()) => {
             let text = format!(
                 "Reset {} to {}. It was at {}",
@@ -313,22 +406,30 @@ pub(crate) fn resolved(
         resolve::Order::Abort(..) | resolve::Order::AbortStash(..) => "aborted",
         resolve::Order::ApplyStash(..) => "applied",
         resolve::Order::Continue(..) => "continued",
-        resolve::Order::StartPick(..)
-        | resolve::Order::StartRebase(..)
-        | resolve::Order::StartRevert(..) => "started",
+        resolve::Order::StartPick(..) | resolve::Order::StartRebase(..) | resolve::Order::StartRevert(..) => "started",
     };
     match result {
-        Err(refusal) => return Report::failed(format!("{name} not {step} in {place}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "{name} not {step} in {place}: {refusal}"
+            ));
+        }
         Ok(Outcome::Aborted) => {
-            return Report::done(format!("Aborted: the files of {place} are back"));
+            return Report::done(format!(
+                "Aborted: the files of {place} are back"
+            ));
         }
         Ok(Outcome::Applied) => {
-            return Report::done(format!("Applied the stash in {place}. The stash stays"));
+            return Report::done(format!(
+                "Applied the stash in {place}. The stash stays"
+            ));
         }
         Ok(Outcome::Done(None)) => return Report::done(format!("{name} done in {place}")),
         Ok(Outcome::Done(Some(moved))) => return ended(order.operation(), moved),
         Ok(Outcome::Stopped(None)) => {
-            return Report::done(format!("Resolve the conflicts of the stash in {place}"));
+            return Report::done(format!(
+                "Resolve the conflicts of the stash in {place}"
+            ));
         }
         Ok(Outcome::Stopped(Some(progress))) => {
             let action = progress.operation.name();
@@ -341,16 +442,31 @@ pub(crate) fn resolved(
     }
 }
 
-pub(crate) fn rewritten(order: &rewrite::Order, result: &Result<Oid, rewrite::Refusal>) -> Report {
+pub(crate) fn rewritten(
+    order: &rewrite::Order,
+    result: &Result<Oid, rewrite::Refusal>,
+) -> Report {
     let branch = &order.branch;
     let (done, name) = match &order.edit {
         Edit::Message { commit, .. } => (
-            format!("Changed the message of {}", git::short_id(*commit)),
+            format!(
+                "Changed the message of {}",
+                git::short_id(*commit)
+            ),
             "new message",
         ),
-        Edit::MoveDown(commit) => (format!("Moved {} down", git::short_id(*commit)), "move"),
-        Edit::MoveUp(commit) => (format!("Moved {} up", git::short_id(*commit)), "move"),
-        Edit::Revert { commit, .. } => (format!("Reverted {}", git::short_id(*commit)), "revert"),
+        Edit::MoveDown(commit) => (
+            format!("Moved {} down", git::short_id(*commit)),
+            "move",
+        ),
+        Edit::MoveUp(commit) => (
+            format!("Moved {} up", git::short_id(*commit)),
+            "move",
+        ),
+        Edit::Revert { commit, .. } => (
+            format!("Reverted {}", git::short_id(*commit)),
+            "revert",
+        ),
         Edit::Squash { newest, oldest, .. } => (
             format!(
                 "Squashed {} to {}",
@@ -361,20 +477,32 @@ pub(crate) fn rewritten(order: &rewrite::Order, result: &Result<Oid, rewrite::Re
         ),
     };
     match result {
-        Err(refusal) => return Report::failed(format!("No {name} on {branch}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No {name} on {branch}: {refusal}"
+            ));
+        }
         Ok(new_tip) => {
             let old = git::short_id(order.tip);
-            return Report::done(format!("{done} on {branch}. It was at {old}"))
-                .with_undo(back(branch, [*new_tip, order.tip]));
+            return Report::done(format!(
+                "{done} on {branch}. It was at {old}"
+            ))
+            .with_undo(back(branch, [*new_tip, order.tip]));
         }
     }
 }
 
-pub(crate) fn set(change: &Change, result: &Result<(), WriteError>) -> Report {
+pub(crate) fn set(
+    change: &Change,
+    result: &Result<(), WriteError>,
+) -> Report {
     match (result, change) {
         (Err(error), _) => return Report::failed(error.to_string()),
         (Ok(()), Change::Create { at, name }) => {
-            return Report::done(format!("Created {name} at {}", git::short_id(*at)));
+            return Report::done(format!(
+                "Created {name} at {}",
+                git::short_id(*at)
+            ));
         }
         (Ok(()), Change::Origin(_)) => {
             return Report::done("Changed the URL of origin".to_owned());
@@ -392,22 +520,31 @@ pub(crate) fn set(change: &Change, result: &Result<(), WriteError>) -> Report {
     }
 }
 
-pub(crate) fn stashed(order: &stash::Order, result: &Result<(), stash::Refusal>) -> Report {
+pub(crate) fn stashed(
+    order: &stash::Order,
+    result: &Result<(), stash::Refusal>,
+) -> Report {
     match (order, result) {
         (stash::Order::Apply(folder, _), Err(refusal)) => {
             let place = folder_name(folder);
-            return Report::failed(format!("Stash not applied in {place}: {refusal}"));
+            return Report::failed(format!(
+                "Stash not applied in {place}: {refusal}"
+            ));
         }
         (stash::Order::Apply(folder, applied), Ok(())) => {
             let (name, place) = (&applied.name, folder_name(folder));
-            return Report::done(format!("Applied \"{name}\" in {place}. The stash stays"));
+            return Report::done(format!(
+                "Applied \"{name}\" in {place}. The stash stays"
+            ));
         }
         (stash::Order::Create(..), Err(refusal)) => {
             return Report::failed(format!("No stash: {refusal}"));
         }
         (stash::Order::Create(folder, _), Ok(())) => {
             let place = folder_name(folder);
-            return Report::done(format!("Stashed the staged files of {place}"));
+            return Report::done(format!(
+                "Stashed the staged files of {place}"
+            ));
         }
         (stash::Order::Drop(_), Err(refusal)) => {
             return Report::failed(format!("Stash not dropped: {refusal}"));
@@ -429,24 +566,38 @@ pub(crate) fn switched(result: &Result<BranchName, SwitchError>) -> Report {
     }
 }
 
-pub(crate) fn tagged(order: &tag::Order, result: &Result<(), tag::Refusal>) -> Report {
+pub(crate) fn tagged(
+    order: &tag::Order,
+    result: &Result<(), tag::Refusal>,
+) -> Report {
     let name = &order.name;
     match (result, &order.remote) {
         (Err(refusal), _) => return Report::failed(format!("Tag {name}: {refusal}")),
         (Ok(()), None) => {
             let id = git::short_id(order.at);
-            return Report::done(format!("Created the tag {name} at {id}"));
+            return Report::done(format!(
+                "Created the tag {name} at {id}"
+            ));
         }
         (Ok(()), Some(remote)) => {
-            return Report::done(format!("Created the tag {name} on {remote}"));
+            return Report::done(format!(
+                "Created the tag {name} on {remote}"
+            ));
         }
     }
 }
 
-pub(crate) fn undone(order: &undo::Order, result: &Result<(), undo::Refusal>) -> Report {
+pub(crate) fn undone(
+    order: &undo::Order,
+    result: &Result<(), undo::Refusal>,
+) -> Report {
     let branch = &order.branch;
     match result {
-        Err(refusal) => return Report::failed(format!("No undo on {branch}: {refusal}")),
+        Err(refusal) => {
+            return Report::failed(format!(
+                "No undo on {branch}: {refusal}"
+            ));
+        }
         Ok(()) => {
             let id = git::short_id(order.to);
             return Report::done(format!("{branch} is back at {id}"));
@@ -455,7 +606,10 @@ pub(crate) fn undone(order: &undo::Order, result: &Result<(), undo::Refusal>) ->
 }
 
 /// The order that moves a branch back, with its files.
-fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
+fn back(
+    branch: &BranchName,
+    [from, to]: [Oid; 2],
+) -> undo::Order {
     return undo::Order {
         branch: branch.clone(),
         from,
@@ -465,7 +619,10 @@ fn back(branch: &BranchName, [from, to]: [Oid; 2]) -> undo::Order {
 }
 
 /// The end of an operation that started with a conflict. None is a stash, which has no end.
-fn ended(operation: Option<Operation>, moved: &Moved) -> Report {
+fn ended(
+    operation: Option<Operation>,
+    moved: &Moved,
+) -> Report {
     let branch = &moved.branch;
     let commits = moved.commit.map_or_else(
         || return commits_text(moved.commits),
@@ -482,7 +639,10 @@ fn ended(operation: Option<Operation>, moved: &Moved) -> Report {
             "{branch} stays: its files have no change to commit"
         ));
     }
-    let done = Report::done(format!("{text}. It was at {}", git::short_id(moved.old)));
+    let done = Report::done(format!(
+        "{text}. It was at {}",
+        git::short_id(moved.old)
+    ));
     if moved.new == moved.old {
         return done;
     }
@@ -524,7 +684,10 @@ mod tests {
         assert!(matches!(first.kind, Kind::Info));
         created.amended = Some(old);
         let amended = committed(&Ok(created));
-        assert_eq!(amended.text, "Amended the last commit of shop: abababab");
+        assert_eq!(
+            amended.text,
+            "Amended the last commit of shop: abababab"
+        );
         let soft = undo::Order {
             branch: branch_name("shop"),
             from: oid,
@@ -542,7 +705,11 @@ mod tests {
             "Deleted feature. It was at 01010101: git branch feature 01010101 brings it back"
         );
         assert_eq!(
-            deleted(&branch_name("feature"), &Err(delete::Refusal::Head)).text,
+            deleted(
+                &branch_name("feature"),
+                &Err(delete::Refusal::Head)
+            )
+            .text,
             "No deletion of feature: it is the HEAD of the repository"
         );
     }
@@ -564,7 +731,11 @@ mod tests {
              01010101:refs/heads/feat/cart brings it back"
         );
         assert_eq!(
-            deleted_on_remote(&plan, &Err(delete_remote_branch::Refusal::MainBranch)).text,
+            deleted_on_remote(
+                &plan,
+                &Err(delete_remote_branch::Refusal::MainBranch)
+            )
+            .text,
             "No deletion of fork/feat/cart: gitkree never deletes the main branch"
         );
     }
@@ -586,7 +757,13 @@ mod tests {
             "Deleted the tag v1 on origin. git push origin 01010101:refs/tags/v1 brings it back"
         );
         assert_eq!(
-            deleted_tag(&order, &Err(tag::Refusal::Moved(remote_name("origin")))).text,
+            deleted_tag(
+                &order,
+                &Err(tag::Refusal::Moved(remote_name(
+                    "origin"
+                )))
+            )
+            .text,
             "No deletion of the tag v1: the tag moved on origin: look at its new commit, then try again"
         );
     }
@@ -599,7 +776,10 @@ mod tests {
         assert_eq!(text(0, 0), "Fetched: nothing new");
         assert_eq!(text(1, 0), "Fetched: 1 branch changed");
         assert_eq!(text(0, 2), "Fetched: 2 tags changed");
-        assert_eq!(text(3, 1), "Fetched: 3 branches and 1 tag changed");
+        assert_eq!(
+            text(3, 1),
+            "Fetched: 3 branches and 1 tag changed"
+        );
         assert_eq!(
             fetched(&Err(fetch::Refusal::NoRemote)).text,
             "Fetch failed: the project has no remote"
@@ -608,16 +788,26 @@ mod tests {
 
     #[test]
     fn picked_gives_the_old_commit() {
-        let [old_tip, new_tip, oid] =
-            [1, 2, 3].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
+        let [old_tip, new_tip, oid] = [1, 2, 3].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let branch = branch_name("feature");
-        let applied = picked(&[oid], &branch, &Ok(Picked { new_tip, old_tip }));
+        let applied = picked(
+            &[oid],
+            &branch,
+            &Ok(Picked { new_tip, old_tip }),
+        );
         assert_eq!(
             applied.text,
             "Applied 03030303 on feature. It was at 01010101"
         );
-        assert_eq!(applied.undo, Some(back(&branch, [new_tip, old_tip])));
-        let refused = picked(&[oid], &branch, &Err(pick::Refusal::Merge));
+        assert_eq!(
+            applied.undo,
+            Some(back(&branch, [new_tip, old_tip]))
+        );
+        let refused = picked(
+            &[oid],
+            &branch,
+            &Err(pick::Refusal::Merge),
+        );
         assert_eq!(
             refused.text,
             "No cherry-pick on feature: the commit is a merge: cherry-pick it with git"
@@ -629,10 +819,17 @@ mod tests {
     fn pulled_gives_the_count_and_the_old_commit() {
         let old = Oid::from_bytes(&[1; 20]).unwrap();
         let text = |commits: usize| {
-            return pulled(&branch_name("feature"), &Ok(pull::Pulled { commits, old })).text;
+            return pulled(
+                &branch_name("feature"),
+                &Ok(pull::Pulled { commits, old }),
+            )
+            .text;
         };
         assert_eq!(text(0), "Pulled feature: nothing new");
-        assert_eq!(text(2), "Pulled feature: 2 commits. It was at 01010101");
+        assert_eq!(
+            text(2),
+            "Pulled feature: 2 commits. It was at 01010101"
+        );
         let refused = pulled(
             &branch_name("feature"),
             &Err(fetch::Refusal::Unknown("fork".to_owned()).into()),
@@ -657,7 +854,9 @@ mod tests {
         assert_eq!(
             pushed(
                 &branch_name("feature"),
-                &Err(push::Refusal::OtherName("shop".to_owned()))
+                &Err(push::Refusal::OtherName(
+                    "shop".to_owned()
+                ))
             )
             .text,
             "No push of feature: its upstream has an other name, shop: push it with git"
@@ -676,18 +875,21 @@ mod tests {
             tip,
             written: vec!["one".to_owned(), "two".to_owned()],
         };
-        let done = Rebased {
-            commits: 1,
-            new_tip,
-        };
+        let done = Rebased { commits: 1, new_tip };
         let moved = rebased(&plan, &Ok(done));
         assert_eq!(
             moved.text,
             "Rebased feature onto origin/main: 1 commit. It was at 01010101"
         );
-        assert_eq!(moved.undo, Some(back(&plan.branch, [new_tip, tip])));
+        assert_eq!(
+            moved.undo,
+            Some(back(&plan.branch, [new_tip, tip]))
+        );
         let refused = rebased(&plan, &Err(Refusal::Moved)).text;
-        assert!(refused.starts_with("No rebase of feature: "), "{refused}");
+        assert!(
+            refused.starts_with("No rebase of feature: "),
+            "{refused}"
+        );
     }
 
     #[test]
@@ -717,7 +919,10 @@ mod tests {
             tip: Oid::from_bytes(&[1; 20]).unwrap(),
         };
         let moved = reset(&order, &Ok(()));
-        assert_eq!(moved.text, "Reset feature to 02020202. It was at 01010101");
+        assert_eq!(
+            moved.text,
+            "Reset feature to 02020202. It was at 01010101"
+        );
         let soft = undo::Order {
             branch: branch_name("feature"),
             from: order.target,
@@ -725,15 +930,25 @@ mod tests {
             to: order.tip,
         };
         assert_eq!(moved.undo, Some(soft));
-        let refused = reset(&order, &Err(branch_move::Refusal::Moved.into())).text;
-        assert!(refused.starts_with("No reset of feature: "), "{refused}");
+        let refused = reset(
+            &order,
+            &Err(branch_move::Refusal::Moved.into()),
+        )
+        .text;
+        assert!(
+            refused.starts_with("No reset of feature: "),
+            "{refused}"
+        );
     }
 
     #[test]
     fn resolved_gives_the_commits_of_a_cherry_pick_and_of_a_revert() {
         let [old, new] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
         let end = |operation: Operation, commits: usize, tip: Oid| {
-            let order = resolve::Order::Continue(WorktreePath::new("/wt/shop-cart"), operation);
+            let order = resolve::Order::Continue(
+                WorktreePath::new("/wt/shop-cart"),
+                operation,
+            );
             let moved = Moved {
                 branch: branch_name("feature"),
                 commit: (commits == 1).then_some(new),
@@ -748,7 +963,13 @@ mod tests {
             picked.text,
             "Applied 3 commits on feature. It was at 01010101"
         );
-        assert_eq!(picked.undo, Some(back(&branch_name("feature"), [new, old])));
+        assert_eq!(
+            picked.undo,
+            Some(back(
+                &branch_name("feature"),
+                [new, old]
+            ))
+        );
         let reverted = end(Operation::Revert, 1, new);
         assert_eq!(
             reverted.text,
@@ -765,7 +986,10 @@ mod tests {
     #[test]
     fn resolved_gives_the_undo_only_at_the_end_of_a_rebase() {
         let [old, new] = [1, 2].map(|byte| return Oid::from_bytes(&[byte; 20]).unwrap());
-        let order = resolve::Order::Continue(WorktreePath::new("/wt/shop-cart"), Operation::Rebase);
+        let order = resolve::Order::Continue(
+            WorktreePath::new("/wt/shop-cart"),
+            Operation::Rebase,
+        );
         let end = |tip: Oid| {
             let branch = branch_name("feature");
             let result = Ok(Outcome::Done(Some(Moved {
@@ -778,9 +1002,22 @@ mod tests {
             return resolved(&order, &result);
         };
         let done = end(new);
-        assert_eq!(done.text, "Rebased feature. It was at 01010101");
-        assert_eq!(done.undo, Some(back(&branch_name("feature"), [new, old])));
-        assert_eq!(end(old).undo, None, "the branch did not move");
+        assert_eq!(
+            done.text,
+            "Rebased feature. It was at 01010101"
+        );
+        assert_eq!(
+            done.undo,
+            Some(back(
+                &branch_name("feature"),
+                [new, old]
+            ))
+        );
+        assert_eq!(
+            end(old).undo,
+            None,
+            "the branch did not move"
+        );
         let stopped = Ok(Outcome::Stopped(Some(Progress {
             branch: None,
             commit: None,
@@ -812,19 +1049,31 @@ mod tests {
             tip: at,
         };
         let moved = rewritten(&order, &Ok(new_tip));
-        assert_eq!(moved.text, "Moved 01010101 up on shop. It was at 01010101");
-        assert_eq!(moved.undo, Some(back(&order.branch, [new_tip, at])));
         assert_eq!(
-            rewritten(&order, &Err(rewrite::Refusal::SameLines)).text,
+            moved.text,
+            "Moved 01010101 up on shop. It was at 01010101"
+        );
+        assert_eq!(
+            moved.undo,
+            Some(back(&order.branch, [new_tip, at]))
+        );
+        assert_eq!(
+            rewritten(
+                &order,
+                &Err(rewrite::Refusal::SameLines)
+            )
+            .text,
             "No move on shop: the two commits change the same lines"
         );
     }
 
     #[test]
     fn set_does_not_show_the_url() {
-        let change =
-            Change::Origin(RemoteUrl::new("https://me:secret@example.invalid/a.git").unwrap());
-        assert_eq!(set(&change, &Ok(())).text, "Changed the URL of origin");
+        let change = Change::Origin(RemoteUrl::new("https://me:secret@example.invalid/a.git").unwrap());
+        assert_eq!(
+            set(&change, &Ok(())).text,
+            "Changed the URL of origin"
+        );
     }
 
     #[test]
@@ -849,7 +1098,10 @@ mod tests {
         ];
         for (order, done, refused) in cases {
             assert_eq!(stashed(&order, &Ok(())).text, done);
-            assert_eq!(stashed(&order, &Err(stash::Refusal::Gone)).text, refused);
+            assert_eq!(
+                stashed(&order, &Err(stash::Refusal::Gone)).text,
+                refused
+            );
         }
     }
 
@@ -865,6 +1117,9 @@ mod tests {
             "Created the tag v1 at 01010101"
         );
         order.remote = Some(remote_name("origin"));
-        assert_eq!(tagged(&order, &Ok(())).text, "Created the tag v1 on origin");
+        assert_eq!(
+            tagged(&order, &Ok(())).text,
+            "Created the tag v1 on origin"
+        );
     }
 }

@@ -48,11 +48,11 @@ pub(crate) struct SystemTheme {
 
 impl SystemTheme {
     /// Gives the theme to egui.
-    pub(crate) fn correct(&mut self, raw_input: &mut egui::RawInput) {
-        let newest = self
-            .news
-            .as_ref()
-            .and_then(|news| return news.try_iter().last());
+    pub(crate) fn correct(
+        &mut self,
+        raw_input: &mut egui::RawInput,
+    ) {
+        let newest = self.news.as_ref().and_then(|news| return news.try_iter().last());
         self.last = newest.or(self.last);
         raw_input.system_theme = self.last.or(raw_input.system_theme);
     }
@@ -62,17 +62,21 @@ impl SystemTheme {
     pub(crate) fn follow(ctx: &egui::Context) -> Self {
         let (sender, news) = mpsc::channel();
         let shown = ctx.clone();
-        let started = thread::Builder::new()
-            .name("system-theme".to_owned())
-            .spawn(move || match zbus::block_on(watch(&shown, &sender)) {
+        let started = thread::Builder::new().name("system-theme".to_owned()).spawn(move || {
+            match zbus::block_on(watch(&shown, &sender)) {
                 Err(error) => {
-                    console::error(&format!("cannot read the theme of the system: {error}"));
+                    console::error(&format!(
+                        "cannot read the theme of the system: {error}"
+                    ));
                 }
                 Ok(()) => {}
-            });
+            }
+        });
         match started {
             Err(error) => {
-                console::error(&format!("cannot follow the theme of the system: {error}"));
+                console::error(&format!(
+                    "cannot follow the theme of the system: {error}"
+                ));
             }
             Ok(_) => {}
         }
@@ -99,9 +103,7 @@ impl SystemTheme {
 
 /// The new value of a setting. The portal sends the namespace and the key before it.
 #[cfg(target_os = "linux")]
-fn changed_value<'message>(
-    arguments: &'message Structure<'_>,
-) -> zbus::Result<&'message Variant<'message>> {
+fn changed_value<'message>(arguments: &'message Structure<'_>) -> zbus::Result<&'message Variant<'message>> {
     match arguments.fields() {
         [_, _, value] => return Ok(value),
         [..] => return Err(zbus::Error::IncorrectType),
@@ -110,7 +112,11 @@ fn changed_value<'message>(
 
 /// Sends a theme to the app, and wakes it.
 #[cfg(target_os = "linux")]
-fn send(ctx: &egui::Context, sender: &Sender<Theme>, value: &Variant<'_>) {
+fn send(
+    ctx: &egui::Context,
+    sender: &Sender<Theme>,
+    value: &Variant<'_>,
+) {
     match theme_of(value).map(|theme| return sender.send(theme)) {
         // The app is closed, or the value is not a theme
         None | Some(Err(_)) => {}
@@ -132,7 +138,10 @@ fn theme_of(value: &Variant<'_>) -> Option<Theme> {
 
 /// Sends the theme now, then at each change. It ends when the bus closes.
 #[cfg(target_os = "linux")]
-async fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> {
+async fn watch(
+    ctx: &egui::Context,
+    sender: &Sender<Theme>,
+) -> zbus::Result<()> {
     let bus = Connection::session().await.or_error()?;
     let portal = Proxy::new(
         &bus,
@@ -144,7 +153,10 @@ async fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> 
     .or_error()?;
     // Before the read: no change is lost between the two
     let mut changes = portal
-        .receive_signal_with_args("SettingChanged", &[(0, NAMESPACE), (1, KEY)])
+        .receive_signal_with_args(
+            "SettingChanged",
+            &[(0, NAMESPACE), (1, KEY)],
+        )
         .await
         .or_error()?;
     // `ReadOne` replaces it, but the portal of Debian 12 does not have it
@@ -153,7 +165,11 @@ async fn watch(ctx: &egui::Context, sender: &Sender<Theme>) -> zbus::Result<()> 
     while let Some(change) = changes.next().await {
         let body = change.body();
         let arguments: Structure<'_> = body.deserialize().or_error()?;
-        send(ctx, sender, changed_value(&arguments).or_error()?);
+        send(
+            ctx,
+            sender,
+            changed_value(&arguments).or_error()?,
+        );
     }
     return Ok(());
 }
@@ -171,9 +187,13 @@ mod tests {
     #[test]
     fn changed_value_reads_the_arguments_of_the_portal() {
         let path = "/org/freedesktop/portal/desktop";
-        let message = Message::signal(path, "org.freedesktop.portal.Settings", "SettingChanged")
-            .build(&(NAMESPACE, KEY, Variant::U32(1)))
-            .unwrap();
+        let message = Message::signal(
+            path,
+            "org.freedesktop.portal.Settings",
+            "SettingChanged",
+        )
+        .build(&(NAMESPACE, KEY, Variant::U32(1)))
+        .unwrap();
         let body = message.body();
         let arguments: Structure<'_> = body.deserialize().unwrap();
         let value = changed_value(&arguments).unwrap();
@@ -206,18 +226,33 @@ mod tests {
             ..egui::RawInput::default()
         };
         SystemTheme::default().correct(&mut raw_input);
-        assert_eq!(raw_input.system_theme, Some(Theme::Light));
+        assert_eq!(
+            raw_input.system_theme,
+            Some(Theme::Light)
+        );
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn theme_of_reads_the_values_of_the_portal() {
-        for (scheme, expected) in [(0_u32, Theme::Light), (1, Theme::Dark), (2, Theme::Light)] {
+        for (scheme, expected) in [
+            (0_u32, Theme::Light),
+            (1, Theme::Dark),
+            (2, Theme::Light),
+        ] {
             let value = Variant::U32(scheme);
-            assert_eq!(theme_of(&value), Some(expected), "{scheme}");
+            assert_eq!(
+                theme_of(&value),
+                Some(expected),
+                "{scheme}"
+            );
             // `Read` gives a variant in a variant
             let nested = Variant::Variant(Box::new(value));
-            assert_eq!(theme_of(&nested), Some(expected), "{scheme}");
+            assert_eq!(
+                theme_of(&nested),
+                Some(expected),
+                "{scheme}"
+            );
         }
         assert_eq!(theme_of(&Variant::from("dark")), None);
     }

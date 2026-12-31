@@ -44,9 +44,12 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    /// The end of the commit or of the stash. One that fails keeps its message for the next try, and an amend gives back
-    /// the message of the new commit.
-    pub(crate) fn finish(&mut self, error: Option<String>) {
+    /// The end of the commit or of the stash. One that fails keeps its message for the next try, and an amend gives
+    /// back the message of the new commit.
+    pub(crate) fn finish(
+        &mut self,
+        error: Option<String>,
+    ) {
         if error.is_none() {
             *self = Self {
                 message: mem::take(&mut self.put_aside),
@@ -135,10 +138,7 @@ impl Draft {
                     .max_height(ERROR_H)
                     .show(ui, |area| {
                         let color = area.visuals().error_fg_color;
-                        area.add(
-                            egui::Label::new(RichText::new(error).monospace().color(color))
-                                .extend(),
-                        );
+                        area.add(egui::Label::new(RichText::new(error).monospace().color(color)).extend());
                     });
             }
         }
@@ -154,7 +154,11 @@ impl Draft {
     }
 
     /// The box that replaces the last commit. A branch without a commit has it only to leave an amend.
-    fn amend_choice(&mut self, ui: &mut egui::Ui, place: &Place<'_>) {
+    fn amend_choice(
+        &mut self,
+        ui: &mut egui::Ui,
+        place: &Place<'_>,
+    ) {
         if place.last.is_none() && !self.is_amend() {
             return;
         }
@@ -171,7 +175,10 @@ impl Draft {
     }
 
     /// What the commit still needs, for the tooltip of its button.
-    fn missing(&self, place: &Place<'_>) -> Option<&'static str> {
+    fn missing(
+        &self,
+        place: &Place<'_>,
+    ) -> Option<&'static str> {
         if self.is_running {
             return Some("The commit or the stash is in progress");
         }
@@ -181,11 +188,7 @@ impl Draft {
         if !place.has_staged {
             return Some("Stage a file first");
         }
-        return self
-            .message
-            .trim()
-            .is_empty()
-            .then_some("Write a message first");
+        return self.message.trim().is_empty().then_some("Write a message first");
     }
 
     fn order(&self) -> Asked {
@@ -196,7 +199,10 @@ impl Draft {
     }
 
     /// Starts an amend with the message of the last commit, or goes back to the new commit.
-    fn set_amend(&mut self, last: Option<&Last<'_>>) {
+    fn set_amend(
+        &mut self,
+        last: Option<&Last<'_>>,
+    ) {
         self.amended = last.map(|commit| return commit.oid);
         match last {
             None => self.message = mem::take(&mut self.put_aside),
@@ -208,8 +214,15 @@ impl Draft {
     }
 
     /// The button that puts the staged files in a stash. The message of an amend is the one of a commit.
-    const fn stash_button(&self, place: &Place<'_>) -> OtherButton<'static> {
-        let missing = match (self.is_running, self.is_amend(), place.has_staged) {
+    const fn stash_button(
+        &self,
+        place: &Place<'_>,
+    ) -> OtherButton<'static> {
+        let missing = match (
+            self.is_running,
+            self.is_amend(),
+            place.has_staged,
+        ) {
             (true, _, _) => Some("The commit or the stash is in progress"),
             (false, true, _) => Some("Uncheck \"amend\" first"),
             (false, false, false) => Some("Stage a file first"),
@@ -227,12 +240,11 @@ impl Draft {
     }
 
     /// The warning of an amend of a commit that a remote has.
-    fn warning(&self, place: &Place<'_>) -> Option<String> {
-        let is_pushed = self.is_amend()
-            && place
-                .last
-                .as_ref()
-                .is_some_and(|last| return last.is_pushed);
+    fn warning(
+        &self,
+        place: &Place<'_>,
+    ) -> Option<String> {
+        let is_pushed = self.is_amend() && place.last.as_ref().is_some_and(|last| return last.is_pushed);
         return is_pushed.then(|| return pushed_warning(1));
     }
 }
@@ -297,12 +309,19 @@ mod tests {
 
     #[test]
     fn a_long_branch_name_does_not_make_the_form_wider() {
-        for branch in ["main".to_owned(), "long-name-".repeat(30)] {
+        for branch in [
+            "main".to_owned(),
+            "long-name-".repeat(30),
+        ] {
             let name = branch_name(&branch);
             let window = paint(WINDOW, 0.0, |ui, width| {
                 ui.set_max_width(300.0);
                 let block = ui.scope(|form| {
-                    return Draft::default().show(form, &WorktreePath::new("/a"), &on(Some(&name)));
+                    return Draft::default().show(
+                        form,
+                        &WorktreePath::new("/a"),
+                        &on(Some(&name)),
+                    );
                 });
                 *width = block.response.rect.width();
             });
@@ -331,7 +350,10 @@ mod tests {
         assert_eq!(draft.warning(&place), None);
         draft.set_amend(place.last.as_ref());
         assert_eq!(draft.message, "feat: old");
-        assert!(draft.warning(&place).is_some(), "a remote has it");
+        assert!(
+            draft.warning(&place).is_some(),
+            "a remote has it"
+        );
         draft.set_amend(None);
         assert_eq!(draft.message, "feat: next");
         draft.set_amend(place.last.as_ref());
@@ -354,16 +376,22 @@ mod tests {
                 amended,
                 ..Draft::default()
             };
-            let window = paint(WINDOW, (draft, 0.0), |ui, (shown, found)| {
-                let block =
-                    ui.horizontal(|line| shown.amend_choice(line, &on(Some(&branch_name("docs")))));
-                *found = block.response.rect.width();
-            });
+            let window = paint(
+                WINDOW,
+                (draft, 0.0),
+                |ui, (shown, found)| {
+                    let block = ui.horizontal(|line| shown.amend_choice(line, &on(Some(&branch_name("docs")))));
+                    *found = block.response.rect.width();
+                },
+            );
             return window.state().data.1;
         };
         assert!(width(None) < 1.0, "nothing to amend");
         let amended = Some(Oid::from_bytes(&[1; 20]).unwrap());
-        assert!(width(amended) > 1.0, "the user can leave the amend");
+        assert!(
+            width(amended) > 1.0,
+            "the user can leave the amend"
+        );
     }
 
     /// Presses Ctrl+Enter, and gives the orders. A commit in progress has a spinner: its frames never stop.
@@ -389,15 +417,29 @@ mod tests {
 
     fn focus(window: &mut Harness<'_, Tested<Form<'_>, Asked>>) {
         window.ctx.memory_mut(|memory| {
-            memory.request_focus(egui::Id::unique(("commit message", Path::new("/a"))));
+            memory.request_focus(egui::Id::unique((
+                "commit message",
+                Path::new("/a"),
+            )));
         });
         window.run();
     }
 
-    fn form(draft: Draft, place: Place<'_>) -> Harness<'_, Tested<Form<'_>, Asked>> {
-        return show(WINDOW, Form { draft, place }, |ui, shown| {
-            return shown.draft.show(ui, &WorktreePath::new("/a"), &shown.place);
-        });
+    fn form(
+        draft: Draft,
+        place: Place<'_>,
+    ) -> Harness<'_, Tested<Form<'_>, Asked>> {
+        return show(
+            WINDOW,
+            Form { draft, place },
+            |ui, shown| {
+                return shown.draft.show(
+                    ui,
+                    &WorktreePath::new("/a"),
+                    &shown.place,
+                );
+            },
+        );
     }
 
     fn on(branch: Option<&BranchName>) -> Place<'_> {
@@ -426,11 +468,12 @@ mod tests {
         };
         assert_eq!(enter(&mut window), [], "no staged file");
         window.state_mut().data.place = on(Some(&main));
-        let expected = Asked::Commit(Order {
-            amended: None,
-            message,
-        });
-        assert_eq!(enter(&mut window), [expected], "no line is added");
+        let expected = Asked::Commit(Order { amended: None, message });
+        assert_eq!(
+            enter(&mut window),
+            [expected],
+            "no line is added"
+        );
         let shown = &window.state().data.draft;
         assert!(shown.is_running && shown.error.is_none());
         assert_eq!(enter(&mut window), [], "in progress");
@@ -448,7 +491,11 @@ mod tests {
             window.state_mut().data.place.has_staged = false;
             window.run();
             window.click_text("Stash");
-            assert_eq!(window.state_mut().answers(), [], "no staged file");
+            assert_eq!(
+                window.state_mut().answers(),
+                [],
+                "no staged file"
+            );
             window.state_mut().data.place.has_staged = true;
             window.run();
             window.click_text("Stash");

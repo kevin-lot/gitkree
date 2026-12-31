@@ -49,7 +49,10 @@ impl NewCommit<'_> {
         return repo.find_commit(oid).map_err(WriteError::Git);
     }
 
-    fn write_plain(&self, repo: &Repository) -> Result<Oid, git2::Error> {
+    fn write_plain(
+        &self,
+        repo: &Repository,
+    ) -> Result<Oid, git2::Error> {
         return repo.commit(
             None,
             self.author,
@@ -61,7 +64,10 @@ impl NewCommit<'_> {
     }
 
     /// `git` reads the format and the key in the config of the user.
-    fn write_signed(&self, repo: &Repository) -> Result<Oid, WriteError> {
+    fn write_signed(
+        &self,
+        repo: &Repository,
+    ) -> Result<Oid, WriteError> {
         let input = git_program::input(self.message)
             .map_err(WriteError::Message)
             .or_error()?;
@@ -75,21 +81,26 @@ impl NewCommit<'_> {
             // The errors are in English: `error_text` reads them
             .env("LANGUAGE", "C")
             .stdin(input);
-        for (role, person) in [("AUTHOR", self.author), ("COMMITTER", self.committer)] {
+        for (role, person) in [
+            ("AUTHOR", self.author),
+            ("COMMITTER", self.committer),
+        ] {
             let name = person.name().map_err(WriteError::Git).or_error()?;
             let email = person.email().map_err(WriteError::Git).or_error()?;
             command
-                .env(format!("GIT_{role}_DATE"), date(person.when()))
+                .env(
+                    format!("GIT_{role}_DATE"),
+                    date(person.when()),
+                )
                 .env(format!("GIT_{role}_EMAIL"), email)
                 .env(format!("GIT_{role}_NAME"), name);
         }
         // Not kept as the last command: the user sees the equivalent of the full action
         let read = git_program::read(&mut command).or_error()?;
         if !read.is_success {
-            return Err(WriteError::Sign(git_program::error_text(
-                &read.messages,
-                "git gives no reason",
-            )));
+            return Err(WriteError::Sign(
+                git_program::error_text(&read.messages, "git gives no reason"),
+            ));
         }
         return Oid::from_str(read.output.trim()).map_err(WriteError::Git);
     }
@@ -174,27 +185,36 @@ mod tests {
                 .unwrap()
                 .lines()
                 .filter(|line| {
-                    is_in_signature =
-                        line.starts_with("gpgsig") || (is_in_signature && line.starts_with(' '));
+                    is_in_signature = line.starts_with("gpgsig") || (is_in_signature && line.starts_with(' '));
                     return !is_in_signature;
                 })
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
         };
-        assert_eq!(without_signature(&signed), without_signature(&plain));
-        assert_eq!(signed.message_raw_bytes(), plain.message_raw_bytes());
+        assert_eq!(
+            without_signature(&signed),
+            without_signature(&plain)
+        );
+        assert_eq!(
+            signed.message_raw_bytes(),
+            plain.message_raw_bytes()
+        );
     }
 
     /// Writes a commit after `parent`, with a time zone on each side and no line feed at the end.
-    fn write(repo: &Repository, parent: Oid) -> Result<Commit<'_>, WriteError> {
+    fn write(
+        repo: &Repository,
+        parent: Oid,
+    ) -> Result<Commit<'_>, WriteError> {
         let person = |name: &str, seconds: i64, offset: i32| {
-            return Signature::new(name, "test@example.invalid", &Time::new(seconds, offset))
-                .map_err(WriteError::Git);
+            return Signature::new(
+                name,
+                "test@example.invalid",
+                &Time::new(seconds, offset),
+            )
+            .map_err(WriteError::Git);
         };
-        let parent = repo
-            .find_commit(parent)
-            .map_err(WriteError::Git)
-            .or_error()?;
+        let parent = repo.find_commit(parent).map_err(WriteError::Git).or_error()?;
         let new = NewCommit {
             author: &person("Zoé", 1000, -210_i32).or_error()?,
             committer: &person("Ann", 2000, 60_i32).or_error()?,

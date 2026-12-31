@@ -52,7 +52,11 @@ struct Waiting {
 /// The mask of the edge from a commit to its parent number `rank`: only the first one keeps the bits of
 /// `first_parent`.
 #[must_use]
-pub const fn edge_mask(mask: u64, rank: usize, first_parent: u64) -> u64 {
+pub const fn edge_mask(
+    mask: u64,
+    rank: usize,
+    first_parent: u64,
+) -> u64 {
     if rank == 0 {
         return mask;
     }
@@ -62,7 +66,11 @@ pub const fn edge_mask(mask: u64, rank: usize, first_parent: u64) -> u64 {
 /// Gives, for each row, the masks of the lanes at its top. An edge has the mask of its child, or of
 /// the lane that it joins: the line of the main branch, whose mask is empty, keeps its color.
 #[must_use]
-pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64>> {
+pub fn lane_masks(
+    rows: &[Row],
+    masks: &[u64],
+    first_parent: u64,
+) -> Vec<Vec<u64>> {
     // None: no line is in the lane
     let mut lanes: Vec<Option<u64>> = Vec::new();
     let mut tops = Vec::with_capacity(rows.len());
@@ -98,7 +106,11 @@ pub fn lane_masks(rows: &[Row], masks: &[u64], first_parent: u64) -> Vec<Vec<u64
 
 /// Gives a row for each of the `uncommitted` changes, then a row for each commit.
 /// Only the commits of `main` are in lane 0. An empty `main` keeps no lane.
-pub fn layout<'commit, I, S>(uncommitted: &[Oid], main: &HashSet<Oid, S>, commits: I) -> Layout
+pub fn layout<'commit, I, S>(
+    uncommitted: &[Oid],
+    main: &HashSet<Oid, S>,
+    commits: I,
+) -> Layout
 where
     I: Iterator<Item = Node<'commit>>,
     S: BuildHasher,
@@ -123,17 +135,15 @@ where
             (false, None) => (free_slot(&mut lanes, first_free), false),
             (false, Some(&first)) => (first, true),
         };
-        let incoming: Vec<LaneIndex> = matching
-            .iter()
-            .copied()
-            .filter(|&other| return other != lane)
-            .collect();
+        let incoming: Vec<LaneIndex> = matching.iter().copied().filter(|&other| return other != lane).collect();
         set_lane(&mut lanes, lane, None);
         for &merged in &incoming {
             set_lane(&mut lanes, merged, None);
         }
 
-        let passing = lanes_where(&lanes, |waiting| return waiting.is_some());
+        let passing = lanes_where(&lanes, |waiting| {
+            return waiting.is_some();
+        });
         let outgoing: Vec<LaneIndex> = parents
             .iter()
             .enumerate()
@@ -147,7 +157,13 @@ where
                     set_lane(&mut lanes, MAIN_LANE, Some(waiting));
                     return MAIN_LANE;
                 }
-                return parent_lane(&mut lanes, lane, rank == 0, waiting, first_free);
+                return parent_lane(
+                    &mut lanes,
+                    lane,
+                    rank == 0,
+                    waiting,
+                    first_free,
+                );
             })
             .collect();
 
@@ -178,11 +194,11 @@ where
 /// The row where the line from `start` to its first parent ends: the row of the parent. Gives the
 /// number of rows when the line has no end.
 #[must_use]
-pub fn line_end(rows: &[Row], start: RowIndex) -> RowIndex {
-    let lane = match rows
-        .get(start.get())
-        .and_then(|row| return row.outgoing.first())
-    {
+pub fn line_end(
+    rows: &[Row],
+    start: RowIndex,
+) -> RowIndex {
+    let lane = match rows.get(start.get()).and_then(|row| return row.outgoing.first()) {
         None => return start,
         Some(&lane) => lane,
     };
@@ -191,12 +207,17 @@ pub fn line_end(rows: &[Row], start: RowIndex) -> RowIndex {
         .enumerate()
         .skip(start.get().saturating_add(1))
         .find(|(_, row)| return row.lane == lane || row.incoming.contains(&lane))
-        .map_or(rows.len(), |(position, _)| return position);
+        .map_or(rows.len(), |(position, _)| {
+            return position;
+        });
     return RowIndex::new(end);
 }
 
 /// The first empty lane from `first_free`, or a new lane.
-fn free_slot(lanes: &mut Vec<Option<Waiting>>, first_free: LaneIndex) -> LaneIndex {
+fn free_slot(
+    lanes: &mut Vec<Option<Waiting>>,
+    first_free: LaneIndex,
+) -> LaneIndex {
     let empty = lanes
         .iter()
         .enumerate()
@@ -214,7 +235,10 @@ fn free_slot(lanes: &mut Vec<Option<Waiting>>, first_free: LaneIndex) -> LaneInd
 }
 
 /// The positions of the lanes that match `keep`.
-fn lanes_where<F>(lanes: &[Option<Waiting>], keep: F) -> Vec<LaneIndex>
+fn lanes_where<F>(
+    lanes: &[Option<Waiting>],
+    keep: F,
+) -> Vec<LaneIndex>
 where
     F: Fn(Option<Waiting>) -> bool,
 {
@@ -252,7 +276,11 @@ fn parent_lane(
     return slot;
 }
 
-fn set_lane(lanes: &mut [Option<Waiting>], lane: LaneIndex, waiting: Option<Waiting>) {
+fn set_lane(
+    lanes: &mut [Option<Waiting>],
+    lane: LaneIndex,
+    waiting: Option<Waiting>,
+) {
     match lanes.get_mut(lane.get()) {
         None => {}
         Some(slot) => {
@@ -324,8 +352,7 @@ mod tests {
         let graph = layout(
             &[],
             &HashSet::from([tip, parent]),
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(
             graph.rows[1].outgoing,
@@ -349,13 +376,24 @@ mod tests {
         let graph = layout(
             &[],
             &HashSet::new(),
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
-        let tops = lane_masks(&graph.rows, &[0b01, 0b10, 0b11, 0b11], 0);
+        let tops = lane_masks(
+            &graph.rows,
+            &[0b01, 0b10, 0b11, 0b11],
+            0,
+        );
         // The second branch joins lane 0 at its row: the lane keeps the mask of the first branch, down
         // to the fork, whose line has its own mask
-        assert_eq!(tops, [vec![], vec![0b01], vec![0b01], vec![0b11]]);
+        assert_eq!(
+            tops,
+            [
+                vec![],
+                vec![0b01],
+                vec![0b01],
+                vec![0b11]
+            ]
+        );
     }
 
     #[test]
@@ -370,13 +408,20 @@ mod tests {
         let graph = layout(
             &[],
             &HashSet::new(),
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let tops = lane_masks(&graph.rows, &[0b1, 0, 0b1, 0], 0);
         assert_eq!(graph.rows[1].passing, lanes([0]));
         // The lane of the second branch has an empty mask: it is gray
-        assert_eq!(tops, [vec![], vec![0b1], vec![0b1, 0], vec![0, 0]]);
+        assert_eq!(
+            tops,
+            [
+                vec![],
+                vec![0b1],
+                vec![0b1, 0],
+                vec![0, 0]
+            ]
+        );
     }
 
     fn lanes<const N: usize>(positions: [usize; N]) -> Vec<LaneIndex> {
@@ -391,8 +436,7 @@ mod tests {
         let graph = layout(
             &[head, head, oid(3)],
             &HashSet::new(),
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let found: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         // No edge joins the lanes of the changes
@@ -415,8 +459,7 @@ mod tests {
         let graph = layout(
             &[],
             &HashSet::new(),
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(graph.max_lanes, 1);
         assert!(graph.rows.iter().all(|row| return row.lane == MAIN_LANE));
@@ -425,8 +468,14 @@ mod tests {
     #[test]
     fn main_branch_stays_in_lane_0() {
         // A feature branch is newer than main, and main has a merge of another side
-        let (feature, tip, merge, side, base, root) =
-            (oid(1), oid(2), oid(3), oid(4), oid(5), oid(6));
+        let (feature, tip, merge, side, base, root) = (
+            oid(1),
+            oid(2),
+            oid(3),
+            oid(4),
+            oid(5),
+            oid(6),
+        );
         let data = [
             (feature, vec![tip]),
             (tip, vec![merge]),
@@ -439,8 +488,7 @@ mod tests {
         let graph = layout(
             &[feature],
             &main,
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let found: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         // The changes of the feature, the feature and the side are not in lane 0
@@ -450,7 +498,10 @@ mod tests {
             lanes([1]),
             "the feature joins main at its tip"
         );
-        assert!(!graph.rows[2].has_top, "nothing is above the tip of main");
+        assert!(
+            !graph.rows[2].has_top,
+            "nothing is above the tip of main"
+        );
         assert!(graph.rows[3].has_top);
         // As before, the side joins lane 0, which waits for the base
         assert_eq!(graph.rows[4].outgoing, lanes([0]));
@@ -470,8 +521,7 @@ mod tests {
         let graph = layout(
             &[],
             &main,
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         let found: Vec<_> = graph.rows.iter().map(|row| return row.lane).collect();
         assert_eq!(found, lanes([1, 0, 0]));
@@ -492,8 +542,7 @@ mod tests {
         let graph = layout(
             &[],
             &HashSet::new(),
-            data.iter()
-                .map(|(id, parents)| return Node { oid: *id, parents }),
+            data.iter().map(|(id, parents)| return Node { oid: *id, parents }),
         );
         assert_eq!(graph.max_lanes, 2);
         assert_eq!(graph.rows[0].outgoing, lanes([0, 1]));

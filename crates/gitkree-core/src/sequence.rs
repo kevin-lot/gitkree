@@ -37,9 +37,7 @@ impl Sequence {
             .find(|operation| return folder.join(head_file(*operation)).exists())
             .or_else(|| {
                 // Without this file, the list still has the next commits
-                let todo = fs::read_to_string(folder.join("sequencer/todo"))
-                    .ok()
-                    .or_none()?;
+                let todo = fs::read_to_string(folder.join("sequencer/todo")).ok().or_none()?;
                 let step = todo.split_whitespace().next().or_none()?;
                 // The step of a cherry-pick is "pick"
                 return OPERATIONS
@@ -51,7 +49,10 @@ impl Sequence {
     }
 
     /// True when the branch has a commit that `git` did not make: "abort" would leave the branch where it is.
-    pub(crate) fn has_other_commit(&self, repo: &Repository) -> bool {
+    pub(crate) fn has_other_commit(
+        &self,
+        repo: &Repository,
+    ) -> bool {
         return self
             .oid("sequencer/abort-safety")
             .is_some_and(|last| return repo.refname_to_id("HEAD").ok() != Some(last));
@@ -62,7 +63,10 @@ impl Sequence {
         return self.read("MERGE_MSG").unwrap_or_default();
     }
 
-    pub(crate) fn progress(&self, repo: &Repository) -> Progress {
+    pub(crate) fn progress(
+        &self,
+        repo: &Repository,
+    ) -> Progress {
         let waiting = self.commit();
         let done = self.done(repo).unwrap_or_default();
         // The list starts with the commit that waits, also when the user made its commit
@@ -75,10 +79,7 @@ impl Sequence {
         });
         let total = done.saturating_add(left).max(1);
         return Progress {
-            branch: repo
-                .head()
-                .ok()
-                .and_then(|head| return git::head_branch(&head)),
+            branch: repo.head().ok().and_then(|head| return git::head_branch(&head)),
             commit: waiting
                 .and_then(|oid| return repo.find_commit(oid).ok())
                 .map(|found| return squash::summary(&found)),
@@ -90,14 +91,21 @@ impl Sequence {
     }
 
     /// The last commit of the branch before the first commit. A commit alone has no list: the branch did not move.
-    pub(crate) fn start(&self, repo: &Repository) -> Option<Oid> {
+    pub(crate) fn start(
+        &self,
+        repo: &Repository,
+    ) -> Option<Oid> {
         return self
             .oid("sequencer/head")
             .or_else(|| return repo.refname_to_id("HEAD").ok());
     }
 
     /// Puts the text of the user in place of the message of `git`. The names of the files in conflict stay.
-    pub(crate) fn write_message(&self, text: &str, mark: char) -> Result<(), io::Error> {
+    pub(crate) fn write_message(
+        &self,
+        text: &str,
+        mark: char,
+    ) -> Result<(), io::Error> {
         let hint = format!("{mark} Conflicts:");
         let written = self.message();
         let comments = written
@@ -110,7 +118,10 @@ impl Sequence {
     }
 
     /// The number of the commits that the branch got.
-    fn done(&self, repo: &Repository) -> Result<usize, git2::Error> {
+    fn done(
+        &self,
+        repo: &Repository,
+    ) -> Result<usize, git2::Error> {
         let mut walk = repo.revwalk().or_error()?;
         walk.push_head().or_error()?;
         match self.start(repo) {
@@ -120,11 +131,17 @@ impl Sequence {
         return Ok(walk.count());
     }
 
-    fn oid(&self, file: &str) -> Option<Oid> {
+    fn oid(
+        &self,
+        file: &str,
+    ) -> Option<Oid> {
         return self.read(file).or_none()?.trim().parse().ok();
     }
 
-    fn read(&self, file: &str) -> Option<String> {
+    fn read(
+        &self,
+        file: &str,
+    ) -> Option<String> {
         return fs::read_to_string(self.folder.join(file)).ok();
     }
 }

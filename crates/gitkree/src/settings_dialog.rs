@@ -50,16 +50,16 @@ pub(crate) struct SettingsDialog {
 }
 
 impl SettingsDialog {
-    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, field: Field) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        snap: &RepoSnapshot,
+        field: Field,
+    ) -> Self {
         let initial = match &field {
             Field::Create(..) => String::new(),
             Field::Origin => snap.settings.origin.clone().unwrap_or_default(),
             Field::Rename(branch) => branch.to_string(),
-            Field::Upstream(branch) => snap
-                .settings
-                .upstreams
-                .get(branch)
-                .map_or_default(Upstream::to_string),
+            Field::Upstream(branch) => snap.settings.upstreams.get(branch).map_or_default(Upstream::to_string),
         };
         let (choices, text) = match &field {
             Field::Create(..) | Field::Origin | Field::Rename(_) => (Vec::new(), initial.clone()),
@@ -92,23 +92,20 @@ impl SettingsDialog {
         match &self.field {
             Field::Create(at, _) => {
                 return filled.map(|written| {
-                    return with_name(&written, |name| return Change::Create { at: *at, name });
+                    return with_name(&written, |name| {
+                        return Change::Create { at: *at, name };
+                    });
                 });
             }
             Field::Origin => {
                 return filled.map(|url| {
-                    return RemoteUrl::new(&url)
-                        .map(Change::Origin)
-                        .map_err(InputError::Url);
+                    return RemoteUrl::new(&url).map(Change::Origin).map_err(InputError::Url);
                 });
             }
             Field::Rename(from) => {
                 return filled.map(|written| {
                     return with_name(&written, |to| {
-                        return Change::Rename {
-                            from: from.clone(),
-                            to,
-                        };
+                        return Change::Rename { from: from.clone(), to };
                     });
                 });
             }
@@ -123,16 +120,17 @@ impl SettingsDialog {
 
     /// The list of the remote branches: a click puts the name in the text field, and gives it the
     /// focus again for Enter.
-    fn choice_list(&mut self, ui: &mut egui::Ui, field: &egui::Response) {
+    fn choice_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        field: &egui::Response,
+    ) {
         egui::ScrollArea::vertical()
             .max_height(CHOICES_H)
             .auto_shrink([false, true])
             .show(ui, |list| {
                 for choice in &self.choices {
-                    if list
-                        .selectable_label(self.text.written() == choice, choice)
-                        .clicked()
-                    {
+                    if list.selectable_label(self.text.written() == choice, choice).clicked() {
                         self.text.text_mut().clone_from(choice);
                         field.request_focus();
                     }
@@ -173,7 +171,10 @@ impl Content for SettingsDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         let Texts { hint, title } = self.texts();
         ui.label(RichText::new(hint).weak());
         let field = self.text.show(ui).accessible_name(title);
@@ -197,15 +198,26 @@ struct Texts {
     title: String,
 }
 
-fn create_title(at: Oid, from: Option<&str>) -> String {
+fn create_title(
+    at: Oid,
+    from: Option<&str>,
+) -> String {
     return from.map_or_else(
-        || return format!("Create a branch at {}", git::short_id(at)),
+        || {
+            return format!(
+                "Create a branch at {}",
+                git::short_id(at)
+            );
+        },
         |branch| return format!("New branch from {branch}"),
     );
 }
 
 /// The names of the remote branches, `first` before the others.
-fn remote_branches(snap: &RepoSnapshot, first: &str) -> Vec<String> {
+fn remote_branches(
+    snap: &RepoSnapshot,
+    first: &str,
+) -> Vec<String> {
     let mut names: Vec<String> = snap
         .items
         .iter()
@@ -229,9 +241,7 @@ fn with_name(
     written: &str,
     change: impl FnOnce(BranchName) -> Change,
 ) -> Result<Change, InputError> {
-    return BranchName::new(written)
-        .map(change)
-        .map_err(InputError::Branch);
+    return BranchName::new(written).map(change).map_err(InputError::Branch);
 }
 
 #[cfg(test)]
@@ -273,23 +283,38 @@ mod tests {
             branch: branch_name("feature"),
             upstream: Some(Upstream::new("origin/main")),
         };
-        assert_eq!(window.state_mut().answers(), [set(expected)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [set(expected)]
+        );
     }
 
     #[test]
     fn a_dialog_starts_with_the_value_of_the_repository() {
         let text = |field: Field| return dialog(field).text.written().to_owned();
         assert_eq!(text(Field::Origin), URL);
-        assert_eq!(text(Field::Rename(branch_name("main"))), "main");
-        assert_eq!(text(Field::Upstream(branch_name("main"))), "origin/main");
+        assert_eq!(
+            text(Field::Rename(branch_name("main"))),
+            "main"
+        );
+        assert_eq!(
+            text(Field::Upstream(branch_name("main"))),
+            "origin/main"
+        );
         let free = dialog(Field::Upstream(branch_name("feature")));
         assert_eq!(
             free.text.written(),
             "origin/feature",
             "the same name on origin"
         );
-        assert_eq!(free.choices, ["origin/feature", "origin/main"]);
-        assert!(free.change().is_some(), "a new upstream");
+        assert_eq!(
+            free.choices,
+            ["origin/feature", "origin/main"]
+        );
+        assert!(
+            free.change().is_some(),
+            "a new upstream"
+        );
     }
 
     #[test]
@@ -307,22 +332,39 @@ mod tests {
         assert_eq!(written(rename, " "), None);
         assert_eq!(written(Field::Origin, URL), None);
         let at = Oid::from_bytes(&[2; 20]).unwrap();
-        assert_eq!(written(Field::Create(at, None), " "), None);
+        assert_eq!(
+            written(Field::Create(at, None), " "),
+            None
+        );
         let created = Change::Create {
             at,
             name: branch_name("fix"),
         };
-        assert_eq!(written(Field::Create(at, None), " fix "), Some(Ok(created)));
-        let refused = Err(InputError::Branch(InvalidName("a b".to_owned())));
-        assert_eq!(written(Field::Create(at, None), "a b"), Some(refused));
+        assert_eq!(
+            written(Field::Create(at, None), " fix "),
+            Some(Ok(created))
+        );
+        let refused = Err(InputError::Branch(InvalidName(
+            "a b".to_owned(),
+        )));
+        assert_eq!(
+            written(Field::Create(at, None), "a b"),
+            Some(refused)
+        );
         assert_eq!(written(Field::Origin, ""), None);
         let wrong_url = InputError::Url(InvalidUrl);
         assert_eq!(
             wrong_url.to_string(),
             "the URL is empty, or has a character that is not valid"
         );
-        assert_eq!(written(Field::Origin, "-x"), Some(Err(wrong_url)));
-        assert_eq!(written(upstream.clone(), "origin/main"), None);
+        assert_eq!(
+            written(Field::Origin, "-x"),
+            Some(Err(wrong_url))
+        );
+        assert_eq!(
+            written(upstream.clone(), "origin/main"),
+            None
+        );
         let removed = Change::Upstream {
             branch: branch_name("main"),
             upstream: None,
@@ -348,13 +390,19 @@ mod tests {
             git_dir: GitFolder::new(""),
             graph: Layout::default(),
             index: HashMap::new(),
-            items: vec![item("origin/main"), item("origin/feature")],
+            items: vec![
+                item("origin/main"),
+                item("origin/feature"),
+            ],
             name: String::new(),
             path: ProjectPath::new(PathBuf::new()),
             settings: Settings {
                 origin: Some(URL.to_owned()),
                 remotes: vec![remote_name("origin")],
-                upstreams: HashMap::from([(branch_name("main"), Upstream::new("origin/main"))]),
+                upstreams: HashMap::from([(
+                    branch_name("main"),
+                    Upstream::new("origin/main"),
+                )]),
                 ..Settings::default()
             },
             stashes: Vec::new(),
@@ -362,32 +410,53 @@ mod tests {
             uncommitted: Vec::new(),
             worktrees: Vec::new(),
         };
-        return SettingsDialog::new(&ProjectPath::new("/project"), &snap, field);
+        return SettingsDialog::new(
+            &ProjectPath::new("/project"),
+            &snap,
+            field,
+        );
     }
 
     #[test]
     fn enter_writes_the_text_and_esc_closes() {
         let mut window = window(Field::Rename(branch_name("main")));
         window.press(Key::Enter);
-        assert_eq!(window.state_mut().answers(), [], "the same name");
+        assert_eq!(
+            window.state_mut().answers(),
+            [],
+            "the same name"
+        );
         window.event(egui::Event::Text("x".to_owned()));
         window.press(Key::Enter);
         let rename = Change::Rename {
             from: branch_name("main"),
             to: branch_name("mainx"),
         };
-        assert_eq!(window.state_mut().answers(), [set(rename)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [set(rename)]
+        );
         window.press(Key::Escape);
-        assert_eq!(window.state_mut().answers(), [Answer::Close]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::Close]
+        );
     }
 
     fn set(change: Change) -> Answer {
-        return Answer::Run(Request::Set(ProjectPath::new("/project"), change));
+        return Answer::Run(Request::Set(
+            ProjectPath::new("/project"),
+            change,
+        ));
     }
 
     fn window(field: Field) -> Harness<'static, Tested<Window<SettingsDialog>, Answer>> {
-        return show(WINDOW, Window::new(dialog(field)), |ui, shown| {
-            return shown.show(ui.ctx());
-        });
+        return show(
+            WINDOW,
+            Window::new(dialog(field)),
+            |ui, shown| {
+                return shown.show(ui.ctx());
+            },
+        );
     }
 }

@@ -61,7 +61,10 @@ impl<T, E: Display> Loaded<T, E> {
     ) -> Option<R> {
         match self {
             Self::Error(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    error.to_string(),
+                );
                 return None;
             }
             Self::Loading => {
@@ -106,7 +109,10 @@ mod tests {
             },
         ];
         for Case { data, text } in cases {
-            let (is_loading, ready) = (matches!(data, Loaded::Loading), data.ready().copied());
+            let (is_loading, ready) = (
+                matches!(data, Loaded::Loading),
+                data.ready().copied(),
+            );
             let mut window = show(WINDOW, data, |ui, shown| {
                 return shown.show(ui, |inside, files| {
                     inside.label(*files);
@@ -123,7 +129,10 @@ mod tests {
             );
             let has_spinner = window.query_by_role(Role::ProgressIndicator).is_some();
             assert_eq!(has_spinner, is_loading);
-            assert_eq!(window.state_mut().answers().first().copied(), ready);
+            assert_eq!(
+                window.state_mut().answers().first().copied(),
+                ready
+            );
         }
     }
 }

@@ -23,7 +23,10 @@ pub(crate) fn show(
     ends: &[String],
 ) {
     let inside = rect.shrink2(egui::vec2(theme::SMALL, 0.0));
-    let center = egui::pos2(inside.left() + DOT_RADIUS, inside.center().y);
+    let center = egui::pos2(
+        inside.left() + DOT_RADIUS,
+        inside.center().y,
+    );
     let dot = color(ui.visuals(), snap, commit);
     ui.painter().circle_filled(center, DOT_RADIUS, dot);
     let texts = inside.with_min_x(center.x + DOT_RADIUS + theme::SMALL);
@@ -42,7 +45,11 @@ pub(crate) fn show(
 }
 
 /// The color of the branch of a commit. A commit of the main branch is gray.
-fn color(visuals: &egui::Visuals, snap: &RepoSnapshot, commit: &CommitRow) -> Color32 {
+fn color(
+    visuals: &egui::Visuals,
+    snap: &RepoSnapshot,
+    commit: &CommitRow,
+) -> Color32 {
     return commit
         .owner
         .and_then(|owner| return snap.colors.get(owner.get()).copied().flatten())

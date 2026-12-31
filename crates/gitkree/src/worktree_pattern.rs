@@ -58,7 +58,11 @@ impl WorktreePattern {
             match word {
                 "branch" => has_branch = true,
                 "project" => {}
-                _ => return Err(PatternError::Unknown(format!("{{{word}}}"))),
+                _ => {
+                    return Err(PatternError::Unknown(format!(
+                        "{{{word}}}"
+                    )));
+                }
             }
             rest = next;
         }
@@ -71,9 +75,7 @@ impl WorktreePattern {
     /// A pattern that gives a folder on this computer: one without a home folder cannot use `~/`.
     pub(crate) fn usable(text: &str) -> Result<Self, PatternError> {
         let pattern = Self::new(text).or_error()?;
-        pattern
-            .folder(&ProjectPath::new("/project"), "branch")
-            .or_error()?;
+        pattern.folder(&ProjectPath::new("/project"), "branch").or_error()?;
         return Ok(pattern);
     }
 
@@ -84,23 +86,24 @@ impl WorktreePattern {
         home: Option<PathBuf>,
     ) -> Result<WorktreePath, PatternError> {
         let (base, rest) = match self.0.strip_prefix("~/") {
-            None => (project.as_path().to_path_buf(), self.0.as_str()),
+            None => (
+                project.as_path().to_path_buf(),
+                self.0.as_str(),
+            ),
             Some(rest) => (
                 home.ok_or(PatternError::Home).or_error()?,
                 rest.trim_start_matches('/'),
             ),
         };
-        let project_name = project
-            .as_path()
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
+        let project_name = project.as_path().file_name().unwrap_or_default().to_string_lossy();
         // The branch goes in last: a name that contains `{project}` or `{branch}` stays as it is
         let parts: Vec<String> = rest
             .split(BRANCH)
             .map(|part| return part.replace(PROJECT, &project_name))
             .collect();
-        return Ok(WorktreePath::new(normal(&base.join(parts.join(name)))));
+        return Ok(WorktreePath::new(normal(
+            &base.join(parts.join(name)),
+        )));
     }
 }
 
@@ -141,13 +144,21 @@ mod tests {
         let pattern = WorktreePattern::new("/t/{project}/{branch}").unwrap();
         let folder = ProjectPath::new("/{branch}");
         let found = pattern.resolve(&folder, "{project}", None);
-        assert_eq!(found, Ok(WorktreePath::new("/t/{branch}/{project}")));
+        assert_eq!(
+            found,
+            Ok(WorktreePath::new(
+                "/t/{branch}/{project}"
+            ))
+        );
     }
 
     #[test]
     fn a_pattern_gives_the_folder_of_a_worktree() {
         for (pattern, expected) in [
-            (DEFAULT, "/dev/.worktrees/shop/feat-cart"),
+            (
+                DEFAULT,
+                "/dev/.worktrees/shop/feat-cart",
+            ),
             (
                 "../.worktrees/{project}-{branch}",
                 "/dev/.worktrees/shop-feat-cart",
@@ -156,11 +167,21 @@ mod tests {
                 "~/trees/{project}/{branch}",
                 "/home/ann/trees/shop/feat-cart",
             ),
-            ("~//trees/{branch}", "/home/ann/trees/feat-cart"),
+            (
+                "~//trees/{branch}",
+                "/home/ann/trees/feat-cart",
+            ),
             ("/trees/./{branch}/", "/trees/feat-cart"),
-            ("trees/{branch}", "/dev/shop/trees/feat-cart"),
+            (
+                "trees/{branch}",
+                "/dev/shop/trees/feat-cart",
+            ),
         ] {
-            assert_eq!(at(pattern), Ok(WorktreePath::new(expected)), "{pattern}");
+            assert_eq!(
+                at(pattern),
+                Ok(WorktreePath::new(expected)),
+                "{pattern}"
+            );
         }
     }
 
@@ -171,14 +192,24 @@ mod tests {
             ("", PatternError::NoBranch),
             ("~", PatternError::Home),
             ("~bob/{branch}", PatternError::Home),
-            ("/trees/{project}", PatternError::NoBranch),
-            ("/trees/{branch}/{name}", unknown("{name}")),
+            (
+                "/trees/{project}",
+                PatternError::NoBranch,
+            ),
+            (
+                "/trees/{branch}/{name}",
+                unknown("{name}"),
+            ),
             ("/trees/{branch", unknown("{branch")),
         ] {
             assert_eq!(at(pattern), Err(expected), "{pattern}");
         }
         let of_home = WorktreePattern::new("~/{branch}").unwrap();
-        let no_home = of_home.resolve(&ProjectPath::new("/dev/shop"), "a", None);
+        let no_home = of_home.resolve(
+            &ProjectPath::new("/dev/shop"),
+            "a",
+            None,
+        );
         assert_eq!(no_home, Err(PatternError::Home));
     }
 

@@ -1,4 +1,5 @@
-//! The search in the graph: the text to find, the commits that have it, and the line that takes the place of the titles.
+//! The search in the graph: the text to find, the commits that have it, and the line that takes the place of the
+//! titles.
 
 use std::ops::Range;
 
@@ -44,7 +45,13 @@ pub(crate) struct Marker<'search> {
 
 impl<'search> Marker<'search> {
     /// Adds a text to a job, after a space.
-    pub(crate) fn append(&self, job: &mut LayoutJob, text: &str, space: f32, format: &TextFormat) {
+    pub(crate) fn append(
+        &self,
+        job: &mut LayoutJob,
+        text: &str,
+        space: f32,
+        format: &TextFormat,
+    ) {
         let found = self.query.map_or_default(|query| return query.places(text));
         let marked = TextFormat {
             background: self.color,
@@ -58,20 +65,35 @@ impl<'search> Marker<'search> {
                 before = 0.0;
             }
             end = place.end;
-            job.append(text.get(place).unwrap_or_default(), before, marked.clone());
+            job.append(
+                text.get(place).unwrap_or_default(),
+                before,
+                marked.clone(),
+            );
             before = 0.0;
         }
-        job.append(text.get(end..).unwrap_or_default(), before, format.clone());
+        job.append(
+            text.get(end..).unwrap_or_default(),
+            before,
+            format.clone(),
+        );
     }
 
     /// One text with its marks.
-    pub(crate) fn job(&self, text: &str, format: &TextFormat) -> LayoutJob {
+    pub(crate) fn job(
+        &self,
+        text: &str,
+        format: &TextFormat,
+    ) -> LayoutJob {
         let mut job = LayoutJob::default();
         self.append(&mut job, text, 0.0, format);
         return job;
     }
 
-    pub(crate) fn new(visuals: &egui::Visuals, query: Option<&'search Query>) -> Self {
+    pub(crate) fn new(
+        visuals: &egui::Visuals,
+        query: Option<&'search Query>,
+    ) -> Self {
         return Self {
             color: theme::tint(visuals, theme::AMBER),
             query,
@@ -89,14 +111,20 @@ pub(crate) struct Query {
 
 impl Query {
     /// Tells if each commit that has this text also has the `other` one: the user added letters.
-    pub(crate) fn extends(&self, other: &Self) -> bool {
+    pub(crate) fn extends(
+        &self,
+        other: &Self,
+    ) -> bool {
         // A text that becomes long enough for an id can find new commits
         let has_new_id = self.id.is_some() && other.id.is_none();
         return !has_new_id && self.letters.starts_with(&other.letters);
     }
 
     /// The commits that have the text, in the order of the history.
-    pub(crate) fn find(&self, snap: &RepoSnapshot) -> Vec<CommitIndex> {
+    pub(crate) fn find(
+        &self,
+        snap: &RepoSnapshot,
+    ) -> Vec<CommitIndex> {
         return snap
             .commits
             .iter()
@@ -107,7 +135,11 @@ impl Query {
     }
 
     /// The commits of `found` that have the text.
-    pub(crate) fn find_in(&self, snap: &RepoSnapshot, found: &[CommitIndex]) -> Vec<CommitIndex> {
+    pub(crate) fn find_in(
+        &self,
+        snap: &RepoSnapshot,
+        found: &[CommitIndex],
+    ) -> Vec<CommitIndex> {
         return found
             .iter()
             .filter(|position| {
@@ -121,7 +153,10 @@ impl Query {
     }
 
     /// Tells if a text has the one to find.
-    pub(crate) fn finds(&self, text: &str) -> bool {
+    pub(crate) fn finds(
+        &self,
+        text: &str,
+    ) -> bool {
         return self.next_place(text, 0).is_some();
     }
 
@@ -139,13 +174,19 @@ impl Query {
     }
 
     /// A fast test of the first letter: a large project has millions of letters to read at each change of the text.
-    fn can_start(&self, letter: char) -> bool {
+    fn can_start(
+        &self,
+        letter: char,
+    ) -> bool {
         let low = letter.to_ascii_lowercase();
         return !letter.is_ascii() || self.letters.first() == Some(&low);
     }
 
     /// The end of the text to find, when `text` starts with it.
-    fn end_at_start(&self, text: &str) -> Option<usize> {
+    fn end_at_start(
+        &self,
+        text: &str,
+    ) -> Option<usize> {
         let mut wanted = self.letters.iter();
         for (at, letter) in text.char_indices() {
             // A letter can have more than one letter in lower case
@@ -161,27 +202,25 @@ impl Query {
         return None;
     }
 
-    fn is_in(&self, commit: &CommitRow) -> bool {
-        let has_id = self
-            .id
-            .as_ref()
-            .is_some_and(|start| return start.is_in(commit.oid));
+    fn is_in(
+        &self,
+        commit: &CommitRow,
+    ) -> bool {
+        let has_id = self.id.as_ref().is_some_and(|start| return start.is_in(commit.oid));
         return has_id
             || self.finds(&commit.summary)
             || self.finds(&commit.description)
             || self.finds(&commit.author.name)
-            || commit
-                .co_authors
-                .iter()
-                .any(|person| return self.finds(&person.name))
-            || commit
-                .refs
-                .iter()
-                .any(|label| return self.finds(label.name.short()));
+            || commit.co_authors.iter().any(|person| return self.finds(&person.name))
+            || commit.refs.iter().any(|label| return self.finds(label.name.short()));
     }
 
     /// The first place of the text to find, from the byte `start`.
-    fn next_place(&self, text: &str, start: usize) -> Option<Range<usize>> {
+    fn next_place(
+        &self,
+        text: &str,
+        start: usize,
+    ) -> Option<Range<usize>> {
         let rest = text.get(start..).unwrap_or_default();
         return rest.char_indices().find_map(|(at, letter)| {
             if !self.can_start(letter) {
@@ -194,7 +233,10 @@ impl Query {
     }
 
     /// The places of the text to find.
-    fn places(&self, text: &str) -> Vec<Range<usize>> {
+    fn places(
+        &self,
+        text: &str,
+    ) -> Vec<Range<usize>> {
         let mut places: Vec<Range<usize>> = Vec::new();
         loop {
             let start = places.last().map_or(0, |last| return last.end);
@@ -225,11 +267,11 @@ impl Search {
     ) -> Option<CommitIndex> {
         let step = self.step.take().or_else(|| return step_key(ctx));
         let query = self.query();
-        if self.asked != query {
-            self.asked = query;
-            return from_here(found, current);
+        if self.asked == query {
+            return neighbor(found, current, step.or_none()?);
         }
-        return neighbor(found, current, step.or_none()?);
+        self.asked = query;
+        return from_here(found, current);
     }
 
     /// Tells if the user writes in the field.
@@ -255,7 +297,12 @@ impl Search {
     }
 
     /// Draws the line of the search in a place. True when the user closes it.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, place: egui::Rect, count: &str) -> bool {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        place: egui::Rect,
+        count: &str,
+    ) -> bool {
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         let mut line = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(layout));
         line.spacing_mut().item_spacing.x = theme::TINY;
@@ -263,14 +310,19 @@ impl Search {
             .on_hover_text("Close (Esc)")
             .clicked();
         let arrows = [
-            (icons::NEXT, "Next (Enter)", Step::Forward),
-            (icons::PREVIOUS, "Previous (Shift+Enter)", Step::Back),
+            (
+                icons::NEXT,
+                "Next (Enter)",
+                Step::Forward,
+            ),
+            (
+                icons::PREVIOUS,
+                "Previous (Shift+Enter)",
+                Step::Back,
+            ),
         ];
         for (icon, hint, step) in arrows {
-            if button::icon(&mut line, icon, false)
-                .on_hover_text(hint)
-                .clicked()
-            {
+            if button::icon(&mut line, icon, false).on_hover_text(hint).clicked() {
                 self.step = Some(step);
                 self.field.focus();
             }
@@ -284,7 +336,10 @@ impl Search {
         return is_closed;
     }
 
-    fn show_field(&mut self, ui: &mut egui::Ui) {
+    fn show_field(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) {
         let id = egui::Id::unique(FIELD);
         let field = self.field.show_with(ui, |edit| {
             return edit.id(id).hint_text("message, author, id, branch or tag");
@@ -299,27 +354,39 @@ impl Search {
 struct IdStart(String);
 
 impl IdStart {
-    fn is_in(&self, oid: Oid) -> bool {
+    fn is_in(
+        &self,
+        oid: Oid,
+    ) -> bool {
         return oid.to_string().starts_with(&self.0);
     }
 
     /// None for a text that is too short, or that has a letter that no id has.
     fn new(text: &str) -> Option<Self> {
-        let is_id =
-            text.len() >= ID_MIN && text.chars().all(|letter| return letter.is_ascii_hexdigit());
+        let is_id = text.len() >= ID_MIN && text.chars().all(|letter| return letter.is_ascii_hexdigit());
         return is_id.then(|| return Self(text.to_owned()));
     }
 }
 
 /// The place of the selected commit in the commits that the search finds, such as "2 / 3".
-pub(crate) fn count(found: &[CommitIndex], current: Option<CommitIndex>, total: usize) -> String {
+pub(crate) fn count(
+    found: &[CommitIndex],
+    current: Option<CommitIndex>,
+    total: usize,
+) -> String {
     if found.is_empty() {
         return format!("0 / 0 in {total} commits");
     }
     let place = current.and_then(|commit| return found.binary_search(&commit).ok());
     return place.map_or_else(
         || return format!("– / {}", found.len()),
-        |at| return format!("{} / {}", at.saturating_add(1), found.len()),
+        |at| {
+            return format!(
+                "{} / {}",
+                at.saturating_add(1),
+                found.len()
+            );
+        },
     );
 }
 
@@ -329,7 +396,10 @@ pub(crate) fn is_asked(ctx: &egui::Context) -> bool {
 }
 
 /// The current commit when it has the text, or the first one after it. The search goes round.
-fn from_here(found: &[CommitIndex], current: Option<CommitIndex>) -> Option<CommitIndex> {
+fn from_here(
+    found: &[CommitIndex],
+    current: Option<CommitIndex>,
+) -> Option<CommitIndex> {
     return found
         .iter()
         .find(|commit| return Some(**commit) >= current)
@@ -364,9 +434,21 @@ fn step_key(ctx: &egui::Context) -> Option<Step> {
     // With Shift first: egui ignores an additional Shift
     let keys = [
         (Modifiers::SHIFT, Key::Enter, Step::Back),
-        (Modifiers::NONE, Key::ArrowDown, Step::Forward),
-        (Modifiers::NONE, Key::ArrowUp, Step::Back),
-        (Modifiers::NONE, Key::Enter, Step::Forward),
+        (
+            Modifiers::NONE,
+            Key::ArrowDown,
+            Step::Forward,
+        ),
+        (
+            Modifiers::NONE,
+            Key::ArrowUp,
+            Step::Back,
+        ),
+        (
+            Modifiers::NONE,
+            Key::Enter,
+            Step::Forward,
+        ),
     ];
     return ctx.input_mut(|input| {
         return keys
@@ -392,7 +474,12 @@ mod tests {
         let query = Query::new("cart").unwrap();
         let marker = Marker::new(&egui::Visuals::dark(), Some(&query));
         let mut job = LayoutJob::default();
-        marker.append(&mut job, "The Cart, a cart.", 8.0, &TextFormat::default());
+        marker.append(
+            &mut job,
+            "The Cart, a cart.",
+            8.0,
+            &TextFormat::default(),
+        );
         assert_eq!(job.text, "The Cart, a cart.");
         let found: Vec<&str> = job
             .sections
@@ -401,12 +488,11 @@ mod tests {
             .filter_map(|section| return job.text.get(section.byte_range.as_usize()))
             .collect();
         assert_eq!(found, ["Cart", "cart"]);
-        let spaces: f32 = job
-            .sections
-            .iter()
-            .map(|section| return section.leading_space)
-            .sum();
-        assert!((spaces - 8.0).abs() < 0.01, "one space, before the text");
+        let spaces: f32 = job.sections.iter().map(|section| return section.leading_space).sum();
+        assert!(
+            (spaces - 8.0).abs() < 0.01,
+            "one space, before the text"
+        );
     }
 
     fn commits(positions: &[usize]) -> Vec<CommitIndex> {
@@ -419,9 +505,18 @@ mod tests {
     #[test]
     fn count_tells_the_place_of_the_selected_commit() {
         let found = commits(&[1, 4]);
-        assert_eq!(count(&found, Some(CommitIndex::new(4)), 9), "2 / 2");
-        assert_eq!(count(&found, Some(CommitIndex::new(2)), 9), "– / 2");
-        assert_eq!(count(&[], None, 9), "0 / 0 in 9 commits");
+        assert_eq!(
+            count(&found, Some(CommitIndex::new(4)), 9),
+            "2 / 2"
+        );
+        assert_eq!(
+            count(&found, Some(CommitIndex::new(2)), 9),
+            "– / 2"
+        );
+        assert_eq!(
+            count(&[], None, 9),
+            "0 / 0 in 9 commits"
+        );
     }
 
     #[test]
@@ -430,12 +525,18 @@ mod tests {
         assert!(query("cart total").extends(&query("cart")));
         assert!(!query("cart").extends(&query("cart total")));
         assert!(!query("the cart").extends(&query("cart")));
-        assert!(!query("abcd").extends(&query("abc")), "it is now an id");
+        assert!(
+            !query("abcd").extends(&query("abc")),
+            "it is now an id"
+        );
         assert!(query("abcde").extends(&query("abcd")));
         let snap = commit_menu::tests::snapshot();
         let found = query("message").find(&snap);
         let last = query("message 1");
-        assert_eq!(last.find_in(&snap, &found), last.find(&snap));
+        assert_eq!(
+            last.find_in(&snap, &found),
+            last.find(&snap)
+        );
     }
 
     #[test]
@@ -455,14 +556,35 @@ mod tests {
         assert_eq!(find(" total OF "), commits(&[0]));
         assert_eq!(find("ZOÉ"), commits(&[1, 2]));
         assert_eq!(find("v1.0"), commits(&[3]));
-        assert_eq!(find("message"), commits(&[0, 1, 2, 3, 4, 5]));
-        assert_eq!(find("refs/tags"), [], "the short name only");
+        assert_eq!(
+            find("message"),
+            commits(&[0, 1, 2, 3, 4, 5])
+        );
+        assert_eq!(
+            find("refs/tags"),
+            [],
+            "the short name only"
+        );
         let id = snap.commits[4].oid.to_string();
-        assert_eq!(find(&id.to_uppercase()), commits(&[4]), "a full id");
-        assert_eq!(find(id.get(..4).unwrap()), commits(&[4]));
-        assert_eq!(find(id.get(..3).unwrap()), [], "too short for an id");
+        assert_eq!(
+            find(&id.to_uppercase()),
+            commits(&[4]),
+            "a full id"
+        );
+        assert_eq!(
+            find(id.get(..4).unwrap()),
+            commits(&[4])
+        );
+        assert_eq!(
+            find(id.get(..3).unwrap()),
+            [],
+            "too short for an id"
+        );
         snap.commits[5].summary = "ΟΔΟΣ".to_owned();
-        assert_eq!(Query::new("ΟΔΟΣ").unwrap().find(&snap), commits(&[5]));
+        assert_eq!(
+            Query::new("ΟΔΟΣ").unwrap().find(&snap),
+            commits(&[5])
+        );
         assert!(Query::new("  ").is_none());
     }
 
@@ -470,12 +592,30 @@ mod tests {
     fn neighbor_goes_round() {
         let found = commits(&[1, 4]);
         let at = |position: usize| return Some(CommitIndex::new(position));
-        assert_eq!(neighbor(&found, at(1), Step::Forward), at(4));
-        assert_eq!(neighbor(&found, at(4), Step::Forward), at(1));
-        assert_eq!(neighbor(&found, at(1), Step::Back), at(4));
-        assert_eq!(neighbor(&found, None, Step::Forward), at(1));
-        assert_eq!(neighbor(&found, None, Step::Back), at(4));
-        assert_eq!(neighbor(&[], at(1), Step::Forward), None);
+        assert_eq!(
+            neighbor(&found, at(1), Step::Forward),
+            at(4)
+        );
+        assert_eq!(
+            neighbor(&found, at(4), Step::Forward),
+            at(1)
+        );
+        assert_eq!(
+            neighbor(&found, at(1), Step::Back),
+            at(4)
+        );
+        assert_eq!(
+            neighbor(&found, None, Step::Forward),
+            at(1)
+        );
+        assert_eq!(
+            neighbor(&found, None, Step::Back),
+            at(4)
+        );
+        assert_eq!(
+            neighbor(&[], at(1), Step::Forward),
+            None
+        );
         assert_eq!(
             from_here(&found, at(1)),
             at(1),
@@ -495,13 +635,19 @@ mod tests {
                 .map(|place| return text.get(place).unwrap().to_owned())
                 .collect::<Vec<_>>();
         };
-        assert_eq!(places("Cart, cart", "cart"), ["Cart", "cart"]);
+        assert_eq!(
+            places("Cart, cart", "cart"),
+            ["Cart", "cart"]
+        );
         assert_eq!(
             places("İ É cart", "cart"),
             ["cart"],
             "İ is longer in lower case"
         );
         assert_eq!(places("aaaa", "aa"), ["aa", "aa"]);
-        assert_eq!(places("car", "cart"), Vec::<String>::new());
+        assert_eq!(
+            places("car", "cart"),
+            Vec::<String>::new()
+        );
     }
 }

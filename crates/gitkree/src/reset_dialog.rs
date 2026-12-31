@@ -28,7 +28,11 @@ pub(crate) struct ResetDialog {
 }
 
 impl ResetDialog {
-    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, order: Order) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        snap: &RepoSnapshot,
+        order: Order,
+    ) -> Self {
         return Self {
             files_text: files_text(snap, &order.branch),
             pushed: snap.pushed_count(order.tip, order.target),
@@ -44,12 +48,18 @@ impl Content for ResetDialog {
         return Layout {
             id: egui::Id::unique("reset"),
             main: "Reset".to_owned(),
-            title: format!("Reset {} to {target}", self.order.branch),
+            title: format!(
+                "Reset {} to {target}",
+                self.order.branch
+            ),
             width: window::WIDTH,
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         ui.label(format!(
             "The branch moves from {} to {}.",
             git::short_id(self.order.tip),
@@ -69,7 +79,10 @@ impl Content for ResetDialog {
 }
 
 /// What happens to the files: the worktree that has the branch keeps them, and stages the difference.
-fn files_text(snap: &RepoSnapshot, branch: &BranchName) -> String {
+fn files_text(
+    snap: &RepoSnapshot,
+    branch: &BranchName,
+) -> String {
     return snap
         .worktrees
         .iter()

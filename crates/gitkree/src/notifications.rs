@@ -38,7 +38,11 @@ pub(crate) struct Notification {
 }
 
 impl Notification {
-    pub(crate) fn new(name: String, project: &ProjectPath, report: Report) -> Self {
+    pub(crate) fn new(
+        name: String,
+        project: &ProjectPath,
+        report: Report,
+    ) -> Self {
         return Self {
             name,
             project: project.clone(),
@@ -72,13 +76,20 @@ pub(crate) struct Notifications {
 
 impl Notifications {
     /// Adds a notification after the others.
-    pub(crate) fn push(&mut self, notification: Notification) {
+    pub(crate) fn push(
+        &mut self,
+        notification: Notification,
+    ) {
         self.queue.push_back(notification);
     }
 
     /// Shows the notification of the moment at the bottom right, above the `bottom` pixels of the
     /// footer, then counts the time of the frame. Gives the request of the button after a click.
-    pub(crate) fn show(&mut self, ctx: &egui::Context, bottom: f32) -> Option<Request> {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        bottom: f32,
+    ) -> Option<Request> {
         let seconds = ctx.input(|input| return input.stable_dt.min(MAX_FRAME_SECONDS));
         let card = match &self.shown {
             None => CardResponse::default(),
@@ -122,7 +133,11 @@ impl Notifications {
 
     /// Counts the `seconds` of a frame, when the pointer is not on the card. A notification whose
     /// time ends leaves its place to the next one.
-    fn tick(&mut self, seconds: f32, is_hovered: bool) {
+    fn tick(
+        &mut self,
+        seconds: f32,
+        is_hovered: bool,
+    ) {
         match self.shown.as_mut() {
             None => {}
             Some(shown) => {
@@ -173,9 +188,16 @@ impl Shown {
 }
 
 /// Draws the card above the `bottom` pixels of the window.
-fn card(ctx: &egui::Context, shown: &Shown, bottom: f32) -> CardResponse {
+fn card(
+    ctx: &egui::Context,
+    shown: &Shown,
+    bottom: f32,
+) -> CardResponse {
     let area = egui::Area::new(shown.id)
-        .anchor(Align2::RIGHT_BOTTOM, [-MARGIN, -MARGIN - bottom])
+        .anchor(
+            Align2::RIGHT_BOTTOM,
+            [-MARGIN, -MARGIN - bottom],
+        )
         .order(Order::Foreground)
         .show(ctx, |ui| {
             let mut is_clicked = false;
@@ -227,15 +249,22 @@ mod tests {
     #[test]
     fn an_error_stays_longer_than_an_information() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Report::failed("error".to_owned())));
-        notifications.push(notification(Report::done("info".to_owned())));
+        notifications.push(notification(Report::failed(
+            "error".to_owned(),
+        )));
+        notifications.push(notification(Report::done(
+            "info".to_owned(),
+        )));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS, false);
         assert_eq!(notifications.texts(), ["error", "info"]);
         notifications.tick(ERROR_SECONDS - INFO_SECONDS, false);
         assert_eq!(notifications.texts(), ["info"]);
         notifications.tick(INFO_SECONDS, false);
-        assert_eq!(notifications.texts(), Vec::<&str>::new());
+        assert_eq!(
+            notifications.texts(),
+            Vec::<&str>::new()
+        );
     }
 
     #[test]
@@ -243,7 +272,9 @@ mod tests {
         let mut notifications = Notifications::default();
         let mut ids = Vec::new();
         for text in ["first", "second"] {
-            notifications.push(notification(Report::done(text.to_owned())));
+            notifications.push(notification(Report::done(
+                text.to_owned(),
+            )));
             notifications.tick(INFO_SECONDS, false);
             ids.extend(notifications.shown.as_ref().map(|shown| return shown.id));
         }
@@ -252,13 +283,19 @@ mod tests {
     }
 
     fn notification(report: Report) -> Notification {
-        return Notification::new("demo".to_owned(), &ProjectPath::new("/demo"), report);
+        return Notification::new(
+            "demo".to_owned(),
+            &ProjectPath::new("/demo"),
+            report,
+        );
     }
 
     #[test]
     fn the_bar_shows_the_time_that_is_left() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Report::done("info".to_owned())));
+        notifications.push(notification(Report::done(
+            "info".to_owned(),
+        )));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS / 4.0, false);
         let left = notifications.shown.as_ref().map(Shown::left);
@@ -282,7 +319,11 @@ mod tests {
         notifications.push(notification(moved));
         notifications.tick(0.0, false);
         notifications.tick(INFO_SECONDS, false);
-        assert_eq!(notifications.texts(), ["moved"], "more time for the button");
+        assert_eq!(
+            notifications.texts(),
+            ["moved"],
+            "more time for the button"
+        );
         let mut window = window(notifications);
         window.move_to(window.center("undo"));
         assert_eq!(window.state_mut().answers(), []);
@@ -291,44 +332,62 @@ mod tests {
         assert!(
             matches!(requests.as_slice(), [Request::Undo(project, back)] if project.as_path() == Path::new("/demo") && *back == order)
         );
-        assert_eq!(window.state().data.texts(), Vec::<&str>::new());
+        assert_eq!(
+            window.state().data.texts(),
+            Vec::<&str>::new()
+        );
     }
 
     #[test]
     fn the_card_stays_above_the_footer() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Report::done("info".to_owned())));
+        notifications.push(notification(Report::done(
+            "info".to_owned(),
+        )));
         notifications.tick(0.0, false);
         let mut window = window(notifications);
         assert_eq!(window.state_mut().answers(), []);
         let shown = window.state().data.shown.as_ref();
         let id = shown.map(|card| return card.id).unwrap();
-        let rect = window
-            .ctx
-            .memory(|memory| return memory.area_rect(id))
-            .unwrap();
-        assert!(rect.bottom() <= WINDOW.y - 30.0 - MARGIN + 0.5, "{rect:?}");
+        let rect = window.ctx.memory(|memory| return memory.area_rect(id)).unwrap();
+        assert!(
+            rect.bottom() <= WINDOW.y - 30.0 - MARGIN + 0.5,
+            "{rect:?}"
+        );
     }
 
     #[test]
     fn the_next_notification_comes_at_its_turn_and_the_same_text_stays() {
         let mut notifications = Notifications::default();
         for text in ["first", "first", "second"] {
-            notifications.push(notification(Report::done(text.to_owned())));
+            notifications.push(notification(Report::done(
+                text.to_owned(),
+            )));
         }
         notifications.tick(0.0, false);
-        assert_eq!(notifications.texts(), ["first", "first", "second"]);
+        assert_eq!(
+            notifications.texts(),
+            ["first", "first", "second"]
+        );
         notifications.tick(INFO_SECONDS, false);
-        assert_eq!(notifications.texts(), ["first", "second"]);
+        assert_eq!(
+            notifications.texts(),
+            ["first", "second"]
+        );
         // The second one starts when the first one ends: it has all its time
         notifications.tick(INFO_SECONDS - 0.1, false);
-        assert_eq!(notifications.texts(), ["first", "second"]);
+        assert_eq!(
+            notifications.texts(),
+            ["first", "second"]
+        );
     }
 
     #[test]
     fn the_pointer_on_the_card_stops_the_time() {
         let mut notifications = Notifications::default();
-        notifications.push(notification(Report::done("info".to_owned())));
+        notifications.push(notification(Report::done(
+            "info".to_owned(),
+        )));
         notifications.tick(0.0, false);
         notifications.tick(1.0, false);
         notifications.tick(60.0, true);
@@ -338,11 +397,16 @@ mod tests {
             "the time under the pointer does not count"
         );
         notifications.tick(INFO_SECONDS - 1.0, false);
-        assert_eq!(notifications.texts(), Vec::<&str>::new());
+        assert_eq!(
+            notifications.texts(),
+            Vec::<&str>::new()
+        );
     }
 
     /// The notifications over a footer of 30 points.
     fn window(shown: Notifications) -> Harness<'static, Tested<Notifications, Request>> {
-        return show(WINDOW, shown, |ui, cards| return cards.show(ui.ctx(), 30.0));
+        return show(WINDOW, shown, |ui, cards| {
+            return cards.show(ui.ctx(), 30.0);
+        });
     }
 }

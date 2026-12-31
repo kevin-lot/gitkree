@@ -28,7 +28,10 @@ enum Shift<'line> {
 
 impl<'line> Shift<'line> {
     /// None when the two indentations have different characters, such as tabs and spaces.
-    fn between(added: &Candidate<'line>, deleted: &Candidate<'line>) -> Option<Self> {
+    fn between(
+        added: &Candidate<'line>,
+        deleted: &Candidate<'line>,
+    ) -> Option<Self> {
         let more = added.indentation.strip_suffix(deleted.indentation);
         let less = deleted.indentation.strip_suffix(added.indentation);
         return more.map(Self::More).or_else(|| return less.map(Self::Less));
@@ -53,7 +56,10 @@ struct Candidate<'line> {
 
 impl<'line> Candidate<'line> {
     /// The two lines have the same text, with any indentation.
-    fn is_pair(added: &Self, deleted: &Self) -> bool {
+    fn is_pair(
+        added: &Self,
+        deleted: &Self,
+    ) -> bool {
         return added.kind == LineKind::Added
             && deleted.kind == LineKind::Deleted
             && added.has_crlf_mark == deleted.has_crlf_mark
@@ -80,14 +86,11 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
     for (position, line) in lines.iter().enumerate() {
         // A blank line does not start a block: it has no indentation to compare
         if line.kind == LineKind::Deleted && !line.text.trim_start().is_empty() {
-            places
-                .entry(line.text.trim_start())
-                .or_default()
-                .push(position);
+            places.entry(line.text.trim_start()).or_default().push(position);
         }
     }
-    // For each distance between the two places, the end of the last block that is refused: its other lines give the same
-    // block again
+    // For each distance between the two places, the end of the last block that is refused: its other lines give the
+    // same block again
     let mut refused: HashMap<usize, usize> = HashMap::new();
     for (position, line) in lines.iter().enumerate() {
         let mut longest: Option<Block> = None;
@@ -96,17 +99,12 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
             .filter(|found| return found.len() <= MAX_PLACES);
         for deleted in found.into_iter().flatten() {
             let distance = position.wrapping_sub(*deleted);
-            if refused
-                .get(&distance)
-                .is_some_and(|end| return position < *end)
-            {
+            if refused.get(&distance).is_some_and(|end| return position < *end) {
                 continue;
             }
             let length = longest.as_ref().map_or(0, |block| return block.added.len());
             match block_around(&candidates, position, *deleted) {
-                Some(block)
-                    if !is_large(&candidates, &block) || is_shifted(&candidates, &block) =>
-                {
+                Some(block) if !is_large(&candidates, &block) || is_shifted(&candidates, &block) => {
                     refused.insert(distance, block.added.end);
                 }
                 Some(block) if block.added.len() > length => longest = Some(block),
@@ -129,7 +127,11 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
 }
 
 /// The lines above and below these two that are also the same. None when these two are different.
-fn block_around(candidates: &[Candidate<'_>], added: usize, deleted: usize) -> Option<Block> {
+fn block_around(
+    candidates: &[Candidate<'_>],
+    added: usize,
+    deleted: usize,
+) -> Option<Block> {
     let shift = Shift::between(
         candidates.get(added).or_none()?,
         candidates.get(deleted).or_none()?,
@@ -168,7 +170,10 @@ fn block_around(candidates: &[Candidate<'_>], added: usize, deleted: usize) -> O
 }
 
 /// The block has enough text: it is not the same by chance.
-fn is_large(candidates: &[Candidate<'_>], block: &Block) -> bool {
+fn is_large(
+    candidates: &[Candidate<'_>],
+    block: &Block,
+) -> bool {
     return candidates
         .get(block.added.clone())
         .into_iter()
@@ -181,24 +186,20 @@ fn is_large(candidates: &[Candidate<'_>], block: &Block) -> bool {
 
 /// The block touches a moved block in the two places. The two are the parts of one block, and the indentation of this
 /// part changes in a different way: this is a real change.
-fn is_shifted(candidates: &[Candidate<'_>], block: &Block) -> bool {
-    let above = block
-        .added
-        .start
-        .checked_sub(1)
-        .zip(block.deleted.start.checked_sub(1));
+fn is_shifted(
+    candidates: &[Candidate<'_>],
+    block: &Block,
+) -> bool {
+    let above = block.added.start.checked_sub(1).zip(block.deleted.start.checked_sub(1));
     let below = Some((block.added.end, block.deleted.end));
-    return [above, below]
-        .into_iter()
-        .flatten()
-        .any(|(added, deleted)| {
-            return candidates
-                .get(added)
-                .zip(candidates.get(deleted))
-                .is_some_and(|(new, old)| {
-                    return new.is_moved && old.is_moved && Candidate::is_pair(new, old);
-                });
-        });
+    return [above, below].into_iter().flatten().any(|(added, deleted)| {
+        return candidates
+            .get(added)
+            .zip(candidates.get(deleted))
+            .is_some_and(|(new, old)| {
+                return new.is_moved && old.is_moved && Candidate::is_pair(new, old);
+            });
+    });
 }
 
 #[cfg(test)]
@@ -238,16 +239,13 @@ mod tests {
 
     #[test]
     fn a_line_with_its_own_indentation_is_a_change() {
-        let block =
-            "-for item in cart.items_of_the_shop:\n-    total += item.price\n-    save(total)\n x";
+        let block = "-for item in cart.items_of_the_shop:\n-    total += item.price\n-    save(total)\n x";
         for (last, expected) in [
             ("save(total)", "mm. mm."),
             ("    save(total)", "mmm mmm"),
             ("\tsave(total)", "mm. mm."),
         ] {
-            let diff = format!(
-                "{block}\n+for item in cart.items_of_the_shop:\n+    total += item.price\n+{last}"
-            );
+            let diff = format!("{block}\n+for item in cart.items_of_the_shop:\n+    total += item.price\n+{last}");
             assert_eq!(moved(&diff), expected, "{last:?}");
         }
     }
@@ -256,9 +254,7 @@ mod tests {
     fn a_long_block_without_letters_is_compared_one_time() {
         // 13 characters, `#` or `-`: 125 different lines, 64 times each one
         let text = |index: usize| {
-            return format!("{:013b}", index % 125)
-                .replace('0', "-")
-                .replace('1', "#");
+            return format!("{:013b}", index % 125).replace('0', "-").replace('1', "#");
         };
         let part = |sign: &str| {
             return (0..8000)
@@ -279,14 +275,17 @@ mod tests {
     #[test]
     fn a_long_line_that_leaves_a_loop_is_a_change() {
         let save = "save_the_total_of_the_cart(total)";
-        let block = format!(
-            "-for item in cart.items_of_the_shop:\n-    total += item.price\n-    {save}\n x"
+        let block = format!("-for item in cart.items_of_the_shop:\n-    total += item.price\n-    {save}\n x");
+        let after = format!("+for item in cart.items_of_the_shop:\n+    total += item.price\n+{save}");
+        assert_eq!(
+            moved(&format!("{block}\n{after}")),
+            "mm. mm."
         );
-        let after =
-            format!("+for item in cart.items_of_the_shop:\n+    total += item.price\n+{save}");
-        assert_eq!(moved(&format!("{block}\n{after}")), "mm. mm.");
         // Alone, the line is a block with a new indentation
-        assert_eq!(moved(&format!("-    {save}\n x\n+{save}")), "m m");
+        assert_eq!(
+            moved(&format!("-    {save}\n x\n+{save}")),
+            "m m"
+        );
     }
 
     #[test]
@@ -303,14 +302,19 @@ mod tests {
     fn a_second_copy_is_a_new_text() {
         let text = "let first = cart.first_item();";
         assert_eq!(
-            moved(&format!("-{text}\n x\n+{text}\n x\n+{text}")),
+            moved(&format!(
+                "-{text}\n x\n+{text}\n x\n+{text}"
+            )),
             "m m ."
         );
     }
 
     #[test]
     fn a_short_block_is_not_a_move() {
-        assert_eq!(moved("-}\n-\n-return 1;\n x\n+}\n+\n+return 1;"), "... ...");
+        assert_eq!(
+            moved("-}\n-\n-return 1;\n x\n+}\n+\n+return 1;"),
+            "... ..."
+        );
     }
 
     /// The lines of a diff: the first character is the sign.
@@ -342,17 +346,22 @@ mod tests {
         return find(&shown)
             .into_iter()
             .zip(&shown)
-            .map(|(is_moved, line)| match (is_moved, line.kind) {
-                (true, _) => return 'm',
-                (false, LineKind::Context) => return ' ',
-                (false, _) => return '.',
-            })
+            .map(
+                |(is_moved, line)| match (is_moved, line.kind) {
+                    (true, _) => return 'm',
+                    (false, LineKind::Context) => return ' ',
+                    (false, _) => return '.',
+                },
+            )
             .collect();
     }
 
     #[test]
     fn the_longest_block_wins() {
-        let (first, second) = ("let first = cart.first_item();", "let b = 2;");
+        let (first, second) = (
+            "let first = cart.first_item();",
+            "let b = 2;",
+        );
         let diff = format!("-{first}\n x\n-{first}\n-{second}\n x\n+{first}\n+{second}");
         assert_eq!(moved(&diff), ". mm mm");
     }

@@ -71,7 +71,10 @@ impl Target {
 }
 
 impl Display for Target {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return write!(f, "{}/{}", self.remote, self.branch);
     }
 }
@@ -81,7 +84,10 @@ impl Display for Target {
 ///
 /// # Errors
 /// When the branch moved after the plan, or for a reason of [`plan`]. The branch stays then.
-pub fn branch(project: &ProjectPath, confirmed: &Plan) -> Result<(), Refusal> {
+pub fn branch(
+    project: &ProjectPath,
+    confirmed: &Plan,
+) -> Result<(), Refusal> {
     let repo = git::open_main(project).or_error()?;
     let target = &confirmed.target;
     if deletable(&repo, target).or_error()? != confirmed.tip {
@@ -89,7 +95,13 @@ pub fn branch(project: &ProjectPath, confirmed: &Plan) -> Result<(), Refusal> {
     }
     let lease = push::lease(&target.branch, confirmed.tip);
     // A push of nothing deletes the branch
-    match push::run(&repo, &target.remote, &target.branch, &[&lease], "") {
+    match push::run(
+        &repo,
+        &target.remote,
+        &target.branch,
+        &[&lease],
+        "",
+    ) {
         Err(push::Refusal::Rejected) => return Err(Refusal::Moved),
         Err(refusal) => return Err(Refusal::Push(refusal)),
         Ok(()) => return Ok(()),
@@ -100,7 +112,10 @@ pub fn branch(project: &ProjectPath, confirmed: &Plan) -> Result<(), Refusal> {
 ///
 /// # Errors
 /// When it is the main branch, when the remote does not have it, or when the fetch fails.
-pub fn plan(project: &ProjectPath, target: &Target) -> Result<Plan, Refusal> {
+pub fn plan(
+    project: &ProjectPath,
+    target: &Target,
+) -> Result<Plan, Refusal> {
     let repo = git::open_main(project).or_error()?;
     if push::is_main(&repo, &target.branch) {
         return Err(Refusal::MainBranch);
@@ -118,7 +133,10 @@ pub fn plan(project: &ProjectPath, target: &Target) -> Result<Plan, Refusal> {
 }
 
 /// The last commit of a branch of a remote that the app can delete, as the last fetch saw it.
-fn deletable(repo: &Repository, target: &Target) -> Result<Oid, Refusal> {
+fn deletable(
+    repo: &Repository,
+    target: &Target,
+) -> Result<Oid, Refusal> {
     if push::is_main(repo, &target.branch) {
         return Err(Refusal::MainBranch);
     }
@@ -130,7 +148,11 @@ fn deletable(repo: &Repository, target: &Target) -> Result<Oid, Refusal> {
 }
 
 /// True when the local branch has the commit.
-fn has_commit(repo: &Repository, local: &BranchName, commit: Oid) -> bool {
+fn has_commit(
+    repo: &Repository,
+    local: &BranchName,
+    commit: Oid,
+) -> bool {
     return repo.refname_to_id(local.full().as_str()).is_ok_and(|tip| {
         return tip == commit || repo.graph_descendant_of(tip, commit).unwrap_or(false);
     });
@@ -138,7 +160,11 @@ fn has_commit(repo: &Repository, local: &BranchName, commit: Oid) -> bool {
 
 /// True when a ref is a different branch of the same remote. `team/shop/x` is not a branch of the remote `team`
 /// when `team/shop` is a remote too.
-fn is_other_branch(repo: &Repository, target: &Target, full: &str) -> bool {
+fn is_other_branch(
+    repo: &Repository,
+    target: &Target,
+    full: &str,
+) -> bool {
     return full
         .strip_prefix(REMOTE_PREFIX)
         .and_then(|name| return settings::parse_upstream(repo, name))
@@ -148,7 +174,11 @@ fn is_other_branch(repo: &Repository, target: &Target, full: &str) -> bool {
 }
 
 /// A local branch that has the commit: the one with the same name first.
-fn keeper(repo: &Repository, branch: &BranchName, commit: Oid) -> Option<BranchName> {
+fn keeper(
+    repo: &Repository,
+    branch: &BranchName,
+    commit: Oid,
+) -> Option<BranchName> {
     if has_commit(repo, branch, commit) {
         return Some(branch.clone());
     }
@@ -160,11 +190,18 @@ fn keeper(repo: &Repository, branch: &BranchName, commit: Oid) -> Option<BranchN
 }
 
 /// The number of the commits of the branch that no other branch of the remote has.
-fn lost(repo: &Repository, target: &Target, tip: Oid) -> Result<usize, git2::Error> {
+fn lost(
+    repo: &Repository,
+    target: &Target,
+    tip: Oid,
+) -> Result<usize, git2::Error> {
     let mut walk = repo.revwalk().or_error()?;
     walk.push(tip).or_error()?;
     for reference in repo
-        .references_glob(&format!("{REMOTE_PREFIX}{}/*", target.remote))
+        .references_glob(&format!(
+            "{REMOTE_PREFIX}{}/*",
+            target.remote
+        ))
         .or_error()?
     {
         let reference = reference.or_error()?;
@@ -224,7 +261,10 @@ mod tests {
             clone.find_reference("refs/remotes/origin/feature").is_err(),
             "without a fetch"
         );
-        assert_eq!(clone.refname_to_id(FEATURE).unwrap(), tip);
+        assert_eq!(
+            clone.refname_to_id(FEATURE).unwrap(),
+            tip
+        );
         let gone = plan(&project(&dir), &on_origin("feature")).unwrap_err();
         assert!(matches!(gone, Refusal::Gone), "{gone}");
     }
@@ -233,14 +273,31 @@ mod tests {
     fn a_branch_that_moved_on_the_server_stays() {
         let TestRemote { dir, server, .. } = repositories();
         let confirmed = plan(&project(&dir), &on_origin("feature")).unwrap();
-        let theirs = commit(&server, FEATURE, "theirs", &[confirmed.tip]);
+        let theirs = commit(
+            &server,
+            FEATURE,
+            "theirs",
+            &[confirmed.tip],
+        );
         let unknown = branch(&project(&dir), &confirmed).unwrap_err();
-        assert!(matches!(unknown, Refusal::Moved), "{unknown}");
-        assert_eq!(server.refname_to_id(FEATURE).unwrap(), theirs);
+        assert!(
+            matches!(unknown, Refusal::Moved),
+            "{unknown}"
+        );
+        assert_eq!(
+            server.refname_to_id(FEATURE).unwrap(),
+            theirs
+        );
         fetch::remote(&project(&dir), &remote_name(ORIGIN)).unwrap();
         let fetched = branch(&project(&dir), &confirmed).unwrap_err();
-        assert!(matches!(fetched, Refusal::Moved), "{fetched}");
-        assert_eq!(server.refname_to_id(FEATURE).unwrap(), theirs);
+        assert!(
+            matches!(fetched, Refusal::Moved),
+            "{fetched}"
+        );
+        assert_eq!(
+            server.refname_to_id(FEATURE).unwrap(),
+            theirs
+        );
     }
 
     #[test]
@@ -248,7 +305,10 @@ mod tests {
         let TestRemote { clone, dir, server } = repositories();
         clone.remote_rename(ORIGIN, "team").unwrap();
         clone
-            .remote("team/eu", server.path().to_str().unwrap())
+            .remote(
+                "team/eu",
+                server.path().to_str().unwrap(),
+            )
             .unwrap();
         fetch::remote(&project(&dir), &remote_name("team/eu")).unwrap();
         let target = Target {
@@ -256,23 +316,43 @@ mod tests {
             remote: remote_name("team"),
         };
         let confirmed = plan(&project(&dir), &target).unwrap();
-        assert_eq!(confirmed.lost, 1, "team/eu/feature is on an other remote");
+        assert_eq!(
+            confirmed.lost, 1,
+            "team/eu/feature is on an other remote"
+        );
         branch(&project(&dir), &confirmed).unwrap();
         assert!(server.find_reference(FEATURE).is_err());
     }
 
-    fn commit(repo: &Repository, full: &str, message: &str, parents: &[Oid]) -> Oid {
+    fn commit(
+        repo: &Repository,
+        full: &str,
+        message: &str,
+        parents: &[Oid],
+    ) -> Oid {
         let tree = repo
             .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
             .unwrap();
-        let author = Signature::new("Ann", "ann@example.invalid", &Time::new(1000, 60)).unwrap();
+        let author = Signature::new(
+            "Ann",
+            "ann@example.invalid",
+            &Time::new(1000, 60),
+        )
+        .unwrap();
         let commits: Vec<Commit<'_>> = parents
             .iter()
             .map(|parent| return repo.find_commit(*parent).unwrap())
             .collect();
         let links: Vec<&Commit<'_>> = commits.iter().collect();
         let oid = repo
-            .commit(None, &author, &author, message, &tree, &links)
+            .commit(
+                None,
+                &author,
+                &author,
+                message,
+                &tree,
+                &links,
+            )
             .unwrap();
         repo.reference(full, oid, true, message).unwrap();
         return oid;
@@ -294,12 +374,28 @@ mod tests {
         };
         assert_eq!(places(), (1, None), "only this branch");
         let tip = server.refname_to_id(FEATURE).unwrap();
-        commit(&clone, "refs/heads/other", "other", &[tip]);
-        assert_eq!(places(), (1, Some(branch_name("other"))));
+        commit(
+            &clone,
+            "refs/heads/other",
+            "other",
+            &[tip],
+        );
+        assert_eq!(
+            places(),
+            (1, Some(branch_name("other")))
+        );
         commit(&server, SHOP, "merged", &[tip]);
-        assert_eq!(places().0, 0, "an other branch of origin");
+        assert_eq!(
+            places().0,
+            0,
+            "an other branch of origin"
+        );
         server.find_reference(SHOP).unwrap().delete().unwrap();
-        assert_eq!(places().0, 2, "the server lost the other branch");
+        assert_eq!(
+            places().0,
+            2,
+            "the server lost the other branch"
+        );
     }
 
     fn project(dir: &TempDir) -> ProjectPath {
@@ -324,11 +420,19 @@ mod tests {
         let TestRemote { clone, dir, .. } = repositories();
         let target = "refs/remotes/origin/shop";
         clone
-            .reference_symbolic("refs/remotes/origin/HEAD", target, true, "test")
+            .reference_symbolic(
+                "refs/remotes/origin/HEAD",
+                target,
+                true,
+                "test",
+            )
             .unwrap();
         for name in ["main", "master", "shop"] {
             let refused = plan(&project(&dir), &on_origin(name)).unwrap_err();
-            assert!(matches!(refused, Refusal::MainBranch), "{refused}");
+            assert!(
+                matches!(refused, Refusal::MainBranch),
+                "{refused}"
+            );
         }
     }
 }

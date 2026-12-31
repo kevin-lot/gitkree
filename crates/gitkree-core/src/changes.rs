@@ -154,18 +154,14 @@ impl WorktreeStatus {
     /// The files in conflict: they are the first ones of the unstaged files.
     #[must_use]
     pub fn conflicts(&self) -> &[ChangedFile] {
-        return self
-            .unstaged
-            .get(..self.first_unstaged())
-            .unwrap_or_default();
+        return self.unstaged.get(..self.first_unstaged()).unwrap_or_default();
     }
 
     /// The number of files with a change: a file in the two lists counts one time.
     #[must_use]
     pub fn count(&self) -> usize {
         // The UI counts on each frame: a set keeps the count linear
-        let unstaged: HashSet<&RepoFilePath> =
-            self.unstaged.iter().map(|file| return &file.path).collect();
+        let unstaged: HashSet<&RepoFilePath> = self.unstaged.iter().map(|file| return &file.path).collect();
         let staged_only = self
             .staged
             .iter()
@@ -182,15 +178,15 @@ impl WorktreeStatus {
     /// The unstaged files without the ones in conflict.
     #[must_use]
     pub fn not_staged(&self) -> &[ChangedFile] {
-        return self
-            .unstaged
-            .get(self.first_unstaged()..)
-            .unwrap_or_default();
+        return self.unstaged.get(self.first_unstaged()..).unwrap_or_default();
     }
 
     /// The list of the files of a change set: the staged or the unstaged files.
     #[must_use]
-    pub fn of(&self, change_set: &ChangeSet) -> &[ChangedFile] {
+    pub fn of(
+        &self,
+        change_set: &ChangeSet,
+    ) -> &[ChangedFile] {
         match change_set {
             ChangeSet::Commit(_) | ChangeSet::Commits(_) | ChangeSet::Worktree(_) => return &[],
             ChangeSet::Staged(_) => return &self.staged,
@@ -199,9 +195,7 @@ impl WorktreeStatus {
     }
 
     fn first_unstaged(&self) -> usize {
-        return self
-            .unstaged
-            .partition_point(|file| return file.kind.is_conflict());
+        return self.unstaged.partition_point(|file| return file.kind.is_conflict());
     }
 }
 
@@ -216,9 +210,7 @@ pub fn changed_files(
 ) -> Result<Vec<ChangedFile>, FilesError> {
     let repo = git::open_main(project).or_error()?;
     let mut diff = range_diff(&repo, range, &mut DiffOptions::new()).or_error()?;
-    find_renames(&mut diff)
-        .map_err(FilesError::Compare)
-        .or_error()?;
+    find_renames(&mut diff).map_err(FilesError::Compare).or_error()?;
     return Ok(files_of(&diff));
 }
 
@@ -238,9 +230,7 @@ pub(crate) fn conflict_diff<'repo>(
 /// Makes one renamed file of an added and a deleted file that are almost the same.
 pub(crate) fn find_renames(diff: &mut Diff<'_>) -> Result<(), git2::Error> {
     let mut search = DiffFindOptions::new();
-    search
-        .renames(true)
-        .exact_match_only(has_too_many_pairs(diff));
+    search.renames(true).exact_match_only(has_too_many_pairs(diff));
     return diff.find_similar(Some(&mut search));
 }
 
@@ -251,19 +241,19 @@ pub(crate) fn range_diff<'repo>(
     range: CommitRange,
     options: &mut DiffOptions,
 ) -> Result<Diff<'repo>, FilesError> {
-    let tree = tree_of(repo, range.newest)
-        .map_err(FilesError::ReadCommit)
-        .or_error()?;
+    let tree = tree_of(repo, range.newest).map_err(FilesError::ReadCommit).or_error()?;
     let oldest = repo
         .find_commit(range.oldest)
         .map_err(FilesError::ReadCommit)
         .or_error()?;
-    let parent_tree = first_parent_tree(&oldest)
-        .map_err(FilesError::ReadParent)
-        .or_error()?;
+    let parent_tree = first_parent_tree(&oldest).map_err(FilesError::ReadParent).or_error()?;
     options.include_typechange(true);
     return repo
-        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(options))
+        .diff_tree_to_tree(
+            parent_tree.as_ref(),
+            Some(&tree),
+            Some(options),
+        )
         .map_err(FilesError::Compare);
 }
 
@@ -277,7 +267,11 @@ pub(crate) fn staged_diff<'repo>(
     let index = repo.index().map_err(FilesError::ReadIndex).or_error()?;
     options.ignore_submodules(true).include_typechange(true);
     return repo
-        .diff_tree_to_index(tree.as_ref(), Some(&index), Some(options))
+        .diff_tree_to_index(
+            tree.as_ref(),
+            Some(&index),
+            Some(options),
+        )
         .map_err(FilesError::CompareWorktree);
 }
 
@@ -288,7 +282,11 @@ pub(crate) fn staged_submodule(repo: &Repository) -> Result<Option<RepoFilePath>
     let mut options = DiffOptions::new();
     options.ignore_submodules(false).include_typechange(true);
     let diff = repo
-        .diff_tree_to_index(tree.as_ref(), Some(&index), Some(&mut options))
+        .diff_tree_to_index(
+            tree.as_ref(),
+            Some(&index),
+            Some(&mut options),
+        )
         .map_err(FilesError::CompareWorktree)
         .or_error()?;
     return Ok(diff
@@ -362,11 +360,9 @@ const fn change_kind(status: Delta) -> ChangeKind {
         Delta::Added | Delta::Copied | Delta::Untracked => return ChangeKind::Added,
         Delta::Conflicted => return ChangeKind::Conflicted { has_marks: false },
         Delta::Deleted => return ChangeKind::Deleted,
-        Delta::Ignored
-        | Delta::Modified
-        | Delta::Typechange
-        | Delta::Unmodified
-        | Delta::Unreadable => return ChangeKind::Modified,
+        Delta::Ignored | Delta::Modified | Delta::Typechange | Delta::Unmodified | Delta::Unreadable => {
+            return ChangeKind::Modified;
+        }
         Delta::Renamed => return ChangeKind::Renamed,
     }
 }
@@ -380,10 +376,7 @@ fn files_of(diff: &Diff<'_>) -> Vec<ChangedFile> {
         .filter_map(|delta| {
             let kind = change_kind(delta.status());
             let old_path = match kind {
-                ChangeKind::Added
-                | ChangeKind::Conflicted { .. }
-                | ChangeKind::Deleted
-                | ChangeKind::Modified => None,
+                ChangeKind::Added | ChangeKind::Conflicted { .. } | ChangeKind::Deleted | ChangeKind::Modified => None,
                 ChangeKind::Renamed => delta.old_file().path().map(RepoFilePath::new),
             };
             return delta.new_file().path().map(|new_path| {
@@ -411,10 +404,7 @@ fn first_parent_tree<'repo>(commit: &Commit<'repo>) -> Result<Option<Tree<'repo>
 /// thousands of files stops the worker for some seconds.
 fn has_too_many_pairs(diff: &Diff<'_>) -> bool {
     let count = |status: Delta| {
-        return diff
-            .deltas()
-            .filter(|delta| return delta.status() == status)
-            .count();
+        return diff.deltas().filter(|delta| return delta.status() == status).count();
     };
     return count(Delta::Added).saturating_mul(count(Delta::Deleted)) > MAX_COMPARED_PAIRS;
 }
@@ -429,15 +419,20 @@ fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, git2::Error> {
 }
 
 /// Tells if the file is in conflict in a diff of the files of the worktree.
-fn is_in_conflict(diff: &Diff<'_>, path: &RepoFilePath) -> bool {
+fn is_in_conflict(
+    diff: &Diff<'_>,
+    path: &RepoFilePath,
+) -> bool {
     return diff.deltas().any(|delta| {
-        return delta.status() == Delta::Conflicted
-            && delta.new_file().path() == Some(path.as_path());
+        return delta.status() == Delta::Conflicted && delta.new_file().path() == Some(path.as_path());
     });
 }
 
 /// Tells if a sparse checkout leaves the file out of the disk. libgit2 gives it as a deleted file.
-fn is_skipped(index: &Index, path: &RepoFilePath) -> bool {
+fn is_skipped(
+    index: &Index,
+    path: &RepoFilePath,
+) -> bool {
     return index.get_path(path.as_path(), 0).is_some_and(|entry| {
         return IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended).is_skip_worktree();
     });
@@ -466,13 +461,19 @@ fn set_worktree_options(options: &mut DiffOptions) {
 }
 
 /// The files of a commit.
-fn tree_of(repo: &Repository, oid: Oid) -> Result<Tree<'_>, git2::Error> {
+fn tree_of(
+    repo: &Repository,
+    oid: Oid,
+) -> Result<Tree<'_>, git2::Error> {
     let commit = repo.find_commit(oid).or_error()?;
     return commit.tree();
 }
 
 /// Tells if a file in conflict still has the marks of `git`. The other files stay the same.
-fn with_marks(worktree: &WorktreePath, mut file: ChangedFile) -> ChangedFile {
+fn with_marks(
+    worktree: &WorktreePath,
+    mut file: ChangedFile,
+) -> ChangedFile {
     match &mut file.kind {
         ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Modified | ChangeKind::Renamed => {}
         ChangeKind::Conflicted { has_marks } => {
@@ -515,7 +516,11 @@ mod tests {
         ];
         let next = commit(&repo, &after, &[root]);
         assert_eq!(
-            changed_files(&ProjectPath::new(dir.path()), CommitRange::one(next)).unwrap(),
+            changed_files(
+                &ProjectPath::new(dir.path()),
+                CommitRange::one(next)
+            )
+            .unwrap(),
             [
                 file(ChangeKind::Deleted, None, "gone"),
                 file(ChangeKind::Modified, None, "kept"),
@@ -531,9 +536,7 @@ mod tests {
         let text = "a text\nthat is long enough\nfor the search of the renamed files\n";
         let changed_text = format!("{text}one more line\n");
         let names = |side: &str| -> Vec<String> {
-            return (0_u16..1000)
-                .map(|number| return format!("{side}{number}"))
-                .collect();
+            return (0_u16..1000).map(|number| return format!("{side}{number}")).collect();
         };
         let (old_names, new_names) = (names("old"), names("new"));
         let with = |list: &[String], others: [TestFile<'_>; 2]| {
@@ -546,7 +549,10 @@ mod tests {
         };
         let before = with(
             &old_names,
-            [text_file("a_same", "same"), text_file("a_text", text)],
+            [
+                text_file("a_same", "same"),
+                text_file("a_text", text),
+            ],
         );
         let after = with(
             &new_names,
@@ -557,14 +563,22 @@ mod tests {
         );
         let root = commit_tree(&repo, before, &[]);
         let next = commit_tree(&repo, after, &[root]);
-        let files = changed_files(&ProjectPath::new(dir.path()), CommitRange::one(next)).unwrap();
+        let files = changed_files(
+            &ProjectPath::new(dir.path()),
+            CommitRange::one(next),
+        )
+        .unwrap();
         let renamed: Vec<&ChangedFile> = files
             .iter()
             .filter(|changed| return changed.kind == ChangeKind::Renamed)
             .collect();
         assert_eq!(
             renamed,
-            [&file(ChangeKind::Renamed, Some("a_same"), "b_same")]
+            [&file(
+                ChangeKind::Renamed,
+                Some("a_same"),
+                "b_same"
+            )]
         );
     }
 
@@ -574,12 +588,18 @@ mod tests {
         let root = commit(&repo, &[text_file("base", "1")], &[]);
         let ours = commit(
             &repo,
-            &[text_file("base", "1"), text_file("ours", "2")],
+            &[
+                text_file("base", "1"),
+                text_file("ours", "2"),
+            ],
             &[root],
         );
         let theirs = commit(
             &repo,
-            &[text_file("base", "1"), text_file("theirs", "3")],
+            &[
+                text_file("base", "1"),
+                text_file("theirs", "3"),
+            ],
             &[root],
         );
         let all = [
@@ -589,7 +609,11 @@ mod tests {
         ];
         let merge = commit(&repo, &all, &[ours, theirs]);
         assert_eq!(
-            changed_files(&ProjectPath::new(dir.path()), CommitRange::one(merge)).unwrap(),
+            changed_files(
+                &ProjectPath::new(dir.path()),
+                CommitRange::one(merge)
+            )
+            .unwrap(),
             [file(ChangeKind::Added, None, "theirs")]
         );
     }
@@ -602,26 +626,43 @@ mod tests {
             CommitRange::one(Oid::from_bytes(&[1; 20]).unwrap()),
         )
         .unwrap_err();
-        assert!(matches!(error, FilesError::ReadCommit(_)), "{error}");
+        assert!(
+            matches!(error, FilesError::ReadCommit(_)),
+            "{error}"
+        );
     }
 
     #[test]
     fn a_missing_parent_is_an_error() {
         let TestRepository { dir, repo } = repository();
         let root = commit(&repo, &[text_file("base", "1")], &[]);
-        let next = commit(&repo, &[text_file("base", "2")], &[root]);
+        let next = commit(
+            &repo,
+            &[text_file("base", "2")],
+            &[root],
+        );
         let root_id = root.to_string();
         let (folder, file) = root_id.split_at(2);
         fs::remove_file(repo.path().join("objects").join(folder).join(file)).unwrap();
-        let error =
-            changed_files(&ProjectPath::new(dir.path()), CommitRange::one(next)).unwrap_err();
-        assert!(matches!(error, FilesError::ReadParent(_)), "{error}");
+        let error = changed_files(
+            &ProjectPath::new(dir.path()),
+            CommitRange::one(next),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, FilesError::ReadParent(_)),
+            "{error}"
+        );
     }
 
     #[test]
     fn a_range_gives_what_its_commits_change_together() {
         let TestRepository { dir, repo } = repository();
-        let root = commit(&repo, &[text_file("a", "1"), text_file("b", "1")], &[]);
+        let root = commit(
+            &repo,
+            &[text_file("a", "1"), text_file("b", "1")],
+            &[],
+        );
         let oldest = commit(
             &repo,
             &[
@@ -650,10 +691,7 @@ mod tests {
             &[middle],
         );
         let of = |first: Oid| {
-            let range = CommitRange {
-                newest,
-                oldest: first,
-            };
+            let range = CommitRange { newest, oldest: first };
             return changed_files(&ProjectPath::new(dir.path()), range).unwrap();
         };
         assert_eq!(
@@ -665,9 +703,7 @@ mod tests {
             "b comes back to its first text"
         );
         assert!(
-            of(root)
-                .iter()
-                .all(|found| return found.kind == ChangeKind::Added),
+            of(root).iter().all(|found| return found.kind == ChangeKind::Added),
             "nothing is before the first commit"
         );
     }
@@ -677,7 +713,10 @@ mod tests {
         let TestRepository { dir, repo } = repository();
         let root = commit(
             &repo,
-            &[text_file("gone", "1"), text_file("skipped", "1")],
+            &[
+                text_file("gone", "1"),
+                text_file("skipped", "1"),
+            ],
             &[],
         );
         checkout(&repo, root);
@@ -690,9 +729,7 @@ mod tests {
             fs::remove_file(dir.path().join(name)).unwrap();
         }
         assert_eq!(
-            uncommitted_files(&WorktreePath::new(dir.path()))
-                .unwrap()
-                .unstaged,
+            uncommitted_files(&WorktreePath::new(dir.path())).unwrap().unstaged,
             [file(ChangeKind::Deleted, None, "gone")]
         );
     }
@@ -719,8 +756,16 @@ mod tests {
         );
         fs::remove_file(dir.path().join("gone")).unwrap();
         fs::write(dir.path().join("kept"), "changed").unwrap();
-        fs::rename(dir.path().join("old"), dir.path().join("renamed")).unwrap();
-        fs::write(dir.path().join(".gitignore"), "ignored\n").unwrap();
+        fs::rename(
+            dir.path().join("old"),
+            dir.path().join("renamed"),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".gitignore"),
+            "ignored\n",
+        )
+        .unwrap();
         fs::write(dir.path().join("ignored"), "ignored").unwrap();
         fs::create_dir_all(dir.path().join("folder")).unwrap();
         fs::write(dir.path().join("folder/new"), "new").unwrap();
@@ -736,7 +781,11 @@ mod tests {
         assert_eq!(
             found.staged,
             [
-                file(ChangeKind::Renamed, Some("old"), "renamed"),
+                file(
+                    ChangeKind::Renamed,
+                    Some("old"),
+                    "renamed"
+                ),
                 file(ChangeKind::Added, None, "short"),
             ]
         );
@@ -750,7 +799,11 @@ mod tests {
                 file(ChangeKind::Deleted, None, "short"),
             ]
         );
-        assert_eq!(found.count(), 6, "short counts one time");
+        assert_eq!(
+            found.count(),
+            6,
+            "short counts one time"
+        );
     }
 
     #[test]
@@ -758,24 +811,33 @@ mod tests {
         let TestRepository { dir, .. } = repository();
         fs::write(dir.path().join("new"), "new").unwrap();
         assert_eq!(
-            uncommitted_files(&WorktreePath::new(dir.path()))
-                .unwrap()
-                .unstaged,
+            uncommitted_files(&WorktreePath::new(dir.path())).unwrap().unstaged,
             [file(ChangeKind::Added, None, "new")]
         );
     }
 
     /// Puts the files of the commit in the worktree.
-    fn checkout(repo: &Repository, oid: Oid) {
+    fn checkout(
+        repo: &Repository,
+        oid: Oid,
+    ) {
         let object = repo.find_object(oid, None).unwrap();
         repo.reset(&object, ResetType::Hard, None).unwrap();
     }
 
-    fn commit(repo: &Repository, files: &[TestFile<'_>], parents: &[Oid]) -> Oid {
+    fn commit(
+        repo: &Repository,
+        files: &[TestFile<'_>],
+        parents: &[Oid],
+    ) -> Oid {
         return commit_tree(repo, files_tree(repo, files), parents);
     }
 
-    fn commit_tree(repo: &Repository, tree_id: Oid, parents: &[Oid]) -> Oid {
+    fn commit_tree(
+        repo: &Repository,
+        tree_id: Oid,
+        parents: &[Oid],
+    ) -> Oid {
         let tree = repo.find_tree(tree_id).unwrap();
         let author = Signature::now("Test", "test@example.com").unwrap();
         let commits: Vec<_> = parents
@@ -784,11 +846,22 @@ mod tests {
             .collect();
         let links: Vec<_> = commits.iter().collect();
         return repo
-            .commit(None, &author, &author, "test", &tree, &links)
+            .commit(
+                None,
+                &author,
+                &author,
+                "test",
+                &tree,
+                &links,
+            )
             .unwrap();
     }
 
-    fn file(kind: ChangeKind, old_path: Option<&str>, path: &str) -> ChangedFile {
+    fn file(
+        kind: ChangeKind,
+        old_path: Option<&str>,
+        path: &str,
+    ) -> ChangedFile {
         return ChangedFile {
             kind,
             old_path: old_path.map(RepoFilePath::new),
@@ -796,7 +869,10 @@ mod tests {
         };
     }
 
-    fn files_tree(repo: &Repository, files: &[TestFile<'_>]) -> Oid {
+    fn files_tree(
+        repo: &Repository,
+        files: &[TestFile<'_>],
+    ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
         for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
@@ -814,9 +890,17 @@ mod tests {
     #[test]
     fn the_first_commit_adds_all_its_files() {
         let TestRepository { dir, repo } = repository();
-        let root = commit(&repo, &[text_file("a", "1"), text_file("b", "2")], &[]);
+        let root = commit(
+            &repo,
+            &[text_file("a", "1"), text_file("b", "2")],
+            &[],
+        );
         assert_eq!(
-            changed_files(&ProjectPath::new(dir.path()), CommitRange::one(root)).unwrap(),
+            changed_files(
+                &ProjectPath::new(dir.path()),
+                CommitRange::one(root)
+            )
+            .unwrap(),
             [
                 file(ChangeKind::Added, None, "a"),
                 file(ChangeKind::Added, None, "b"),

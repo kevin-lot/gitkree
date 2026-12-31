@@ -51,7 +51,10 @@ pub struct Blame {
 impl Blame {
     /// Who wrote a line of the diff.
     #[must_use]
-    pub fn author(&self, line: &Line) -> Author {
+    pub fn author(
+        &self,
+        line: &Line,
+    ) -> Author {
         let number = match (line.kind, self.reads_new) {
             (LineKind::Deleted | LineKind::Hunk | LineKind::Note, _) => return Author::Nobody,
             (LineKind::Added, false) => return Author::Uncommitted,
@@ -72,11 +75,11 @@ impl Blame {
 
     /// The change of the file in a commit of the lines.
     #[must_use]
-    pub fn version(&self, commit: Oid) -> Option<&Version> {
-        return self
-            .versions
-            .iter()
-            .find(|version| return version.commit == commit);
+    pub fn version(
+        &self,
+        commit: Oid,
+    ) -> Option<&Version> {
+        return self.versions.iter().find(|version| return version.commit == commit);
     }
 }
 
@@ -99,7 +102,10 @@ pub struct StagedFile {
 ///
 /// # Errors
 /// When the repository cannot be read.
-pub fn read(project: &ProjectPath, order: &Order) -> Result<Blame, FilesError> {
+pub fn read(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<Blame, FilesError> {
     let repo = git::open_main(project).or_error()?;
     let staged = match &order.source {
         Source::Commit | Source::LastCommit => None,
@@ -119,17 +125,17 @@ pub fn read(project: &ProjectPath, order: &Order) -> Result<Blame, FilesError> {
     let mut options = BlameOptions::new();
     options.newest_commit(order.start.commit);
     let committed = repo
-        .blame_file(order.start.path.as_path(), Some(&mut options))
+        .blame_file(
+            order.start.path.as_path(),
+            Some(&mut options),
+        )
         .map_err(FilesError::Blame)
         .or_error()?;
     let found = match &staged {
         None => committed,
         // libgit2 refuses an empty text
         Some(text) if text.is_empty() => return Ok(blame),
-        Some(text) => committed
-            .blame_buffer(text)
-            .map_err(FilesError::Blame)
-            .or_error()?,
+        Some(text) => committed.blame_buffer(text).map_err(FilesError::Blame).or_error()?,
     };
     for hunk in found.iter() {
         let id = hunk.final_commit_id();
@@ -139,13 +145,11 @@ pub fn read(project: &ProjectPath, order: &Order) -> Result<Blame, FilesError> {
         if commit.is_none() || blame.version(id).is_some() {
             continue;
         }
-        let path = hunk
-            .path()
-            .map_or_else(|| return order.start.path.clone(), RepoFilePath::new);
-        let author = repo
-            .find_commit(id)
-            .map_err(FilesError::ReadCommit)
-            .or_error()?;
+        let path = hunk.path().map_or_else(
+            || return order.start.path.clone(),
+            RepoFilePath::new,
+        );
+        let author = repo.find_commit(id).map_err(FilesError::ReadCommit).or_error()?;
         let version = file_history::version(project, &author, &path).or_error()?;
         blame.versions.push(version);
     }
@@ -161,10 +165,7 @@ fn staged_text(file: &StagedFile) -> Result<Option<Vec<u8>>, FilesError> {
         None => return Ok(None),
         Some(entry) => entry,
     };
-    let blob = repo
-        .find_blob(entry.id)
-        .map_err(FilesError::ReadIndex)
-        .or_error()?;
+    let blob = repo.find_blob(entry.id).map_err(FilesError::ReadIndex).or_error()?;
     return Ok(Some(blob.content().to_vec()));
 }
 
@@ -188,8 +189,18 @@ mod tests {
     #[test]
     fn author_of_a_staged_text_that_the_last_commit_does_not_have_is_uncommitted() {
         let cases = [
-            ("a\nb\n", vec!["a: uncommitted", "b: -", "new: uncommitted"]),
-            ("", vec!["a: uncommitted", "new: uncommitted"]),
+            (
+                "a\nb\n",
+                vec![
+                    "a: uncommitted",
+                    "b: -",
+                    "new: uncommitted",
+                ],
+            ),
+            (
+                "",
+                vec!["a: uncommitted", "new: uncommitted"],
+            ),
         ];
         for (staged, expected) in cases {
             let test = TestProject::new();
@@ -207,17 +218,31 @@ mod tests {
         write("");
         test.git(&["add", "cart"]);
         write("a\n");
-        assert_eq!(unstaged_authors(&test), ["a: uncommitted"]);
+        assert_eq!(
+            unstaged_authors(&test),
+            ["a: uncommitted"]
+        );
     }
 
     /// Each line of the diff with the title of its commit.
-    fn authors(test: &TestProject, set: &ChangeSet, name: &str, order: &Order) -> Vec<String> {
+    fn authors(
+        test: &TestProject,
+        set: &ChangeSet,
+        name: &str,
+        order: &Order,
+    ) -> Vec<String> {
         let file = ChangedFile {
             kind: ChangeKind::Modified,
             old_path: None,
             path: RepoFilePath::new(name),
         };
-        let diff = file_diff::read(&test.project(), set, &file, View::default()).unwrap();
+        let diff = file_diff::read(
+            &test.project(),
+            set,
+            &file,
+            View::default(),
+        )
+        .unwrap();
         let blame = read(&test.project(), order).unwrap();
         let lines = match diff {
             FileDiff::Binary
@@ -252,7 +277,11 @@ mod tests {
         test.commit_file("cart", "cart", TEXT);
         test.git(&["mv", "cart", "basket"]);
         test.commit("basket");
-        test.commit_file("tax", "basket", &TEXT.replace("two", "tax"));
+        test.commit_file(
+            "tax",
+            "basket",
+            &TEXT.replace("two", "tax"),
+        );
         test.commit_file(
             "price",
             "basket",
@@ -279,7 +308,11 @@ mod tests {
         let blame = read(&test.project(), &order).unwrap();
         let first = test.start("HEAD~3", "cart").commit;
         let version = blame.version(first).unwrap();
-        assert_eq!(version.file.path, RepoFilePath::new("cart"), "the old name");
+        assert_eq!(
+            version.file.path,
+            RepoFilePath::new("cart"),
+            "the old name"
+        );
         assert_eq!(version.file.kind, ChangeKind::Added);
         let missing = Order {
             start: test.start("HEAD", "none"),
@@ -304,7 +337,12 @@ mod tests {
             start,
         };
         assert_eq!(
-            authors(&test, &ChangeSet::Staged(worktree), "cart", &staged),
+            authors(
+                &test,
+                &ChangeSet::Staged(worktree),
+                "cart",
+                &staged
+            ),
             [
                 "one: cart",
                 "two: -",
@@ -337,6 +375,11 @@ mod tests {
             }),
             start: test.start("HEAD", "cart"),
         };
-        return authors(test, &ChangeSet::Unstaged(worktree), "cart", &order);
+        return authors(
+            test,
+            &ChangeSet::Unstaged(worktree),
+            "cart",
+            &order,
+        );
     }
 }

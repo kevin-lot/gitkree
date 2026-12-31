@@ -70,60 +70,117 @@ impl Dialog {
     ) -> Self {
         match topic {
             Topic::Abort(order) => {
-                return Self::Abort(Window::new(AbortDialog::new(project, order)));
-            }
-            Topic::Conflict(conflict) => {
-                return Self::Conflict(Window::new(ConflictDialog::new(project, conflict)));
-            }
-            Topic::DeleteBranch(branch) => {
-                return Self::Delete(Window::new(DeleteDialog::new(project, branch)));
-            }
-            Topic::DeleteOnRemote(target) => {
-                return Self::DeleteOnRemote(Window::new(DeleteRemoteBranchDialog::new(
-                    project, target,
+                return Self::Abort(Window::new(AbortDialog::new(
+                    project,
+                    order,
                 )));
             }
+            Topic::Conflict(conflict) => {
+                return Self::Conflict(Window::new(ConflictDialog::new(
+                    project,
+                    conflict,
+                )));
+            }
+            Topic::DeleteBranch(branch) => {
+                return Self::Delete(Window::new(DeleteDialog::new(
+                    project,
+                    branch,
+                )));
+            }
+            Topic::DeleteOnRemote(target) => {
+                return Self::DeleteOnRemote(Window::new(
+                    DeleteRemoteBranchDialog::new(project, target),
+                ));
+            }
             Topic::DeleteTag(tags) => {
-                return Self::DeleteTag(Window::new(DeleteTagDialog::new(project, snap, tags)));
+                return Self::DeleteTag(Window::new(DeleteTagDialog::new(
+                    project,
+                    snap,
+                    tags,
+                )));
             }
             Topic::Discard(order) => {
-                return Self::Discard(Window::new(DiscardDialog::new(project, order)));
+                return Self::Discard(Window::new(DiscardDialog::new(
+                    project,
+                    order,
+                )));
             }
             Topic::DropStash(stash) => {
-                return Self::DropStash(Window::new(DropStashDialog::new(project, stash)));
+                return Self::DropStash(Window::new(DropStashDialog::new(
+                    project,
+                    stash,
+                )));
             }
             Topic::ForcePush(branch) => {
-                return Self::Push(Window::new(PushDialog::new(project, branch)));
+                return Self::Push(Window::new(PushDialog::new(
+                    project,
+                    branch,
+                )));
             }
             Topic::NewWorktree(place) => {
                 let pattern = options.worktrees_pattern();
-                return Self::Worktree(Window::new(WorktreeDialog::new(project, place, pattern)));
+                return Self::Worktree(Window::new(WorktreeDialog::new(
+                    project,
+                    place,
+                    pattern,
+                )));
             }
             Topic::Pull { branch, onto } => {
-                return Self::Rebase(Window::new(RebaseDialog::of_pull(project, branch, onto)));
+                return Self::Rebase(Window::new(RebaseDialog::of_pull(
+                    project,
+                    branch,
+                    onto,
+                )));
             }
             Topic::Rebase { branch, onto } => {
-                return Self::Rebase(Window::new(RebaseDialog::new(project, branch, onto)));
+                return Self::Rebase(Window::new(RebaseDialog::new(
+                    project,
+                    branch,
+                    onto,
+                )));
             }
             Topic::RemoveWorktree(folder) => {
                 return Self::RemoveWorktree(Window::new(RemoveWorktreeDialog::new(
-                    project, snap, folder,
+                    project,
+                    snap,
+                    folder,
                 )));
             }
             Topic::Reset(order) => {
-                return Self::Reset(Window::new(ResetDialog::new(project, snap, order)));
+                return Self::Reset(Window::new(ResetDialog::new(
+                    project,
+                    snap,
+                    order,
+                )));
             }
             Topic::Rewrite(order) => {
-                return Self::Rewrite(Window::new(RewriteDialog::new(project, snap, order)));
+                return Self::Rewrite(Window::new(RewriteDialog::new(
+                    project,
+                    snap,
+                    order,
+                )));
             }
             Topic::Setting(field) => {
-                return Self::Setting(Window::new(SettingsDialog::new(project, snap, field)));
+                return Self::Setting(Window::new(SettingsDialog::new(
+                    project,
+                    snap,
+                    field,
+                )));
             }
-            Topic::Tag(at) => return Self::Tag(Window::new(TagDialog::new(project, snap, at))),
+            Topic::Tag(at) => {
+                return Self::Tag(Window::new(TagDialog::new(
+                    project,
+                    snap,
+                    at,
+                )));
+            }
         }
     }
 
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Option<Answer> {
         match self {
             Self::Abort(dialog) => return dialog.show(ctx),
             Self::Conflict(dialog) => return dialog.show(ctx),
@@ -296,12 +353,8 @@ mod tests {
             Topic::DeleteBranch(branch) => Request::PlanDelete(project(), branch.clone()),
             Topic::DeleteOnRemote(target) => Request::PlanDeleteOnRemote(project(), target.clone()),
             Topic::ForcePush(branch) => Request::PlanForce(project(), branch.clone()),
-            Topic::Pull { branch, onto } => {
-                Request::PlanPull(project(), branch.clone(), onto.clone())
-            }
-            Topic::Rebase { branch, onto } => {
-                Request::PlanRebase(project(), branch.clone(), onto.clone())
-            }
+            Topic::Pull { branch, onto } => Request::PlanPull(project(), branch.clone(), onto.clone()),
+            Topic::Rebase { branch, onto } => Request::PlanRebase(project(), branch.clone(), onto.clone()),
         };
         return Some(Answer::Ask(request));
     }
@@ -310,10 +363,17 @@ mod tests {
     fn discard_needs_a_click() {
         let mut window = window(Topic::Discard(discard_order()));
         window.press(Key::Enter);
-        assert_eq!(window.state_mut().answers(), [], "Enter does nothing");
+        assert_eq!(
+            window.state_mut().answers(),
+            [],
+            "Enter does nothing"
+        );
         window.click_text("Discard");
         let request = Request::Discard(project(), discard_order());
-        assert_eq!(window.state_mut().answers(), [Answer::Run(request)]);
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::Run(request)]
+        );
     }
 
     fn discard_order() -> discard::Order {
@@ -336,7 +396,11 @@ mod tests {
             ),
             (
                 Topic::DeleteBranch(branch_name("shop-cart")),
-                Request::DeleteBranch(project(), branch_name("shop-cart"), oid(4)),
+                Request::DeleteBranch(
+                    project(),
+                    branch_name("shop-cart"),
+                    oid(4),
+                ),
             ),
             (
                 Topic::DropStash(stash("form")),
@@ -356,16 +420,26 @@ mod tests {
             let mut dialog = open(topic);
             receive_plan(&mut dialog);
             // The dialog opens in a frame that has an Enter
-            let mut window = show(WINDOW, (false, dialog), |ui, (is_open, shown)| {
-                return is_open.then(|| return shown.show(ui.ctx())).flatten();
-            });
+            let mut window = show(
+                WINDOW,
+                (false, dialog),
+                |ui, (is_open, shown)| {
+                    return is_open.then(|| return shown.show(ui.ctx())).flatten();
+                },
+            );
             window.state_mut().data.0 = true;
             window.key_down(Key::Enter);
             window.step();
-            assert_eq!(window.state_mut().answers(), Vec::from_iter(asked));
+            assert_eq!(
+                window.state_mut().answers(),
+                Vec::from_iter(asked)
+            );
             window.key_down(Key::Enter);
             window.step();
-            assert_eq!(window.state_mut().answers(), [Answer::Run(request)]);
+            assert_eq!(
+                window.state_mut().answers(),
+                [Answer::Run(request)]
+            );
         }
     }
 
@@ -409,11 +483,19 @@ mod tests {
         for (topic, request) in cases {
             let mut window = window(topic);
             window.press(Key::Enter);
-            assert_eq!(window.state_mut().answers(), [], "no text");
+            assert_eq!(
+                window.state_mut().answers(),
+                [],
+                "no text"
+            );
             write(&mut window, "v1");
             window.press(Key::Enter);
             let answers = window.state_mut().answers();
-            assert_eq!(answers, [Answer::Run(request)], "the field kept the focus");
+            assert_eq!(
+                answers,
+                [Answer::Run(request)],
+                "the field kept the focus"
+            );
         }
     }
 
@@ -446,33 +528,57 @@ mod tests {
             return topics
                 .iter()
                 .map(|topic| return (ask(topic), open(topic.clone())))
-                .chain([(None, Dialog::Options(Window::new(options)))]);
+                .chain([(
+                    None,
+                    Dialog::Options(Window::new(options)),
+                )]);
         };
         for (asked, dialog) in dialogs() {
-            let mut window = show(WINDOW, dialog, |ui, shown| return shown.show(ui.ctx()));
+            let mut window = show(WINDOW, dialog, |ui, shown| {
+                return shown.show(ui.ctx());
+            });
             window.run_steps(2);
             let answers = window.state_mut().answers();
-            assert_eq!(answers, Vec::from_iter(asked), "one time");
+            assert_eq!(
+                answers,
+                Vec::from_iter(asked),
+                "one time"
+            );
             window.press(Key::Escape);
-            assert_eq!(window.state_mut().answers(), [Answer::Close]);
+            assert_eq!(
+                window.state_mut().answers(),
+                [Answer::Close]
+            );
         }
         for (_, dialog) in dialogs() {
-            let mut window = show(WINDOW, dialog, |ui, shown| return shown.show(ui.ctx()));
+            let mut window = show(WINDOW, dialog, |ui, shown| {
+                return shown.show(ui.ctx());
+            });
             window.state_mut().answers();
             window.click_text("Cancel");
-            assert_eq!(window.state_mut().answers(), [Answer::Close]);
+            assert_eq!(
+                window.state_mut().answers(),
+                [Answer::Close]
+            );
         }
     }
 
     fn open(topic: Topic) -> Dialog {
-        return Dialog::open(&project(), &snapshot(), &Options::default(), topic);
+        return Dialog::open(
+            &project(),
+            &snapshot(),
+            &Options::default(),
+            topic,
+        );
     }
 
     #[test]
     fn options_are_saved_with_enter() {
         let dialog = OptionsDialog::new(&Options::default());
         let opened = Dialog::Options(Window::new(dialog));
-        let mut window = show(WINDOW, opened, |ui, shown| return shown.show(ui.ctx()));
+        let mut window = show(WINDOW, opened, |ui, shown| {
+            return shown.show(ui.ctx());
+        });
         window.press(Key::Enter);
         let saved = Answer::Save(Options::default());
         assert_eq!(window.state_mut().answers(), [saved]);
@@ -533,16 +639,12 @@ mod tests {
                 shown.content_mut().receive(&shop, &cart, Ok(unmerged));
             }
             Dialog::DeleteOnRemote(shown) => {
-                shown
-                    .content_mut()
-                    .receive(&shop, &target(), Ok(remote_plan()));
+                shown.content_mut().receive(&shop, &target(), Ok(remote_plan()));
             }
             Dialog::Push(shown) => shown.content_mut().receive(&shop, &cart, Ok(push_plan())),
             Dialog::Rebase(shown) => {
                 let onto = ref_name("refs/heads/shop");
-                shown
-                    .content_mut()
-                    .receive(&shop, &cart, &onto, Ok(rebase_plan()));
+                shown.content_mut().receive(&shop, &cart, &onto, Ok(rebase_plan()));
             }
         }
     }
@@ -595,7 +697,10 @@ mod tests {
             (
                 Topic::Conflict(apply),
                 "Apply anyway",
-                Request::Resolve(project(), resolve::Order::ApplyStash(cart, stash("form"))),
+                Request::Resolve(
+                    project(),
+                    resolve::Order::ApplyStash(cart, stash("form")),
+                ),
             ),
             (
                 Topic::DeleteOnRemote(target()),
@@ -640,10 +745,17 @@ mod tests {
             write(&mut window, "shop-cart");
             for _ in 0..2_u8 {
                 window.press(Key::Enter);
-                assert_eq!(window.state_mut().answers(), [], "{main}");
+                assert_eq!(
+                    window.state_mut().answers(),
+                    [],
+                    "{main}"
+                );
             }
             window.click_text(main);
-            assert_eq!(window.state_mut().answers(), [Answer::Run(request)]);
+            assert_eq!(
+                window.state_mut().answers(),
+                [Answer::Run(request)]
+            );
         }
     }
 
@@ -656,12 +768,17 @@ mod tests {
 
     /// The window of a dialog, after its first answer.
     fn window(topic: Topic) -> Harness<'static, Tested<Dialog, Answer>> {
-        let mut window = show(WINDOW, open(topic), |ui, shown| return shown.show(ui.ctx()));
+        let mut window = show(WINDOW, open(topic), |ui, shown| {
+            return shown.show(ui.ctx());
+        });
         window.state_mut().answers();
         return window;
     }
 
-    fn write(window: &mut Harness<'_, Tested<Dialog, Answer>>, text: &str) {
+    fn write(
+        window: &mut Harness<'_, Tested<Dialog, Answer>>,
+        text: &str,
+    ) {
         window.event(egui::Event::Text(text.to_owned()));
         window.run();
     }

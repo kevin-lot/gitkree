@@ -27,7 +27,11 @@ pub(crate) struct TagDialog {
 }
 
 impl TagDialog {
-    pub(crate) fn new(project: &ProjectPath, snap: &RepoSnapshot, at: Oid) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        snap: &RepoSnapshot,
+        at: Oid,
+    ) -> Self {
         return Self {
             at,
             name: NameField::new(String::new()),
@@ -66,7 +70,10 @@ impl Content for TagDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
         let label = ui.label("Tag name");
         let field = self.name.show(ui).labelled_by(label.id);
         let answer = self.order().map(|order| {
@@ -92,8 +99,15 @@ mod tests {
     #[test]
     fn order_needs_a_name() {
         let mut snap = snapshot();
-        snap.settings.remotes = vec![remote_name("fork"), remote_name("origin")];
-        let mut shown = TagDialog::new(&ProjectPath::new("/wt/shop"), &snap, oid(4));
+        snap.settings.remotes = vec![
+            remote_name("fork"),
+            remote_name("origin"),
+        ];
+        let mut shown = TagDialog::new(
+            &ProjectPath::new("/wt/shop"),
+            &snap,
+            oid(4),
+        );
         assert_eq!(shown.layout().main, "Create on origin");
         assert_eq!(shown.order(), None);
         " v1.0 ".clone_into(shown.name.text_mut());

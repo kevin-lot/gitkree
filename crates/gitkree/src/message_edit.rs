@@ -42,7 +42,10 @@ pub(crate) struct Follow {
 
 impl Follow {
     /// The new id of the commit, when the snapshot has it.
-    pub(crate) fn find(&self, snap: &RepoSnapshot) -> Option<Oid> {
+    pub(crate) fn find(
+        &self,
+        snap: &RepoSnapshot,
+    ) -> Option<Oid> {
         let mut commit = snap.commit(self.new_tip).or_none()?;
         for _ in 0..self.depth {
             let parent = commit.parents.first().or_none()?;
@@ -75,7 +78,10 @@ impl MessageEdit {
     }
 
     /// Where the commit is after the write.
-    pub(crate) fn follow(&self, new_tip: Oid) -> Option<Follow> {
+    pub(crate) fn follow(
+        &self,
+        new_tip: Oid,
+    ) -> Option<Follow> {
         return self.saving.map(|depth| {
             return Follow {
                 depth,
@@ -148,7 +154,10 @@ impl MessageEdit {
         return answer;
     }
 
-    fn order(&self, target: &Target) -> Order {
+    fn order(
+        &self,
+        target: &Target,
+    ) -> Order {
         return Order {
             branch: target.branch.clone(),
             edit: Edit::Message {
@@ -160,7 +169,10 @@ impl MessageEdit {
     }
 
     /// The branch that the user chose, else the first one.
-    fn target<'list>(&self, targets: &'list [Target]) -> Option<&'list Target> {
+    fn target<'list>(
+        &self,
+        targets: &'list [Target],
+    ) -> Option<&'list Target> {
         return targets
             .iter()
             .find(|target| return Some(&target.branch) == self.branch.as_ref())
@@ -180,7 +192,10 @@ pub(crate) struct Target {
 }
 
 /// The branches that can get a new message for a commit: a merge after it is in the way.
-pub(crate) fn targets(snap: &RepoSnapshot, commit: Oid) -> Vec<Target> {
+pub(crate) fn targets(
+    snap: &RepoSnapshot,
+    commit: Oid,
+) -> Vec<Target> {
     return snap
         .items
         .iter()
@@ -205,8 +220,8 @@ pub(crate) fn targets(snap: &RepoSnapshot, commit: Oid) -> Vec<Target> {
         .collect();
 }
 
-/// The branch that gets the message, on the left of the buttons. With more than one branch, a click on its name opens the
-/// list of them, and this gives the one that the user chooses.
+/// The branch that gets the message, on the left of the buttons. With more than one branch, a click on its name opens
+/// the list of them, and this gives the one that the user chooses.
 fn branch_choice(
     ui: &mut egui::Ui,
     snap: &RepoSnapshot,
@@ -217,8 +232,7 @@ fn branch_choice(
     let size = egui::vec2(sidebar::DOT_R * 2.0, button::HEIGHT);
     let (dot, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let color = sidebar::dot_color(ui.visuals(), snap, current.tip);
-    ui.painter()
-        .circle_filled(dot.center(), sidebar::DOT_R, color);
+    ui.painter().circle_filled(dot.center(), sidebar::DOT_R, color);
     let name = current.branch.as_str();
     // A long name must not hide the buttons
     if targets.len() < 2 {
@@ -287,15 +301,22 @@ mod tests {
             style.interaction.show_tooltips_only_when_still = false;
             style.interaction.tooltip_delay = 0.0;
         });
-        let (arrow, cancel) = (window.rect(icons::CHOICES), window.rect("Cancel"));
-        assert!(arrow.right() < cancel.left(), "{arrow} {cancel}");
+        let (arrow, cancel) = (
+            window.rect(icons::CHOICES),
+            window.rect("Cancel"),
+        );
+        assert!(
+            arrow.right() < cancel.left(),
+            "{arrow} {cancel}"
+        );
         let is_whole = |shown: &Harness<'_, Tested<MessageEdit, Answer>>| {
             let texts = shown.painted();
-            return texts
-                .iter()
-                .any(|found| return found.text == long && !found.is_cut);
+            return texts.iter().any(|found| return found.text == long && !found.is_cut);
         };
-        assert!(!is_whole(&window), "the line has no space for it");
+        assert!(
+            !is_whole(&window),
+            "the line has no space for it"
+        );
         window.move_to(arrow.center());
         assert!(is_whole(&window), "the tooltip");
     }
@@ -329,9 +350,18 @@ mod tests {
                 old: oid(3),
             };
             let shown = &mut window.state_mut().data;
-            assert_eq!(shown.follow(oid(9)), expected.then_some(follow));
+            assert_eq!(
+                shown.follow(oid(9)),
+                expected.then_some(follow)
+            );
             shown.fail();
-            assert_eq!((shown.follow(oid(9)), shown.text.as_str()), (None, text));
+            assert_eq!(
+                (
+                    shown.follow(oid(9)),
+                    shown.text.as_str()
+                ),
+                (None, text)
+            );
         }
     }
 
@@ -364,11 +394,24 @@ mod tests {
         let of = |id: u8| {
             return targets(&snap, oid(id))
                 .into_iter()
-                .map(|target| return (target.branch, target.depth, target.pushed))
+                .map(|target| {
+                    return (
+                        target.branch,
+                        target.depth,
+                        target.pushed,
+                    );
+                })
                 .collect::<Vec<_>>();
         };
-        assert_eq!(of(3), [(branch_name("shop-cart"), 1, 0)]);
-        assert_eq!(of(2), [(branch_name("shop-cart"), 2, 1)], "a remote has it");
+        assert_eq!(
+            of(3),
+            [(branch_name("shop-cart"), 1, 0)]
+        );
+        assert_eq!(
+            of(2),
+            [(branch_name("shop-cart"), 2, 1)],
+            "a remote has it"
+        );
         assert_eq!(of(5), [], "fix/typo has no worktree");
     }
 
@@ -395,7 +438,10 @@ mod tests {
             tip: oid(6),
         };
         // The field has the focus again
-        assert_eq!(enter(&mut window), [Answer::Save(order)]);
+        assert_eq!(
+            enter(&mut window),
+            [Answer::Save(order)]
+        );
     }
 
     fn window(
@@ -403,8 +449,12 @@ mod tests {
         targets: Vec<Target>,
         old: &'static str,
     ) -> Harness<'static, Tested<MessageEdit, Answer>> {
-        return show(egui::vec2(360.0, 600.0), edit, move |ui, shown| {
-            return shown.show(ui, &snapshot(), &targets, old);
-        });
+        return show(
+            egui::vec2(360.0, 600.0),
+            edit,
+            move |ui, shown| {
+                return shown.show(ui, &snapshot(), &targets, old);
+            },
+        );
     }
 }

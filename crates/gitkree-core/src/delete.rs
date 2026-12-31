@@ -53,7 +53,11 @@ pub struct Unmerged {
 ///
 /// # Errors
 /// When a worktree has the branch, or when the branch moved. Nothing changes then.
-pub fn branch(project: &ProjectPath, branch: &BranchName, confirmed: Oid) -> Result<Oid, Refusal> {
+pub fn branch(
+    project: &ProjectPath,
+    branch: &BranchName,
+    confirmed: Oid,
+) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = deletable(&repo, branch).or_error()?;
     if tip != confirmed {
@@ -72,14 +76,20 @@ pub fn branch(project: &ProjectPath, branch: &BranchName, confirmed: Oid) -> Res
 ///
 /// # Errors
 /// When the deletion is not possible: see [`branch`].
-pub fn plan(project: &ProjectPath, branch: &BranchName) -> Result<Unmerged, Refusal> {
+pub fn plan(
+    project: &ProjectPath,
+    branch: &BranchName,
+) -> Result<Unmerged, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = deletable(&repo, branch).or_error()?;
     return unmerged(&repo, branch, tip).map_err(Refusal::Git);
 }
 
 /// The last commit of a local branch that git can delete.
-fn deletable(repo: &Repository, branch: &BranchName) -> Result<Oid, Refusal> {
+fn deletable(
+    repo: &Repository,
+    branch: &BranchName,
+) -> Result<Oid, Refusal> {
     match checkout::worktree_of(repo, branch) {
         None => {}
         Some(folder) => return Err(Refusal::InWorktree(folder)),
@@ -98,7 +108,11 @@ fn deletable(repo: &Repository, branch: &BranchName) -> Result<Oid, Refusal> {
 }
 
 /// The commits of the branch that the HEAD of the main worktree and the upstream do not have.
-fn unmerged(repo: &Repository, branch: &BranchName, tip: Oid) -> Result<Unmerged, git2::Error> {
+fn unmerged(
+    repo: &Repository,
+    branch: &BranchName,
+    tip: Oid,
+) -> Result<Unmerged, git2::Error> {
     let head = repo.head().or_error()?;
     let main = head.shorthand().unwrap_or("HEAD").to_owned();
     let head_tip = head.peel_to_commit().or_error()?.id();
@@ -161,13 +175,21 @@ mod tests {
             .set_str("branch.feature.remote", "origin")
             .unwrap();
         assert_eq!(
-            plan(&ProjectPath::new(dir.path()), &branch_name("feature"))
-                .unwrap()
-                .count,
+            plan(
+                &ProjectPath::new(dir.path()),
+                &branch_name("feature")
+            )
+            .unwrap()
+            .count,
             0
         );
         assert_eq!(
-            branch(&ProjectPath::new(dir.path()), &branch_name("feature"), root).unwrap(),
+            branch(
+                &ProjectPath::new(dir.path()),
+                &branch_name("feature"),
+                root
+            )
+            .unwrap(),
             root
         );
         assert!(repo.find_reference(FEATURE).is_err());
@@ -181,18 +203,36 @@ mod tests {
     #[test]
     fn a_branch_of_a_worktree_or_the_head_stays() {
         let TestRepository { dir, repo } = repository();
-        let head = plan(&ProjectPath::new(dir.path()), &branch_name("main")).unwrap_err();
-        assert!(matches!(head, Refusal::InWorktree(_)), "{head}");
+        let head = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("main"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(head, Refusal::InWorktree(_)),
+            "{head}"
+        );
         let root = repo.refname_to_id(MAIN).unwrap();
         repo.reference(FEATURE, root, false, "test").unwrap();
         let reference = repo.find_reference(FEATURE).unwrap();
         let mut options = WorktreeAddOptions::new();
         let folder = dir.path().join("linked");
-        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
-            .unwrap();
-        let linked =
-            branch(&ProjectPath::new(dir.path()), &branch_name("feature"), root).unwrap_err();
-        assert!(matches!(linked, Refusal::InWorktree(_)), "{linked}");
+        repo.worktree(
+            "linked",
+            &folder,
+            Some(options.reference(Some(&reference))),
+        )
+        .unwrap();
+        let linked = branch(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            root,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(linked, Refusal::InWorktree(_)),
+            "{linked}"
+        );
         repo.find_reference(FEATURE).unwrap();
     }
 
@@ -200,27 +240,77 @@ mod tests {
     fn a_branch_with_a_squash_merge_loses_nothing() {
         let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let first = commit(&repo, FEATURE, "login", &[text_file("a", "2")], &[root]);
-        let fix = commit(&repo, FEATURE, "fix", &[text_file("a", "3")], &[first]);
-        let squash = commit(&repo, MAIN, "squash", &[text_file("a", "3")], &[root]);
-        let found = plan(&ProjectPath::new(dir.path()), &branch_name("feature")).unwrap();
-        assert_eq!((found.count, found.skipped.len()), (0, 2));
+        let first = commit(
+            &repo,
+            FEATURE,
+            "login",
+            &[text_file("a", "2")],
+            &[root],
+        );
+        let fix = commit(
+            &repo,
+            FEATURE,
+            "fix",
+            &[text_file("a", "3")],
+            &[first],
+        );
+        let squash = commit(
+            &repo,
+            MAIN,
+            "squash",
+            &[text_file("a", "3")],
+            &[root],
+        );
+        let found = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+        )
+        .unwrap();
+        assert_eq!(
+            (found.count, found.skipped.len()),
+            (0, 2)
+        );
         assert_eq!(found.skipped[1].into, squash);
         assert!(found.is_in_main);
-        let new = commit(&repo, FEATURE, "new", &[text_file("a", "4")], &[fix]);
-        let more = plan(&ProjectPath::new(dir.path()), &branch_name("feature")).unwrap();
-        assert_eq!((more.count, more.skipped.len()), (1, 2), "a later commit");
+        let new = commit(
+            &repo,
+            FEATURE,
+            "new",
+            &[text_file("a", "4")],
+            &[fix],
+        );
+        let more = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+        )
+        .unwrap();
+        assert_eq!(
+            (more.count, more.skipped.len()),
+            (1, 2),
+            "a later commit"
+        );
         // Its upstream has the later commit, and main does not
-        repo.remote("origin", "https://example.invalid/shop")
-            .unwrap();
-        repo.reference("refs/remotes/origin/feature", new, false, "test")
-            .unwrap();
+        repo.remote("origin", "https://example.invalid/shop").unwrap();
+        repo.reference(
+            "refs/remotes/origin/feature",
+            new,
+            false,
+            "test",
+        )
+        .unwrap();
         repo.find_branch("feature", BranchType::Local)
             .unwrap()
             .set_upstream(Some("origin/feature"))
             .unwrap();
-        let pushed = plan(&ProjectPath::new(dir.path()), &branch_name("feature")).unwrap();
-        assert_eq!((pushed.count, pushed.skipped.len()), (0, 2));
+        let pushed = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+        )
+        .unwrap();
+        assert_eq!(
+            (pushed.count, pushed.skipped.len()),
+            (0, 2)
+        );
         assert!(!pushed.is_in_main);
     }
 
@@ -228,10 +318,20 @@ mod tests {
     fn a_branch_with_commits_of_its_own_tells_what_it_loses() {
         let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let own = commit(&repo, FEATURE, "own", &[text_file("a", "2")], &[root]);
+        let own = commit(
+            &repo,
+            FEATURE,
+            "own",
+            &[text_file("a", "2")],
+            &[root],
+        );
         repo.set_head(MAIN).unwrap();
         assert_eq!(
-            plan(&ProjectPath::new(dir.path()), &branch_name("feature")).unwrap(),
+            plan(
+                &ProjectPath::new(dir.path()),
+                &branch_name("feature")
+            )
+            .unwrap(),
             Unmerged {
                 count: 1,
                 is_in_main: false,
@@ -240,11 +340,23 @@ mod tests {
                 tip: own
             }
         );
-        let moved =
-            branch(&ProjectPath::new(dir.path()), &branch_name("feature"), root).unwrap_err();
-        assert!(matches!(moved, Refusal::Moved), "{moved}");
+        let moved = branch(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+            root,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(moved, Refusal::Moved),
+            "{moved}"
+        );
         assert_eq!(
-            branch(&ProjectPath::new(dir.path()), &branch_name("feature"), own).unwrap(),
+            branch(
+                &ProjectPath::new(dir.path()),
+                &branch_name("feature"),
+                own
+            )
+            .unwrap(),
             own
         );
         assert!(repo.find_reference(FEATURE).is_err());
@@ -254,14 +366,33 @@ mod tests {
     fn a_missing_file_does_not_prevent_the_deletion() {
         let TestRepository { dir, repo } = repository();
         let root = repo.refname_to_id(MAIN).unwrap();
-        let own = commit(&repo, FEATURE, "login", &[text_file("a", "2")], &[root]);
-        commit(&repo, MAIN, "squash", &[text_file("a", "2")], &[root]);
+        let own = commit(
+            &repo,
+            FEATURE,
+            "login",
+            &[text_file("a", "2")],
+            &[root],
+        );
+        commit(
+            &repo,
+            MAIN,
+            "squash",
+            &[text_file("a", "2")],
+            &[root],
+        );
         let tree = repo.find_commit(own).unwrap().tree_id().to_string();
         let (folder, file) = tree.split_at(2);
         fs::remove_file(dir.path().join(".git/objects").join(folder).join(file)).unwrap();
         drop(repo);
-        let found = plan(&ProjectPath::new(dir.path()), &branch_name("feature")).unwrap();
-        assert_eq!((found.count, found.skipped.len()), (1, 0));
+        let found = plan(
+            &ProjectPath::new(dir.path()),
+            &branch_name("feature"),
+        )
+        .unwrap();
+        assert_eq!(
+            (found.count, found.skipped.len()),
+            (1, 0)
+        );
     }
 
     fn commit(
@@ -277,17 +408,28 @@ mod tests {
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
         let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-        let author = Signature::new("Ann", "ann@example.invalid", &Time::new(1000, 60)).unwrap();
+        let author = Signature::new(
+            "Ann",
+            "ann@example.invalid",
+            &Time::new(1000, 60),
+        )
+        .unwrap();
         let commits: Vec<Commit<'_>> = parents
             .iter()
             .map(|parent| return repo.find_commit(*parent).unwrap())
             .collect();
         let links: Vec<&Commit<'_>> = commits.iter().collect();
         let oid = repo
-            .commit(Some(reference), &author, &author, message, &tree, &links)
+            .commit(
+                Some(reference),
+                &author,
+                &author,
+                message,
+                &tree,
+                &links,
+            )
             .unwrap();
-        repo.checkout_head(Some(CheckoutBuilder::new().force()))
-            .unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
         return oid;
     }
 
@@ -295,7 +437,13 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         repo.set_head(MAIN).unwrap();
-        commit(&repo, MAIN, "root", &[text_file("a", "1")], &[]);
+        commit(
+            &repo,
+            MAIN,
+            "root",
+            &[text_file("a", "1")],
+            &[],
+        );
         return TestRepository { dir, repo };
     }
 }

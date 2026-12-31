@@ -123,7 +123,10 @@ struct ConfigEntry<'text> {
 /// # Errors
 /// When the setting is not valid, or when the new name exists. Nothing changes then.
 /// An error of the disk can stop a write halfway.
-pub fn apply(project: &ProjectPath, change: &Change) -> Result<(), WriteError> {
+pub fn apply(
+    project: &ProjectPath,
+    change: &Change,
+) -> Result<(), WriteError> {
     let repo = git::open_main(project).or_error()?;
     match change {
         Change::Create { at, name } => return create(&repo, name, *at),
@@ -136,7 +139,10 @@ pub fn apply(project: &ProjectPath, change: &Change) -> Result<(), WriteError> {
 }
 
 /// True when a rebase or a bisect of the branch is not finished, in one of the worktrees.
-pub(crate) fn is_in_progress(repo: &Repository, branch: &BranchName) -> bool {
+pub(crate) fn is_in_progress(
+    repo: &Repository,
+    branch: &BranchName,
+) -> bool {
     let full = branch.full();
     let mut folders = linked_folders(repo)
         .into_iter()
@@ -179,11 +185,11 @@ pub(crate) fn read(repo: &Repository) -> Settings {
 }
 
 /// The remote of the upstream of a local branch. None without an upstream.
-pub(crate) fn upstream_remote(repo: &Repository, branch: &BranchName) -> Option<UpstreamRemote> {
-    let name = repo
-        .branch_upstream_remote(branch.full().as_str())
-        .ok()
-        .or_none()?;
+pub(crate) fn upstream_remote(
+    repo: &Repository,
+    branch: &BranchName,
+) -> Option<UpstreamRemote> {
+    let name = repo.branch_upstream_remote(branch.full().as_str()).ok().or_none()?;
     let text = name.as_str().ok().or_none()?;
     if text == LOCAL_REMOTE {
         return Some(UpstreamRemote::Local);
@@ -195,9 +201,15 @@ pub(crate) fn upstream_remote(repo: &Repository, branch: &BranchName) -> Option<
 }
 
 /// Creates a local branch at a commit. A branch with this name stays as it is.
-fn create(repo: &Repository, name: &BranchName, at: Oid) -> Result<(), WriteError> {
+fn create(
+    repo: &Repository,
+    name: &BranchName,
+    at: Oid,
+) -> Result<(), WriteError> {
     if !Branch::name_is_valid(name.as_str()).unwrap_or(false) {
-        return Err(WriteError::InvalidName(name.to_string()));
+        return Err(WriteError::InvalidName(
+            name.to_string(),
+        ));
     }
     let commit = repo.find_commit(at).map_err(WriteError::Git).or_error()?;
     return repo
@@ -240,12 +252,16 @@ fn move_missing_worktrees(
 ) -> Result<(), git2::Error> {
     let old = format!("ref: {}", from.full());
     for folder in linked_folders(repo) {
-        let has_old = fs::read_to_string(folder.as_path().join("HEAD"))
-            .is_ok_and(|head| return head.trim_end() == old);
+        let has_old = fs::read_to_string(folder.as_path().join("HEAD")).is_ok_and(|head| return head.trim_end() == old);
         if has_old {
             let linked = Repository::open(folder.as_path()).or_error()?;
             linked
-                .reference_symbolic("HEAD", to.full().as_str(), true, "rename")
+                .reference_symbolic(
+                    "HEAD",
+                    to.full().as_str(),
+                    true,
+                    "rename",
+                )
                 .or_error()?;
         }
     }
@@ -254,7 +270,11 @@ fn move_missing_worktrees(
 
 /// Moves the config of a branch to its new name. `Branch::rename` of libgit2 also moves the config of
 /// the branches that start with the old name and a dot, such as `v1.2` for `v1`.
-fn move_section(repo: &Repository, from: &BranchName, to: &BranchName) -> Result<(), git2::Error> {
+fn move_section(
+    repo: &Repository,
+    from: &BranchName,
+    to: &BranchName,
+) -> Result<(), git2::Error> {
     let mut config = local_config(repo).or_error()?;
     let old = format!("branch.{from}.");
     let mut values: Vec<BranchVariable> = Vec::new();
@@ -279,17 +299,16 @@ fn move_section(repo: &Repository, from: &BranchName, to: &BranchName) -> Result
     for BranchVariable { name, value } in &values {
         // This pattern adds a value: a variable can have more than one
         config
-            .set_multivar(&format!("branch.{to}.{name}"), "^$", value)
+            .set_multivar(
+                &format!("branch.{to}.{name}"),
+                "^$",
+                value,
+            )
             .or_error()?;
     }
-    let variables: BTreeSet<String> = values
-        .into_iter()
-        .map(|variable| return variable.name)
-        .collect();
+    let variables: BTreeSet<String> = values.into_iter().map(|variable| return variable.name).collect();
     for variable in variables {
-        config
-            .remove_multivar(&format!("{old}{variable}"), ".*")
-            .or_error()?;
+        config.remove_multivar(&format!("{old}{variable}"), ".*").or_error()?;
     }
     return Ok(());
 }
@@ -351,7 +370,11 @@ fn read_config(repo: &Repository) -> Result<Settings, git2::Error> {
 
 /// Renames a local branch, as `git branch -m` does: the worktrees that have it and its upstream
 /// follow.
-fn rename(repo: &Repository, from: &BranchName, to: &BranchName) -> Result<(), WriteError> {
+fn rename(
+    repo: &Repository,
+    from: &BranchName,
+    to: &BranchName,
+) -> Result<(), WriteError> {
     if !Branch::name_is_valid(to.as_str()).unwrap_or(false) {
         return Err(WriteError::InvalidName(to.to_string()));
     }
@@ -368,9 +391,7 @@ fn rename(repo: &Repository, from: &BranchName, to: &BranchName) -> Result<(), W
         )
         .map(drop);
     if renamed.is_err() {
-        restore(repo, from, to, tip)
-            .map_err(WriteError::Git)
-            .or_error()?;
+        restore(repo, from, to, tip).map_err(WriteError::Git).or_error()?;
     }
     renamed.map_err(WriteError::Git).or_error()?;
     move_missing_worktrees(repo, from, to)
@@ -393,7 +414,12 @@ fn restore(
     match tip {
         Some(oid) if !is_there => {
             return repo
-                .reference(from.full().as_str(), oid, false, "branch: restored")
+                .reference(
+                    from.full().as_str(),
+                    oid,
+                    false,
+                    "branch: restored",
+                )
                 .map(drop);
         }
         None | Some(_) => return Ok(()),
@@ -401,13 +427,13 @@ fn restore(
 }
 
 /// Changes the URL of `origin`, or creates this remote.
-fn set_origin(repo: &Repository, url: &RemoteUrl) -> Result<(), WriteError> {
+fn set_origin(
+    repo: &Repository,
+    url: &RemoteUrl,
+) -> Result<(), WriteError> {
     match repo.find_remote(ORIGIN) {
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return repo
-                .remote(ORIGIN, url.as_str())
-                .map(drop)
-                .map_err(WriteError::Git);
+            return repo.remote(ORIGIN, url.as_str()).map(drop).map_err(WriteError::Git);
         }
         Err(error) => return Err(WriteError::Git(error)),
         Ok(_) => {
@@ -440,9 +466,7 @@ fn set_upstream(
         .into_iter()
         .any(|kind| return repo.find_branch(wanted.as_str(), kind).is_ok());
     if exists && wanted.as_str() != name.as_str() {
-        return branch
-            .set_upstream(Some(wanted.as_str()))
-            .map_err(WriteError::Git);
+        return branch.set_upstream(Some(wanted.as_str())).map_err(WriteError::Git);
     }
     let UpstreamName {
         branch: remote_branch,
@@ -471,13 +495,13 @@ fn set_upstream(
 }
 
 /// Writes keys in the config file of the repository.
-fn write_local(repo: &Repository, entries: &[ConfigEntry<'_>]) -> Result<(), WriteError> {
+fn write_local(
+    repo: &Repository,
+    entries: &[ConfigEntry<'_>],
+) -> Result<(), WriteError> {
     let mut config = local_config(repo).map_err(WriteError::Git).or_error()?;
     for ConfigEntry { key, value } in entries {
-        config
-            .set_str(key, value)
-            .map_err(WriteError::Git)
-            .or_error()?;
+        config.set_str(key, value).map_err(WriteError::Git).or_error()?;
     }
     return Ok(());
 }
@@ -499,10 +523,25 @@ mod tests {
         let TestRepository { dir, repo } = repository();
         let folder = repo.path().join("rebase-merge");
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("head-name"), "refs/heads/feature\n").unwrap();
-        let error = apply(&ProjectPath::new(dir.path()), &to_name("feature", "new")).unwrap_err();
-        assert!(matches!(error, WriteError::InProgress(_)), "{error}");
-        apply(&ProjectPath::new(dir.path()), &to_name("main", "trunk")).unwrap();
+        fs::write(
+            folder.join("head-name"),
+            "refs/heads/feature\n",
+        )
+        .unwrap();
+        let error = apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("feature", "new"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, WriteError::InProgress(_)),
+            "{error}"
+        );
+        apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("main", "trunk"),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -529,38 +568,73 @@ mod tests {
             return apply(&ProjectPath::new(dir.path()), &change);
         };
         create("fix/old").unwrap();
-        assert_eq!(repo.refname_to_id("refs/heads/fix/old").unwrap(), root);
+        assert_eq!(
+            repo.refname_to_id("refs/heads/fix/old").unwrap(),
+            root
+        );
         let exists = create("main").unwrap_err();
-        assert!(matches!(exists, WriteError::Git(_)), "{exists}");
-        assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), next);
+        assert!(
+            matches!(exists, WriteError::Git(_)),
+            "{exists}"
+        );
+        assert_eq!(
+            repo.refname_to_id("refs/heads/main").unwrap(),
+            next
+        );
         let invalid = create("-x").unwrap_err();
-        assert!(matches!(invalid, WriteError::InvalidName(_)), "{invalid}");
+        assert!(
+            matches!(invalid, WriteError::InvalidName(_)),
+            "{invalid}"
+        );
         let missing = Change::Create {
             at: Oid::from_bytes(&[7; 20]).unwrap(),
             name: branch_name("lost"),
         };
         let lost = apply(&ProjectPath::new(dir.path()), &missing).unwrap_err();
-        assert!(matches!(lost, WriteError::Git(_)), "{lost}");
+        assert!(
+            matches!(lost, WriteError::Git(_)),
+            "{lost}"
+        );
     }
 
     #[test]
     fn a_name_that_exists_or_is_not_valid_is_refused() {
         let TestRepository { dir, repo } = repository();
         for name in ["-x", "HEAD"] {
-            let error =
-                apply(&ProjectPath::new(dir.path()), &to_name("feature", name)).unwrap_err();
-            assert!(matches!(error, WriteError::InvalidName(_)), "{name}");
+            let error = apply(
+                &ProjectPath::new(dir.path()),
+                &to_name("feature", name),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, WriteError::InvalidName(_)),
+                "{name}"
+            );
         }
-        let error = apply(&ProjectPath::new(dir.path()), &to_name("feature", "main")).unwrap_err();
-        assert!(matches!(error, WriteError::Git(_)), "{error}");
+        let error = apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("feature", "main"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, WriteError::Git(_)),
+            "{error}"
+        );
         repo.find_branch("feature", BranchType::Local).unwrap();
     }
 
     #[test]
     fn a_rename_goes_to_a_folder_with_the_old_name_and_back() {
         let TestRepository { dir, repo } = repository();
-        for (from, to) in [("feature", "feature/x"), ("feature/x", "feature")] {
-            apply(&ProjectPath::new(dir.path()), &to_name(from, to)).unwrap();
+        for (from, to) in [
+            ("feature", "feature/x"),
+            ("feature/x", "feature"),
+        ] {
+            apply(
+                &ProjectPath::new(dir.path()),
+                &to_name(from, to),
+            )
+            .unwrap();
             repo.find_branch(to, BranchType::Local).unwrap();
         }
     }
@@ -587,10 +661,25 @@ mod tests {
         for value in ["one", "two"] {
             config.set_multivar("branch.v1.note", "^$", value).unwrap();
         }
-        apply(&ProjectPath::new(dir.path()), &to_name("v1", "old")).unwrap();
-        let expected = [("old", "origin/v1"), ("v1.2", "origin/v1.2")]
-            .map(|(branch, upstream)| return (branch_name(branch), Upstream::new(upstream)));
-        assert_eq!(read(&repo).upstreams, HashMap::from(expected));
+        apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("v1", "old"),
+        )
+        .unwrap();
+        let expected = [
+            ("old", "origin/v1"),
+            ("v1.2", "origin/v1.2"),
+        ]
+        .map(|(branch, upstream)| {
+            return (
+                branch_name(branch),
+                Upstream::new(upstream),
+            );
+        });
+        assert_eq!(
+            read(&repo).upstreams,
+            HashMap::from(expected)
+        );
         let mut notes = Vec::new();
         config
             .multivar("branch.old.note", None)
@@ -619,9 +708,17 @@ mod tests {
         let folder = dir.path().join("linked");
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = git2::WorktreeAddOptions::new();
-        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
-            .unwrap();
-        apply(&ProjectPath::new(dir.path()), &to_name("main", "trunk")).unwrap();
+        repo.worktree(
+            "linked",
+            &folder,
+            Some(options.reference(Some(&reference))),
+        )
+        .unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("main", "trunk"),
+        )
+        .unwrap();
         apply(
             &ProjectPath::new(dir.path()),
             &to_name("feature", "feat/new"),
@@ -630,9 +727,20 @@ mod tests {
         assert_eq!(head(&repo), "refs/heads/trunk");
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/feat/new");
-        let expected = [("trunk", "origin/main"), ("feat/new", "origin/feature")]
-            .map(|(branch, upstream)| return (branch_name(branch), Upstream::new(upstream)));
-        assert_eq!(read(&repo).upstreams, HashMap::from(expected));
+        let expected = [
+            ("trunk", "origin/main"),
+            ("feat/new", "origin/feature"),
+        ]
+        .map(|(branch, upstream)| {
+            return (
+                branch_name(branch),
+                Upstream::new(upstream),
+            );
+        });
+        assert_eq!(
+            read(&repo).upstreams,
+            HashMap::from(expected)
+        );
     }
 
     #[test]
@@ -641,10 +749,18 @@ mod tests {
         let [folder, hidden] = ["linked", "hidden"].map(|name| return dir.path().join(name));
         let reference = repo.find_reference("refs/heads/feature").unwrap();
         let mut options = git2::WorktreeAddOptions::new();
-        repo.worktree("linked", &folder, Some(options.reference(Some(&reference))))
-            .unwrap();
+        repo.worktree(
+            "linked",
+            &folder,
+            Some(options.reference(Some(&reference))),
+        )
+        .unwrap();
         fs::rename(&folder, &hidden).unwrap();
-        apply(&ProjectPath::new(dir.path()), &to_name("feature", "new")).unwrap();
+        apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("feature", "new"),
+        )
+        .unwrap();
         fs::rename(&hidden, &folder).unwrap();
         let linked = Repository::open(&folder).unwrap();
         assert_eq!(head(&linked), "refs/heads/new");
@@ -659,9 +775,19 @@ mod tests {
         fs::create_dir_all(&logs).unwrap();
         fs::write(logs.join("y"), "a log that is left").unwrap();
         let tip = repo.refname_to_id("refs/heads/feature").unwrap();
-        let error = apply(&ProjectPath::new(dir.path()), &to_name("feature", "old")).unwrap_err();
-        assert!(matches!(error, WriteError::Git(_)), "{error}");
-        assert_eq!(repo.refname_to_id("refs/heads/feature").unwrap(), tip);
+        let error = apply(
+            &ProjectPath::new(dir.path()),
+            &to_name("feature", "old"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, WriteError::Git(_)),
+            "{error}"
+        );
+        assert_eq!(
+            repo.refname_to_id("refs/heads/feature").unwrap(),
+            tip
+        );
     }
 
     #[test]
@@ -669,7 +795,10 @@ mod tests {
         let TestRepository { dir, repo } = repository();
         let missing = to_upstream("feature", Some("origin/feat/x"));
         let error = apply(&ProjectPath::new(dir.path()), &missing).unwrap_err();
-        assert!(matches!(error, WriteError::UnknownRemote(_)), "{error}");
+        assert!(
+            matches!(error, WriteError::UnknownRemote(_)),
+            "{error}"
+        );
         apply(
             &ProjectPath::new(dir.path()),
             &Change::Origin(RemoteUrl::new(URL).unwrap()),
@@ -679,14 +808,24 @@ mod tests {
         let config = repo.config().unwrap();
         let value = |key: &str| return config.get_string(key).unwrap();
         assert_eq!(value("branch.feature.remote"), "origin");
-        assert_eq!(value("branch.feature.merge"), "refs/heads/feat/x");
+        assert_eq!(
+            value("branch.feature.merge"),
+            "refs/heads/feat/x"
+        );
         for _ in 0..2_u8 {
-            apply(&ProjectPath::new(dir.path()), &to_upstream("feature", None)).unwrap();
+            apply(
+                &ProjectPath::new(dir.path()),
+                &to_upstream("feature", None),
+            )
+            .unwrap();
             assert_eq!(read(&repo).upstreams, HashMap::new());
         }
         let own = to_upstream("feature", Some("feature"));
         let itself = apply(&ProjectPath::new(dir.path()), &own).unwrap_err();
-        assert!(matches!(itself, WriteError::UnknownRemote(_)), "{itself}");
+        assert!(
+            matches!(itself, WriteError::UnknownRemote(_)),
+            "{itself}"
+        );
     }
 
     #[test]
@@ -698,8 +837,13 @@ mod tests {
         )
         .unwrap();
         let tip = repo.head().unwrap().target().unwrap();
-        repo.reference("refs/remotes/origin/feature", tip, false, "test")
-            .unwrap();
+        repo.reference(
+            "refs/remotes/origin/feature",
+            tip,
+            false,
+            "test",
+        )
+        .unwrap();
         for upstream in ["origin/feature", "main"] {
             apply(
                 &ProjectPath::new(dir.path()),
@@ -719,9 +863,15 @@ mod tests {
     fn origin_is_created_then_changed() {
         let TestRepository { dir, repo } = repository();
         assert_eq!(read(&repo).origin, None);
-        repo.remote("team/shop", "https://example.invalid/shop.git")
-            .unwrap();
-        assert_eq!(read(&repo).remotes, [remote_name("team/shop")]);
+        repo.remote(
+            "team/shop",
+            "https://example.invalid/shop.git",
+        )
+        .unwrap();
+        assert_eq!(
+            read(&repo).remotes,
+            [remote_name("team/shop")]
+        );
         for url in [URL, "https://example.invalid/new.git"] {
             apply(
                 &ProjectPath::new(dir.path()),
@@ -731,7 +881,11 @@ mod tests {
             assert_eq!(read(&repo).origin.as_deref(), Some(url));
         }
         let remote = repo.find_remote(ORIGIN).unwrap();
-        assert_eq!(remote.refspecs().count(), 1, "git fetch needs it");
+        assert_eq!(
+            remote.refspecs().count(),
+            1,
+            "git fetch needs it"
+        );
     }
 
     /// A repository with a commit, on `main`, and a branch `feature`.
@@ -745,22 +899,39 @@ mod tests {
                 .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
                 .unwrap();
             let oid = repo
-                .commit(Some("HEAD"), &person, &person, "root", &tree, &[])
+                .commit(
+                    Some("HEAD"),
+                    &person,
+                    &person,
+                    "root",
+                    &tree,
+                    &[],
+                )
                 .unwrap();
-            repo.branch("feature", &repo.find_commit(oid).unwrap(), false)
-                .unwrap();
+            repo.branch(
+                "feature",
+                &repo.find_commit(oid).unwrap(),
+                false,
+            )
+            .unwrap();
         }
         return TestRepository { dir, repo };
     }
 
-    fn to_name(from: &str, to: &str) -> Change {
+    fn to_name(
+        from: &str,
+        to: &str,
+    ) -> Change {
         return Change::Rename {
             from: branch_name(from),
             to: branch_name(to),
         };
     }
 
-    fn to_upstream(branch: &str, upstream: Option<&str>) -> Change {
+    fn to_upstream(
+        branch: &str,
+        upstream: Option<&str>,
+    ) -> Change {
         return Change::Upstream {
             branch: branch_name(branch),
             upstream: upstream.map(Upstream::new),

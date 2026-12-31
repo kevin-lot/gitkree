@@ -29,7 +29,10 @@ pub(crate) struct DeleteDialog {
 }
 
 impl DeleteDialog {
-    pub(crate) fn new(project: &ProjectPath, branch: BranchName) -> Self {
+    pub(crate) fn new(
+        project: &ProjectPath,
+        branch: BranchName,
+    ) -> Self {
         return Self {
             branch,
             plan: Planned::new(),
@@ -52,10 +55,12 @@ impl DeleteDialog {
 
 impl Content for DeleteDialog {
     fn ask(&mut self) -> Option<Request> {
-        return self
-            .plan
-            .starts()
-            .then(|| return Request::PlanDelete(self.project.clone(), self.branch.clone()));
+        return self.plan.starts().then(|| {
+            return Request::PlanDelete(
+                self.project.clone(),
+                self.branch.clone(),
+            );
+        });
     }
 
     fn layout(&self) -> Layout {
@@ -67,12 +72,18 @@ impl Content for DeleteDialog {
         };
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Body {
-        self.plan
-            .show(ui, "Reading the commits…", |inside, unmerged| {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Body {
+        self.plan.show(
+            ui,
+            "Reading the commits…",
+            |inside, unmerged| {
                 inside.label(loss_text(unmerged));
                 inside.label(RichText::new(undo_text(&self.branch, unmerged.tip)).weak());
-            });
+            },
+        );
         let answer = self.plan.ready().map(|unmerged| {
             return Answer::Run(Request::DeleteBranch(
                 self.project.clone(),
@@ -98,9 +109,7 @@ fn loss_text(unmerged: &Unmerged) -> String {
     );
     match (unmerged.count, unmerged.skipped.len()) {
         (0, 0) => {
-            return format!(
-                "No commit is lost: all of them are in {main} or in the upstream of the branch."
-            );
+            return format!("No commit is lost: all of them are in {main} or in the upstream of the branch.");
         }
         (0, _) if unmerged.is_in_main => {
             return format!("No change is lost: {main} has the ones of the branch, in {places}.");
@@ -123,11 +132,12 @@ fn loss_text(unmerged: &Unmerged) -> String {
 }
 
 /// How the user brings the branch back.
-fn undo_text(branch: &BranchName, tip: Oid) -> String {
+fn undo_text(
+    branch: &BranchName,
+    tip: Oid,
+) -> String {
     let id = git::short_id(tip);
-    return format!(
-        "The notification gives its last commit, {id}: git branch {branch} {id} brings it back."
-    );
+    return format!("The notification gives its last commit, {id}: git branch {branch} {id} brings it back.");
 }
 
 #[cfg(test)]
@@ -147,34 +157,60 @@ mod tests {
     fn enter_confirms_only_a_plan_that_a_frame_showed() {
         let tip = Oid::from_bytes(&[1; 20]).unwrap();
         let project = &ProjectPath::new("/project");
-        let opened = Window::new(DeleteDialog::new(project, branch_name("feature")));
-        let mut window = show(WINDOW, opened, |ui, dialog| return dialog.show(ui.ctx()));
+        let opened = Window::new(DeleteDialog::new(
+            project,
+            branch_name("feature"),
+        ));
+        let mut window = show(WINDOW, opened, |ui, dialog| {
+            return dialog.show(ui.ctx());
+        });
         let enter = |shown: &mut Harness<'_, Tested<Window<DeleteDialog>, Answer>>| {
             shown.key_down(Key::Enter);
             shown.step();
             return shown.state_mut().answers();
         };
         let asked = Request::PlanDelete(project.clone(), branch_name("feature"));
-        assert_eq!(window.state_mut().answers(), [Answer::Ask(asked)]);
-        assert_eq!(enter(&mut window), [], "one request only, and no plan");
-        let (feature, other) = (branch_name("feature"), branch_name("other"));
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::Ask(asked)]
+        );
+        assert_eq!(
+            enter(&mut window),
+            [],
+            "one request only, and no plan"
+        );
+        let (feature, other) = (
+            branch_name("feature"),
+            branch_name("other"),
+        );
         for (branch, plan, reason) in [
-            (&other, Ok(unmerged()), "the plan of an other branch"),
-            (&feature, Err(Refusal::Head), "a refusal"),
+            (
+                &other,
+                Ok(unmerged()),
+                "the plan of an other branch",
+            ),
+            (
+                &feature,
+                Err(Refusal::Head),
+                "a refusal",
+            ),
         ] {
-            window
-                .state_mut()
-                .data
-                .content_mut()
-                .receive(project, branch, plan);
+            window.state_mut().data.content_mut().receive(project, branch, plan);
             assert_eq!(enter(&mut window), [], "{reason}");
             assert_eq!(enter(&mut window), [], "{reason}");
         }
         let dialog = window.state_mut().data.content_mut();
         dialog.receive(project, &feature, Ok(unmerged()));
-        assert_eq!(enter(&mut window), [], "the first frame with the plan");
+        assert_eq!(
+            enter(&mut window),
+            [],
+            "the first frame with the plan"
+        );
         let deleted = Request::DeleteBranch(project.clone(), feature, tip);
-        assert_eq!(enter(&mut window), [Answer::Run(deleted)]);
+        assert_eq!(
+            enter(&mut window),
+            [Answer::Run(deleted)]
+        );
     }
 
     #[test]

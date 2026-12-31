@@ -36,7 +36,10 @@ impl NameField {
         self.selects_all = true;
     }
 
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> egui::Response {
         return self.show_with(ui, |edit| return edit);
     }
 
@@ -80,7 +83,10 @@ impl NameField {
         return self.text.trim();
     }
 
-    fn select_all(&self, field: &egui::Response) {
+    fn select_all(
+        &self,
+        field: &egui::Response,
+    ) {
         let end = self.text.chars().count();
         let mut state = TextEditState::load(&field.ctx, field.id).unwrap_or_default();
         let all = CCursorRange::two(CCursor::new(0), CCursor::new(end));
@@ -99,15 +105,27 @@ mod tests {
 
     #[test]
     fn the_text_is_in_the_middle_of_the_field() {
-        for font in [egui::TextStyle::Body, egui::TextStyle::Monospace] {
+        for font in [
+            egui::TextStyle::Body,
+            egui::TextStyle::Monospace,
+        ] {
             let field = NameField::new("feat/cart".to_owned());
-            let window = paint(WINDOW, (field, egui::Rect::NOTHING), |ui, (shown, rect)| {
-                let response = shown.show_with(ui, |edit| return edit.font(font.clone()));
-                *rect = response.accessible_name("Name").rect;
-            });
+            let window = paint(
+                WINDOW,
+                (field, egui::Rect::NOTHING),
+                |ui, (shown, rect)| {
+                    let response = shown.show_with(ui, |edit| {
+                        return edit.font(font.clone());
+                    });
+                    *rect = response.accessible_name("Name").rect;
+                },
+            );
             let text = window.rect("feat/cart").center().y;
             let middle = window.state().data.1.center().y;
-            assert!((text - middle).abs() <= 1.0, "{font:?} {text} {middle}");
+            assert!(
+                (text - middle).abs() <= 1.0,
+                "{font:?} {text} {middle}"
+            );
         }
     }
 }

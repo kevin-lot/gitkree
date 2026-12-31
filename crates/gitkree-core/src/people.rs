@@ -40,7 +40,10 @@ pub(crate) struct SplitBody {
 
 /// Takes the co-authors out of the body of a message. libgit2 finds the trailers: before a `---` line,
 /// and with their continuation lines.
-pub(crate) fn split_co_authors(message: &str, body: &str) -> SplitBody {
+pub(crate) fn split_co_authors(
+    message: &str,
+    body: &str,
+) -> SplitBody {
     let trailers = match git2::message_trailers_bytes(message) {
         Err(_) => {
             return SplitBody {
@@ -74,7 +77,10 @@ fn is_co_author(line: &str) -> bool {
 }
 
 /// The body without its last `count` lines of co-authors, and their continuation lines.
-fn without_trailers(body: &str, count: usize) -> String {
+fn without_trailers(
+    body: &str,
+    count: usize,
+) -> String {
     if count == 0 {
         return body.to_owned();
     }
@@ -94,23 +100,14 @@ fn without_trailers(body: &str, count: usize) -> String {
             .skip(start.saturating_add(1))
             .take_while(|line| return line.starts_with([' ', '\t']) && !line.trim().is_empty())
             .count();
-        for removed in is_removed
-            .iter_mut()
-            .skip(start)
-            .take(continuation.saturating_add(1))
-        {
+        for removed in is_removed.iter_mut().skip(start).take(continuation.saturating_add(1)) {
             *removed = true;
         }
     }
     let mut kept: Vec<&str> = Vec::new();
-    for (line, _) in lines
-        .into_iter()
-        .zip(is_removed)
-        .filter(|(_, removed)| return !removed)
-    {
+    for (line, _) in lines.into_iter().zip(is_removed).filter(|(_, removed)| return !removed) {
         // A removed paragraph leaves one blank line
-        let is_double_blank =
-            line.trim().is_empty() && kept.last().is_none_or(|last| return last.trim().is_empty());
+        let is_double_blank = line.trim().is_empty() && kept.last().is_none_or(|last| return last.trim().is_empty());
         if !is_double_blank {
             kept.push(line);
         }
@@ -140,11 +137,17 @@ mod tests {
         let split = split_co_authors(message, "");
         assert_eq!(
             split.co_authors,
-            [person("Ann Lee", "ann@e.com"), person("Zoé", "")]
+            [
+                person("Ann Lee", "ann@e.com"),
+                person("Zoé", "")
+            ]
         );
     }
 
-    fn person(name: &str, email: &str) -> Person {
+    fn person(
+        name: &str,
+        email: &str,
+    ) -> Person {
         return Person {
             email: email.to_owned(),
             name: name.to_owned(),
@@ -174,7 +177,11 @@ mod tests {
                 "Co-authored-by: in the text\n\nReviewed-by: Bob",
                 "the other trailers stay",
             ),
-            ("Co-Authored-By: Ann <a@e.com>", "", "only the trailers"),
+            (
+                "Co-Authored-By: Ann <a@e.com>",
+                "",
+                "only the trailers",
+            ),
         ];
         for (body, expected, case) in cases {
             let SplitBody {

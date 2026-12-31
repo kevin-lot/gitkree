@@ -27,15 +27,16 @@ impl GitFolder {
 }
 
 impl Display for GitFolder {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.display().fmt(f);
     }
 }
 
 /// The folder of a project: the root of its main worktree, as a scan or git gives it.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, serde::Serialize,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(transparent)]
 pub struct ProjectPath(PathBuf);
 
@@ -60,7 +61,10 @@ impl ProjectPath {
 }
 
 impl Display for ProjectPath {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.display().fmt(f);
     }
 }
@@ -84,7 +88,10 @@ impl RepoFilePath {
 }
 
 impl Display for RepoFilePath {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.display().fmt(f);
     }
 }
@@ -102,18 +109,21 @@ impl ScannedFolder {
 
     /// True for a project that is directly in the folder. Without a main worktree, the root of a project is its `.git`.
     #[must_use]
-    pub fn has(&self, project: &ProjectPath) -> bool {
+    pub fn has(
+        &self,
+        project: &ProjectPath,
+    ) -> bool {
         let root = project.as_path();
-        let folder = root
-            .parent()
-            .filter(|_| return root.ends_with(".git"))
-            .unwrap_or(root);
+        let folder = root.parent().filter(|_| return root.ends_with(".git")).unwrap_or(root);
         return folder.parent() == Some(&self.0);
     }
 
     /// The path to show: `~` takes the place of the home folder.
     #[must_use]
-    pub fn name(&self, home: Option<&Path>) -> String {
+    pub fn name(
+        &self,
+        home: Option<&Path>,
+    ) -> String {
         match home.and_then(|start| return self.0.strip_prefix(start).ok()) {
             None => return self.to_string(),
             Some(rest) if rest.as_os_str().is_empty() => return "~".to_owned(),
@@ -130,7 +140,10 @@ impl ScannedFolder {
 }
 
 impl Display for ScannedFolder {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.display().fmt(f);
     }
 }
@@ -154,7 +167,10 @@ impl WorktreePath {
 }
 
 impl Display for WorktreePath {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut Formatter<'_>,
+    ) -> fmt::Result {
         return self.0.display().fmt(f);
     }
 }
@@ -178,7 +194,10 @@ mod tests {
             ("/home/anna/dev", home, "/home/anna/dev"),
             ("/home/ann/dev", None, "/home/ann/dev"),
         ] {
-            assert_eq!(ScannedFolder::new(folder).name(start), name);
+            assert_eq!(
+                ScannedFolder::new(folder).name(start),
+                name
+            );
         }
     }
 }

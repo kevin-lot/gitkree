@@ -32,11 +32,7 @@ pub enum Edit {
     /// Adds a commit that does the opposite of a commit.
     Revert { commit: Oid, text: String },
     /// Makes one commit of the commits from `oldest` to `newest`.
-    Squash {
-        newest: Oid,
-        oldest: Oid,
-        text: String,
-    },
+    Squash { newest: Oid, oldest: Oid, text: String },
 }
 
 /// Why a change is refused.
@@ -96,14 +92,19 @@ struct Written {
 /// # Errors
 /// When a commit has a conflict, or when the branch moved after the order. Nothing changes then.
 /// An error of the disk can stop the write of the files halfway.
-pub fn apply(project: &ProjectPath, order: &Order) -> Result<Oid, Refusal> {
+pub fn apply(
+    project: &ProjectPath,
+    order: &Order,
+) -> Result<Oid, Refusal> {
     let repo = git::open_main(project).or_error()?;
     let tip = repo
         .refname_to_id(order.branch.full().as_str())
         .map_err(Refusal::Git)
         .or_error()?;
     if tip != order.tip {
-        return Err(Refusal::Move(branch_move::Refusal::Moved));
+        return Err(Refusal::Move(
+            branch_move::Refusal::Moved,
+        ));
     }
     rebase::check_branch(&repo, &order.branch, tip).or_error()?;
     let Written { message, new_tip } = write(&repo, order).or_error()?;
@@ -140,12 +141,12 @@ fn combine<'repo>(
 }
 
 /// The commits from `oldest` to `tip`. Each one must have one parent.
-fn line(repo: &Repository, tip: Oid, oldest: Oid) -> Result<Line<'_>, Refusal> {
-    let is_in = tip == oldest
-        || repo
-            .graph_descendant_of(tip, oldest)
-            .map_err(Refusal::Git)
-            .or_error()?;
+fn line(
+    repo: &Repository,
+    tip: Oid,
+    oldest: Oid,
+) -> Result<Line<'_>, Refusal> {
+    let is_in = tip == oldest || repo.graph_descendant_of(tip, oldest).map_err(Refusal::Git).or_error()?;
     if !is_in {
         return Err(Refusal::NotInBranch);
     }
@@ -162,10 +163,7 @@ fn line(repo: &Repository, tip: Oid, oldest: Oid) -> Result<Line<'_>, Refusal> {
         commits.push(next);
         if is_end {
             commits.reverse();
-            return Ok(Line {
-                base: parent,
-                commits,
-            });
+            return Ok(Line { base: parent, commits });
         }
         next = parent;
     }
@@ -173,9 +171,7 @@ fn line(repo: &Repository, tip: Oid, oldest: Oid) -> Result<Line<'_>, Refusal> {
 
 /// The message as git writes it: without the spaces at the ends of its lines.
 fn pretty(text: &str) -> Result<String, Refusal> {
-    let message = message_prettify(text, None)
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let message = message_prettify(text, None).map_err(Refusal::Git).or_error()?;
     if message.is_empty() {
         return Err(Refusal::NoMessage);
     }
@@ -203,18 +199,19 @@ fn replay(
 }
 
 /// Writes the commit that does the opposite of `commit` after `tip`.
-fn revert(repo: &Repository, tip: Oid, commit: Oid, text: &str) -> Result<Oid, Refusal> {
+fn revert(
+    repo: &Repository,
+    tip: Oid,
+    commit: Oid,
+    text: &str,
+) -> Result<Oid, Refusal> {
     let message = pretty(text).or_error()?;
     let last = repo.find_commit(tip).map_err(Refusal::Git).or_error()?;
     let reverted = repo.find_commit(commit).map_err(Refusal::Git).or_error()?;
     if reverted.parent_count() > 1 {
         return Err(Refusal::Rebase(RebaseRefusal::Merges));
     }
-    let is_in = tip == commit
-        || repo
-            .graph_descendant_of(tip, commit)
-            .map_err(Refusal::Git)
-            .or_error()?;
+    let is_in = tip == commit || repo.graph_descendant_of(tip, commit).map_err(Refusal::Git).or_error()?;
     if !is_in {
         return Err(Refusal::NotInBranch);
     }
@@ -258,13 +255,23 @@ fn squash(
         (Some(first), Some(last)) => (first, last),
     };
     let committer = repo.signature().map_err(Refusal::Git).or_error()?;
-    let combined = combine(repo, [first, last, &base], &committer, &message).or_error()?;
+    let combined = combine(
+        repo,
+        [first, last, &base],
+        &committer,
+        &message,
+    )
+    .or_error()?;
     let rest: Vec<&Commit<'_>> = commits.iter().skip(end.saturating_add(1)).collect();
     return replay(repo, combined, &rest, &committer);
 }
 
 /// Exchanges a commit and its child, then writes the next ones again.
-fn swap(repo: &Repository, tip: Oid, older: Oid) -> Result<Oid, Refusal> {
+fn swap(
+    repo: &Repository,
+    tip: Oid,
+    older: Oid,
+) -> Result<Oid, Refusal> {
     let Line { base, commits } = line(repo, tip, older).or_error()?;
     let mut replayed: Vec<&Commit<'_>> = commits.iter().collect();
     if replayed.len() < 2 {
@@ -273,9 +280,7 @@ fn swap(repo: &Repository, tip: Oid, older: Oid) -> Result<Oid, Refusal> {
     replayed.swap(0, 1);
     let committer = repo.signature().map_err(Refusal::Git).or_error()?;
     let new_tip = replay(repo, base, &replayed, &committer).or_error()?;
-    let [old_tree, new_tree] = trees(repo, [tip, new_tip])
-        .map_err(Refusal::Git)
-        .or_error()?;
+    let [old_tree, new_tree] = trees(repo, [tip, new_tip]).map_err(Refusal::Git).or_error()?;
     if old_tree != new_tree {
         return Err(Refusal::SameLines);
     }
@@ -283,7 +288,10 @@ fn swap(repo: &Repository, tip: Oid, older: Oid) -> Result<Oid, Refusal> {
 }
 
 /// The trees of two commits.
-fn trees(repo: &Repository, [old, new]: [Oid; 2]) -> Result<[Oid; 2], git2::Error> {
+fn trees(
+    repo: &Repository,
+    [old, new]: [Oid; 2],
+) -> Result<[Oid; 2], git2::Error> {
     return Ok([
         repo.find_commit(old).or_error()?.tree_id(),
         repo.find_commit(new).or_error()?.tree_id(),
@@ -291,7 +299,10 @@ fn trees(repo: &Repository, [old, new]: [Oid; 2]) -> Result<[Oid; 2], git2::Erro
 }
 
 /// Writes the new commits in memory.
-fn write(repo: &Repository, order: &Order) -> Result<Written, Refusal> {
+fn write(
+    repo: &Repository,
+    order: &Order,
+) -> Result<Written, Refusal> {
     let tip = order.tip;
     match &order.edit {
         Edit::Message { commit, text } => {
@@ -303,10 +314,7 @@ fn write(repo: &Repository, order: &Order) -> Result<Written, Refusal> {
         }
         Edit::MoveDown(commit) => {
             let moved = repo.find_commit(*commit).map_err(Refusal::Git).or_error()?;
-            let parent = moved
-                .parent_id(0)
-                .map_err(|_none| return Refusal::Root)
-                .or_error()?;
+            let parent = moved.parent_id(0).map_err(|_none| return Refusal::Root).or_error()?;
             // A merge has more than one parent: `line` refuses it
             let new_tip = swap(repo, tip, parent).or_error()?;
             return Ok(Written {
@@ -328,14 +336,13 @@ fn write(repo: &Repository, order: &Order) -> Result<Written, Refusal> {
                 new_tip,
             });
         }
-        Edit::Squash {
-            newest,
-            oldest,
-            text,
-        } => {
+        Edit::Squash { newest, oldest, text } => {
             let new_tip = squash(repo, tip, [*oldest, *newest], text).or_error()?;
             return Ok(Written {
-                message: format!("squash: up to {}", git::short_id(*newest)),
+                message: format!(
+                    "squash: up to {}",
+                    git::short_id(*newest)
+                ),
                 new_tip,
             });
         }
@@ -375,19 +382,34 @@ mod tests {
             repo,
         } = history();
         for (edit, expected) in [
-            (Edit::MoveUp(one), ["three", "one", "two", "root"]),
-            (Edit::MoveDown(two), ["three", "one", "two", "root"]),
-            (Edit::MoveDown(three), ["two", "three", "one", "root"]),
+            (
+                Edit::MoveUp(one),
+                ["three", "one", "two", "root"],
+            ),
+            (
+                Edit::MoveDown(two),
+                ["three", "one", "two", "root"],
+            ),
+            (
+                Edit::MoveDown(three),
+                ["two", "three", "one", "root"],
+            ),
         ] {
             let new_tip = run(&dir, three, edit).unwrap();
             assert_eq!(messages(&repo), expected);
-            assert_eq!(fs::read_to_string(dir.path().join("c")).unwrap(), "3");
+            assert_eq!(
+                fs::read_to_string(dir.path().join("c")).unwrap(),
+                "3"
+            );
             assert_eq!(repo.statuses(None).unwrap().len(), 0);
             let author = repo.find_commit(new_tip).unwrap();
             assert_eq!(author.author().name().unwrap(), "Ann");
             put_back(&dir, [new_tip, three]);
         }
-        assert_eq!(messages(&repo), ["three", "two", "one", "root"]);
+        assert_eq!(
+            messages(&repo),
+            ["three", "two", "one", "root"]
+        );
     }
 
     #[test]
@@ -398,8 +420,16 @@ mod tests {
             repo,
         } = history();
         let text = "better  \n\nwhy\n\n".to_owned();
-        run(&dir, three, Edit::Message { commit: two, text }).unwrap();
-        assert_eq!(messages(&repo), ["three", "better\n\nwhy", "one", "root"]);
+        run(
+            &dir,
+            three,
+            Edit::Message { commit: two, text },
+        )
+        .unwrap();
+        assert_eq!(
+            messages(&repo),
+            ["three", "better\n\nwhy", "one", "root"]
+        );
     }
 
     #[test]
@@ -421,11 +451,12 @@ mod tests {
             oldest: one,
             text: "all".to_owned(),
         };
-        let mut next = repo
-            .find_commit(run(&dir, reverted, squash).unwrap())
-            .unwrap();
+        let mut next = repo.find_commit(run(&dir, reverted, squash).unwrap()).unwrap();
         for message in ["Revert \"three\"", "three", "all"] {
-            assert_eq!(next.message().unwrap().trim_end(), message);
+            assert_eq!(
+                next.message().unwrap().trim_end(),
+                message
+            );
             assert!(is_signed(&repo, next.id()), "{message}");
             next = next.parent(0).unwrap();
         }
@@ -451,11 +482,20 @@ mod tests {
         let new_tip = run(&dir, three, order()).unwrap();
         assert_eq!(
             messages(&repo),
-            ["Revert \"two\"", "three", "two", "one", "root"]
+            [
+                "Revert \"two\"",
+                "three",
+                "two",
+                "one",
+                "root"
+            ]
         );
         assert!(!dir.path().join("b").exists());
         let again = run(&dir, new_tip, order()).unwrap_err();
-        assert!(matches!(again, Refusal::NothingToRevert), "{again}");
+        assert!(
+            matches!(again, Refusal::NothingToRevert),
+            "{again}"
+        );
     }
 
     #[test]
@@ -470,7 +510,12 @@ mod tests {
             text_file(".gitattributes", "*.bin filter=demo"),
         ];
         let filtered = commit(&repo, "filter", &with, &[three]);
-        let removed = commit(&repo, "no filter", &[text_file("a", "1")], &[filtered]);
+        let removed = commit(
+            &repo,
+            "no filter",
+            &[text_file("a", "1")],
+            &[filtered],
+        );
         let mut config = repo.config().unwrap();
         config.set_str("filter.demo.smudge", "cat").unwrap();
         let edit = Edit::Revert {
@@ -479,10 +524,16 @@ mod tests {
         };
         let refused = run(&dir, removed, edit).unwrap_err();
         assert!(
-            matches!(refused, Refusal::Rebase(RebaseRefusal::Unsupported(_))),
+            matches!(
+                refused,
+                Refusal::Rebase(RebaseRefusal::Unsupported(_))
+            ),
             "{refused}"
         );
-        assert_eq!(repo.refname_to_id(MAIN).unwrap(), removed);
+        assert_eq!(
+            repo.refname_to_id(MAIN).unwrap(),
+            removed
+        );
     }
 
     #[test]
@@ -500,11 +551,17 @@ mod tests {
             };
         };
         let new_tip = run(&dir, three, squash(two, one)).unwrap();
-        assert_eq!(messages(&repo), ["three", "all", "root"]);
+        assert_eq!(
+            messages(&repo),
+            ["three", "all", "root"]
+        );
         put_back(&dir, [new_tip, three]);
         run(&dir, three, squash(three, one)).unwrap();
         assert_eq!(messages(&repo), ["all", "root"]);
-        assert_eq!(fs::read_to_string(dir.path().join("b")).unwrap(), "2");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b")).unwrap(),
+            "2"
+        );
     }
 
     #[test]
@@ -516,8 +573,14 @@ mod tests {
         } = history();
         let refused = |tip: Oid, edit: Edit| return run(&dir, tip, edit).unwrap_err();
         let root = repo.find_commit(one).unwrap().parent_id(0).unwrap();
-        assert!(matches!(refused(three, Edit::MoveUp(three)), Refusal::Last));
-        assert!(matches!(refused(three, Edit::MoveDown(one)), Refusal::Root));
+        assert!(matches!(
+            refused(three, Edit::MoveUp(three)),
+            Refusal::Last
+        ));
+        assert!(matches!(
+            refused(three, Edit::MoveDown(one)),
+            Refusal::Root
+        ));
         assert!(matches!(
             refused(three, Edit::MoveDown(root)),
             Refusal::Root
@@ -530,7 +593,10 @@ mod tests {
             commit: two,
             text: " \n".to_owned(),
         };
-        assert!(matches!(refused(three, empty), Refusal::NoMessage));
+        assert!(matches!(
+            refused(three, empty),
+            Refusal::NoMessage
+        ));
         let next = commit(
             &repo,
             "next",
@@ -593,27 +659,47 @@ mod tests {
             refused(merge, Edit::MoveUp(two)),
             Refusal::Rebase(RebaseRefusal::Uncommitted(_))
         ));
-        assert_eq!(repo.refname_to_id(MAIN).unwrap(), merge, "nothing changes");
+        assert_eq!(
+            repo.refname_to_id(MAIN).unwrap(),
+            merge,
+            "nothing changes"
+        );
     }
 
-    fn commit(repo: &Repository, message: &str, files: &[TestFile<'_>], parents: &[Oid]) -> Oid {
+    fn commit(
+        repo: &Repository,
+        message: &str,
+        files: &[TestFile<'_>],
+        parents: &[Oid],
+    ) -> Oid {
         let mut builder = repo.treebuilder(None).unwrap();
         for TestFile { name, text } in files {
             let blob = repo.blob(text.as_bytes()).unwrap();
             builder.insert(name, blob, 0o100_644_i32).unwrap();
         }
         let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-        let author = Signature::new("Ann", "ann@example.invalid", &Time::new(1000, 60)).unwrap();
+        let author = Signature::new(
+            "Ann",
+            "ann@example.invalid",
+            &Time::new(1000, 60),
+        )
+        .unwrap();
         let commits: Vec<Commit<'_>> = parents
             .iter()
             .map(|parent| return repo.find_commit(*parent).unwrap())
             .collect();
         let links: Vec<&Commit<'_>> = commits.iter().collect();
         let oid = repo
-            .commit(Some(MAIN), &author, &author, message, &tree, &links)
+            .commit(
+                Some(MAIN),
+                &author,
+                &author,
+                message,
+                &tree,
+                &links,
+            )
             .unwrap();
-        repo.checkout_head(Some(CheckoutBuilder::new().force()))
-            .unwrap();
+        repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
         return oid;
     }
 
@@ -657,7 +743,10 @@ mod tests {
         return found;
     }
 
-    fn put_back(dir: &TempDir, [from, to]: [Oid; 2]) {
+    fn put_back(
+        dir: &TempDir,
+        [from, to]: [Oid; 2],
+    ) {
         let order = undo::Order {
             branch: branch_name("main"),
             from,
@@ -667,7 +756,11 @@ mod tests {
         undo::apply(&ProjectPath::new(dir.path()), &order).unwrap();
     }
 
-    fn run(dir: &TempDir, tip: Oid, edit: Edit) -> Result<Oid, Refusal> {
+    fn run(
+        dir: &TempDir,
+        tip: Oid,
+        edit: Edit,
+    ) -> Result<Oid, Refusal> {
         let order = Order {
             branch: branch_name("main"),
             edit,

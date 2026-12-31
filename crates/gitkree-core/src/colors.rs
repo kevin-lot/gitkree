@@ -42,9 +42,12 @@ pub(crate) fn assign(
 /// The number of a color, from the name of the branch: it is the same after each load.
 fn hashed(name: &str) -> ColorIndex {
     // FNV-1a: the same name gives the same number on each computer
-    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        return (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-    });
+    let hash = name.bytes().fold(
+        0xcbf2_9ce4_8422_2325_u64,
+        |hash, byte| {
+            return (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        },
+    );
     let count = u64::try_from(COLOR_COUNT).unwrap_or(1);
     return ColorIndex::new(usize::try_from(hash.checked_rem(count).unwrap_or(0)).unwrap_or(0));
 }
@@ -80,7 +83,10 @@ fn numbers<'name>(names: impl Iterator<Item = &'name str>) -> HashMap<&'name str
 
 /// The name that gives the color: a branch of a remote loses the name of the remote. The upstream does not
 /// count: it can be the branch that a new one starts from.
-fn shared_name(item: &Item, remotes: &[RemoteName]) -> String {
+fn shared_name(
+    item: &Item,
+    remotes: &[RemoteName],
+) -> String {
     let full = match &item.key {
         ItemKey::Ref(full) => full,
         ItemKey::Worktree(folder) => return format!("worktree:{folder}"),
@@ -121,13 +127,30 @@ mod tests {
         ]
         .map(item);
         let settings = Settings {
-            remotes: vec![remote_name("my/fork"), remote_name("origin")],
-            upstreams: HashMap::from([(branch_name("mine"), Upstream::new("origin/theirs"))]),
+            remotes: vec![
+                remote_name("my/fork"),
+                remote_name("origin"),
+            ],
+            upstreams: HashMap::from([(
+                branch_name("mine"),
+                Upstream::new("origin/theirs"),
+            )]),
             ..Settings::default()
         };
-        let found = assign(&items, &(0..5).map(ItemIndex::new).collect(), &settings);
-        assert!(found.iter().all(Option::is_some), "{found:?}");
-        assert_eq!([found[2], found[3]], [found[0]; 2], "the same name");
+        let found = assign(
+            &items,
+            &(0..5).map(ItemIndex::new).collect(),
+            &settings,
+        );
+        assert!(
+            found.iter().all(Option::is_some),
+            "{found:?}"
+        );
+        assert_eq!(
+            [found[2], found[3]],
+            [found[0]; 2],
+            "the same name"
+        );
         assert_ne!(
             found[4], found[1],
             "the start of the branch is its upstream"
@@ -155,7 +178,11 @@ mod tests {
         };
         let different = |count: usize| {
             let owners = (0..count).map(ItemIndex::new).collect();
-            let found = assign(&named(count), &owners, &Settings::default());
+            let found = assign(
+                &named(count),
+                &owners,
+                &Settings::default(),
+            );
             assert_eq!(found.iter().flatten().count(), count);
             return found.into_iter().collect::<HashSet<_>>().len();
         };
