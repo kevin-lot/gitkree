@@ -153,16 +153,10 @@ impl Content for FoldersDialog {
         ui.label(RichText::new("gitkree shows each git repository of these folders.").weak());
         ui.add_space(theme::SMALL);
         self.list(ui);
-        let color = ui.visuals().text_color();
-        let text = format!("{} Add folder…", icons::ADD);
-        ui.horizontal(|line| {
-            // The icon starts under the side of the list
-            line.add_space(-line.spacing().button_padding.x);
-            let add = button::quiet(&text, color);
-            if line.add_enabled(!self.picker.is_open(), add).clicked() {
-                self.picker.open();
-            }
-        });
+        let add = button::normal(format!("{} Add folder…", icons::ADD));
+        if ui.add_enabled(!self.picker.is_open(), add).clicked() {
+            self.picker.open();
+        }
         match self.error() {
             None => {}
             Some(reason) => {
@@ -238,6 +232,7 @@ mod tests {
     use std::slice;
 
     use eframe::egui::Key;
+    use egui_kittest::kittest::Queryable as _;
 
     use super::*;
     use crate::screen::Screen as _;
@@ -275,9 +270,10 @@ mod tests {
         window.run_ok();
         assert!(window.has_text("1 repository"));
         assert!(window.has_text("0 repositories"), "it has no other one");
-        let left = |shown: &str| return window.rect(shown).left();
-        let add = left(&format!("{} Add folder…", icons::ADD));
-        assert!((add - left("Folders")).abs() < 2.0, "{add}");
+        let label = format!("{} Add folder…", icons::ADD);
+        let side = window.get_by_label(&label).rect().left();
+        let title = window.rect("Folders").left();
+        assert!((side - title).abs() < 2.0, "{side} {title}");
         window.click_text("Save");
         assert_eq!(
             window.state_mut().answers(),
