@@ -34,6 +34,8 @@ pub(crate) const HEADER_H: f32 = ROW_H + MEDIUM;
 pub(crate) const LARGE: f32 = 24.0;
 /// The space between two blocks.
 pub(crate) const MEDIUM: f32 = 16.0;
+/// The text on a background of [`BLUE`].
+pub(crate) const ON_BLUE: Color32 = Color32::from_rgb(0x03, 0x14, 0x22);
 /// The space around the content of a panel.
 pub(crate) const PANEL_MARGIN: Margin = Margin::same(16);
 /// The corners of a button, of a field and of a row.
@@ -512,6 +514,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_texts_are_readable_in_each_theme() {
+        assert!(contrast(ON_BLUE, BLUE) >= 4.5);
         for ThemeCase {
             choice,
             least,

@@ -4,6 +4,7 @@ use eframe::egui;
 use eframe::egui::Key;
 use eframe::egui::KeyboardShortcut;
 use eframe::egui::Margin;
+use eframe::egui::ModifierNames;
 use eframe::egui::Modifiers;
 use eframe::egui::containers::menu;
 use eframe::egui::gui_zoom;
@@ -71,17 +72,24 @@ struct Menu {
 
 impl Menu {
     fn show(&self, bar: &mut egui::Ui) {
-        bar.menu_button(self.name, |rows| {
+        // Under the name: only the menu tells that it is open
+        let back = bar.painter().add(egui::Shape::Noop);
+        let shown = bar.menu_button(self.name, |rows| {
             theme::menu_rows(rows);
             rows.set_min_width(MENU_W);
             for command in self.commands {
-                let shortcut = rows.ctx().format_shortcut(&command.shortcut());
+                let shortcut = shortcut_text(rows.ctx(), command.shortcut());
                 let row = egui::Button::new(command.name()).shortcut_text(shortcut);
                 if rows.add(row).clicked() {
                     command.run(rows.ctx());
                 }
             }
         });
+        if shown.inner.is_some() {
+            let fill = bar.visuals().widgets.open.weak_bg_fill;
+            let shape = egui::Shape::rect_filled(shown.response.rect, theme::RADIUS_MENU, fill);
+            bar.painter().set(back, shape);
+        }
     }
 }
 
@@ -103,6 +111,16 @@ pub(crate) fn show(ui: &mut egui::Ui) {
     });
 }
 
+/// The keys as they are on the keyboard, such as "Ctrl +": egui writes "Ctrl+Plus".
+fn shortcut_text(ctx: &egui::Context, shortcut: KeyboardShortcut) -> String {
+    let names = ModifierNames {
+        concat: " ",
+        is_short: true,
+        ..ModifierNames::NAMES
+    };
+    return shortcut.format(&names, ctx.os().is_mac());
+}
+
 fn style(style: &mut egui::Style) {
     menu::menu_style(style);
     style.spacing.button_padding.x = theme::SMALL;
@@ -122,6 +140,7 @@ mod tests {
     use crate::screen::Tested;
     use crate::screen::WINDOW;
     use crate::screen::paint;
+    use eframe::egui::os::OperatingSystem;
     use egui_kittest::Harness;
 
     fn closes(window: &Harness<'_, Tested<(), ()>>) -> bool {
@@ -131,6 +150,23 @@ mod tests {
             .values()
             .flat_map(|viewport| return &viewport.commands)
             .any(|command| return *command == egui::ViewportCommand::Close);
+    }
+
+    #[test]
+    fn open_menu_has_a_background_under_its_name() {
+        let mut window = paint(WINDOW, (), |ui, ()| show(ui));
+        window.run_ok();
+        let view = window.center("view");
+        let has_back = |shown: &Harness<'_, Tested<(), ()>>| {
+            return shown.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back)
+                    if back.rect.contains(view) && back.rect.width() < 100.0 && back.fill.a() > 0);
+            });
+        };
+        assert!(!has_back(&window));
+        window.click_at(view);
+        window.move_to(window.center("zoom out"));
+        assert!(has_back(&window));
     }
 
     #[test]
@@ -164,6 +200,25 @@ mod tests {
         });
         window.step();
         assert!(closes(&window), "the keyboard");
+    }
+
+    #[test]
+    fn the_shortcuts_show_the_keys_of_the_keyboard() {
+        let ctx = egui::Context::default();
+        for (os, texts) in [
+            (
+                OperatingSystem::Nix,
+                ["Ctrl Q", "Ctrl +", "Ctrl −", "Ctrl 0"],
+            ),
+            (OperatingSystem::Mac, ["Cmd Q", "Cmd +", "Cmd −", "Cmd 0"]),
+        ] {
+            ctx.set_os(os);
+            let found = MENUS
+                .iter()
+                .flat_map(|menu| return menu.commands)
+                .map(|command| return shortcut_text(&ctx, command.shortcut()));
+            assert!(found.eq(texts), "{os:?}");
+        }
     }
 
     #[test]

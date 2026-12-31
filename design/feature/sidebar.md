@@ -41,6 +41,7 @@ The user cannot add a repository alone.
 
 - The dialog shows the number of repositories of each folder. A cross removes a folder from the list: the folder stays
   on the disk.
+- A folder of the home folder starts with `~`: the end of a long path stays in the dialog.
 - The app reads the folders when it starts, after "Save", and each time that the window gets the focus.
 - A drop of a folder on the window, or `gitkree <folder>`, opens the dialog with this folder: "Save" adds it. For a
   project of the sidebar, it opens the project. For a repository of a folder of the list, it opens it too, also when it

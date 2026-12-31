@@ -79,7 +79,7 @@ impl ResolvePanel<'_> {
                 let go = line
                     .add_enabled(
                         missing.is_none() && !self.is_busy,
-                        button::normal("Continue").selected(true),
+                        button::primary("Continue"),
                     )
                     .on_hover_text(hint)
                     .on_disabled_hover_text(hint);
