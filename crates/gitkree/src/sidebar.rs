@@ -288,8 +288,8 @@ pub(crate) fn folder_name(folder: &WorktreePath) -> String {
     );
 }
 
-/// The middle of the letters of a text that is centered on `middle`. It is not `middle`: a line of text also has a place
-/// for the accents and for the tails.
+/// The middle of the letters of a text that is centered on `middle`. It is not `middle`: a line of text also has a
+/// place for the accents and for the tails.
 pub(crate) fn letters_middle(
     ui: &egui::Ui,
     font: egui::FontId,
@@ -329,7 +329,8 @@ pub(crate) fn project_items(
     return action;
 }
 
-/// Divides a name such as `origin/feat/x`. The name of a remote can have a `/`: the longest one wins. The branch of a deleted remote has the text before its first `/`.
+/// Divides a name such as `origin/feat/x`. The name of a remote can have a `/`: the longest one wins. The branch of a
+/// deleted remote has the text before its first `/`.
 pub(crate) fn remote_parts<'snap>(
     snap: &'snap RepoSnapshot,
     full: &'snap str,
@@ -1161,8 +1162,8 @@ fn slot_content(
     return row.or(button.action).or(dropped);
 }
 
-/// The tooltip of the item of a slot: the folder, the rebase, the conflicts, the changes, the distance to the upstream, then the
-/// distance to the main worktree.
+/// The tooltip of the item of a slot: the folder, the rebase, the conflicts, the changes, the distance to the upstream,
+/// then the distance to the main worktree.
 fn slot_hint(slot: &Slot<'_>) -> String {
     let upstream = slot.item.and_then(|item| return item.divergence).map(divergence_hint);
     let lines: Vec<String> = [

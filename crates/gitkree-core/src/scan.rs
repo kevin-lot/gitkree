@@ -53,8 +53,8 @@ pub fn repositories(folder: &ScannedFolder) -> Result<Vec<ProjectPath>, ReadErro
     return Ok(found.into_iter().filter_map(project).collect());
 }
 
-/// The project of a repository, with the root that its load gives. None when `core.worktree` puts the main worktree in a
-/// folder that has no `.git`: git cannot open this root.
+/// The project of a repository, with the root that its load gives. None when `core.worktree` puts the main worktree in
+/// a folder that has no `.git`: git cannot open this root.
 fn project(folder: PathBuf) -> Option<ProjectPath> {
     match Repository::open(&folder) {
         // The load tells why git refuses the folder

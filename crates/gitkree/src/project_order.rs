@@ -51,8 +51,8 @@ pub(crate) fn move_to(
     projects.insert(to.min(projects.len()), moved);
 }
 
-/// During the drag of a project, shows its new place with a line, and gives it after the drop. `rows` are the heights of
-/// the projects on the screen, and `side` is the place where a drop counts.
+/// During the drag of a project, shows its new place with a line, and gives it after the drop. `rows` are the heights
+/// of the projects on the screen, and `side` is the place where a drop counts.
 pub(crate) fn show(
     ui: &egui::Ui,
     projects: &[ProjectPath],

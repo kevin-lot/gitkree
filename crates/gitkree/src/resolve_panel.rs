@@ -1,5 +1,5 @@
-//! The panel of a rebase or of a stash that has a conflict: it takes the place of the commit form. The user resolves the
-//! files in their IDE.
+//! The panel of a rebase or of a stash that has a conflict: it takes the place of the commit form. The user resolves
+//! the files in their IDE.
 
 use eframe::egui;
 use eframe::egui::Color32;

@@ -41,8 +41,8 @@ struct Squash<'list> {
     oid: Oid,
 }
 
-/// The first commits of `commits` whose changes `onto` already has. `commits` are the ones that only the branch has, the
-/// oldest first. A branch with a merge commit gives all of them or none: it has no first commits.
+/// The first commits of `commits` whose changes `onto` already has. `commits` are the ones that only the branch has,
+/// the oldest first. A branch with a merge commit gives all of them or none: it has no first commits.
 pub(crate) fn skipped(
     repo: &Repository,
     commits: &[Oid],

@@ -50,8 +50,8 @@ impl<A> Touched<A> {
         };
     }
 
-    /// Shows under the pointer, and during the drag, that the user can drag the zone. The grip is just before this place:
-    /// the left of the name, at the middle of its letters.
+    /// Shows under the pointer, and during the drag, that the user can drag the zone. The grip is just before this
+    /// place: the left of the name, at the middle of its letters.
     pub(crate) fn show_grip(
         &self,
         ui: &egui::Ui,

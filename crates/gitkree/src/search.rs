@@ -1,4 +1,5 @@
-//! The search in the graph: the text to find, the commits that have it, and the line that takes the place of the titles.
+//! The search in the graph: the text to find, the commits that have it, and the line that takes the place of the
+//! titles.
 
 use std::ops::Range;
 

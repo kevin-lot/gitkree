@@ -29,7 +29,8 @@ const GAP: f32 = theme::SMALL;
 /// The color of a button that creates and deletes nothing.
 const NEUTRAL: Color32 = Color32::from_rgb(136, 136, 144);
 
-/// The buttons for a dragged commit: the last one shows when it has a tag. More than one commit has none: only a branch gets them.
+/// The buttons for a dragged commit: the last one shows when it has a tag. More than one commit has none: only a branch
+/// gets them.
 pub(crate) fn commit_offers(
     ctx: &egui::Context,
     snap: &RepoSnapshot,

@@ -44,8 +44,8 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    /// The end of the commit or of the stash. One that fails keeps its message for the next try, and an amend gives back
-    /// the message of the new commit.
+    /// The end of the commit or of the stash. One that fails keeps its message for the next try, and an amend gives
+    /// back the message of the new commit.
     pub(crate) fn finish(
         &mut self,
         error: Option<String>,

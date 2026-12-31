@@ -386,8 +386,8 @@ pub struct WorktreeInfo {
 }
 
 impl WorktreeInfo {
-    /// Tells if the graph has a row for its changes, or for its operation: the user must continue it. Without the folder,
-    /// nothing can.
+    /// Tells if the graph has a row for its changes, or for its operation: the user must continue it. Without the
+    /// folder, nothing can.
     #[must_use]
     pub const fn has_row(&self) -> bool {
         return !self.prunable && (!self.changes.is_empty() || self.progress.is_some());
@@ -635,8 +635,8 @@ pub fn short_id(oid: Oid) -> ShortId {
     return ShortId(oid.to_string().chars().take(8).collect());
 }
 
-/// The worktrees that have changes or an operation in progress, with their last commit. The changes before the first commit
-/// of a repository have no row: the graph has no commit to link them to.
+/// The worktrees that have changes or an operation in progress, with their last commit. The changes before the first
+/// commit of a repository have no row: the graph has no commit to link them to.
 fn changed_worktrees(worktrees: &[WorktreeInfo]) -> Vec<ChangedWorktree> {
     return worktrees
         .iter()

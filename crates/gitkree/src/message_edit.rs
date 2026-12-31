@@ -220,8 +220,8 @@ pub(crate) fn targets(
         .collect();
 }
 
-/// The branch that gets the message, on the left of the buttons. With more than one branch, a click on its name opens the
-/// list of them, and this gives the one that the user chooses.
+/// The branch that gets the message, on the left of the buttons. With more than one branch, a click on its name opens
+/// the list of them, and this gives the one that the user chooses.
 fn branch_choice(
     ui: &mut egui::Ui,
     snap: &RepoSnapshot,

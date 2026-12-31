@@ -1798,7 +1798,8 @@ impl GitkreeApp {
         }
     }
 
-    /// Brings the list up to date with the repositories of a folder. A folder that the app cannot read keeps its projects.
+    /// Brings the list up to date with the repositories of a folder. A folder that the app cannot read keeps its
+    /// projects.
     fn receive_scan(
         &mut self,
         folder: &ScannedFolder,
@@ -1913,8 +1914,8 @@ impl GitkreeApp {
         self.report(project, report::switched(result));
     }
 
-    /// Gives the words that have a color to the diff, if it still shows this file. After an error the diff has no color:
-    /// the diff itself tells the error.
+    /// Gives the words that have a color to the diff, if it still shows this file. After an error the diff has no
+    /// color: the diff itself tells the error.
     fn receive_syntax(
         &mut self,
         project: &ProjectPath,
@@ -2300,7 +2301,8 @@ impl GitkreeApp {
         }
     }
 
-    /// Sends a request to the worker. The spinner of the project turns until the end of an operation that uses the network.
+    /// Sends a request to the worker. The spinner of the project turns until the end of an operation that uses the
+    /// network.
     fn send(
         &mut self,
         request: Request,
@@ -3704,7 +3706,8 @@ fn detail(
         .inner;
 }
 
-/// The name of the file, and the buttons of the diff at the right. In a narrow center, the buttons have their own lines.
+/// The name of the file, and the buttons of the diff at the right. In a narrow center, the buttons have their own
+/// lines.
 fn diff_bar(
     ui: &mut egui::Ui,
     shown: &ShownDiff<'_>,

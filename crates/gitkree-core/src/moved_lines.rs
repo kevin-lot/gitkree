@@ -89,8 +89,8 @@ pub(crate) fn find(lines: &[Line]) -> Vec<bool> {
             places.entry(line.text.trim_start()).or_default().push(position);
         }
     }
-    // For each distance between the two places, the end of the last block that is refused: its other lines give the same
-    // block again
+    // For each distance between the two places, the end of the last block that is refused: its other lines give the
+    // same block again
     let mut refused: HashMap<usize, usize> = HashMap::new();
     for (position, line) in lines.iter().enumerate() {
         let mut longest: Option<Block> = None;

@@ -115,7 +115,8 @@ impl ChangeMarks {
         }
     }
 
-    /// The line on the screen of the change that is the nearest to a place in the bar. A place without a mark gives none.
+    /// The line on the screen of the change that is the nearest to a place in the bar. A place without a mark gives
+    /// none.
     fn line_at(
         &self,
         rows: &Rows,

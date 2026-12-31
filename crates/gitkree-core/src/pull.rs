@@ -1,5 +1,5 @@
-//! Pulls a local branch: a fetch of the remote of its upstream, then the branch moves forward to its upstream. A branch with
-//! commits of its own needs a rebase, which the user confirms: see [`rebase`].
+//! Pulls a local branch: a fetch of the remote of its upstream, then the branch moves forward to its upstream. A branch
+//! with commits of its own needs a rebase, which the user confirms: see [`rebase`].
 
 use git2::Oid;
 use git2::Repository;

@@ -590,8 +590,8 @@ fn go_on(
     }
 }
 
-/// The option of `git` that goes on. As a rebase, a resolution without a change drops the commit: `git` refuses to write
-/// it.
+/// The option of `git` that goes on. As a rebase, a resolution without a change drops the commit: `git` refuses to
+/// write it.
 fn go_on_step(
     repo: &Repository,
     waiting: Option<Oid>,

@@ -1,5 +1,5 @@
-//! The drag and drop of a branch, of a commit, of `origin`, of a stash or of a worktree: what moves, what a place of the
-//! sidebar does with it, and the name that follows the pointer.
+//! The drag and drop of a branch, of a commit, of `origin`, of a stash or of a worktree: what moves, what a place of
+//! the sidebar does with it, and the name that follows the pointer.
 
 use std::sync::Arc;
 

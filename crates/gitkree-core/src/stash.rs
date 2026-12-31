@@ -37,8 +37,8 @@ use crate::paths::WorktreePath;
 use crate::rebase;
 use crate::stage;
 
-/// The config of an apply: the lines and the renames as libgit2, which looks for the conflicts. `stash.index` would take
-/// the staged files out of the index after a failure.
+/// The config of an apply: the lines and the renames as libgit2, which looks for the conflicts. `stash.index` would
+/// take the staged files out of the index after a failure.
 const APPLY_CONFIG: [&str; 8] = [
     "-c",
     "diff.algorithm=myers",
@@ -137,8 +137,8 @@ struct Title {
     name: String,
 }
 
-/// Applies a stash that has a conflict: `git` puts its marks in the files. The worktree must have no change, so that the
-/// user can put it back.
+/// Applies a stash that has a conflict: `git` puts its marks in the files. The worktree must have no change, so that
+/// the user can put it back.
 pub(crate) fn apply_anyway(
     worktree: &WorktreePath,
     stash: Oid,

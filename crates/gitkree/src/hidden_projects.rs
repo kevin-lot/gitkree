@@ -20,7 +20,8 @@ pub(crate) struct HiddenProjects {
 }
 
 impl HiddenProjects {
-    /// Shows the line, and the names when it is open. A search shows only the names that it finds. Gives the project that the user wants back in the list.
+    /// Shows the line, and the names when it is open. A search shows only the names that it finds. Gives the project
+    /// that the user wants back in the list.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,

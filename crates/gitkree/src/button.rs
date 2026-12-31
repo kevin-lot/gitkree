@@ -235,7 +235,8 @@ pub(crate) struct OtherButton<'text> {
     pub text: &'text str,
 }
 
-/// A button without a frame that starts a long work. Its icon becomes a spinner during the work: the text does not move.
+/// A button without a frame that starts a long work. Its icon becomes a spinner during the work: the text does not
+/// move.
 pub(crate) struct WorkButton<'text> {
     pub color: Color32,
     pub height: f32,
