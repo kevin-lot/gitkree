@@ -211,8 +211,8 @@ const SCROLL_GAP: f32 = theme::TINY;
 const SIDEBAR: &str = "projects";
 /// The largest width that the sidebar takes by itself. The user can make it larger.
 const SIDEBAR_FIT_W: f32 = 488.0;
-/// The lowest width of the sidebar.
-const SIDEBAR_MIN_W: f32 = 288.0;
+/// The lowest width of the sidebar: three buttons of a drag share it.
+const SIDEBAR_MIN_W: f32 = 320.0;
 /// The first width of the sidebar.
 const SIDEBAR_W: f32 = 348.0;
 
@@ -6531,6 +6531,17 @@ mod tests {
         let commit = ChangeSet::Commit(Oid::from_bytes(&[1; 20]).unwrap());
         assert!(shows_diff(Some(&commit), &commit));
         assert!(!shows_diff(None, &ChangeSet::Staged(here.main_worktree())));
+    }
+
+    #[test]
+    fn sidebar_has_space_for_three_drop_buttons() {
+        let window = paint(WINDOW, 0.0, |ui, text_w| {
+            *text_w = button::width(ui, "delete branch") - 2.0 * theme::MEDIUM;
+        });
+        let gaps = 2.0 * theme::SMALL;
+        let button_w = (SIDEBAR_MIN_W - theme::SECTION_MARGIN.sum().x - gaps) / 3.0;
+        let space = button_w - window.state().data;
+        assert!(space >= 2.0 * theme::TINY, "{space}");
     }
 
     #[test]
