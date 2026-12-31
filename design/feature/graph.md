@@ -48,6 +48,7 @@ A thin line between two commits shows an age: the commits below it are older.
 | Years | 1, then one for each year |
 
 - A month has 30 days, and a year has 365 days.
+- The first commit has no line above it, only the text of its age.
 - The mark is above the first commit that reaches the age. When several ages start there, only the oldest one shows.
 
 ### Search

@@ -548,15 +548,18 @@ impl<'view> Scene<'view> {
         }
     }
 
-    /// Draws the time mark at the top of a row: a line, and its text below it on the right.
+    /// Draws the time mark at the top of a row: a line, and its text below it on the right. The line is between two
+    /// commits: the first one has no line.
     fn draw_mark(&self, view: &RowView<'_>) {
         match self.marks.get(&view.row) {
             None => {}
             Some(text) => {
                 // In the row: the next row covers what goes below it
                 let line_y = view.rect.top() + 0.5;
-                view.painter
-                    .hline(view.rect.x_range(), line_y, self.mark_stroke);
+                if view.row.get() > self.uncommitted.len() {
+                    view.painter
+                        .hline(view.rect.x_range(), line_y, self.mark_stroke);
+                }
                 view.painter.text(
                     Pos2::new(view.rect.right() - CHIP_PAD, line_y + 2.0),
                     Align2::RIGHT_TOP,
@@ -1414,6 +1417,33 @@ mod tests {
         };
         assert!(is_open_after("message 3"));
         assert!(!is_open_after("message 6"), "a merge at the end of shop");
+    }
+
+    #[test]
+    fn a_line_of_an_age_is_only_between_two_commits() {
+        let lines = |first_time: i64| {
+            let mut snap = snapshot();
+            snap.commits[0].time = first_time;
+            let window = window(laid_out(snap), 600.0);
+            assert!(
+                window
+                    .painted()
+                    .iter()
+                    .any(|found| return found.text.ends_with("years ago"))
+            );
+            let shapes = &window.output().shapes;
+            return shapes
+                .iter()
+                .filter(|clipped| {
+                    return matches!(&clipped.shape, egui::Shape::LineSegment { points: [start, end], .. }
+                        if (start.y - end.y).abs() < 0.1 && end.x - start.x > 100.0);
+                })
+                .count();
+        };
+        // The line of the titles is always there
+        assert_eq!(lines(0), 1, "all the commits are old");
+        let now = Timestamp::now().as_second();
+        assert_eq!(lines(now), 2, "the first commit is new");
     }
 
     #[test]

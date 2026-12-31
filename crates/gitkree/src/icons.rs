@@ -39,6 +39,9 @@ pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 /// The commits that change the file of a diff.
 pub(crate) const HISTORY: &str = regular::CLOCK_COUNTER_CLOCKWISE;
 pub(crate) const LOCAL_BRANCH: &str = regular::FOLDER;
+/// The menu of the app.
+#[cfg(target_os = "linux")]
+pub(crate) const MENU: &str = regular::LIST;
 /// The lines of a diff that only change their place.
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The commit after the current one, in the ones of a search.

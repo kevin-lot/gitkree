@@ -265,6 +265,24 @@ struct DropColors {
     text: Color32,
 }
 
+/// Shows a button at the bottom of the sidebar. Its text has the same space on its sides as the field of the top.
+pub(crate) fn bar(ui: &mut egui::Ui, text: RichText) -> egui::Response {
+    let padding = ui.spacing().button_padding;
+    ui.spacing_mut().button_padding.x = f32::from(theme::BAR_TEXT);
+    let button = egui::Button::new(text)
+        .frame_when_inactive(false)
+        .min_size(egui::vec2(0.0, HEIGHT));
+    let response = ui.add(button);
+    ui.spacing_mut().button_padding = padding;
+    return response;
+}
+
+/// Shows [`bar`] with an icon alone.
+pub(crate) fn bar_icon(ui: &mut egui::Ui, icon: &str) -> egui::Response {
+    let color = ui.visuals().weak_text_color();
+    return bar(ui, RichText::new(icon).size(ICON_FONT).color(color));
+}
+
 /// Shows a text with the copy icon after it, and its tooltip. A click copies what `copied` gives. A long text is cut
 /// before the icon.
 pub(crate) fn copy(
@@ -327,7 +345,7 @@ pub(crate) fn primary(text: &str) -> egui::Button<'static> {
     return normal(RichText::new(text).color(theme::ON_BLUE)).fill(theme::BLUE);
 }
 
-/// A button without a frame, such as "Folders…": only the pointer shows its background.
+/// A button without a frame, such as "fetch": only the pointer shows its background.
 pub(crate) fn quiet(text: &str, color: Color32) -> egui::Button<'static> {
     return egui::Button::new(RichText::new(text).size(FONT).color(color))
         .frame_when_inactive(false);

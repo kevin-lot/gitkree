@@ -7,16 +7,22 @@ The user must know which project is active, what the last action did, and how to
 
 ## Feature
 
-### Menus
-A thin bar at the top has the menus, with the same form on Linux and on macOS.
+### Menu
+Each system shows the same commands in its own way.
 
-| Menu | Command | Shortcut (Cmd on macOS) |
-|---|---|---|
-| File | Quit | Ctrl+Q |
-| View | Zoom in | Ctrl+Plus |
-| View | Zoom out | Ctrl+Minus |
-| View | Reset zoom | Ctrl+0 |
+| System | Where |
+|---|---|
+| Linux | The button with three lines, at the [bottom of the sidebar](sidebar.md#bottom), opens one menu. |
+| macOS | The menu bar of the system. "Quit" is in the menu "Gitkree", and the zoom is in the menu "View". |
 
+| Command | Shortcut (Cmd on macOS) |
+|---|---|
+| Zoom in | Ctrl+Plus |
+| Zoom out | Ctrl+Minus |
+| Reset zoom | Ctrl+0 |
+| Quit | Ctrl+Q |
+
+- The menu "Gitkree" also has the usual commands of macOS, such as "About" and "Hide".
 - The zoom changes the size of all the window by 10 %: the texts, the icons and the rows. A change of the font alone
   would cut the texts, because the rows have a fixed height.
 - "Reset zoom" always goes back to 100 %. The app keeps the zoom when it starts again.

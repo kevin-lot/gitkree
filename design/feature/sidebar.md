@@ -15,7 +15,6 @@ become visible.
   have none, so that a project stands out more than a worktree.
 - The open project has the button ["fetch"](remotes.md#fetch) on the right of its title. A project with an error has a
   title in the error color.
-- "Folders…" and the gear are at the top, and stay there when the list scrolls.
 - A drag of the title of a project changes the order of the projects. During the drag, "dragged" takes the place of
   the buttons of its title.
 - The cursor tells what a place does: a finger for a click, an open hand for a drag alone, an arrow for nothing. Thus
@@ -23,6 +22,10 @@ become visible.
 - The word "hide" shows on the title under the pointer. See [Hidden projects](#hidden-projects).
 - The sidebar is wide enough for the names of the open project, up to a limit. The width that the user chose stays after
   a restart.
+
+### Bottom
+"Folders…" is at the bottom left. The [menu](window.md#menu), on Linux only, and the gear are at the bottom right. They
+stay there when the list scrolls. The top and the bottom have the same height and the same space on each side.
 
 ### Folders
 The projects are the git repositories of the folders that the user chose. "Folders…" opens the list of these folders.
@@ -49,7 +52,7 @@ A project is a repository that is directly in one of them.
   is new or hidden.
 
 ### Search a project
-The field "Find a project" is under "Folders…", and stays there when the list scrolls. A text shows only the projects
+The field "Find a project" is at the top, and stays there when the list scrolls. A text shows only the projects
 whose name has it. The case does not count, and the text has the same mark as in the [graph](graph.md#search).
 
 | Gesture | Result |

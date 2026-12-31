@@ -70,8 +70,10 @@ use crate::ide::Ide;
 use crate::ide::LineNumber;
 use crate::line_counts;
 use crate::line_counts::ShownCounts;
+#[cfg(target_os = "linux")]
+use crate::linux_menu;
 use crate::loaded::Loaded;
-use crate::menu_bar;
+use crate::main_menu;
 use crate::message_edit;
 use crate::message_edit::Answer;
 use crate::message_edit::Follow;
@@ -2163,12 +2165,18 @@ impl GitkreeApp {
         // The rows touch each other, and the sides of the panel
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().scroll.bar_outer_margin = SCROLL_GAP;
-        self.sidebar_header(ui);
-        let has_project = !self.saved.projects.is_empty() || !self.saved.hidden.is_empty();
-        if !has_project {
+        // Before the list: it takes the space that stays
+        egui::Panel::bottom("sidebar bar")
+            .frame(Frame::new().inner_margin(theme::BAR_MARGIN))
+            .show(ui, |bar| self.sidebar_bar(bar));
+        let is_entered = self.filter.show(ui);
+        // At the height of the line of the graph
+        let line = ui.cursor().top() - 0.5;
+        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().hline(ui.max_rect().x_range(), line, stroke);
+        if self.saved.projects.is_empty() && self.saved.hidden.is_empty() {
             empty_list(ui, NO_PROJECT);
         }
-        let is_entered = has_project && self.filter.show(ui);
         let query = self.filter.query();
         let projects = self.found_projects(query.as_ref());
         let is_filter_end = self.filter.takes_end();
@@ -2247,34 +2255,26 @@ impl GitkreeApp {
         }
     }
 
-    /// The top of the sidebar: the folders of the user, and the options. Its line is at the height of the one of the
-    /// graph.
-    fn sidebar_header(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(theme::PANEL_MARGIN.topf());
+    /// The bottom of the sidebar: the folders of the user, the menu of the app and the options.
+    fn sidebar_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|line| {
-            let color = line.visuals().text_color();
             let text = format!("{} Folders…", icons::FOLDERS);
-            // The icon starts over the names of the projects
-            line.add_space(sidebar::TITLE_LEFT - line.spacing().button_padding.x);
-            if line.add(button::quiet(&text, color)).clicked() {
+            if button::bar(line, RichText::new(text)).clicked() {
                 let dialog = FoldersDialog::new(line.ctx().clone(), &self.saved.folders);
                 self.dialog = Some(Dialog::Folders(Window::new(dialog)));
             }
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |end| {
-                // The icon ends where the texts of the rows end
-                end.add_space(theme::SMALL);
-                let gear = button::icon(end, icons::OPTIONS, false);
+                end.spacing_mut().item_spacing.x = 0.0;
+                let gear = button::bar_icon(end, icons::OPTIONS);
                 if gear.on_hover_text("Options").clicked() {
                     let dialog = OptionsDialog::new(&self.saved.options);
                     self.dialog = Some(Dialog::Options(Window::new(dialog)));
                 }
+                #[cfg(target_os = "linux")]
+                linux_menu::show(end);
             });
         });
-        ui.add_space(theme::HEADER_H - button::HEIGHT);
-        let bottom = ui.cursor().top() - 0.5;
-        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-        ui.painter().hline(ui.max_rect().x_range(), bottom, stroke);
     }
 
     /// Shows the sidebar in its panel, and gives the width of the panel.
@@ -2580,7 +2580,7 @@ impl eframe::App for GitkreeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        menu_bar::show(ui);
+        main_menu::take_keys(ui.ctx());
         // An open dialog keeps the keys
         if self.dialog.is_none() {
             self.take_keys(ui.ctx());
@@ -6605,6 +6605,27 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_bar_has_the_same_space_on_its_two_sides() {
+        let mut app = empty_app();
+        app.saved.projects = vec![ProjectPath::new("/shop")];
+        let window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
+        let folders = window.rect(&format!("{} Folders…", icons::FOLDERS));
+        let [gear, menu] = [icons::OPTIONS, icons::MENU].map(|icon| return window.rect(icon));
+        let name = window.rect("shop");
+        assert!(
+            (folders.left() - name.left()).abs() < 3.0,
+            "{folders} {name}"
+        );
+        assert!(
+            (WINDOW.x - gear.right() - sidebar::TITLE_LEFT).abs() < 2.0,
+            "{gear}"
+        );
+        assert!(menu.right() < gear.left(), "{menu} {gear}");
+        assert!(folders.top() > name.bottom(), "at the bottom");
+        assert!((folders.center().y - gear.center().y).abs() < 1.0);
+    }
+
+    #[test]
     fn sidebar_filters_the_projects_with_the_keyboard() {
         let project = |name: &str| return ProjectPath::new(format!("/dev-folder/{name}"));
         let mut app = empty_app();
@@ -6693,7 +6714,7 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
         let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
-        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H + project_filter::HEIGHT;
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let end = egui::pos2(20.0, 200.0);
         window.drag(egui::pos2(20.0, list + theme::TITLE_H / 2.0), end);
         window.release(end);
@@ -6768,7 +6789,7 @@ mod tests {
         });
         let before = window.center("project-10").y;
         // The side of the bar that is near the border
-        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H + project_filter::HEIGHT;
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let start = egui::pos2(SIDEBAR_W - SCROLL_GAP - 1.0, list + 10.0);
         let end = start + egui::vec2(30.0, 40.0);
         window.drag(start, end);
@@ -6793,7 +6814,7 @@ mod tests {
         window.run_ok();
         window.click_text("project-40");
         window.click_text(icons::CLOSE);
-        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H + project_filter::HEIGHT;
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let top = window.rect("project-40").top();
         assert!((list..list + theme::TITLE_H).contains(&top), "{top}");
         assert!(window.has_text("project-41"), "the list is full again");

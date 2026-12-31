@@ -17,7 +17,7 @@ leave the touchpad.
 | Esc | Hides the diff. The file stays selected. Without a diff, closes the search of the graph, then the one of the projects. |
 | Ctrl+F (Cmd on macOS) | Opens the [search](graph.md#search) in place of the diff. In an open search, selects its text. |
 | Ctrl+P (Cmd on macOS) | Goes to the field that [searches a project](sidebar.md#search-a-project). |
-| Ctrl+Q, Ctrl+Plus, Ctrl+Minus, Ctrl+0 (Cmd on macOS) | The commands of [the menus](window.md#menus). |
+| Ctrl+Q, Ctrl+Plus, Ctrl+Minus, Ctrl+0 (Cmd on macOS) | The commands of [the menu](window.md#menu). |
 | Enter or ↓, Shift+Enter or ↑ | In the field of the search: the commit after or before that has the text. |
 
 - The selection does not go round: ↓ on the last row does nothing.
