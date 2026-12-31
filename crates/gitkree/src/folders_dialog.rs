@@ -71,7 +71,7 @@ impl FoldersDialog {
     pub(crate) fn receive(
         &mut self,
         folder: &ScannedFolder,
-        result: Result<Vec<ProjectPath>, scan::Refusal>,
+        result: Result<Vec<ProjectPath>, scan::ReadError>,
     ) {
         match self
             .rows
@@ -85,17 +85,8 @@ impl FoldersDialog {
         }
     }
 
-    /// A folder that is a repository is not saved, and only its scan tells it. One that the app cannot read now can
-    /// come back: a disk, for example.
-    fn can_save(&self) -> bool {
-        return self.rows.iter().all(|row| match &row.repositories {
-            Loaded::Error(scan::Refusal::Read(..)) | Loaded::Ready(_) => return true,
-            Loaded::Error(scan::Refusal::Repository(_)) | Loaded::Loading => return false,
-        });
-    }
-
     /// The first error of the folders.
-    fn error(&self) -> Option<&scan::Refusal> {
+    fn error(&self) -> Option<&scan::ReadError> {
         return self
             .rows
             .iter()
@@ -174,16 +165,14 @@ impl Content for FoldersDialog {
         });
         match self.error() {
             None => {}
-            Some(refusal) => {
-                let error = RichText::new(refusal.to_string()).color(ui.visuals().error_fg_color);
+            Some(reason) => {
+                let error = RichText::new(reason.to_string()).color(ui.visuals().error_fg_color);
                 ui.add(egui::Label::new(error).truncate());
             }
         }
         let folders = self.rows.iter().map(|row| return row.folder.clone());
         return Body {
-            answer: self
-                .can_save()
-                .then(|| return Answer::SaveFolders(folders.collect())),
+            answer: Some(Answer::SaveFolders(folders.collect())),
             enter: Enter::Read,
         };
     }
@@ -195,7 +184,7 @@ struct Row {
     /// The path to show.
     name: String,
     /// The number of its repositories.
-    repositories: Loaded<usize, scan::Refusal>,
+    repositories: Loaded<usize, scan::ReadError>,
 }
 
 impl Row {
@@ -257,17 +246,16 @@ mod tests {
     use crate::window::Window;
 
     #[test]
-    fn a_folder_that_the_app_cannot_read_can_stay() {
+    fn a_folder_that_the_app_cannot_read_shows_why() {
         let disk = ScannedFolder::new("/missing-disk");
         let mut dialog = FoldersDialog::new(egui::Context::default(), slice::from_ref(&disk));
         let error = io::Error::from(io::ErrorKind::NotFound);
-        dialog.receive(&disk, Err(scan::Refusal::Read(disk.clone(), error)));
+        dialog.receive(&disk, Err(scan::ReadError(disk.clone(), error)));
         assert!(dialog.error().is_some());
-        assert!(dialog.can_save());
     }
 
     #[test]
-    fn a_repository_is_refused_until_the_user_removes_it() {
+    fn save_gives_the_folders_that_stay_in_the_list() {
         let [dev, shop] = ["/dev-folder", "/dev-folder/shop"].map(ScannedFolder::new);
         let mut dialog = FoldersDialog::new(egui::Context::default(), slice::from_ref(&dev));
         dialog.add(shop.clone());
@@ -281,23 +269,22 @@ mod tests {
             asked,
             [&shop, &dev].map(|folder| return Answer::Ask(Request::Scan(folder.clone())))
         );
-        window.click_text("Save");
-        assert_eq!(window.state_mut().answers(), [], "no scan yet");
         let content = window.state_mut().data.content_mut();
         content.receive(&dev, Ok(vec![ProjectPath::new("/dev-folder/shop")]));
-        content.receive(&shop, Err(scan::Refusal::Repository(shop.clone())));
+        content.receive(&shop, Ok(Vec::new()));
         window.run_ok();
         assert!(window.has_text("1 repository"));
+        assert!(window.has_text("0 repositories"), "it has no other one");
         let left = |shown: &str| return window.rect(shown).left();
         let add = left(&format!("{} Add folder…", icons::ADD));
         assert!((add - left("Folders")).abs() < 2.0, "{add}");
-        let error = scan::Refusal::Repository(shop).to_string();
-        assert!(window.has_text(&error));
         window.click_text("Save");
-        assert_eq!(window.state_mut().answers(), []);
+        assert_eq!(
+            window.state_mut().answers(),
+            [Answer::SaveFolders(vec![dev.clone(), shop])]
+        );
         let cross = window.rects(icons::CLOSE)[1].center();
         window.click_at(cross);
-        assert!(!window.has_text(&error));
         window.press(Key::Enter);
         assert_eq!(
             window.state_mut().answers(),
