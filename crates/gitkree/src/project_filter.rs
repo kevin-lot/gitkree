@@ -11,20 +11,16 @@ use eframe::egui::RichText;
 
 use crate::button;
 use crate::icons;
-use crate::menu_bar;
+use crate::main_menu;
 use crate::name_field::NameField;
 use crate::search::Query;
 use crate::theme;
 use crate::zone::Zone;
 
-/// The height of the field with the space around it.
-#[cfg(test)]
-pub(crate) const HEIGHT: f32 = button::HEIGHT + 2.0 * theme::SMALL;
-
 /// The id of the text field.
 const FIELD: &str = "find a project";
 /// The space around the text: the icon starts over the names of the projects.
-const MARGIN: Margin = Margin::symmetric(12, 4);
+const MARGIN: Margin = Margin::symmetric(theme::BAR_TEXT, 4);
 const SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 
 pub(crate) struct ProjectFilter {
@@ -58,7 +54,7 @@ impl ProjectFilter {
     /// Shows the field on the full width. True when Enter asks for the first project of the list.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> bool {
         let shown = egui::Frame::new()
-            .inner_margin(theme::SECTION_MARGIN)
+            .inner_margin(theme::BAR_MARGIN)
             .show(ui, |inside| return self.show_field(inside));
         let field = shown.inner;
         let is_left_with = |key: Key| {
@@ -110,5 +106,5 @@ fn end(ctx: &egui::Context, has_text: bool) -> RichText {
     if has_text {
         return RichText::new(icons::CLOSE).size(button::ICON_FONT);
     }
-    return RichText::new(menu_bar::shortcut_text(ctx, SHORTCUT));
+    return RichText::new(main_menu::shortcut_text(ctx, SHORTCUT));
 }

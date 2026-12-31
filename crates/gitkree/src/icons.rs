@@ -40,6 +40,8 @@ pub(crate) const FULL_FILE: &str = regular::ARROWS_OUT_LINE_VERTICAL;
 pub(crate) const HISTORY: &str = regular::CLOCK_COUNTER_CLOCKWISE;
 pub(crate) const LOCAL_BRANCH: &str = regular::FOLDER;
 /// The lines of a diff that only change their place.
+/// The menu of the app.
+pub(crate) const MENU: &str = regular::LIST;
 pub(crate) const MOVED_LINES: &str = regular::SWAP;
 /// The commit after the current one, in the ones of a search.
 pub(crate) const NEXT: &str = regular::CARET_DOWN;

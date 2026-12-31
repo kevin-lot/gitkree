@@ -22,6 +22,10 @@ use serde::Deserialize;
 use serde::Serialize;
 
 pub(crate) const AMBER: Color32 = Color32::from_rgb(239, 159, 39);
+/// The space around the content of the top and of the bottom of the sidebar.
+pub(crate) const BAR_MARGIN: Margin = Margin::symmetric(8, 16);
+/// The space on the sides of the text of a button or of a field there: it starts over the names of the projects.
+pub(crate) const BAR_TEXT: i8 = 12;
 pub(crate) const BLUE: Color32 = Color32::from_rgb(55, 138, 221);
 /// The space around the text of a field that has its own frame.
 pub(crate) const FIELD_MARGIN: Margin = Margin::same(8);

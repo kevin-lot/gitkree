@@ -38,6 +38,10 @@ tempfile = "3"
 ordered-stream = "0.2"
 zbus = { default-features = false, features = ["default-rt", "proxy"], version = "6.9" }
 
+# The menu bar of macOS. Its default features are for GTK, on Linux.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { default-features = false, version = "0.22" }
+
 [lints]
 workspace = true
 

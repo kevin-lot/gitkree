@@ -1,34 +1,24 @@
-//! The menus at the top of the window.
+//! The menu of the app. Linux shows it with a button of the sidebar, and macOS in its menu bar.
 
 use eframe::egui;
 use eframe::egui::Key;
 use eframe::egui::KeyboardShortcut;
-use eframe::egui::Margin;
 use eframe::egui::ModifierNames;
 use eframe::egui::Modifiers;
-use eframe::egui::containers::menu;
 use eframe::egui::gui_zoom;
 use eframe::egui::gui_zoom::kb_shortcuts;
 
+use crate::button;
+use crate::icons;
 use crate::theme;
 
-const MENUS: [Menu; 2] = [
-    Menu {
-        commands: &[Command::Quit],
-        name: "File",
-    },
-    Menu {
-        commands: &[Command::ZoomIn, Command::ZoomOut, Command::ZoomReset],
-        name: "View",
-    },
-];
-/// The width of an open menu: the shortcuts have space on their left.
+/// The width of the open menu: the shortcuts have space on their left.
 const MENU_W: f32 = 180.0;
 const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
 
-/// A row of a menu.
+/// A row of the menu.
 #[derive(Clone, Copy)]
-enum Command {
+pub(crate) enum Command {
     Quit,
     ZoomIn,
     ZoomOut,
@@ -36,7 +26,10 @@ enum Command {
 }
 
 impl Command {
-    const fn name(self) -> &'static str {
+    /// The commands that change the view.
+    pub(crate) const VIEW: [Self; 3] = [Self::ZoomIn, Self::ZoomOut, Self::ZoomReset];
+
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Quit => return "Quit",
             Self::ZoomIn => return "Zoom in",
@@ -45,7 +38,8 @@ impl Command {
         }
     }
 
-    fn run(self, ctx: &egui::Context) {
+    /// The one place that does a command: the button, the menu bar of macOS and the keyboard come here.
+    pub(crate) fn run(self, ctx: &egui::Context) {
         match self {
             Self::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Self::ZoomIn => gui_zoom::zoom_in(ctx),
@@ -55,7 +49,7 @@ impl Command {
     }
 
     /// egui itself reads the shortcuts of the zoom.
-    const fn shortcut(self) -> KeyboardShortcut {
+    pub(crate) const fn shortcut(self) -> KeyboardShortcut {
         match self {
             Self::Quit => return QUIT,
             Self::ZoomIn => return kb_shortcuts::ZOOM_IN,
@@ -63,32 +57,12 @@ impl Command {
             Self::ZoomReset => return kb_shortcuts::ZOOM_RESET,
         }
     }
-}
 
-struct Menu {
-    commands: &'static [Command],
-    name: &'static str,
-}
-
-impl Menu {
-    fn show(&self, bar: &mut egui::Ui) {
-        // Under the name: only the menu tells that it is open
-        let back = bar.painter().add(egui::Shape::Noop);
-        let shown = bar.menu_button(self.name, |rows| {
-            theme::menu_rows(rows);
-            rows.set_min_width(MENU_W);
-            for command in self.commands {
-                let shortcut = shortcut_text(rows.ctx(), command.shortcut());
-                let row = egui::Button::new(command.name()).shortcut_text(shortcut);
-                if rows.add(row).clicked() {
-                    command.run(rows.ctx());
-                }
-            }
-        });
-        if shown.inner.is_some() {
-            let fill = bar.visuals().widgets.open.weak_bg_fill;
-            let shape = egui::Shape::rect_filled(shown.response.rect, theme::RADIUS_MENU, fill);
-            bar.painter().set(back, shape);
+    fn show(self, menu: &mut egui::Ui) {
+        let shortcut = shortcut_text(menu.ctx(), self.shortcut());
+        let row = egui::Button::new(self.name()).shortcut_text(shortcut);
+        if menu.add(row).clicked() {
+            self.run(menu.ctx());
         }
     }
 }
@@ -103,33 +77,27 @@ pub(crate) fn shortcut_text(ctx: &egui::Context, shortcut: KeyboardShortcut) -> 
     return shortcut.format(&names, ctx.os().is_mac());
 }
 
-/// Shows the menus on the full width of the window, and quits with the keyboard.
+/// Shows the button that opens the menu. macOS does not need it: it has a menu bar.
 pub(crate) fn show(ui: &mut egui::Ui) {
-    if ui.input_mut(|input| return input.consume_shortcut(&QUIT)) {
-        Command::Quit.run(ui.ctx());
+    if ui.ctx().os().is_mac() {
+        return;
     }
-    let frame = egui::Frame::side_top_panel(ui.style())
-        .fill(ui.visuals().window_fill)
-        .inner_margin(Margin::symmetric(8, 0));
-    egui::Panel::top("menus").frame(frame).show(ui, |panel| {
-        egui::MenuBar::new().style(style).ui(panel, |bar| {
-            bar.spacing_mut().item_spacing.x = 0.0;
-            for shown in &MENUS {
-                shown.show(bar);
-            }
-        });
+    let shown = button::bar_icon(ui, icons::MENU);
+    egui::Popup::menu(&shown).show(|menu| {
+        theme::menu_rows(menu);
+        menu.set_min_width(MENU_W);
+        for command in Command::VIEW {
+            command.show(menu);
+        }
+        menu.separator();
+        Command::Quit.show(menu);
     });
 }
 
-fn style(style: &mut egui::Style) {
-    menu::menu_style(style);
-    style.spacing.button_padding.x = theme::SMALL;
-    for widget in [
-        &mut style.visuals.widgets.hovered,
-        &mut style.visuals.widgets.active,
-        &mut style.visuals.widgets.open,
-    ] {
-        widget.corner_radius = theme::RADIUS_MENU;
+/// Quits with the keyboard.
+pub(crate) fn take_keys(ctx: &egui::Context) {
+    if ctx.input_mut(|input| return input.consume_shortcut(&QUIT)) {
+        Command::Quit.run(ctx);
     }
 }
 
@@ -142,6 +110,7 @@ mod tests {
     use crate::screen::paint;
     use eframe::egui::os::OperatingSystem;
     use egui_kittest::Harness;
+    use std::iter;
 
     fn closes(window: &Harness<'_, Tested<(), ()>>) -> bool {
         return window
@@ -153,28 +122,19 @@ mod tests {
     }
 
     #[test]
-    fn open_menu_has_a_background_under_its_name() {
-        let mut window = paint(WINDOW, (), |ui, ()| show(ui));
-        window.run_ok();
-        let view = window.center("View");
-        let has_back = |shown: &Harness<'_, Tested<(), ()>>| {
-            return shown.output().shapes.iter().any(|clipped| {
-                return matches!(&clipped.shape, egui::Shape::Rect(back)
-                    if back.rect.contains(view) && back.rect.width() < 100.0 && back.fill.a() > 0);
-            });
-        };
-        assert!(!has_back(&window));
-        window.click_at(view);
-        window.move_to(window.center("Zoom out"));
-        assert!(has_back(&window));
+    fn only_linux_has_the_button() {
+        for (os, has_button) in [(OperatingSystem::Mac, false), (OperatingSystem::Nix, true)] {
+            let mut window = paint(WINDOW, (), |ui, ()| show(ui));
+            window.ctx.set_os(os);
+            window.run_ok();
+            assert_eq!(window.has_text(icons::MENU), has_button, "{os:?}");
+        }
     }
 
     #[test]
     fn quit_closes_the_window_with_a_click_or_the_keyboard() {
-        let mut window = paint(WINDOW, (), |ui, ()| show(ui));
-        window.run_ok();
-        window.click_text("File");
-        assert!(!window.has_text("Zoom in"), "it is in the other menu");
+        let mut window = window();
+        window.click_text(icons::MENU);
         assert!(!closes(&window));
         let quit = window.center("Quit");
         window.hover_at(quit);
@@ -213,9 +173,8 @@ mod tests {
             (OperatingSystem::Mac, ["Cmd Q", "Cmd +", "Cmd −", "Cmd 0"]),
         ] {
             ctx.set_os(os);
-            let found = MENUS
-                .iter()
-                .flat_map(|menu| return menu.commands)
+            let found = iter::once(Command::Quit)
+                .chain(Command::VIEW)
                 .map(|command| return shortcut_text(&ctx, command.shortcut()));
             assert!(found.eq(texts), "{os:?}");
         }
@@ -223,10 +182,9 @@ mod tests {
 
     #[test]
     fn the_zoom_changes_with_a_click_or_the_keyboard() {
-        let mut window = paint(WINDOW, (), |ui, ()| show(ui));
-        window.run_ok();
+        let mut window = window();
         for (command, zoom) in [("Zoom in", 1.1), ("Reset zoom", 1.0), ("Zoom out", 0.9)] {
-            window.click_text("View");
+            window.click_text(icons::MENU);
             window.click_text(command);
             assert!((window.ctx.zoom_factor() - zoom).abs() < 0.01, "{command}");
         }
@@ -235,5 +193,14 @@ mod tests {
             window.run_ok();
             assert!((window.ctx.zoom_factor() - zoom).abs() < 0.01, "{key:?}");
         }
+    }
+
+    fn window() -> Harness<'static, Tested<(), ()>> {
+        let mut window = paint(WINDOW, (), |ui, ()| {
+            take_keys(ui.ctx());
+            show(ui);
+        });
+        window.run_ok();
+        return window;
     }
 }
