@@ -28,6 +28,8 @@ quits the app: Ctrl+Q.
 - The main branch is gray, and always on the left of the graph. The other branches have a color. The branch of a
   worktree has a frame and a thick line.
 - Click a branch to see its last commit, a commit to see its files, and a file to see its diff.
+- Press Ctrl+P (Cmd on macOS), and write a part of the name of a project: the list shows only the projects that have it,
+  also the hidden ones. Enter opens the first one, and Esc brings the full list back.
 - Click the magnifier over the graph, or press Ctrl+F, to find a commit: a word of its message, a name, the start of its
   id, a branch or a tag. Enter goes to the next one.
 - Click the clock over a diff to see the commits that change the file. Click one of them to see its diff.

@@ -48,6 +48,23 @@ A project is a repository that is directly in one of them.
   project of the sidebar, it opens the project. For a repository of a folder of the list, it opens it too, also when it
   is new or hidden.
 
+### Search a project
+The field "Find a project" is under "Folders…", and stays there when the list scrolls. A text shows only the projects
+whose name has it. The case does not count, and the text has the same mark as in the [graph](graph.md#search).
+
+| Gesture | Result |
+|---|---|
+| Ctrl+P (Cmd on macOS) | The field gets the focus, with its text selected. |
+| Enter in the field | The first project of the list opens. |
+| Esc, or the cross | The text goes away, and the full list comes back at the open project. |
+
+- The hidden projects that have the text show under the others, with "show". The text stays after a "show", for the next
+  one.
+- The open project leaves the list too when it does not have the text. Its graph stays.
+- During the search, a drag cannot change the order of the projects.
+- Out of the field, Esc closes the diff first, then the search of the graph, then this one.
+- The text does not stay after a restart.
+
 ### Hidden projects
 - "hide" removes the project from the list, without a confirmation. A project with an error has it too.
 - The line "2 hidden" is at the end of the list, only when a project is hidden. A click shows their names in gray.

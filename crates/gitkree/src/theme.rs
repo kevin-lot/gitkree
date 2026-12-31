@@ -296,14 +296,7 @@ pub(crate) fn set(ctx: &egui::Context) {
     ctx.style_mut_of(Theme::Light, |style| set_style(style, &LIGHT));
 }
 
-/// A text that stands out: the name of a project or of a worktree.
-pub(crate) fn strong(text: impl Into<String>) -> RichText {
-    return RichText::new(text)
-        .family(FontFamily::Name(STRONG.into()))
-        .strong();
-}
-
-/// The font of `strong` in a button.
+/// The font of a text that stands out: the name of a project or of a worktree.
 pub(crate) fn strong_font(style: &egui::Style) -> FontId {
     let size = egui::TextStyle::Button.resolve(style).size;
     return FontId::new(size, FontFamily::Name(STRONG.into()));

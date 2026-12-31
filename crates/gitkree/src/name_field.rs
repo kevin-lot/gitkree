@@ -4,8 +4,13 @@ use std::mem;
 
 use eframe::egui;
 use eframe::egui::TextEdit;
+use eframe::egui::text::CCursor;
+use eframe::egui::text::CCursorRange;
+use eframe::egui::text_edit::TextEditState;
 
 pub(crate) struct NameField {
+    /// The next frame selects all the text: the user can write a new one.
+    selects_all: bool,
     /// The next frame gives the focus to the field: the first one, or after a click in the dialog.
     takes_focus: bool,
     text: String,
@@ -19,9 +24,16 @@ impl NameField {
 
     pub(crate) const fn new(text: String) -> Self {
         return Self {
+            selects_all: false,
             takes_focus: true,
             text,
         };
+    }
+
+    /// Gives the focus to the field again, with all its text selected.
+    pub(crate) const fn restart(&mut self) {
+        self.takes_focus = true;
+        self.selects_all = true;
     }
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> egui::Response {
@@ -42,6 +54,11 @@ impl NameField {
         if mem::take(&mut self.takes_focus) {
             field.request_focus();
         }
+        // The field puts the cursor at its place when it gets the focus
+        if self.selects_all && field.has_focus() {
+            self.selects_all = false;
+            self.select_all(&field);
+        }
         return field;
     }
 
@@ -49,9 +66,27 @@ impl NameField {
         return &mut self.text;
     }
 
+    /// An empty field that waits for a click or for [`Self::restart`].
+    pub(crate) const fn without_focus() -> Self {
+        return Self {
+            selects_all: false,
+            takes_focus: false,
+            text: String::new(),
+        };
+    }
+
     /// The text without the spaces around it.
     pub(crate) fn written(&self) -> &str {
         return self.text.trim();
+    }
+
+    fn select_all(&self, field: &egui::Response) {
+        let end = self.text.chars().count();
+        let mut state = TextEditState::load(&field.ctx, field.id).unwrap_or_default();
+        let all = CCursorRange::two(CCursor::new(0), CCursor::new(end));
+        state.cursor.set_char_range(Some(all));
+        state.store(&field.ctx, field.id);
+        field.ctx.request_repaint();
     }
 }
 

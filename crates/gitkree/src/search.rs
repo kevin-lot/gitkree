@@ -7,11 +7,8 @@ use eframe::egui::Color32;
 use eframe::egui::Key;
 use eframe::egui::Modifiers;
 use eframe::egui::RichText;
-use eframe::egui::text::CCursor;
-use eframe::egui::text::CCursorRange;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text::TextFormat;
-use eframe::egui::text_edit::TextEditState;
 use git2::Oid;
 use gitkree_core::git::CommitRow;
 use gitkree_core::git::RepoSnapshot;
@@ -67,6 +64,13 @@ impl<'search> Marker<'search> {
         job.append(text.get(end..).unwrap_or_default(), before, format.clone());
     }
 
+    /// One text with its marks.
+    pub(crate) fn job(&self, text: &str, format: &TextFormat) -> LayoutJob {
+        let mut job = LayoutJob::default();
+        self.append(&mut job, text, 0.0, format);
+        return job;
+    }
+
     pub(crate) fn new(visuals: &egui::Visuals, query: Option<&'search Query>) -> Self {
         return Self {
             color: theme::tint(visuals, theme::AMBER),
@@ -116,6 +120,11 @@ impl Query {
             .collect();
     }
 
+    /// Tells if a text has the one to find.
+    pub(crate) fn finds(&self, text: &str) -> bool {
+        return self.next_place(text, 0).is_some();
+    }
+
     /// None for an empty text. The spaces around the text do not count.
     pub(crate) fn new(text: &str) -> Option<Self> {
         // Letter by letter, as the texts of the commits: a text in lower case has a different "Σ" at its end
@@ -153,23 +162,22 @@ impl Query {
     }
 
     fn is_in(&self, commit: &CommitRow) -> bool {
-        let has = |text: &str| return self.next_place(text, 0).is_some();
         let has_id = self
             .id
             .as_ref()
             .is_some_and(|start| return start.is_in(commit.oid));
         return has_id
-            || has(&commit.summary)
-            || has(&commit.description)
-            || has(&commit.author.name)
+            || self.finds(&commit.summary)
+            || self.finds(&commit.description)
+            || self.finds(&commit.author.name)
             || commit
                 .co_authors
                 .iter()
-                .any(|person| return has(&person.name))
+                .any(|person| return self.finds(&person.name))
             || commit
                 .refs
                 .iter()
-                .any(|label| return has(label.name.short()));
+                .any(|label| return self.finds(label.name.short()));
     }
 
     /// The first place of the text to find, from the byte `start`.
@@ -203,8 +211,6 @@ pub(crate) struct Search {
     /// The text of the last frame: a change goes to the first commit that has the new text.
     asked: Option<Query>,
     field: NameField,
-    /// The next frame selects all the text: the user can write a new one.
-    selects_all: bool,
     /// The user clicked an arrow in the last frame.
     step: Option<Step>,
 }
@@ -235,7 +241,6 @@ impl Search {
         return Self {
             asked: None,
             field: NameField::new(String::new()),
-            selects_all: false,
             step: None,
         };
     }
@@ -246,8 +251,7 @@ impl Search {
 
     /// Gives the focus to the field again, with all its text selected.
     pub(crate) const fn restart(&mut self) {
-        self.field.focus();
-        self.selects_all = true;
+        self.field.restart();
     }
 
     /// Draws the line of the search in a place. True when the user closes it.
@@ -285,16 +289,6 @@ impl Search {
         let field = self.field.show_with(ui, |edit| {
             return edit.id(id).hint_text("message, author, id, branch or tag");
         });
-        // The field puts the cursor at its place when it gets the focus
-        if self.selects_all && field.has_focus() {
-            self.selects_all = false;
-            let end = self.field.text_mut().chars().count();
-            let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-            let all = CCursorRange::two(CCursor::new(0), CCursor::new(end));
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), id);
-            ui.ctx().request_repaint();
-        }
         // The hint does not always have a text
         field.accessible_name("Search");
     }
