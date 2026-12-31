@@ -218,7 +218,7 @@ pub(crate) fn choose(
     ctx.data_mut(|data| return data.insert_temp(id, wanted));
     let [dark, light] = wanted.grays();
     ctx.style_mut_of(Theme::Dark, |style| {
-        set_visuals(&mut style.visuals, dark)
+        set_visuals(&mut style.visuals, dark);
     });
     ctx.style_mut_of(Theme::Light, |style| {
         set_visuals(&mut style.visuals, light);
@@ -232,10 +232,10 @@ pub(crate) fn contrasted(
     visuals: &egui::Visuals,
     color: Color32,
 ) -> Color32 {
-    if !has_contrast(visuals) {
-        return color;
+    if has_contrast(visuals) {
+        return color.lerp_to_gamma(visuals.text_color(), 0.25);
     }
-    return color.lerp_to_gamma(visuals.text_color(), 0.25);
+    return color;
 }
 
 /// The visuals of egui have no place for the choice: the color of the page tells it.
@@ -329,10 +329,10 @@ pub(crate) fn separator(ui: &mut egui::Ui) {
 pub(crate) fn set(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
     ctx.style_mut_of(Theme::Dark, |style| {
-        set_style(style, &DARK)
+        set_style(style, &DARK);
     });
     ctx.style_mut_of(Theme::Light, |style| {
-        set_style(style, &LIGHT)
+        set_style(style, &LIGHT);
     });
 }
 

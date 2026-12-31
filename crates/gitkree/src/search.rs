@@ -267,11 +267,11 @@ impl Search {
     ) -> Option<CommitIndex> {
         let step = self.step.take().or_else(|| return step_key(ctx));
         let query = self.query();
-        if self.asked != query {
-            self.asked = query;
-            return from_here(found, current);
+        if self.asked == query {
+            return neighbor(found, current, step.or_none()?);
         }
-        return neighbor(found, current, step.or_none()?);
+        self.asked = query;
+        return from_here(found, current);
     }
 
     /// Tells if the user writes in the field.

@@ -154,13 +154,13 @@ pub(crate) fn check_index(
     index: &Index,
     commit: &Commit<'_>,
 ) -> Result<(), Refusal> {
-    if !index.has_conflicts() {
-        return Ok(());
+    if index.has_conflicts() {
+        return Err(Refusal::Conflict {
+            commit: title(commit),
+            files: conflicts(index).map_err(Refusal::Git).or_error()?,
+        });
     }
-    return Err(Refusal::Conflict {
-        commit: title(commit),
-        files: conflicts(index).map_err(Refusal::Git).or_error()?,
-    });
+    return Ok(());
 }
 
 /// Refuses a plan that is old.

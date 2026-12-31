@@ -546,7 +546,7 @@ mod tests {
             shown: "",
         };
         let window = paint(WINDOW, text, |ui, shown| {
-            copy_hint(ui, shown)
+            copy_hint(ui, shown);
         });
         let rows: Vec<usize> = window.painted().iter().map(|found| return found.rows).collect();
         assert_eq!(rows, [1, 1, HINT_ROWS, HINT_ROWS, 1]);

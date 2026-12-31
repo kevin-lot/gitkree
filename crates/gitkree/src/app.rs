@@ -451,7 +451,7 @@ impl GitkreeApp {
             commit_id(line, commit);
             let right = egui::Layout::right_to_left(egui::Align::Center);
             line.with_layout(right, |parents| {
-                self.parent_links(parents, snap, commit)
+                self.parent_links(parents, snap, commit);
             });
         });
         theme::separator(ui);
@@ -615,7 +615,7 @@ impl GitkreeApp {
             }
             Some(ChangeSet::Commit(oid)) => self.commit_or_stash_details(ui, snap, oid),
             Some(ChangeSet::Staged(folder) | ChangeSet::Unstaged(folder) | ChangeSet::Worktree(folder)) => {
-                self.worktree_details(ui, snap, &folder)
+                self.worktree_details(ui, snap, &folder);
             }
         }
         self.reveals_file = false;
@@ -2608,7 +2608,7 @@ impl GitkreeApp {
         };
         let mut chosen = self.saved.sidebar_w;
         let width = side.show(ui, &mut chosen, |panel| {
-            self.sidebar(panel)
+            self.sidebar(panel);
         });
         self.saved.sidebar_w = chosen;
         return width;
@@ -3011,7 +3011,7 @@ impl eframe::App for GitkreeApp {
                 };
                 let mut chosen = self.saved.details_w;
                 side.show(ui, &mut chosen, |panel| {
-                    self.details(panel, snap)
+                    self.details(panel, snap);
                 });
                 self.saved.details_w = chosen;
             }
@@ -3727,7 +3727,7 @@ fn diff_bar(
             .allocate_ui_with_layout(size, from_right, |right| {
                 let ide = ide_button(right);
                 right.with_layout(from_left, |title| {
-                    diff_title(title, shown)
+                    diff_title(title, shown);
                 });
                 return ide;
             })
@@ -3754,7 +3754,7 @@ fn diff_bar(
             right.add_space(theme::SMALL);
             // The path takes the space that is left
             right.with_layout(from_left, |title| {
-                diff_title(title, shown)
+                diff_title(title, shown);
             });
             return DiffTools { click, ide };
         })
@@ -7910,7 +7910,7 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![ProjectPath::new("/shop")];
         let window = paint(WINDOW, app, |ui, shown| {
-            shown.sidebar(ui)
+            shown.sidebar(ui);
         });
         let folders = window.rect(&format!("{} Folders…", icons::FOLDERS));
         let [gear, menu] = [icons::OPTIONS, icons::MENU].map(|icon| return window.rect(icon));
@@ -8061,7 +8061,7 @@ mod tests {
             third.clone(),
         ];
         let mut window = paint(WINDOW, app, |ui, shown| {
-            shown.sidebar(ui)
+            shown.sidebar(ui);
         });
         let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
         let end = egui::pos2(20.0, 200.0);
@@ -8104,7 +8104,7 @@ mod tests {
             app.projects.receive(project.clone(), Ok(snap));
         }
         let mut window = paint(WINDOW, app, |ui, shown| {
-            shown.sidebar(ui)
+            shown.sidebar(ui);
         });
         // Without the mark of the accordion
         let find = |shown: &Harness<'_, Tested<GitkreeApp, ()>>, wanted: &str| {
