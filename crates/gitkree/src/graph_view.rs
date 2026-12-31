@@ -359,8 +359,7 @@ impl Chip {
         if self.is_underlined {
             format.underline = Stroke::new(1.0, self.color);
         }
-        let mut job = LayoutJob::default();
-        marker.append(&mut job, text, 0.0, &format);
+        let mut job = marker.job(text, &format);
         job.break_on_newline = false;
         job.wrap = TextWrapping::truncate_at_width(self.width - 2.0 * CHIP_PAD);
         let galley = painter.layout_job(job);

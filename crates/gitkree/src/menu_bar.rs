@@ -93,6 +93,16 @@ impl Menu {
     }
 }
 
+/// The keys as they are on the keyboard, such as "Ctrl +": egui writes "Ctrl+Plus".
+pub(crate) fn shortcut_text(ctx: &egui::Context, shortcut: KeyboardShortcut) -> String {
+    let names = ModifierNames {
+        concat: " ",
+        is_short: true,
+        ..ModifierNames::NAMES
+    };
+    return shortcut.format(&names, ctx.os().is_mac());
+}
+
 /// Shows the menus on the full width of the window, and quits with the keyboard.
 pub(crate) fn show(ui: &mut egui::Ui) {
     if ui.input_mut(|input| return input.consume_shortcut(&QUIT)) {
@@ -109,16 +119,6 @@ pub(crate) fn show(ui: &mut egui::Ui) {
             }
         });
     });
-}
-
-/// The keys as they are on the keyboard, such as "Ctrl +": egui writes "Ctrl+Plus".
-fn shortcut_text(ctx: &egui::Context, shortcut: KeyboardShortcut) -> String {
-    let names = ModifierNames {
-        concat: " ",
-        is_short: true,
-        ..ModifierNames::NAMES
-    };
-    return shortcut.format(&names, ctx.os().is_mac());
 }
 
 fn style(style: &mut egui::Style) {

@@ -41,6 +41,7 @@ mod network_queues;
 mod notifications;
 mod options_dialog;
 mod planned;
+mod project_filter;
 mod project_order;
 mod projects;
 mod push_dialog;

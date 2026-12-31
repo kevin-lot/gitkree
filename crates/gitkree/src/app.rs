@@ -81,6 +81,8 @@ use crate::notifications::Notification;
 use crate::notifications::Notifications;
 use crate::options_dialog::Options;
 use crate::options_dialog::OptionsDialog;
+use crate::project_filter;
+use crate::project_filter::ProjectFilter;
 use crate::project_order;
 use crate::projects;
 use crate::projects::Projects;
@@ -203,6 +205,8 @@ const FETCH_INTERVAL: Duration = Duration::from_secs(300);
 const HANDLE_H: f32 = theme::MEDIUM;
 /// The most lines of the titles of the marked commits.
 const MARKED_ROWS: f32 = 8.0;
+/// The text of the list when no project has the text of the search.
+const NOT_FOUND: &str = "No project has this text";
 /// What the window shows without a project.
 const NO_PROJECT: &str = "Click \"Folders…\", or drop a folder that has git repositories";
 /// The space after the scroll bar of the sidebar: the border that changes the width would cover the bar.
@@ -237,6 +241,8 @@ pub(crate) struct GitkreeApp {
     fetching: Vec<ProjectPath>,
     /// The files of the last commits that the details showed.
     files: Option<CommitFiles>,
+    /// The search in the list of the projects.
+    filter: ProjectFilter,
     /// The selected commit after a change of its message, until the graph has its new id.
     follow: Option<Follow>,
     /// The project whose worktrees the worker reads at a regular interval.
@@ -322,6 +328,7 @@ impl GitkreeApp {
             fetches: BTreeMap::new(),
             fetching: Vec::new(),
             files: None,
+            filter: ProjectFilter::new(),
             follow: None,
             followed: None,
             resolving: BTreeSet::new(),
@@ -396,13 +403,15 @@ impl GitkreeApp {
         self.history = self.history.take().filter(|_| return self.diff.is_some());
     }
 
-    /// `Esc` closes the diff, or the search when no diff is over the graph.
+    /// `Esc` closes the diff, then the search in the graph, then the one in the projects.
     fn close_with_key(&mut self) {
         if self.diff.as_ref().is_some_and(|diff| return diff.shown) {
             self.hide_diff();
             return;
         }
-        self.search = None;
+        if self.search.take().is_none() {
+            self.filter.clear();
+        }
     }
 
     fn commit_details(&mut self, ui: &mut egui::Ui, snap: &RepoSnapshot, oid: Oid) {
@@ -741,6 +750,20 @@ impl GitkreeApp {
                     .push(Notification::new(snap.name.clone(), &snap.path, report));
             }
         }
+    }
+
+    /// The projects of the list whose name has the text of the search. All of them without a search.
+    fn found_projects(&self, query: Option<&Query>) -> Vec<ProjectPath> {
+        return self
+            .saved
+            .projects
+            .iter()
+            .filter(|project| {
+                let name = projects::name(project, self.projects.get(project));
+                return query.is_none_or(|text| return text.finds(&name));
+            })
+            .cloned()
+            .collect();
     }
 
     /// Shows the graph, with the colors of the branches.
@@ -2141,13 +2164,14 @@ impl GitkreeApp {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().scroll.bar_outer_margin = SCROLL_GAP;
         self.sidebar_header(ui);
-        if self.saved.projects.is_empty() && self.saved.hidden.is_empty() {
-            Frame::new()
-                .inner_margin(theme::PANEL_MARGIN)
-                .show(ui, |empty| {
-                    empty.label(RichText::new(NO_PROJECT).weak());
-                });
+        let has_project = !self.saved.projects.is_empty() || !self.saved.hidden.is_empty();
+        if !has_project {
+            empty_list(ui, NO_PROJECT);
         }
+        let is_entered = has_project && self.filter.show(ui);
+        let query = self.filter.query();
+        let projects = self.found_projects(query.as_ref());
+        let is_filter_end = self.filter.takes_end();
 
         let mut action = None;
         let mut place = None;
@@ -2155,12 +2179,12 @@ impl GitkreeApp {
         let side = ui.max_rect();
         let shown = egui::ScrollArea::vertical().show(ui, |list| {
             let mut rows = Vec::new();
-            for project in &self.saved.projects {
+            for project in &projects {
                 let top = list.cursor().top();
                 let state = self.projects.get(project);
                 // An accordion: only the active project is open
                 if self.saved.active.as_ref() != Some(project) {
-                    action = project_title(list, project, state, false, false)
+                    action = project_title(list, project, state, false, false, query.as_ref())
                         .map(|asked| return (project.clone(), asked))
                         .or_else(|| return action.take());
                     rows.push(Rangef::new(top, list.min_rect().bottom()));
@@ -2171,7 +2195,14 @@ impl GitkreeApp {
                 // Its own ids: the titles below do not change with its rows
                 let card = list
                     .push_id(project, |inside| {
-                        return project_card(inside, project, state, pulls, is_fetching);
+                        return project_card(
+                            inside,
+                            project,
+                            state,
+                            pulls,
+                            is_fetching,
+                            query.as_ref(),
+                        );
                     })
                     .inner;
                 action = card
@@ -2180,13 +2211,22 @@ impl GitkreeApp {
                     .or_else(|| return action.take());
                 place = card.drop_place;
                 rows.push(Rangef::new(top, list.min_rect().bottom()));
+                if is_filter_end {
+                    // It can be far from the top in the full list
+                    let start = egui::pos2(list.min_rect().left(), top);
+                    let title = egui::Rect::from_min_size(start, egui::vec2(1.0, theme::TITLE_H));
+                    list.scroll_to_rect(title, Some(egui::Align::Min));
+                }
             }
             moved = project_order::show(list, &self.saved.projects, &rows, side);
             action = self
                 .hidden
-                .show(list, &self.saved.hidden)
+                .show(list, &self.saved.hidden, query.as_ref())
                 .map(|project| return (project, ProjectAction::Unhide))
                 .or_else(|| return action.take());
+            if query.is_some() && list.min_rect().height() < 1.0 {
+                empty_list(list, NOT_FOUND);
+            }
         });
         match moved {
             None => {}
@@ -2196,6 +2236,11 @@ impl GitkreeApp {
         }
 
         self.drop_buttons(ui.ctx(), place, shown.inner_rect);
+        if is_entered {
+            action = projects
+                .first()
+                .map(|project| return (project.clone(), ProjectAction::Activate));
+        }
         match action {
             None => {}
             Some((project, asked)) => self.run(&project, asked),
@@ -2313,6 +2358,9 @@ impl GitkreeApp {
         if search::is_asked(ctx) {
             self.hide_diff();
             self.search.get_or_insert_with(Search::new).restart();
+        }
+        if project_filter::is_asked(ctx) {
+            self.filter.restart();
         }
         self.navigate_active(navigation_key(ctx));
     }
@@ -3397,6 +3445,15 @@ fn drop_place(
     }));
 }
 
+/// Tells why the list of the projects is empty.
+fn empty_list(ui: &mut egui::Ui, text: &str) {
+    Frame::new()
+        .inner_margin(theme::PANEL_MARGIN)
+        .show(ui, |empty| {
+            empty.label(RichText::new(text).weak());
+        });
+}
+
 /// What the center shows when no repository is ready.
 fn empty_view(ui: &mut egui::Ui, state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>) {
     ui.centered_and_justified(|center| match state {
@@ -4010,12 +4067,13 @@ fn project_card(
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     pulls: Option<&PullRequests>,
     is_fetching: bool,
+    query: Option<&Query>,
 ) -> ProjectCard {
     let shown = Frame::new()
         .fill(ui.visuals().window_fill)
         .show(ui, |card| {
             card.spacing_mut().item_spacing.y = 0.0;
-            let title = project_title(card, project, state, true, is_fetching);
+            let title = project_title(card, project, state, true, is_fetching, query);
             return ProjectCard {
                 action: project_body(card, state, pulls).or(title),
                 drop_place: drop_place(card, state),
@@ -4036,14 +4094,14 @@ fn project_header(
     project: &ProjectPath,
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
+    query: Option<&Query>,
 ) -> Option<ProjectAction> {
     let title = projects::name(project, state);
     // The same look when it is open: only the frame changes
-    let mut text = theme::strong(&title).color(ui.visuals().strong_text_color());
-    // The error itself shows only when the project is open
-    if state.is_some_and(Loaded::is_error) {
-        text = text.color(ui.visuals().error_fg_color);
-    }
+    let color = title_color(ui.visuals(), state);
+    let font = theme::strong_font(ui.style());
+    let format = TextFormat::simple(font.clone(), color);
+    let text = Marker::new(ui.visuals(), query).job(&title, &format);
     // The empty text on the right puts the name on the left
     // No line around it in a theme with more contrast: the title touches the sides
     let button = egui::Button::selectable(is_active, text)
@@ -4051,17 +4109,16 @@ fn project_header(
         .right_text("")
         .stroke(Stroke::NONE)
         .truncate();
-    // An open project has nothing to open: only the drag stays
+    // An open project has nothing to open: only the drag stays. A part of the list has no order to change
     let zone = Zone {
         click: (!is_active).then_some(ProjectAction::Activate),
-        is_movable: true,
+        is_movable: query.is_none(),
     };
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let id = ui.scope_id().with(("name", project));
     ui.spacing_mut().button_padding.x = sidebar::TITLE_LEFT;
     let touched = zone.button(ui, size, id, button);
     let rect = touched.response.rect;
-    let font = theme::strong_font(ui.style());
     let letters = sidebar::letters_middle(ui, font, rect.center().y);
     touched.show_grip(ui, egui::pos2(rect.left() + sidebar::TITLE_LEFT, letters));
     project_order::start(&touched, &title, project);
@@ -4076,6 +4133,7 @@ fn project_title(
     state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
     is_active: bool,
     is_fetching: bool,
+    query: Option<&Query>,
 ) -> Option<ProjectAction> {
     let size = egui::vec2(ui.available_width(), theme::TITLE_H);
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
@@ -4091,10 +4149,10 @@ fn project_title(
             if project_order::is_dragged(line.ctx(), project) {
                 let word_w = sidebar::dragged_word(line, rect);
                 line.add_space(word_w);
-                return project_header(line, project, state, is_active);
+                return project_header(line, project, state, is_active, query);
             }
             let button = project_buttons(line, state, is_active, is_fetching, is_pointed);
-            return project_header(line, project, state, is_active).or(button);
+            return project_header(line, project, state, is_active, query).or(button);
         })
         .inner;
     // Two closed projects have the same background
@@ -4170,6 +4228,18 @@ fn shows_diff(selected: Option<&ChangeSet>, change_set: &ChangeSet) -> bool {
 /// The stash that a commit id is. The graph does not show the stashes.
 fn stash_of(snap: &RepoSnapshot, oid: Oid) -> Option<&Stash> {
     return snap.stashes.iter().find(|stash| return stash.oid == oid);
+}
+
+/// The color of the name of a project.
+fn title_color(
+    visuals: &egui::Visuals,
+    state: Option<&Loaded<Rc<RepoSnapshot>, LoadError>>,
+) -> Color32 {
+    // The error itself shows only when the project is open
+    if state.is_some_and(Loaded::is_error) {
+        return visuals.error_fg_color;
+    }
+    return visuals.strong_text_color();
 }
 
 /// The background of the title of a project, also under its buttons.
@@ -5318,6 +5388,7 @@ mod tests {
             fetches: BTreeMap::new(),
             fetching: Vec::new(),
             files: None,
+            filter: ProjectFilter::new(),
             follow: None,
             followed: None,
             resolving: BTreeSet::new(),
@@ -6534,6 +6605,45 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_filters_the_projects_with_the_keyboard() {
+        let project = |name: &str| return ProjectPath::new(format!("/dev-folder/{name}"));
+        let mut app = empty_app();
+        app.saved.projects = ["shop", "billing-api", "Billing-web"].map(project).to_vec();
+        app.saved.hidden = ["old-billing", "kata"].map(project).to_vec();
+        app.saved.active = Some(project("shop"));
+        let mut window = paint(WINDOW, app, |ui, shown| {
+            shown.take_keys(ui.ctx());
+            shown.sidebar(ui);
+            shown.is_typing = ui.ctx().egui_wants_keyboard_input();
+        });
+        window.event(egui::Event::Text("bill".to_owned()));
+        window.run_ok();
+        assert!(window.has_text("shop"), "the field waits for its key");
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+        window.run_ok();
+        window.event(egui::Event::Text("bill".to_owned()));
+        window.run_ok();
+        let has = |shown: &Harness<'_, Tested<GitkreeApp, ()>>, names: [&str; 5]| {
+            return names.map(|name| return shown.has_text(name));
+        };
+        let (icon, name) = (window.rect(icons::SEARCH), window.rect("billing-api"));
+        assert!((icon.left() - name.left()).abs() < 3.0, "{icon} {name}");
+        let names = ["shop", "billing-api", "Billing-web", "old-billing", "kata"];
+        assert_eq!(has(&window, names), [false, true, true, true, false]);
+        window.press(egui::Key::Enter);
+        let active = window.state().data.saved.active.clone();
+        assert_eq!(active, Some(project("billing-api")), "the first one opens");
+        assert_eq!(has(&window, names), [false, true, true, true, false]);
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+        window.run_ok();
+        window.event(egui::Event::Text("zzz".to_owned()));
+        window.run_ok();
+        assert!(window.has_text(NOT_FOUND), "it takes the place of the text");
+        window.press(egui::Key::Escape);
+        assert_eq!(has(&window, names), [true, true, true, false, false]);
+    }
+
+    #[test]
     fn sidebar_has_space_for_three_drop_buttons() {
         let window = paint(WINDOW, 0.0, |ui, text_w| {
             *text_w = button::width(ui, "delete branch") - 2.0 * theme::MEDIUM;
@@ -6583,7 +6693,7 @@ mod tests {
         let mut app = empty_app();
         app.saved.projects = vec![first.clone(), second.clone(), third.clone()];
         let mut window = paint(WINDOW, app, |ui, shown| shown.sidebar(ui));
-        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H + project_filter::HEIGHT;
         let end = egui::pos2(20.0, 200.0);
         window.drag(egui::pos2(20.0, list + theme::TITLE_H / 2.0), end);
         window.release(end);
@@ -6658,7 +6768,7 @@ mod tests {
         });
         let before = window.center("project-10").y;
         // The side of the bar that is near the border
-        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H;
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H + project_filter::HEIGHT;
         let start = egui::pos2(SIDEBAR_W - SCROLL_GAP - 1.0, list + 10.0);
         let end = start + egui::vec2(30.0, 40.0);
         window.drag(start, end);
@@ -6666,6 +6776,27 @@ mod tests {
         let chosen = window.state().data.saved.sidebar_w;
         assert_eq!(chosen, None, "the panel keeps its width");
         assert!(window.center("project-10").y < before, "the list moves");
+    }
+
+    #[test]
+    fn sidebar_shows_the_open_project_when_the_search_ends() {
+        let mut app = empty_app();
+        app.saved.projects = (0..64_u8)
+            .map(|name| return ProjectPath::new(format!("/project-{name}")))
+            .collect();
+        let mut window = paint(egui::vec2(1000.0, 500.0), app, |ui, shown| {
+            shown.sidebar(ui);
+        });
+        window.state_mut().data.filter.restart();
+        window.run_ok();
+        window.event(egui::Event::Text("ject-40".to_owned()));
+        window.run_ok();
+        window.click_text("project-40");
+        window.click_text(icons::CLOSE);
+        let list = theme::PANEL_MARGIN.topf() + theme::HEADER_H + project_filter::HEIGHT;
+        let top = window.rect("project-40").top();
+        assert!((list..list + theme::TITLE_H).contains(&top), "{top}");
+        assert!(window.has_text("project-41"), "the list is full again");
     }
 
     /// The number of the spinners on the screen.
@@ -7168,7 +7299,9 @@ mod tests {
         window.click_at(last);
         window.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
         assert_eq!(window.state().data.marked.len(), 2);
-        window.click_text(icons::SEARCH);
+        // The first one is in the field of the projects
+        let search = window.rects(icons::SEARCH)[1].center();
+        window.click_at(search);
         window.event(egui::Event::Text("message 6".to_owned()));
         window.run_ok();
         assert_eq!(window.state().data.marked, []);
@@ -7177,7 +7310,9 @@ mod tests {
     #[test]
     fn the_search_opens_over_a_diff_and_selects_its_old_text() {
         let mut window = window(shop_app(|_| {}));
-        window.click_text(icons::SEARCH);
+        // The first one is in the field of the projects
+        let search = window.rects(icons::SEARCH)[1].center();
+        window.click_at(search);
         window.event(egui::Event::Text("message 3".to_owned()));
         window.run_ok();
         assert!(window.has_text("1 / 1"));
@@ -7292,7 +7427,7 @@ mod tests {
         "shop".clone_into(&mut snap.name);
         snap.settings.remotes = remote.map(remote_name).into_iter().collect();
         return show(WINDOW, Loaded::Ready(Rc::from(snap)), move |ui, state| {
-            return project_title(ui, project, Some(state), is_active, is_fetching);
+            return project_title(ui, project, Some(state), is_active, is_fetching, None);
         });
     }
 
