@@ -112,6 +112,8 @@ const LIGHT_CONTRAST: Grays = Grays {
     text: Color32::from_rgb(0x0c, 0x0c, 0x0f),
     weak: Color32::from_rgb(0x3a, 0x3a, 0x42),
 };
+/// The background of a row of a menu goes out of the row: less space to the side of the menu, and between two rows.
+const MENU_ROW_OUT: f32 = TINY / 2.0;
 const MODAL_MARGIN: Margin = Margin::same(24);
 const REGULAR: &str = "inter";
 const STRONG: &str = "inter-strong";
@@ -229,8 +231,10 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(Color32::BLACK, INK);
 }
 
-/// Gives the rows of a menu the same corners as the menu. Each submenu needs it.
+/// Gives the rows of a menu the same corners as the menu, and their margins. Each submenu needs it.
 pub(crate) fn menu_rows(ui: &mut egui::Ui) {
+    // With the part that goes out of the row, the text has `SMALL` on its sides
+    ui.spacing_mut().button_padding.x = SMALL - MENU_ROW_OUT;
     let widgets = &mut ui.visuals_mut().widgets;
     for widget in [
         &mut widgets.inactive,
@@ -239,6 +243,7 @@ pub(crate) fn menu_rows(ui: &mut egui::Ui) {
         &mut widgets.open,
     ] {
         widget.corner_radius = RADIUS_MENU;
+        widget.expansion = MENU_ROW_OUT;
     }
 }
 
@@ -373,6 +378,7 @@ fn set_visuals(visuals: &mut egui::Visuals, grays: &Grays) {
 pub(crate) mod tests {
     use super::*;
     use crate::icons;
+    use crate::screen::Screen as _;
     use crate::screen::WINDOW;
     use crate::screen::paint;
 
@@ -503,6 +509,28 @@ pub(crate) mod tests {
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
         assert_eq!(found, [false; 6], "Phosphor draws them");
+    }
+
+    #[test]
+    fn menu_rows_have_more_space_around_the_text_than_around_the_background() {
+        let mut window = paint(WINDOW, (), |ui, ()| {
+            menu_rows(ui);
+            let _row = ui.button("Zoom in");
+        });
+        let text = window.rect("Zoom in");
+        window.move_to(text.center());
+        let hovered = window
+            .ctx
+            .global_style()
+            .visuals
+            .widgets
+            .hovered
+            .weak_bg_fill;
+        let has_space = window.output().shapes.iter().any(|clipped| {
+            return matches!(&clipped.shape, egui::Shape::Rect(back) if back.fill == hovered
+                && (text.left() - back.rect.left() - SMALL).abs() < 1.5);
+        });
+        assert!(has_space);
     }
 
     #[test]

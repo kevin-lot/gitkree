@@ -15,11 +15,11 @@ use crate::theme;
 const MENUS: [Menu; 2] = [
     Menu {
         commands: &[Command::Quit],
-        name: "file",
+        name: "File",
     },
     Menu {
         commands: &[Command::ZoomIn, Command::ZoomOut, Command::ZoomReset],
-        name: "view",
+        name: "View",
     },
 ];
 /// The width of an open menu: the shortcuts have space on their left.
@@ -38,10 +38,10 @@ enum Command {
 impl Command {
     const fn name(self) -> &'static str {
         match self {
-            Self::Quit => return "quit",
-            Self::ZoomIn => return "zoom in",
-            Self::ZoomOut => return "zoom out",
-            Self::ZoomReset => return "reset zoom",
+            Self::Quit => return "Quit",
+            Self::ZoomIn => return "Zoom in",
+            Self::ZoomOut => return "Zoom out",
+            Self::ZoomReset => return "Reset zoom",
         }
     }
 
@@ -156,7 +156,7 @@ mod tests {
     fn open_menu_has_a_background_under_its_name() {
         let mut window = paint(WINDOW, (), |ui, ()| show(ui));
         window.run_ok();
-        let view = window.center("view");
+        let view = window.center("View");
         let has_back = |shown: &Harness<'_, Tested<(), ()>>| {
             return shown.output().shapes.iter().any(|clipped| {
                 return matches!(&clipped.shape, egui::Shape::Rect(back)
@@ -165,7 +165,7 @@ mod tests {
         };
         assert!(!has_back(&window));
         window.click_at(view);
-        window.move_to(window.center("zoom out"));
+        window.move_to(window.center("Zoom out"));
         assert!(has_back(&window));
     }
 
@@ -173,10 +173,10 @@ mod tests {
     fn quit_closes_the_window_with_a_click_or_the_keyboard() {
         let mut window = paint(WINDOW, (), |ui, ()| show(ui));
         window.run_ok();
-        window.click_text("file");
-        assert!(!window.has_text("zoom in"), "it is in the other menu");
+        window.click_text("File");
+        assert!(!window.has_text("Zoom in"), "it is in the other menu");
         assert!(!closes(&window));
-        let quit = window.center("quit");
+        let quit = window.center("Quit");
         window.hover_at(quit);
         for pressed in [true, false] {
             window.event(egui::Event::PointerButton {
@@ -225,8 +225,8 @@ mod tests {
     fn the_zoom_changes_with_a_click_or_the_keyboard() {
         let mut window = paint(WINDOW, (), |ui, ()| show(ui));
         window.run_ok();
-        for (command, zoom) in [("zoom in", 1.1), ("reset zoom", 1.0), ("zoom out", 0.9)] {
-            window.click_text("view");
+        for (command, zoom) in [("Zoom in", 1.1), ("Reset zoom", 1.0), ("Zoom out", 0.9)] {
+            window.click_text("View");
             window.click_text(command);
             assert!((window.ctx.zoom_factor() - zoom).abs() < 0.01, "{command}");
         }

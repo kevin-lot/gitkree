@@ -16,7 +16,7 @@ back to the window.
 
 The gear opens the options: the theme, the number of commits to load, and the folder of the new worktrees.
 
-The menu "view" changes the size of all the window: Ctrl+Plus, Ctrl+Minus and Ctrl+0 (Cmd on macOS). The menu "file"
+The menu "View" changes the size of all the window: Ctrl+Plus, Ctrl+Minus and Ctrl+0 (Cmd on macOS). The menu "File"
 quits the app: Ctrl+Q.
 
 ## Read the window
