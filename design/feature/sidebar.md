@@ -26,13 +26,14 @@ become visible.
 
 ### Folders
 The projects are the git repositories of the folders that the user chose. "Folders…" opens the list of these folders.
-The user cannot add a repository alone.
+A project is a repository that is directly in one of them.
 
 | Case | Result |
 |---|---|
 | `~/dev/shop` is a repository, and `~/dev` is in the list | `shop` is in the sidebar. |
 | `~/dev/old/kata` is a repository | It is not in the sidebar: the scan reads one level only. The user adds `~/dev/old`. |
-| The user adds `~/dev/shop` | An error tells to choose its parent folder. "Save" is off. |
+| `~/work` is in the list, and is a repository too | Only the repositories in it are in the sidebar, as for each folder. |
+| The user adds `~/dev/shop`, a repository with no other one in it | The dialog shows "0 repositories". |
 | A linked worktree, a submodule or a symbolic link is in the folder | It is not a project. |
 | The main worktree of a repository is in another folder (`core.worktree`) | It is not a project. |
 | A new repository in a folder | It comes at the end of the sidebar. |
@@ -46,7 +47,6 @@ The user cannot add a repository alone.
 - A drop of a folder on the window, or `gitkree <folder>`, opens the dialog with this folder: "Save" adds it. For a
   project of the sidebar, it opens the project. For a repository of a folder of the list, it opens it too, also when it
   is new or hidden.
-- "Save" waits until the app has read each folder.
 
 ### Hidden projects
 - "hide" removes the project from the list, without a confirmation. A project with an error has it too.

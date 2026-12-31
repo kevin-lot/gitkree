@@ -341,7 +341,7 @@ pub(crate) enum Response {
     /// The change in the history of a branch: its new last commit, or the refusal.
     Rewritten(ProjectPath, rewrite::Order, Result<Oid, rewrite::Refusal>),
     /// The repositories of a folder, or the error.
-    Scanned(ScannedFolder, Result<Vec<ProjectPath>, scan::Refusal>),
+    Scanned(ScannedFolder, Result<Vec<ProjectPath>, scan::ReadError>),
     /// The change of a setting of this repository, and its result.
     Set(ProjectPath, Change, Result<(), WriteError>),
     /// The change of the index of a worktree of this repository: the number of the paths, or the

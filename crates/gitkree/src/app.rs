@@ -1570,7 +1570,7 @@ impl GitkreeApp {
     fn receive_scan(
         &mut self,
         folder: &ScannedFolder,
-        result: Result<Vec<ProjectPath>, scan::Refusal>,
+        result: Result<Vec<ProjectPath>, scan::ReadError>,
     ) {
         match &result {
             Ok(found) if self.saved.folders.contains(folder) => {
@@ -6407,7 +6407,7 @@ mod tests {
         let kept = [&billing, &shop, &new].map(ProjectPath::clone);
         assert_eq!(app.saved.projects, kept);
         let error = io::Error::from(io::ErrorKind::NotFound);
-        let unread = scan::Refusal::Read(dev.clone(), error);
+        let unread = scan::ReadError(dev.clone(), error);
         app.receive(Response::Scanned(dev.clone(), Err(unread)));
         assert_eq!(app.saved.projects, kept, "the disk can come back");
         scan(&mut app, &[&shop]);

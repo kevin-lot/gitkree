@@ -15,14 +15,10 @@ use crate::paths::ScannedFolder;
 /// The folder of git at the root of a main worktree. A linked worktree and a submodule have a file with this name.
 const GIT: &str = ".git";
 
-/// Why a folder gives no list of repositories.
+/// The system refuses to read a folder.
 #[derive(Debug, thiserror::Error)]
-pub enum Refusal {
-    #[error("cannot read {0}: {1}")]
-    Read(ScannedFolder, #[source] io::Error),
-    #[error("{0} is a repository: choose its parent folder")]
-    Repository(ScannedFolder),
-}
+#[error("cannot read {0}: {1}")]
+pub struct ReadError(pub ScannedFolder, #[source] pub io::Error);
 
 /// True for the main worktree of a repository.
 #[must_use]
@@ -30,16 +26,14 @@ pub fn is_main_worktree(folder: &Path) -> bool {
     return folder.join(GIT).is_dir();
 }
 
-/// The repositories of a folder, in the order of their names. A symbolic link is not followed.
+/// The repositories that are directly in a folder, in the order of their names. The folder can be a repository too: it
+/// changes nothing. A symbolic link is not followed.
 ///
 /// # Errors
 ///
-/// [`Refusal`] when the system refuses to read the folder, or when the folder itself is a repository.
-pub fn repositories(folder: &ScannedFolder) -> Result<Vec<ProjectPath>, Refusal> {
-    if folder.as_path().join(GIT).exists() {
-        return Err(Refusal::Repository(folder.clone()));
-    }
-    let refuse = |error| return Refusal::Read(folder.clone(), error);
+/// [`ReadError`] when the system refuses to read the folder.
+pub fn repositories(folder: &ScannedFolder) -> Result<Vec<ProjectPath>, ReadError> {
+    let refuse = |error| return ReadError(folder.clone(), error);
     let mut found = Vec::new();
     for read in fs::read_dir(folder.as_path()).map_err(refuse).or_error()? {
         let entry = read.map_err(refuse).or_error()?;
@@ -133,17 +127,15 @@ mod tests {
     }
 
     #[test]
-    fn repositories_refuse_a_repository_and_a_missing_folder() {
+    fn repositories_of_a_folder_that_is_a_repository_are_only_its_children() {
         let dir = tempfile::TempDir::new().unwrap();
-        let shop = dir.path().join("shop");
-        let folder = ScannedFolder::new(shop.clone());
-        let missing = repositories(&folder).unwrap_err();
-        assert!(matches!(missing, Refusal::Read(..)), "{missing}");
-        fs::create_dir_all(shop.join(GIT)).unwrap();
-        let refused = repositories(&folder).unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            format!("{folder} is a repository: choose its parent folder")
-        );
+        let folder = ScannedFolder::new(dir.path().join("work"));
+        repositories(&folder).unwrap_err();
+        fs::create_dir_all(folder.as_path().join(GIT)).unwrap();
+        assert_eq!(repositories(&folder).unwrap(), []);
+        for path in ["shop/.git", "shop/kata/.git"] {
+            fs::create_dir_all(folder.as_path().join(path)).unwrap();
+        }
+        assert_eq!(names(&folder), ["shop"]);
     }
 }
