@@ -70,6 +70,8 @@ use crate::ide::Ide;
 use crate::ide::LineNumber;
 use crate::line_counts;
 use crate::line_counts::ShownCounts;
+#[cfg(target_os = "linux")]
+use crate::linux_menu;
 use crate::loaded::Loaded;
 use crate::main_menu;
 use crate::message_edit;
@@ -2269,7 +2271,8 @@ impl GitkreeApp {
                     let dialog = OptionsDialog::new(&self.saved.options);
                     self.dialog = Some(Dialog::Options(Window::new(dialog)));
                 }
-                main_menu::show(end);
+                #[cfg(target_os = "linux")]
+                linux_menu::show(end);
             });
         });
     }

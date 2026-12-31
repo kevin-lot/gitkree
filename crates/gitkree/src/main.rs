@@ -32,13 +32,15 @@ mod history_list;
 mod icons;
 mod ide;
 mod line_counts;
+#[cfg(target_os = "linux")]
+mod linux_menu;
 mod loaded;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod main_menu;
 mod message_edit;
 mod message_field;
 mod name_field;
-#[cfg(target_os = "macos")]
-mod native_menu;
 mod network_queues;
 mod notifications;
 mod options_dialog;
@@ -163,7 +165,7 @@ fn show_window(args: Vec<String>) -> eframe::Result {
         // `gitkree path1 path2…` opens a known project, or offers to add these folders
         Box::new(move |cc| {
             #[cfg(target_os = "macos")]
-            native_menu::install(&cc.egui_ctx).or_error()?;
+            macos_menu::install(&cc.egui_ctx).or_error()?;
             let app = GitkreeApp::new(cc, args.iter().map(ScannedFolder::new)).or_error()?;
             return Ok(Box::new(app));
         }),
