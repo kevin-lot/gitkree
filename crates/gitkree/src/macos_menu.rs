@@ -14,6 +14,8 @@ use muda::Submenu;
 use muda::accelerator::Key;
 use muda::accelerator::KeyAccelerator;
 use muda::accelerator::Modifiers;
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSWindow;
 
 use crate::main_menu;
 use crate::main_menu::Command;
@@ -32,6 +34,11 @@ pub(crate) fn install(ctx: &egui::Context) -> muda::Result<()> {
             }
         },
     )));
+    // macOS adds "Show Tab Bar" to the menu "View" of an app whose windows can be tabs
+    match MainThreadMarker::new() {
+        None => {}
+        Some(main_thread) => NSWindow::setAllowsAutomaticWindowTabbing(false, main_thread),
+    }
     // macOS writes the name of the app over the first menu
     let app = Submenu::with_items(
         "Gitkree",

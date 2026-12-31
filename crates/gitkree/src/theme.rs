@@ -185,6 +185,32 @@ impl Choice {
     }
 }
 
+/// How the letters are drawn. The names are in the saved options.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum TextEdges {
+    /// The lines of the letters are on the pixels. A screen with few pixels changes their shape.
+    #[default]
+    Sharp,
+    /// The letters keep the shape of the font.
+    Smooth,
+}
+
+impl TextEdges {
+    const fn follows_pixels(self) -> bool {
+        match self {
+            Self::Sharp => return true,
+            Self::Smooth => return false,
+        }
+    }
+}
+
+/// What the user chooses for the look of the app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Look {
+    pub text: TextEdges,
+    pub theme: Choice,
+}
+
 /// The colors of a mode that are not the color of a thing.
 struct Grays {
     button: Color32,
@@ -206,24 +232,27 @@ pub(crate) const fn band(visuals: &egui::Visuals) -> Color32 {
     return visuals.widgets.inactive.weak_bg_fill;
 }
 
-/// Changes the theme. The next frame shows it.
+/// Changes the look. The next frame shows it.
 pub(crate) fn choose(
     ctx: &egui::Context,
-    wanted: Choice,
+    wanted: Look,
 ) {
-    let id = egui::Id::unique("theme");
+    let id = egui::Id::unique("look");
     if ctx.data(|data| return data.get_temp(id)) == Some(wanted) {
         return;
     }
     ctx.data_mut(|data| return data.insert_temp(id, wanted));
-    let [dark, light] = wanted.grays();
-    ctx.style_mut_of(Theme::Dark, |style| {
-        set_visuals(&mut style.visuals, dark);
-    });
-    ctx.style_mut_of(Theme::Light, |style| {
-        set_visuals(&mut style.visuals, light);
-    });
-    ctx.set_theme(wanted.mode());
+    let [dark, light] = wanted.theme.grays();
+    for (mode, grays) in [
+        (Theme::Dark, dark),
+        (Theme::Light, light),
+    ] {
+        ctx.style_mut_of(mode, |style| {
+            set_visuals(&mut style.visuals, grays);
+            style.visuals.text_options.font_hinting = wanted.text.follows_pixels();
+        });
+    }
+    ctx.set_theme(wanted.theme.mode());
     ctx.request_repaint();
 }
 
@@ -488,7 +517,13 @@ pub(crate) mod tests {
         .into_iter()
         .map(|(choice, least, mode)| {
             let ctx = context();
-            choose(&ctx, choice);
+            choose(
+                &ctx,
+                Look {
+                    theme: choice,
+                    ..Look::default()
+                },
+            );
             return ThemeCase {
                 choice,
                 least,
@@ -518,8 +553,14 @@ pub(crate) mod tests {
     #[test]
     fn choose_changes_the_colors_and_back() {
         let ctx = context();
-        let page = |wanted| {
-            choose(&ctx, wanted);
+        let page = |theme| {
+            choose(
+                &ctx,
+                Look {
+                    theme,
+                    ..Look::default()
+                },
+            );
             return ctx.style_of(Theme::Light).visuals.panel_fill;
         };
         assert_eq!(
@@ -527,6 +568,30 @@ pub(crate) mod tests {
             LIGHT_CONTRAST.page
         );
         assert_eq!(page(Choice::System), LIGHT.page);
+    }
+
+    #[test]
+    fn choose_changes_the_letters_in_the_two_modes_and_back() {
+        let ctx = context();
+        for (text, has_hinting) in [
+            (TextEdges::Smooth, false),
+            (TextEdges::Sharp, true),
+        ] {
+            choose(
+                &ctx,
+                Look {
+                    text,
+                    ..Look::default()
+                },
+            );
+            for mode in [Theme::Dark, Theme::Light] {
+                let options = ctx.style_of(mode).visuals.text_options;
+                assert_eq!(
+                    options.font_hinting, has_hinting,
+                    "{text:?} {mode:?}"
+                );
+            }
+        }
     }
 
     #[test]

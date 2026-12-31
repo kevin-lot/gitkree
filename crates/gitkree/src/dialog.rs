@@ -61,6 +61,29 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
+    /// The look that the user tries in the options.
+    pub(crate) const fn look(&self) -> Option<theme::Look> {
+        match self {
+            Self::Abort(_)
+            | Self::Conflict(_)
+            | Self::Delete(_)
+            | Self::DeleteOnRemote(_)
+            | Self::DeleteTag(_)
+            | Self::Discard(_)
+            | Self::DropStash(_)
+            | Self::Folders(_)
+            | Self::Push(_)
+            | Self::Rebase(_)
+            | Self::RemoveWorktree(_)
+            | Self::Reset(_)
+            | Self::Rewrite(_)
+            | Self::Setting(_)
+            | Self::Tag(_)
+            | Self::Worktree(_) => return None,
+            Self::Options(dialog) => return Some(dialog.content().look()),
+        }
+    }
+
     /// Opens the dialog of a topic.
     pub(crate) fn open(
         project: &ProjectPath,
@@ -199,29 +222,6 @@ impl Dialog {
             Self::Setting(dialog) => return dialog.show(ctx),
             Self::Tag(dialog) => return dialog.show(ctx),
             Self::Worktree(dialog) => return dialog.show(ctx),
-        }
-    }
-
-    /// The theme that the user tries in the options.
-    pub(crate) const fn theme(&self) -> Option<theme::Choice> {
-        match self {
-            Self::Abort(_)
-            | Self::Conflict(_)
-            | Self::Delete(_)
-            | Self::DeleteOnRemote(_)
-            | Self::DeleteTag(_)
-            | Self::Discard(_)
-            | Self::DropStash(_)
-            | Self::Folders(_)
-            | Self::Push(_)
-            | Self::Rebase(_)
-            | Self::RemoveWorktree(_)
-            | Self::Reset(_)
-            | Self::Rewrite(_)
-            | Self::Setting(_)
-            | Self::Tag(_)
-            | Self::Worktree(_) => return None,
-            Self::Options(dialog) => return Some(dialog.content().theme()),
         }
     }
 }

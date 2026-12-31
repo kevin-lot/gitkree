@@ -41,6 +41,9 @@ zbus = { default-features = false, features = ["default-rt", "proxy"], version =
 # The menu bar of macOS. Its default features are for GTK, on Linux.
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { default-features = false, version = "0.22" }
+# The windows of macOS: the crates that muda uses
+objc2 = "0.6"
+objc2-app-kit = { default-features = false, features = ["NSResponder", "NSWindow", "std"], version = "0.3" }
 
 [lints]
 workspace = true
