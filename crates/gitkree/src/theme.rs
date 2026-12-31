@@ -113,7 +113,7 @@ const LIGHT_CONTRAST: Grays = Grays {
     weak: Color32::from_rgb(0x3a, 0x3a, 0x42),
 };
 /// The background of a row of a menu goes out of the row: less space to the side of the menu, and between two rows.
-const MENU_ROW_OUT: f32 = TINY / 2.0;
+const MENU_ROW_OUT: Margin = Margin::same(2);
 /// Around a text of a menu: with the part of the background that goes out of the row, it is [`SMALL`].
 const MENU_TEXT_MARGIN: Margin = Margin::symmetric(6, 0);
 const MODAL_MARGIN: Margin = Margin::same(24);
@@ -233,6 +233,18 @@ pub(crate) fn ink(visuals: &egui::Visuals, color: Color32) -> Color32 {
     return color.lerp_to_gamma(Color32::BLACK, INK);
 }
 
+/// Shows the rows of a list that scrolls. It cuts what goes out of it: the first and the last backgrounds need a space.
+pub(crate) fn menu_list(ui: &mut egui::Ui, rows: impl FnOnce(&mut egui::Ui)) {
+    menu_rows(ui);
+    egui::Frame::new()
+        .inner_margin(Margin {
+            left: 0,
+            right: 0,
+            ..MENU_ROW_OUT
+        })
+        .show(ui, rows);
+}
+
 /// Gives the rows of a menu the same corners as the menu, and their margins. Each submenu needs it.
 pub(crate) fn menu_rows(ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.x = MENU_TEXT_MARGIN.leftf();
@@ -244,7 +256,7 @@ pub(crate) fn menu_rows(ui: &mut egui::Ui) {
         &mut widgets.open,
     ] {
         widget.corner_radius = RADIUS_MENU;
-        widget.expansion = MENU_ROW_OUT;
+        widget.expansion = MENU_ROW_OUT.topf();
     }
 }
 
@@ -517,6 +529,34 @@ pub(crate) mod tests {
         // egui stops the test when nothing draws the textures
         output.textures_delta.clear();
         assert_eq!(found, [false; 6], "Phosphor draws them");
+    }
+
+    #[test]
+    fn menu_list_does_not_cut_the_backgrounds_of_its_rows() {
+        let mut window = paint(WINDOW, (), |ui, ()| {
+            egui::ScrollArea::vertical().show(ui, |list| {
+                menu_list(list, |rows| {
+                    for name in ["Auto", "Dark"] {
+                        let _row = rows.button(name);
+                    }
+                });
+            });
+        });
+        let hovered = window
+            .ctx
+            .global_style()
+            .visuals
+            .widgets
+            .hovered
+            .weak_bg_fill;
+        for name in ["Auto", "Dark"] {
+            window.move_to(window.center(name));
+            let is_full = window.output().shapes.iter().any(|clipped| {
+                return matches!(&clipped.shape, egui::Shape::Rect(back)
+                    if back.fill == hovered && clipped.clip_rect.y_range().intersection(back.rect.y_range()) == back.rect.y_range());
+            });
+            assert!(is_full, "{name}");
+        }
     }
 
     #[test]
