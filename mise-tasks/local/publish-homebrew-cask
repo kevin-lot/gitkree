@@ -29,6 +29,8 @@ zip_checksum() {
 # Writes the version and the checksum in the cask. Each one has one line there.
 write_cask() {
   local cask cask_path="$1" checksum="$3" version="$2"
+  # BSD sed on macOS has no long form of -e.
+  # options-check: keep
   cask=$(sed -e "s/^  version \".*\"$/  version \"$version\"/" \
     -e "s/^  sha256 \".*\"$/  sha256 \"$checksum\"/" "$cask_path")
   if ! grep --fixed-strings --line-regexp --quiet "  version \"$version\"" <<<"$cask" \
