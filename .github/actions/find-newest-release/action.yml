@@ -1,0 +1,36 @@
+# The jobs that publish a release outside of GitHub use this action: a run that starts again after
+# a newer release must not bring its old files back. The job does the checkout first.
+# Keys are in alphabetical order. Steps keep their execution order.
+description: Tell if no newer release is public
+
+inputs:
+  tag:
+    description: The tag of the release, from create-tag.
+    required: true
+
+name: Find the newest release
+
+outputs:
+  is-newest:
+    description: true when no public release is newer than the tag, else false.
+    value: ${{ steps.look-for-newer-release.outputs.is-newest }}
+
+runs:
+  steps:
+    - env:
+        GH_REPO: ${{ github.repository }}
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ inputs.tag }}
+      id: look-for-newer-release
+      name: Look for a newer release
+      run: |
+        latest="$(gh release view --jq .tagName --json tagName)"
+        newest="$(printf '%s\n' "${latest}" "${TAG}" | sort --version-sort | tail --lines=1)"
+        if [[ "${newest}" == "${TAG}" ]]; then
+          echo "is-newest=true" >>"${GITHUB_OUTPUT}"
+          exit 0
+        fi
+        echo "::notice::The release ${newest} is newer than ${TAG}: its files stay."
+        echo "is-newest=false" >>"${GITHUB_OUTPUT}"
+      shell: bash
+  using: composite

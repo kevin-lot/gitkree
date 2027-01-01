@@ -19,6 +19,7 @@
 - [decision/0069-release-for-each-commit.md](decision/0069-release-for-each-commit.md)
 - [decision/0070-write-and-sign-the-commits-again.md](decision/0070-write-and-sign-the-commits-again.md)
 - [decision/0071-the-tags-are-the-ones-of-origin.md](decision/0071-the-tags-are-the-ones-of-origin.md)
+- [decision/0072-the-release-updates-the-homebrew-cask.md](decision/0072-the-release-updates-the-homebrew-cask.md)
 - [feature/branches.md](feature/branches.md)
 - [feature/commit-actions.md](feature/commit-actions.md)
 - [feature/commit-details.md](feature/commit-details.md)

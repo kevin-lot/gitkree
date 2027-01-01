@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+#MISE description="Write the version and the checksum of a release in the Homebrew cask, and push it (only in the release)"
+# The arguments are the tag of the release, and the folder of a checkout of homebrew-tap.
+set -o errexit -o nounset -o pipefail
+
+cd "$(dirname "$0")/../.."
+# Gives `RELEASE_VERSION_FORM`.
+# shellcheck source=mise-tasks/local/lib/release-version.sh
+source mise-tasks/local/lib/release-version.sh
+
+fail() {
+  echo "local:publish-homebrew-cask: $1" >&2
+  exit 1
+}
+
+# Prints the SHA-256 that GitHub calculated for the zip of the app. The arguments are the tag and
+# the version.
+zip_checksum() {
+  local digest
+  # main runs this function in $(…), where errexit does not stop a failed gh.
+  digest=$(gh release view "$1" --jq ".assets[] | select(.name == \"gitkree-$2-macos-arm64.zip\") | .digest" \
+    --json assets) || return
+  if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    fail "the release $1 has no checksum for the zip of the app: '$digest'"
+  fi
+  echo "${digest#sha256:}"
+}
+
+# Writes the version and the checksum in the cask. Each one has one line there.
+write_cask() {
+  local cask cask_path="$1" checksum="$3" version="$2"
+  cask=$(sed -e "s/^  version \".*\"$/  version \"$version\"/" \
+    -e "s/^  sha256 \".*\"$/  sha256 \"$checksum\"/" "$cask_path")
+  if ! grep --fixed-strings --line-regexp --quiet "  version \"$version\"" <<<"$cask" \
+    || ! grep --fixed-strings --line-regexp --quiet "  sha256 \"$checksum\"" <<<"$cask"; then
+    fail "the cask has no line for the version or for the checksum: $cask_path"
+  fi
+  echo "$cask" >"$cask_path"
+}
+
+# Pushes the cask, if it changed. A job that runs again finds it up to date.
+push_cask() {
+  local tap_path="$1" version="$2"
+  if git -C "$tap_path" diff --quiet; then
+    echo "The cask already has the version $version."
+    return
+  fi
+  git -C "$tap_path" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    -c user.name="github-actions[bot]" commit --all --message="feat: update gitkree to $version" --quiet
+  git -C "$tap_path" push --quiet origin HEAD:main
+  echo "The cask has the version $version."
+}
+
+main() {
+  local checksum tag="${1:-}" tap_path="${2:-}" version
+  version=${tag#v}
+  if [[ "$tag" != "v$version" || ! "$version" =~ $RELEASE_VERSION_FORM ]]; then
+    fail "'$tag' is not the output tag of create-tag."
+  fi
+  checksum=$(zip_checksum "$tag" "$version")
+  write_cask "$tap_path/Casks/gitkree.rb" "$version" "$checksum"
+  push_cask "$tap_path" "$version"
+}
+
+main "$@"
