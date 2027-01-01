@@ -1,7 +1,7 @@
 # Each commit of main is a release. This workflow gives it a tag, runs the checks, makes and tests
 # the packages, then creates the GitHub release. A tag or a release made with the token of a
-# workflow starts no other workflow: thus all the steps are here. The last job publishes the signed
-# dnf and apt repositories on GitHub Pages.
+# workflow starts no other workflow: thus all the steps are here. The last jobs publish the signed
+# dnf and apt repositories on GitHub Pages, and the Homebrew cask.
 # Keys are in alphabetical order, except: `jobs` is the last top-level key, and a job comes after
 # the jobs in its needs. Steps keep their execution order.
 
@@ -218,6 +218,43 @@ jobs:
         run: mise run generated:hardening:create-release "${TAG}"
     timeout-minutes: 10
 
+  # Writes the version and the checksum of the zip in the Homebrew cask, in its own repository.
+  publish-homebrew-cask:
+    environment: homebrew-tap
+    needs: [create-release, create-tag]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - id: release
+        uses: ./.github/actions/find-newest-release # zizmor: ignore[self-repository]
+        with:
+          tag: ${{ needs.create-tag.outputs.tag }}
+      # The tasks only: they need git and gh. No cache: this job has a key.
+      - if: steps.release.outputs.is-newest == 'true'
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+          install: false
+      # The next step pushes with this key. The checkout removes it at the end of the job.
+      - if: steps.release.outputs.is-newest == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: target/homebrew-tap
+          persist-credentials: true
+          repository: kevin-lot/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: false
+          TAG: ${{ needs.create-tag.outputs.tag }}
+        if: steps.release.outputs.is-newest == 'true'
+        name: Update the cask
+        run: mise run local:publish-homebrew-cask "${TAG}" target/homebrew-tap
+    timeout-minutes: 10
+
   # Publishes the repositories that sign-package-repos signed. This job cannot read the key.
   publish-package-repos:
     environment:
@@ -232,21 +269,15 @@ jobs:
       pages: write
     runs-on: ubuntu-latest
     steps:
-      # A run that starts again after a newer release must not bring its old packages back.
-      - env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.create-tag.outputs.tag }}
-        id: newest
-        name: Look for a newer release
-        run: |
-          latest="$(gh release view --jq .tagName --json tagName)"
-          newest="$(printf '%s\n' "${latest}" "${TAG}" | sort --version-sort | tail --lines=1)"
-          if [[ "${newest}" != "${TAG}" ]]; then
-            echo "::notice::The release ${newest} is newer than ${TAG}: its repositories stay."
-          fi
-          echo "tag=${newest}" >>"${GITHUB_OUTPUT}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint does not know the form `$/` yet.
+      - id: release
+        uses: ./.github/actions/find-newest-release # zizmor: ignore[self-repository]
+        with:
+          tag: ${{ needs.create-tag.outputs.tag }}
       - id: deploy
-        if: steps.newest.outputs.tag == needs.create-tag.outputs.tag
+        if: steps.release.outputs.is-newest == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
     timeout-minutes: 10

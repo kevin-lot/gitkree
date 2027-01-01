@@ -1,6 +1,6 @@
 # Install
 
-How to install gitkree from its packages (Linux) or from its sources (Linux and macOS).
+How to install gitkree from its packages, or from its sources.
 
 ## Fedora
 
@@ -23,9 +23,20 @@ sudo apt update
 sudo apt install gitkree
 ```
 
+## macOS
+
+For a Mac with Apple Silicon, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask kevin-lot/tap/gitkree
+```
+
+If Homebrew asks you to trust the tap, run `brew trust kevin-lot/tap` first. The app has no signature from Apple: the
+cask removes the quarantine, or macOS refuses to open it.
+
 ## New versions
 
-`dnf upgrade` and `apt upgrade` install the new versions. The changes of each version are in its
+`dnf upgrade`, `apt upgrade` and `brew upgrade` install the new versions. The changes of each version are in its
 [GitHub release](https://github.com/kevin-lot/gitkree/releases). To see the installed version, use
 `gitkree --version`.
 

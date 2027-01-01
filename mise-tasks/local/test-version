@@ -7,18 +7,12 @@ version_task_path="$tasks_path/version"
 # Gives `docs_ref`.
 # shellcheck source=mise-tasks/local/lib/release-version.sh
 source "$tasks_path/lib/release-version.sh"
+# Gives `commit`, `isolate_git`, `report`, `$failures` and `$work_path`.
+# shellcheck source=mise-tasks/local/lib/tests.sh
+source "$tasks_path/lib/tests.sh"
 
-# Global: each test adds 1 when it fails, and report reads it.
-failures=0
 # Global: new_empty_repository adds 1 and names the new repository with it.
 repositories=0
-# Global: isolate_git makes this folder, and new_empty_repository puts the test repositories in it.
-work_path=""
-
-commit() {
-  git -c user.email=test@example.invalid -c user.name=test commit --allow-empty --message="$1" \
-    --quiet
-}
 
 # The arguments after the message are the environment of local:version. The task must stop with
 # this error: a failure for another cause does not count.
@@ -43,23 +37,6 @@ expect_version() {
   failures=$((failures + 1))
 }
 
-# A hook exports GIT_DIR and the like: without unset, the tests write in the project. Without the
-# configuration of the computer, no hook and no signature run.
-isolate_git() {
-  local name names
-  # errexit does not see a failure in a process substitution: thus a variable first.
-  names=$(git rev-parse --local-env-vars)
-  while read -r name; do
-    unset "$name"
-  done <<<"$names"
-  # The tests read the English messages of git: other languages change "fatal: ".
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 LC_ALL=C
-  # macOS has no long option for mktemp: mkdir needs none, and it fails on a folder that exists.
-  work_path="$(temporary_folder)/gitkree-test-version.$$.$RANDOM"
-  mkdir "$work_path"
-  trap remove_work_folder EXIT
-}
-
 # A repository without a commit: git rev-list fails.
 new_empty_repository() {
   repositories=$((repositories + 1))
@@ -73,19 +50,6 @@ new_repository() {
   commit one
 }
 
-# macOS has no long option for rm: find needs none.
-remove_work_folder() {
-  find "$work_path" -delete
-}
-
-report() {
-  if ((failures > 0)); then
-    echo "local:test-version: $failures test(s) failed." >&2
-    exit 1
-  fi
-  echo "local:test-version: all the tests pass."
-}
-
 # Runs local:version on the test repository, with the environment of the arguments (NAME=value).
 # The task goes to the project folder: GIT_DIR and GIT_WORK_TREE keep git on the test repository.
 run_version() {
@@ -97,16 +61,6 @@ run_version() {
     export "GIT_DIR=$repository_path/.git" "GIT_WORK_TREE=$repository_path" "$@"
     "$version_task_path"
   )
-}
-
-# Prints the folder of the user if it exists, else the shared one: in the folder of the user,
-# another user cannot take the name first. A container can get XDG_RUNTIME_DIR without its folder.
-temporary_folder() {
-  if [[ -d "${XDG_RUNTIME_DIR:-}" && -w "${XDG_RUNTIME_DIR:-}" ]]; then
-    echo "$XDG_RUNTIME_DIR"
-    return
-  fi
-  echo "${TMPDIR:-/tmp}"
 }
 
 test_docs_ref() {
@@ -165,7 +119,7 @@ test_release_version() {
 }
 
 main() {
-  isolate_git
+  isolate_git test-version
   test_docs_ref
   test_empty_release_version
   test_git_failure
@@ -173,7 +127,7 @@ main() {
   test_no_release_version
   test_release_tag_ignored
   test_release_version
-  report
+  report test-version
 }
 
 main "$@"

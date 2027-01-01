@@ -12,6 +12,8 @@ Each commit of `main` becomes a release: see [0069](decision/0069-release-for-ea
   other.
 - GitHub cancels a job that gets no Mac in 15 minutes. `retry-release.yml` then runs the failed jobs of the release
   again, up to 8 attempts, about 2 hours. It does nothing when a job has a real error.
+- The release writes its version in the Homebrew cask, in `kevin-lot/homebrew-tap`: see
+  [0072](decision/0072-the-release-updates-the-homebrew-cask.md).
 - `RELEASE_VERSION` gives the version of a release. Without it, the version is `0.0.0`: no file contains the version.
 
 ## Build a package
