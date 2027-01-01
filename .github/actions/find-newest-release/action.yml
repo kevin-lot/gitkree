@@ -13,7 +13,7 @@ name: Find the newest release
 outputs:
   is-newest:
     description: true when no public release is newer than the tag, else false.
-    value: ${{ steps.newest.outputs.is-newest }}
+    value: ${{ steps.look-for-newer-release.outputs.is-newest }}
 
 runs:
   steps:
@@ -21,7 +21,7 @@ runs:
         GH_REPO: ${{ github.repository }}
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ inputs.tag }}
-      id: newest
+      id: look-for-newer-release
       name: Look for a newer release
       run: |
         latest="$(gh release view --jq .tagName --json tagName)"

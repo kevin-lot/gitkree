@@ -34,8 +34,8 @@ jobs:
   # keeps its tag.
   create-tag:
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-      version: ${{ steps.tag.outputs.version }}
+      tag: ${{ steps.create-tag.outputs.tag }}
+      version: ${{ steps.create-tag.outputs.version }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -53,7 +53,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           MISE_TASK_RUN_AUTO_INSTALL: false
-        id: tag
+        id: create-tag
         name: Create the tag
         run: mise run generated:hardening:create-tag
     timeout-minutes: 5
@@ -228,18 +228,18 @@ jobs:
         with:
           persist-credentials: false
       # actionlint does not know the form `$/` yet.
-      - id: release
+      - id: find-newest-release
         uses: ./.github/actions/find-newest-release # zizmor: ignore[self-repository]
         with:
           tag: ${{ needs.create-tag.outputs.tag }}
       # The tasks only: they need git and gh. No cache: this job has a key.
-      - if: steps.release.outputs.is-newest == 'true'
+      - if: steps.find-newest-release.outputs.is-newest == 'true'
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           cache: false
           install: false
       # The next step pushes with this key. The checkout removes it at the end of the job.
-      - if: steps.release.outputs.is-newest == 'true'
+      - if: steps.find-newest-release.outputs.is-newest == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: target/homebrew-tap
@@ -250,7 +250,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MISE_TASK_RUN_AUTO_INSTALL: false
           TAG: ${{ needs.create-tag.outputs.tag }}
-        if: steps.release.outputs.is-newest == 'true'
+        if: steps.find-newest-release.outputs.is-newest == 'true'
         name: Update the cask
         run: mise run local:publish-homebrew-cask "${TAG}" target/homebrew-tap
     timeout-minutes: 10
@@ -259,7 +259,7 @@ jobs:
   publish-package-repos:
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy-pages.outputs.page_url }}
     needs: [create-release, create-tag]
     permissions:
       # deploy-pages v5 reads the artifact of this run through the Actions API.
@@ -273,11 +273,11 @@ jobs:
         with:
           persist-credentials: false
       # actionlint does not know the form `$/` yet.
-      - id: release
+      - id: find-newest-release
         uses: ./.github/actions/find-newest-release # zizmor: ignore[self-repository]
         with:
           tag: ${{ needs.create-tag.outputs.tag }}
-      - id: deploy
-        if: steps.release.outputs.is-newest == 'true'
+      - id: deploy-pages
+        if: steps.find-newest-release.outputs.is-newest == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
     timeout-minutes: 10
