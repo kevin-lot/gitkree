@@ -29,6 +29,7 @@ bar.
   none. They need one "fetch" the first time.
 - The main branch is gray, and always on the left of the graph. The other branches have a color. The branch of a
   worktree has a frame and a thick line.
+- Put the pointer on a branch of the sidebar: its history stays lit in the graph, and the other commits are pale.
 - Click a branch to see its last commit, a commit to see its files, and a file to see its diff.
 - Press Ctrl+P (Cmd on macOS), and write a part of the name of a project: the list shows only the projects that have it,
   also the hidden ones. Enter opens the first one, and Esc brings the full list back.

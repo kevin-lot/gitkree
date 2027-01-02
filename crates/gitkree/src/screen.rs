@@ -121,6 +121,8 @@ pub(crate) trait Screen {
 /// A text of the last frame.
 #[derive(Clone, Debug)]
 pub(crate) struct Painted {
+    /// The alpha of its first letter: a pale text has less.
+    pub alpha: u8,
     /// The part of the window that can show it.
     pub clip: Rect,
     /// The end of the text is not shown.
@@ -217,6 +219,12 @@ impl<State> Screen for Harness<'_, State> {
                 match &clipped.shape {
                     egui::Shape::Text(found) => {
                         return Some(Painted {
+                            alpha: found
+                                .galley
+                                .rows
+                                .first()
+                                .and_then(|row| return row.visuals.mesh.vertices.first())
+                                .map_or(0, |letter| return letter.color.a()),
                             clip: clipped.clip_rect,
                             is_cut: found.galley.elided,
                             rect: clipped.shape.visual_bounding_rect(),

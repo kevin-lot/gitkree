@@ -110,6 +110,7 @@ A row has a dot, its name, then its counts. In "branches", the icon takes the pl
 
 - The arrows compare the branch with its upstream, since the last fetch. A branch without an upstream has none.
 - The tooltip gives the folder, the counts in words, and the distance to the main worktree.
+- Under the pointer, a row [lights its history](graph.md#branch-under-the-pointer) in the graph.
 - A click on a row shows its last commit. A double-click [switches](branches.md#switch) the main worktree.
 - The sidebar has no menu: a drag does the actions of a branch.
 

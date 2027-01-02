@@ -37,6 +37,7 @@ use crate::theme;
 use crate::time_marks;
 use crate::zone::Touched;
 use crate::zone::Zone;
+use gitkree_core::paths::ProjectPath;
 use gitkree_core::paths::RepoFilePath;
 use gitkree_core::paths::WorktreePath;
 
@@ -198,6 +199,16 @@ struct Parts<'snap> {
     slots: Vec<Slot<'snap>>,
 }
 
+/// The branch or the worktree under the pointer, in a frame of the sidebar: the graph lights its history.
+#[derive(Clone)]
+struct Pointed {
+    /// The frame: the sidebar comes before the graph, and an older frame does not count.
+    pass: u64,
+    project: ProjectPath,
+    /// Its last commit.
+    tip: Oid,
+}
+
 /// The badges that a row shows, and the color of their texts.
 struct RowBadges {
     badges: Vec<Badge>,
@@ -304,6 +315,19 @@ pub(crate) fn letters_middle(
     // As egui, which paints a text on full pixels
     let top = ((middle - galley.size().y / 2.0) * ui.pixels_per_point()).round() / ui.pixels_per_point();
     return top + galley.mesh_bounds.center().y;
+}
+
+/// The last commit of the branch or of the worktree of the project that is under the pointer in the sidebar, in this
+/// frame.
+pub(crate) fn pointed_tip(
+    ctx: &egui::Context,
+    project: &ProjectPath,
+) -> Option<Oid> {
+    let pointed = ctx
+        .data(|data| return data.get_temp::<Pointed>(pointed_id()))
+        .or_none()?;
+    let is_now = pointed.pass == ctx.cumulative_pass_nr();
+    return (is_now && pointed.project == *project).then_some(pointed.tip);
 }
 
 /// Shows the worktrees, the stashes and the other branches of a project.
@@ -457,6 +481,9 @@ fn branch_row(
         is_movable: item.full_name().is_some(),
     };
     let touched = item_row(ui, look, &state, zone).hint(hint);
+    if touched.is_pointed {
+        point_at(ui.ctx(), snap, item);
+    }
     match item.full_name() {
         None => {}
         Some(full) => drag::start(
@@ -815,6 +842,24 @@ fn parts(snap: &RepoSnapshot) -> Parts<'_> {
         );
     });
     return Parts { branches, slots };
+}
+
+/// Keeps the item under the pointer for the graph of this frame.
+fn point_at(
+    ctx: &egui::Context,
+    snap: &RepoSnapshot,
+    item: &Item,
+) {
+    let pointed = Pointed {
+        pass: ctx.cumulative_pass_nr(),
+        project: snap.path.clone(),
+        tip: item.tip,
+    };
+    ctx.data_mut(|data| return data.insert_temp(pointed_id(), pointed));
+}
+
+fn pointed_id() -> egui::Id {
+    return egui::Id::unique("pointed_item");
 }
 
 fn progress_hint(progress: &Progress) -> String {
@@ -1544,7 +1589,6 @@ mod tests {
     use gitkree_core::names::Upstream;
     use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
-    use gitkree_core::paths::ProjectPath;
     use gitkree_core::positions::WorktreeIndex;
     use std::collections::HashMap;
 

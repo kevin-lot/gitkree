@@ -69,6 +69,12 @@ magnifier has a background only under the pointer.
 - `2 / 3` is the place of the selected commit. Without a result, `0 / 0 in 5000 commits` tells how many it read.
 - Esc or the cross closes the search. The commit stays selected.
 
+### Branch under the pointer
+With the pointer on a branch or a worktree of the sidebar, its history stays lit: the commits of `git log <branch>`. The
+texts of the other commits are pale, as for a search, and the rows of the uncommitted changes too. The same rule counts
+for the main branch and for a remote branch. The pointer comes before an open search: when it leaves the sidebar, the
+search shows again.
+
 ### Uncommitted changes
 The first rows are "Uncommitted changes (n)": one for each worktree with changes, the main one first. A dashed line in
 the color of the branch goes to the last commit of the worktree. A click shows the [files to commit](commit.md).
@@ -76,6 +82,9 @@ the color of the branch goes to the last commit of the worktree. A click shows t
 ## Examples
 Good: `feat/cart` has 2 commits more than `feat/login`, which has 1 commit on `shop`, the main branch. The 2 commits
 have the color of `feat/cart`, the next one has the color of `feat/login`, and `shop` is gray in lane 0.
+
+Good: the pointer is on `feat/login` in the sidebar. Its commit and the commits of `shop` below it stay lit, and the
+commits of `feat/cart` are pale. The pointer goes to the graph, and all the texts are lit again.
 
 Good: the user searches `cart`, and presses Enter two times. The third commit about the cart is selected, with its
 lines to the other commits.
