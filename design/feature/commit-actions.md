@@ -38,7 +38,7 @@ Commits dropped on a local branch are applied on it, the oldest first, also when
 apply, or none.
 
 ### Tags
-`origin` has the tags, and the local ones are [a copy](../decision/0071-the-tags-are-the-ones-of-origin.md). During the
+`origin` has the tags, and the local ones are [a copy](../architecture/remotes.md#tags). During the
 drag of one commit, two buttons show over the graph:
 
 - "new tag" asks for the name, and creates the tag on `origin`, then here. The tag is lightweight. A name that `origin`
