@@ -32,6 +32,7 @@ use jiff::Timestamp;
 
 use gitkree_core::changes::ChangeSet;
 use gitkree_core::colors::COLOR_COUNT;
+use gitkree_core::git;
 use gitkree_core::git::CommitRow;
 use gitkree_core::git::ItemKind;
 use gitkree_core::git::RefKind;
@@ -181,6 +182,8 @@ const TITLE_TAG: &str = "tag";
 pub(crate) struct Calculated {
     /// The commits of the last search.
     found: Option<Found>,
+    /// The history of the last branch under the pointer in the sidebar.
+    history: Option<History>,
     /// The commits that have a branch or a tag.
     labelled: Vec<CommitIndex>,
     /// For each row, the masks of the lanes at its top.
@@ -216,6 +219,7 @@ impl Calculated {
     ) -> Self {
         return Self {
             found: None,
+            history: None,
             labelled: snap
                 .commits
                 .iter()
@@ -245,6 +249,31 @@ impl Calculated {
         self.found = Some(Found {
             commits: Rc::clone(&commits),
             query: query.clone(),
+        });
+        return commits;
+    }
+
+    /// The commits that `tip` reaches, in their order. Another frame with the same tip does not read them again.
+    fn history(
+        &mut self,
+        snap: &RepoSnapshot,
+        tip: Oid,
+    ) -> Rc<[CommitIndex]> {
+        let commits = match self.history.take() {
+            Some(known) if known.tip == tip => known.commits,
+            None | Some(_) => {
+                let masks = git::reach_masks(&snap.commits, &snap.index, &[Some(tip)]);
+                masks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, mask)| return **mask & 1 != 0)
+                    .map(|(position, _)| return CommitIndex::new(position))
+                    .collect()
+            }
+        };
+        self.history = Some(History {
+            commits: Rc::clone(&commits),
+            tip,
         });
         return commits;
     }
@@ -284,6 +313,9 @@ pub(crate) struct ViewState<'view> {
     pub calculated: &'view mut Calculated,
     /// The commits that the user selected together, the last one first. Empty for one commit.
     pub marked: &'view mut Vec<Oid>,
+    /// The last commit of the branch or of the worktree under the pointer in the sidebar: the texts of its history
+    /// stay lit.
+    pub pointed: Option<Oid>,
     /// The row to bring into the view with the least scroll: the keyboard moves the selection.
     pub reveal: &'view mut Option<RowIndex>,
     pub scroll_to: &'view mut Option<RowIndex>,
@@ -409,6 +441,12 @@ struct Found {
     query: Query,
 }
 
+/// The commits that a last commit reaches, as `git log <branch>`.
+struct History {
+    commits: Rc<[CommitIndex]>,
+    tip: Oid,
+}
+
 /// A row on the screen.
 struct RowView<'view> {
     is_hovered: bool,
@@ -419,7 +457,7 @@ struct RowView<'view> {
     painter: egui::Painter,
     rect: Rect,
     row: RowIndex,
-    /// The painter of the texts: they are pale when the search does not find the commit.
+    /// The painter of the texts: they are pale out of the search or of the history of the branch under the pointer.
     texts: egui::Painter,
 }
 
@@ -1133,6 +1171,7 @@ pub(crate) fn show(
         action,
         calculated,
         marked,
+        pointed,
         reveal,
         scroll_to,
         search,
@@ -1142,6 +1181,9 @@ pub(crate) fn show(
     let query = search.as_ref().and_then(Search::query);
     let found = query.as_ref().map(|asked| return calculated.find(snap, asked));
     let commits = found.as_deref();
+    // The branch under the pointer comes before the search: the user looks at it now
+    let history = pointed.map(|tip| return calculated.history(snap, tip));
+    let lit = history.as_deref().or(commits);
     match search_row(
         ui.ctx(),
         snap,
@@ -1217,7 +1259,7 @@ pub(crate) fn show(
                 .or_else(|| return action.take());
                 let texts = texts_painter(
                     &painter,
-                    is_dimmed(commits, row, uncommitted.len()),
+                    is_dimmed(lit, row, uncommitted.len()),
                 );
                 let view = RowView {
                     is_hovered: response.hovered(),
@@ -1348,13 +1390,14 @@ fn group_w(
     return first + counter;
 }
 
-/// Tells if the search does not find the commit of a row. `before` is the number of the rows before the commits.
+/// Tells if the texts of a row are pale: the commits of the search or of the branch under the pointer stay lit.
+/// `before` is the number of the rows before the commits: they are pale too.
 fn is_dimmed(
-    found: Option<&[CommitIndex]>,
+    lit: Option<&[CommitIndex]>,
     row: RowIndex,
     before: usize,
 ) -> bool {
-    return found.is_some_and(|commits| {
+    return lit.is_some_and(|commits| {
         return row.get().checked_sub(before).is_none_or(|position| {
             return commits.binary_search(&CommitIndex::new(position)).is_err();
         });
@@ -1928,6 +1971,32 @@ mod tests {
     }
 
     #[test]
+    fn history_has_the_commits_that_a_tip_reaches() {
+        let snap = snapshot();
+        let mut calculated = Calculated::new(&snap, vec![0; snap.commits.len()]);
+        // 4 → 3 → 2 → 1, and 6 is a merge of 2 and 5
+        let history = calculated.history(&snap, oid(4));
+        assert_eq!(
+            history.iter().map(|commit| return commit.get()).collect::<Vec<usize>>(),
+            [2, 3, 4, 5]
+        );
+        assert!(
+            is_dimmed(Some(&history), RowIndex::new(1), 0),
+            "5 is not in its history"
+        );
+        assert!(!is_dimmed(
+            Some(&history),
+            RowIndex::new(2),
+            0
+        ));
+        assert!(
+            is_dimmed(Some(&history), RowIndex::new(0), 1),
+            "the uncommitted changes are pale"
+        );
+        assert!(!is_dimmed(None, RowIndex::new(0), 1));
+    }
+
+    #[test]
     fn is_pushed_tells_if_a_remote_branch_has_the_commit() {
         let snap = commit_menu::tests::snapshot();
         let mut calculated = Calculated::new(&snap, Vec::new());
@@ -2157,6 +2226,7 @@ mod tests {
                         action: &mut action,
                         calculated: &mut Calculated::new(&shown.snap, Vec::new()),
                         marked: &mut Vec::new(),
+                        pointed: None,
                         reveal: &mut None,
                         scroll_to: &mut None,
                         search: &mut None,

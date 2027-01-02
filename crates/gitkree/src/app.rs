@@ -865,6 +865,7 @@ impl GitkreeApp {
         self.check_marks(snap);
         let calculated = calculated(&mut self.calculated, snap);
         let uncommitted = uncommitted_rows(snap, ui.visuals());
+        let pointed = sidebar::pointed_tip(ui.ctx(), &snap.path);
         let mut action = None;
         graph_view::show(
             ui,
@@ -873,6 +874,7 @@ impl GitkreeApp {
                 action: &mut action,
                 calculated,
                 marked: &mut self.marked,
+                pointed,
                 reveal: &mut self.reveal_row,
                 scroll_to: &mut self.scroll_to,
                 search: &mut self.search,
@@ -5119,6 +5121,56 @@ mod tests {
         ) {
             self.0 = Some(value);
         }
+    }
+
+    #[test]
+    fn a_branch_under_the_pointer_lights_its_history_in_the_graph() {
+        // fix/typo is at 5, whose parent is 1. 6 is a merge, and 4 is on another line
+        let mut window = window(shop_app(|_| {}));
+        window.run_steps(2);
+        let alpha = |shown: &Harness<'static, Tested<GitkreeApp, ()>>, text: &str| {
+            return shown
+                .painted()
+                .into_iter()
+                .find(|painted| return painted.text == text)
+                .unwrap()
+                .alpha;
+        };
+        assert_eq!(alpha(&window, "message 6"), u8::MAX);
+        assert_eq!(alpha(&window, "message 5"), u8::MAX);
+        // The sidebar is on the left of the label in the graph
+        let row = window
+            .rects("fix/typo")
+            .into_iter()
+            .min_by(|one, other| return one.left().total_cmp(&other.left()))
+            .unwrap();
+        window.move_to(row.center());
+        window.run_steps(2);
+        assert!(
+            alpha(&window, "message 6") < 128_u8,
+            "another branch is pale"
+        );
+        assert!(
+            alpha(&window, "message 4") < 128_u8,
+            "another line is pale"
+        );
+        assert_eq!(
+            alpha(&window, "message 1"),
+            u8::MAX,
+            "its history stays lit"
+        );
+        assert_eq!(
+            alpha(&window, "message 5"),
+            u8::MAX,
+            "the branch stays lit"
+        );
+        window.move_to(egui::pos2(900.0, 700.0));
+        window.run_steps(2);
+        assert_eq!(
+            alpha(&window, "message 6"),
+            u8::MAX,
+            "all comes back"
+        );
     }
 
     #[test]
