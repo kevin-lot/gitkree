@@ -94,7 +94,7 @@ pub struct Settings {
 
 impl Settings {
     /// The remote that has the tags: `origin`. None in a project without it: its tags are only local.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn tags_remote(&self) -> Option<&RemoteName> {
         return self.remotes.iter().find(|remote| return remote.is_origin());
     }

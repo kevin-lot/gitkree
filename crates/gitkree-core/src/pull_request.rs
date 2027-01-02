@@ -55,7 +55,7 @@ pub struct GitHubRepository(String);
 
 impl GitHubRepository {
     /// The page that creates the pull request of a branch.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn creation_page(
         &self,
         branch: &BranchName,
@@ -68,7 +68,7 @@ impl GitHubRepository {
     }
 
     /// The page of a pull request.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn page(
         &self,
         number: RequestNumber,
@@ -80,7 +80,7 @@ impl GitHubRepository {
     }
 
     /// Reads the URL of a remote. None when it is not on GitHub. The result has no password.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn parse(url: &str) -> Option<Self> {
         let (place, path) = match url.split_once("://") {
             None => url.split_once(':').or_none()?,
@@ -103,7 +103,7 @@ impl GitHubRepository {
 pub struct PageUrl(String);
 
 impl PageUrl {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
@@ -119,7 +119,7 @@ pub struct PullRequests {
 
 impl PullRequests {
     /// The number for a branch of [`Self::repository`].
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn number(
         &self,
         branch: &BranchName,
@@ -128,7 +128,7 @@ impl PullRequests {
     }
 
     /// Reads the text of `git ls-remote`. The pull request of a branch has the same last commit.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn parse(
         repository: GitHubRepository,
         text: &str,
@@ -164,13 +164,13 @@ impl PullRequests {
         return Self { numbers, repository };
     }
 
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn repository(&self) -> &GitHubRepository {
         return &self.repository;
     }
 
     /// Adds the numbers that were known before a push: GitHub moves a pull request some seconds after its branch.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn with_known(
         mut self,
         known: &Self,
@@ -192,7 +192,7 @@ pub struct RequestNumber(NonZeroU32);
 
 impl RequestNumber {
     /// Reads a number. None for zero and for a different text.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn parse(text: &str) -> Option<Self> {
         return text.parse().ok().map(Self);
     }

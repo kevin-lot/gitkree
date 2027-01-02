@@ -53,7 +53,7 @@ pub struct Changed {
 }
 
 impl Changed {
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub const fn plus(
         self,
         other: Self,

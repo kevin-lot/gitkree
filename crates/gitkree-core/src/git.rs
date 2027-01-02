@@ -148,7 +148,7 @@ pub struct Item {
 
 impl Item {
     /// The full name of the branch of the item. None for a worktree without a branch.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn full_name(&self) -> Option<&RefName> {
         match &self.key {
             ItemKey::Ref(full) => return Some(full),
@@ -157,7 +157,7 @@ impl Item {
     }
 
     /// The local branch of the item, also when a worktree has it.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn local_branch(&self) -> Option<BranchName> {
         return self.full_name().or_none()?.local_branch();
     }
@@ -205,7 +205,7 @@ pub struct RepoSnapshot {
 
 impl RepoSnapshot {
     /// The number of the color of a commit: the one of its branch. A commit of the main branch has none.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn color(
         &self,
         commit: &CommitRow,
@@ -215,7 +215,7 @@ impl RepoSnapshot {
     }
 
     /// A commit of the snapshot.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn commit(
         &self,
         oid: Oid,
@@ -226,7 +226,7 @@ impl RepoSnapshot {
 
     /// The commits from `tip` to `oldest`, the last one first. None when `oldest` is not in this line, or when
     /// one of them does not have one parent.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn commit_line(
         &self,
         tip: Oid,
@@ -247,7 +247,7 @@ impl RepoSnapshot {
 
     /// The commits from `tip` to `oldest` by the first parents, the last one first. A merge can be one of them.
     /// None when `oldest` is not in this line.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn first_parent_line(
         &self,
         tip: Oid,
@@ -266,7 +266,7 @@ impl RepoSnapshot {
     }
 
     /// The row of a commit in the graph.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn graph_row(
         &self,
         oid: Oid,
@@ -277,7 +277,7 @@ impl RepoSnapshot {
     }
 
     /// The branches and the worktrees that have a commit.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn items_with(
         &self,
         oid: Oid,
@@ -301,7 +301,7 @@ impl RepoSnapshot {
     }
 
     /// The number of the commits that `tip` has, that `base` does not have, and that a remote branch has.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn pushed_count(
         &self,
         tip: Oid,
@@ -342,7 +342,7 @@ impl RepoSnapshot {
 pub struct ShortId(String);
 
 impl ShortId {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
@@ -388,13 +388,13 @@ pub struct WorktreeInfo {
 impl WorktreeInfo {
     /// Tells if the graph has a row for its changes, or for its operation: the user must continue it. Without the
     /// folder, nothing can.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn has_row(&self) -> bool {
         return !self.prunable && (!self.changes.is_empty() || self.progress.is_some());
     }
 
     /// The branch of the worktree, or "detached HEAD". None in a repository without a commit.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn head_text(&self) -> Option<&str> {
         return self
             .branch
@@ -404,7 +404,7 @@ impl WorktreeInfo {
     }
 
     /// The branch that the worktree keeps: the one of its HEAD, or the one of its rebase.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn held_branch(&self) -> Option<&BranchName> {
         let rebased = self.progress.as_ref().and_then(|found| return found.branch.as_ref());
         return self.branch.as_ref().or(rebased);
@@ -568,7 +568,7 @@ pub(crate) fn main_root(main: &Repository) -> PathBuf {
 }
 
 /// The bit of a tip in a mask. A position after the 64 bits has no bit.
-#[must_use]
+#[must_use = "it only calculates a value"]
 pub fn mask_bit(position: usize) -> u64 {
     return u32::try_from(position)
         .ok()
@@ -592,7 +592,7 @@ pub(crate) fn open_main(project: &ProjectPath) -> Result<Repository, OpenError> 
 
 /// Gives a mask for each commit: bit k is set when `tips[k]` can reach it, for the first 64 tips.
 /// The children come before the parents: one pass is then sufficient.
-#[must_use]
+#[must_use = "it only calculates a value"]
 pub fn reach_masks<S>(
     commits: &[CommitRow],
     index: &HashMap<Oid, CommitIndex, S>,
@@ -630,7 +630,7 @@ where
     return masks;
 }
 
-#[must_use]
+#[must_use = "it only calculates a value"]
 pub fn short_id(oid: Oid) -> ShortId {
     return ShortId(oid.to_string().chars().take(8).collect());
 }

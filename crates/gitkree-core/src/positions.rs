@@ -9,12 +9,12 @@ macro_rules! position {
         pub struct $name(usize);
 
         impl $name {
-            #[must_use]
+            #[must_use = "it only reads a value"]
             pub const fn get(self) -> usize {
                 return self.0;
             }
 
-            #[must_use]
+            #[must_use = "it only makes a value"]
             pub const fn new(position: usize) -> Self {
                 return Self(position);
             }

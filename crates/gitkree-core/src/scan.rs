@@ -24,7 +24,7 @@ pub struct ReadError(
 );
 
 /// True for the main worktree of a repository.
-#[must_use]
+#[must_use = "it only reads the folder"]
 pub fn is_main_worktree(folder: &Path) -> bool {
     return folder.join(GIT).is_dir();
 }
