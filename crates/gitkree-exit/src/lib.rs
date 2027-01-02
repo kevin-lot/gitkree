@@ -26,7 +26,7 @@ pub trait OrError: Sized {
     ///     return Some(*numbers.first().or_error()?);
     /// }
     /// ```
-    #[must_use = "the `?` after it is the exit"]
+    #[must_use = "it tells the reader that `Err` leaves here"]
     fn or_error(self) -> Self;
 }
 
@@ -55,7 +55,7 @@ pub trait OrNone: Sized {
     ///     return Ok(text.parse::<u32>().or_none()?);
     /// }
     /// ```
-    #[must_use = "the `?` after it is the exit"]
+    #[must_use = "it tells the reader that `None` leaves here"]
     fn or_none(self) -> Self;
 }
 

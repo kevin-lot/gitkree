@@ -63,14 +63,14 @@ project: in a small crate for a workspace, or in a module. In a module, write
 /// Names an exit with an error.
 pub trait OrError: Sized {
     /// Gives the `Result` unchanged: the `?` after it returns the error from the function.
-    #[must_use]
+    #[must_use = "it tells the reader that `Err` leaves here"]
     fn or_error(self) -> Self;
 }
 
 /// Names an exit with `None`.
 pub trait OrNone: Sized {
     /// Gives the `Option` unchanged: the `?` after it returns `None` from the function.
-    #[must_use]
+    #[must_use = "it tells the reader that `None` leaves here"]
     fn or_none(self) -> Self;
 }
 
