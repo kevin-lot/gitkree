@@ -53,8 +53,7 @@ line. Without a change on the screen, it is the first line on the screen.
 - The red and green backgrounds stay. A moved line that is gray has no color.
 - The engine is not the one of GitHub: a word can have a different color.
 
-`syntax.rs` finds the words with syntect: see the
-[decision 0066](../decision/0066-syntect-for-the-colors-of-the-code.md).
+`syntax.rs` finds the words with syntect: see [how it is built](../architecture/code-colors.md).
 
 ### Long lines
 By default, a long line goes out of the screen, and the horizontal scroll shows its end. With the button, it continues
