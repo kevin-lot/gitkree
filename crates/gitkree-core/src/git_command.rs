@@ -59,7 +59,7 @@ pub struct GitCommand {
 
 impl GitCommand {
     /// The full command, for a shell in any folder.
-    #[must_use]
+    #[must_use = "it runs nothing: it only gives the text of the command"]
     pub fn full(&self) -> String {
         let folder = quoted(&self.folder.to_string());
         let words: Vec<String> = self.words.iter().map(|word| return quoted(word)).collect();
@@ -67,13 +67,13 @@ impl GitCommand {
     }
 
     /// True when the app ran this command, false for the equivalent of what libgit2 did.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn is_run(&self) -> bool {
         return self.is_run;
     }
 
     /// The command as a user types it: without the folder and the options for the app.
-    #[must_use]
+    #[must_use = "it runs nothing: it only gives the text of the command"]
     pub fn short(&self) -> String {
         let mut shown = vec!["git".to_owned()];
         let mut words = self.words.iter();
@@ -99,7 +99,7 @@ struct MissingUpstream {
 }
 
 /// The equivalent of [`checkout::add_worktree`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn add_worktree(
     project: &ProjectPath,
     start: &Start,
@@ -134,7 +134,7 @@ pub fn add_worktree(
 }
 
 /// The equivalent of [`crate::delete::branch`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn delete_branch(
     project: &ProjectPath,
     branch: &BranchName,
@@ -147,7 +147,7 @@ pub fn delete_branch(
 }
 
 /// The equivalent of [`tag::delete`]. The deletion on a remote runs `git`.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn delete_tag(
     project: &ProjectPath,
     order: &tag::Deletion,
@@ -163,7 +163,7 @@ pub fn delete_tag(
 }
 
 /// The equivalent of [`discard::apply`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn discard(order: &discard::Order) -> Vec<GitCommand> {
     let path = literal(&order.path);
     let words: &[&str] = match order.effect {
@@ -174,7 +174,7 @@ pub fn discard(order: &discard::Order) -> Vec<GitCommand> {
 }
 
 /// The equivalent of [`crate::pull::forward`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn forward(
     project: &ProjectPath,
     branch: &BranchName,
@@ -198,7 +198,7 @@ pub fn forward(
 
 /// The equivalent of [`crate::pick::apply`]. `git` needs a worktree on the branch: without one, it switches
 /// the main worktree first.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn pick(
     project: &ProjectPath,
     commits: &[Oid],
@@ -211,7 +211,7 @@ pub fn pick(
 }
 
 /// The equivalent of [`crate::rebase::apply`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn rebase(
     project: &ProjectPath,
     plan: &Plan,
@@ -258,7 +258,7 @@ pub(crate) fn record(
 }
 
 /// The equivalent of [`crate::worktree::remove`], and of [`crate::worktree::prune`]: git accepts a missing folder.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn remove_worktree(
     project: &ProjectPath,
     folder: &WorktreePath,
@@ -272,7 +272,7 @@ pub fn remove_worktree(
 }
 
 /// The equivalent of [`reset::soft`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn reset(
     project: &ProjectPath,
     order: &reset::Order,
@@ -291,7 +291,7 @@ pub fn reset(
 }
 
 /// The equivalent of [`rewrite::apply`]. The user edits the list of an interactive rebase.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn rewrite(
     project: &ProjectPath,
     order: &rewrite::Order,
@@ -317,7 +317,7 @@ pub fn rewrite(
 }
 
 /// The equivalent of [`crate::settings::apply`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn set(
     project: &ProjectPath,
     change: &Change,
@@ -361,7 +361,7 @@ pub fn set(
 }
 
 /// The equivalent of [`stage::apply`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
     // `git restore --staged` fails before the first commit, and `git reset` without a path ends a merge
     let one = match order.action {
@@ -386,7 +386,7 @@ pub fn stage(order: &stage::Order) -> Vec<GitCommand> {
 }
 
 /// The equivalent of [`stash::run`] for a deletion: `git` runs for the others.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn stash(
     project: &ProjectPath,
     order: &stash::Order,
@@ -409,7 +409,7 @@ pub fn stash(
 }
 
 /// The command that brings a deleted stash back, for a shell.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the text of the command"]
 pub fn store_stash(stash: &Stash) -> String {
     return format!(
         "git stash store -m {} {}",
@@ -419,7 +419,7 @@ pub fn store_stash(stash: &Stash) -> String {
 }
 
 /// The equivalent of [`checkout::switch`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn switch(
     project: &ProjectPath,
     worktree: &WorktreePath,
@@ -439,7 +439,7 @@ pub fn switch(
 }
 
 /// The equivalent of [`tag::create`]. The creation on a remote runs `git`.
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn tag(
     project: &ProjectPath,
     order: &tag::Order,
@@ -458,13 +458,13 @@ pub fn tag(
 }
 
 /// Gives the commands that ran in this thread since the last call.
-#[must_use]
+#[must_use = "the commands that it takes are lost without its value"]
 pub fn take() -> Vec<GitCommand> {
     return RAN.take();
 }
 
 /// The equivalent of [`undo::apply`].
-#[must_use]
+#[must_use = "it runs nothing: it only gives the commands"]
 pub fn undo(
     project: &ProjectPath,
     order: &undo::Order,

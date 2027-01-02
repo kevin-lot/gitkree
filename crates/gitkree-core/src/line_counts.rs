@@ -54,7 +54,7 @@ impl LineCounts {
 
     /// None for a file without a diff of its text: a conflict, a link, a different repository, a very large
     /// file or a file that cannot be read.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn of(
         &self,
         file: &ChangedFile,
@@ -63,7 +63,7 @@ impl LineCounts {
     }
 
     /// The sum of the lines of these files.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn total(
         &self,
         files: &[ChangedFile],

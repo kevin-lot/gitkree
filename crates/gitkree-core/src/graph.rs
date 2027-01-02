@@ -51,7 +51,7 @@ struct Waiting {
 
 /// The mask of the edge from a commit to its parent number `rank`: only the first one keeps the bits of
 /// `first_parent`.
-#[must_use]
+#[must_use = "it only calculates a value"]
 pub const fn edge_mask(
     mask: u64,
     rank: usize,
@@ -65,7 +65,7 @@ pub const fn edge_mask(
 
 /// Gives, for each row, the masks of the lanes at its top. An edge has the mask of its child, or of
 /// the lane that it joins: the line of the main branch, whose mask is empty, keeps its color.
-#[must_use]
+#[must_use = "it only calculates a value"]
 pub fn lane_masks(
     rows: &[Row],
     masks: &[u64],
@@ -193,7 +193,7 @@ where
 
 /// The row where the line from `start` to its first parent ends: the row of the parent. Gives the
 /// number of rows when the line has no end.
-#[must_use]
+#[must_use = "it only calculates a value"]
 pub fn line_end(
     rows: &[Row],
     start: RowIndex,

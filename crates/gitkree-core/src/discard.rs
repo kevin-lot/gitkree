@@ -94,7 +94,7 @@ pub struct Order {
 
 impl Order {
     /// The order for an unstaged file of a worktree with this status.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn new(
         worktree: &WorktreePath,
         file: &ChangedFile,

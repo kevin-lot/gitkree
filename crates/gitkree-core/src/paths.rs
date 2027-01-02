@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub struct GitFolder(PathBuf);
 
 impl GitFolder {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_path(&self) -> &Path {
         return &self.0;
     }
@@ -41,13 +41,13 @@ impl Display for GitFolder {
 pub struct ProjectPath(PathBuf);
 
 impl ProjectPath {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_path(&self) -> &Path {
         return &self.0;
     }
 
     /// The main worktree of the project.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn main_worktree(&self) -> WorktreePath {
         return WorktreePath(self.0.clone());
     }
@@ -74,7 +74,7 @@ impl Display for ProjectPath {
 pub struct RepoFilePath(PathBuf);
 
 impl RepoFilePath {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_path(&self) -> &Path {
         return &self.0;
     }
@@ -102,13 +102,13 @@ impl Display for RepoFilePath {
 pub struct ScannedFolder(PathBuf);
 
 impl ScannedFolder {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_path(&self) -> &Path {
         return &self.0;
     }
 
     /// True for a project that is directly in the folder. Without a main worktree, the root of a project is its `.git`.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn has(
         &self,
         project: &ProjectPath,
@@ -119,7 +119,7 @@ impl ScannedFolder {
     }
 
     /// The path to show: `~` takes the place of the home folder.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn name(
         &self,
         home: Option<&Path>,
@@ -153,7 +153,7 @@ impl Display for ScannedFolder {
 pub struct WorktreePath(PathBuf);
 
 impl WorktreePath {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_path(&self) -> &Path {
         return &self.0;
     }

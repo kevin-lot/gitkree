@@ -50,7 +50,7 @@ pub struct Blame {
 
 impl Blame {
     /// Who wrote a line of the diff.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn author(
         &self,
         line: &Line,
@@ -74,7 +74,7 @@ impl Blame {
     }
 
     /// The change of the file in a commit of the lines.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn version(
         &self,
         commit: Oid,

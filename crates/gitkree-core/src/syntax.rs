@@ -147,7 +147,7 @@ pub struct Syntax {
 
 impl Syntax {
     /// The words of a line of the diff that have a color, from the left. The other words have the color of the text.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn words(
         &self,
         line: &Line,

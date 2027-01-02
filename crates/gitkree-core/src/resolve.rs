@@ -63,7 +63,7 @@ pub enum Operation {
 
 impl Operation {
     /// The word of `git`, which is also its command.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn name(self) -> &'static str {
         match self {
             Self::CherryPick => return "cherry-pick",
@@ -73,7 +73,7 @@ impl Operation {
     }
 
     /// The word at the start of a text.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn title(self) -> &'static str {
         match self {
             Self::CherryPick => return "Cherry-pick",
@@ -104,7 +104,7 @@ pub enum Order {
 
 impl Order {
     /// None for a stash.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn operation(&self) -> Option<Operation> {
         match self {
             Self::Abort(_, operation) | Self::Continue(_, operation) => return Some(*operation),
@@ -115,7 +115,7 @@ impl Order {
         }
     }
 
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn worktree(&self) -> &WorktreePath {
         match self {
             Self::Abort(folder, _)
@@ -216,7 +216,7 @@ pub struct Progress {
 
 impl Progress {
     /// The place of the commit and the number of the commits. None for a cherry-pick or a revert of one commit.
-    #[must_use]
+    #[must_use = "it only calculates a value"]
     pub fn place(&self) -> Option<[usize; 2]> {
         let has_place = self.operation == Operation::Rebase || self.total > 1;
         return has_place.then_some([self.number, self.total]);

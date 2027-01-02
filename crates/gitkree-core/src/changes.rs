@@ -46,7 +46,7 @@ pub enum ChangeKind {
 }
 
 impl ChangeKind {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn is_conflict(self) -> bool {
         return matches!(self, Self::Conflicted { .. });
     }
@@ -71,7 +71,7 @@ pub enum ChangeSet {
 
 impl ChangeSet {
     /// The folder of the worktree of a change set that is not committed.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn worktree(&self) -> Option<&WorktreePath> {
         match self {
             Self::Commit(_) | Self::Commits(_) => return None,
@@ -121,7 +121,7 @@ pub struct CommitRange {
 }
 
 impl CommitRange {
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn change_set(self) -> ChangeSet {
         if self.newest == self.oldest {
             return ChangeSet::Commit(self.newest);
@@ -130,7 +130,7 @@ impl CommitRange {
     }
 
     /// The range of one commit.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub const fn one(oid: Oid) -> Self {
         return Self {
             newest: oid,
@@ -152,13 +152,13 @@ pub struct WorktreeStatus {
 
 impl WorktreeStatus {
     /// The files in conflict: they are the first ones of the unstaged files.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn conflicts(&self) -> &[ChangedFile] {
         return self.unstaged.get(..self.first_unstaged()).unwrap_or_default();
     }
 
     /// The number of files with a change: a file in the two lists counts one time.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn count(&self) -> usize {
         // The UI counts on each frame: a set keeps the count linear
         let unstaged: HashSet<&RepoFilePath> = self.unstaged.iter().map(|file| return &file.path).collect();
@@ -170,19 +170,19 @@ impl WorktreeStatus {
         return staged_only.saturating_add(self.unstaged.len());
     }
 
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub const fn is_empty(&self) -> bool {
         return self.staged.is_empty() && self.unstaged.is_empty();
     }
 
     /// The unstaged files without the ones in conflict.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn not_staged(&self) -> &[ChangedFile] {
         return self.unstaged.get(self.first_unstaged()..).unwrap_or_default();
     }
 
     /// The list of the files of a change set: the staged or the unstaged files.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn of(
         &self,
         change_set: &ChangeSet,

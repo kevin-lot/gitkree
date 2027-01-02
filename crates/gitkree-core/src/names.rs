@@ -23,13 +23,13 @@ pub(crate) const TAG_PREFIX: &str = "refs/tags/";
 pub struct BranchName(String);
 
 impl BranchName {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
 
     /// The full name of the local branch.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn full(&self) -> RefName {
         return RefName(format!("{LOCAL_PREFIX}{self}"));
     }
@@ -78,18 +78,18 @@ pub struct InvalidUrl;
 pub struct RefName(String);
 
 impl RefName {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
 
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn is_tag(&self) -> bool {
         return self.0.starts_with(TAG_PREFIX);
     }
 
     /// The local branch with this name. None for the name of another kind.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn local_branch(&self) -> Option<BranchName> {
         return self
             .0
@@ -109,7 +109,7 @@ impl RefName {
     }
 
     /// The name of a branch as its remote has it.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn on_remote(
         remote: &RemoteName,
         branch: &BranchName,
@@ -120,13 +120,13 @@ impl RefName {
     }
 
     /// The name with its remote, such as `origin/feat/cart`. None when it is not a branch of a remote.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn remote_branch(&self) -> Option<&str> {
         return self.0.strip_prefix(REMOTE_PREFIX);
     }
 
     /// The name without its start.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn short(&self) -> &str {
         return [LOCAL_PREFIX, REMOTE_PREFIX, TAG_PREFIX]
             .into_iter()
@@ -149,13 +149,13 @@ impl Display for RefName {
 pub struct RemoteName(String);
 
 impl RemoteName {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
 
     /// True for the remote that has the tags of the project.
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn is_origin(&self) -> bool {
         return self.0 == ORIGIN;
     }
@@ -186,7 +186,7 @@ impl Display for RemoteName {
 pub struct RemoteUrl(String);
 
 impl RemoteUrl {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
@@ -209,13 +209,13 @@ impl RemoteUrl {
 pub struct TagName(String);
 
 impl TagName {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
 
     /// The tag with this full name. None for the name of another kind.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn from_full(full: &RefName) -> Option<Self> {
         return full
             .as_str()
@@ -224,7 +224,7 @@ impl TagName {
     }
 
     /// The full name of the tag.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn full(&self) -> RefName {
         return RefName(format!("{TAG_PREFIX}{self}"));
     }
@@ -256,7 +256,7 @@ impl Display for TagName {
 pub struct Upstream(String);
 
 impl Upstream {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
@@ -283,13 +283,13 @@ impl Display for Upstream {
 pub struct WorktreeName(String);
 
 impl WorktreeName {
-    #[must_use]
+    #[must_use = "it only reads a value"]
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
 
     /// The name of the main worktree. Git gives it none.
-    #[must_use]
+    #[must_use = "it only makes a value"]
     pub fn main() -> Self {
         return Self("main".to_owned());
     }
