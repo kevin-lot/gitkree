@@ -19,6 +19,8 @@ use gitkree_core::paths::ScannedFolder;
 use gitkree_core::settings;
 use gitkree_core::tag;
 
+/// The most height of a list in a dialog: a longer one scrolls.
+pub(crate) const LIST_H: f32 = 160.0;
 /// The width of most of the dialogs.
 pub(crate) const WIDTH: f32 = 420.0;
 

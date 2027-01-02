@@ -12,7 +12,7 @@ A click on "Uncommitted changes" in the graph shows the worktree on the right: t
 ### Lists
 | List | Comparison | Button of a file | Button of the list |
 |---|---|---|---|
-| Not staged | The disk and the index | ⊕ stages it | "stage all" |
+| Not staged | The disk and the index | ⊕ stages it | "stage all", "discard all" |
 | Staged | The index and the last commit | ⊖ unstages it | "unstage all" |
 
 - A file that is staged, then changed again, is in the two lists, with a different diff in each one.
@@ -22,8 +22,9 @@ A click on "Uncommitted changes" in the graph shows the worktree on the right: t
 - To stage or to unstage never changes the files on the disk.
 
 ### Discard
-The arrow at the end of a row of "Not staged" discards the changes of the file. It shows only under the pointer. A
-dialog asks first, with a red button that needs a click: there is no undo.
+The arrow at the end of a row of "Not staged" discards the changes of the file. It shows only under the pointer.
+"discard all", on the left of "stage all", does the same for all the files of the list. A dialog tells what each file
+becomes, with a red button that needs a click: there is no undo.
 
 | File | Result |
 |---|---|
@@ -31,7 +32,10 @@ dialog asks first, with a red button that needs a click: there is no undo.
 | Changed or deleted, with staged changes | It goes back to its staged version. |
 | New | It leaves the disk. |
 
-A staged file and a file in conflict have no arrow. There is no button for all the files.
+A staged file and a file in conflict have no arrow. With a conflict, the list has no "discard all". The staged changes
+stay: to discard all the work, the user clicks "unstage all", then "discard all".
+
+gitkree checks each file before the first write: when it refuses one, no file changes.
 
 ### Form
 - The form is always there: a staged file does not move the lists.

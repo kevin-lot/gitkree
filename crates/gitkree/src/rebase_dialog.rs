@@ -19,9 +19,6 @@ use gitkree_core::pull::Refusal;
 use gitkree_core::rebase::Plan;
 use gitkree_core::squash::Skipped;
 
-/// The most height of the list of the commits: a longer one scrolls.
-const LIST_H: f32 = 160.0;
-
 pub(crate) struct RebaseDialog {
     branch: BranchName,
     /// The dialog is for a pull: the plan comes after a fetch.
@@ -170,11 +167,13 @@ fn commit_list(
         return RichText::new(&commit.summary).weak().strikethrough();
     });
     let written = plan.written.iter().map(RichText::new);
-    egui::ScrollArea::vertical().max_height(LIST_H).show(ui, |list| {
-        for text in skipped.chain(written) {
-            list.add(egui::Label::new(text).truncate());
-        }
-    });
+    egui::ScrollArea::vertical()
+        .max_height(window::LIST_H)
+        .show(ui, |list| {
+            for text in skipped.chain(written) {
+                list.add(egui::Label::new(text).truncate());
+            }
+        });
 }
 
 /// What the rebase of a plan does. It warns when a remote has the commits.

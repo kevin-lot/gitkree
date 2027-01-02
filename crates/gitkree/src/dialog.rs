@@ -378,8 +378,10 @@ mod tests {
 
     fn discard_order() -> discard::Order {
         return discard::Order {
-            effect: discard::Effect::LastCommit,
-            path: RepoFilePath::new("cart.rs"),
+            files: vec![discard::File {
+                effect: discard::Effect::LastCommit,
+                path: RepoFilePath::new("cart.rs"),
+            }],
             worktree: WorktreePath::new("/wt/shop-cart"),
         };
     }

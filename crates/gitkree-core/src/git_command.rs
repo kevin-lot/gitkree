@@ -162,15 +162,26 @@ pub fn delete_tag(
     );
 }
 
-/// The equivalent of [`discard::apply`].
+/// The equivalent of [`discard::apply`]: `git clean` deletes the new files, and `git restore` writes the others.
 #[must_use = "it runs nothing: it only gives the commands"]
 pub fn discard(order: &discard::Order) -> Vec<GitCommand> {
-    let path = literal(&order.path);
-    let words: &[&str] = match order.effect {
-        Effect::Delete => &["clean", "--force", "--", &path],
-        Effect::LastCommit | Effect::Staged => &["restore", "--", &path],
+    // The paths go after `--`, with the words: a name that starts with `-` is not an option there
+    let command = |start: &[&str], is_new: bool| {
+        let paths: Vec<String> = order
+            .files
+            .iter()
+            .filter(|file| return (file.effect == Effect::Delete) == is_new)
+            .map(|file| return literal(&file.path))
+            .collect();
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let words: Vec<&str> = start.iter().copied().chain(paths.iter().map(String::as_str)).collect();
+        return equivalent(&order.worktree, &words, &[]);
     };
-    return equivalent(&order.worktree, words, &[]);
+    let mut commands = command(&["clean", "--force", "--"], true);
+    commands.extend(command(&["restore", "--"], false));
+    return commands;
 }
 
 /// The equivalent of [`crate::pull::forward`].
@@ -1136,21 +1147,39 @@ mod tests {
             }))
             .concat();
         };
-        let discarded = |effect: Effect| {
+        let discarded = |effects: &[Effect]| {
+            let files = effects
+                .iter()
+                .zip(["*.rs", "b.rs", "c.rs"])
+                .map(|(effect, name)| {
+                    return discard::File {
+                        effect: *effect,
+                        path: RepoFilePath::new(name),
+                    };
+                })
+                .collect();
             return shorts(&discard(&discard::Order {
-                effect,
-                path: RepoFilePath::new("*.rs"),
+                files,
                 worktree: WorktreePath::new(shop.clone()),
             }))
-            .concat();
+            .join(" ; ");
         };
         assert_eq!(
-            discarded(Effect::Delete),
+            discarded(&[Effect::Delete]),
             "git clean --force -- ':(literal)*.rs'"
         );
         assert_eq!(
-            discarded(Effect::Staged),
+            discarded(&[Effect::Staged]),
             "git restore -- ':(literal)*.rs'"
+        );
+        assert_eq!(
+            discarded(&[
+                Effect::LastCommit,
+                Effect::Delete,
+                Effect::Staged
+            ]),
+            "git clean --force -- b.rs ; git restore -- ':(literal)*.rs' c.rs",
+            "one command for the new files, and one for the others"
         );
         let file = Files::One(ChangedFile {
             kind: ChangeKind::Renamed,

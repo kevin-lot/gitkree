@@ -1,4 +1,4 @@
-//! Discards the changes of a file that are not staged, as `git restore` and `git clean`. git has no copy of
+//! Discards the changes of files that are not staged, as `git restore` and `git clean`. git has no copy of
 //! these changes: the user confirms first.
 
 use std::fs;
@@ -52,92 +52,163 @@ impl Effect {
     }
 }
 
-/// Why the file does not change.
+/// Why the files do not change.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
     /// libgit2 reads it as an escape, and finds no file.
-    #[error("its name has a backslash: discard it with git")]
-    Backslash,
+    #[error("the name of {0} has a backslash: discard it with git")]
+    Backslash(RepoFilePath),
     /// The user confirmed another effect.
-    #[error("its state changed since the question")]
-    Changed,
-    #[error("cannot delete it: {0}")]
-    Delete(#[source] io::Error),
-    #[error("it has a `working-tree-encoding`, which gitkree does not know: discard it with git")]
-    Encoding,
+    #[error("the state of {0} changed since the question")]
+    Changed(RepoFilePath),
+    #[error("cannot delete {0}: {1}")]
+    Delete(RepoFilePath, #[source] io::Error),
+    #[error("{0} has a `working-tree-encoding`, which gitkree does not know: discard it with git")]
+    Encoding(RepoFilePath),
     #[error(transparent)]
     Files(#[from] FilesError),
     /// libgit2 does not run the drivers: the disk would get the file without its filter.
-    #[error("it uses the filter {0}, and gitkree does not run filters: discard it with git")]
-    Filter(String),
+    #[error("{path} uses the filter {driver}, and gitkree does not run filters: discard it with git")]
+    Filter { driver: String, path: RepoFilePath },
     #[error("git refuses: {}", .0.message())]
     Git(#[source] git2::Error),
     #[error("{0} is in the way")]
     InTheWay(RepoFilePath),
     /// The write would make the file empty.
-    #[error("the index has its name but not its text: unstage it first")]
-    NoText,
+    #[error("the index has the name of {0} but not its text: unstage it first")]
+    NoText(RepoFilePath),
     #[error(transparent)]
     Open(#[from] OpenError),
     #[error("the repository uses a sparse checkout: discard it with git")]
     Sparse,
 }
 
-/// The file to discard, and the effect that the user confirms.
+/// A file to discard, and the effect that the user confirms.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
+pub struct File {
     pub effect: Effect,
     pub path: RepoFilePath,
-    /// The folder of the worktree.
-    pub worktree: WorktreePath,
 }
 
-impl Order {
-    /// The order for an unstaged file of a worktree with this status.
-    #[must_use = "it only makes a value"]
-    pub fn new(
-        worktree: &WorktreePath,
+impl File {
+    fn of(
         file: &ChangedFile,
         status: &WorktreeStatus,
     ) -> Self {
         return Self {
             effect: Effect::of(file, status),
             path: file.path.clone(),
+        };
+    }
+}
+
+/// The files to discard in a worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub files: Vec<File>,
+    /// The folder of the worktree.
+    pub worktree: WorktreePath,
+}
+
+impl Order {
+    /// The order for all the unstaged files of a worktree with this status.
+    #[must_use = "it only makes a value"]
+    pub fn all(
+        worktree: &WorktreePath,
+        status: &WorktreeStatus,
+    ) -> Self {
+        return Self {
+            files: status
+                .not_staged()
+                .iter()
+                .map(|file| return File::of(file, status))
+                .collect(),
+            worktree: worktree.clone(),
+        };
+    }
+
+    /// The order for an unstaged file of a worktree with this status.
+    #[must_use = "it only makes a value"]
+    pub fn one(
+        worktree: &WorktreePath,
+        file: &ChangedFile,
+        status: &WorktreeStatus,
+    ) -> Self {
+        return Self {
+            files: vec![File::of(file, status)],
             worktree: worktree.clone(),
         };
     }
 }
 
-/// Discards the changes of the file of the order. The staged changes stay.
+/// Discards the changes of the files of the order. The staged changes stay.
 ///
 /// # Errors
-/// When the effect is not the one of the order any more, or when git refuses. Nothing changes then.
+/// When the effect of a file is not the one of the order any more, or when git refuses a file. It checks each file
+/// before the first write: nothing changes then. Only an error of the disk during the writes can leave a part done.
 pub fn apply(order: &Order) -> Result<(), Refusal> {
     let repo = git::open(&order.worktree).or_error()?;
     let status = changes::uncommitted_files(&order.worktree).or_error()?;
+    for file in &order.files {
+        check_effect(file, &status).or_error()?;
+    }
+    let mut index = repo.index().map_err(Refusal::Git).or_error()?;
+    let restored: Vec<&File> = order
+        .files
+        .iter()
+        .filter(|file| return file.effect != Effect::Delete)
+        .collect();
+    for file in &restored {
+        refuse(
+            &repo,
+            &order.worktree,
+            &file.path,
+            &index,
+        )
+        .or_error()?;
+    }
+    for file in order.files.iter().filter(|file| return file.effect == Effect::Delete) {
+        delete(&order.worktree, &file.path).or_error()?;
+    }
+    return restore(
+        &repo,
+        &order.worktree,
+        &restored,
+        &mut index,
+    );
+}
+
+/// Refuses a file whose effect is not the one that the user confirmed.
+fn check_effect(
+    file: &File,
+    status: &WorktreeStatus,
+) -> Result<(), Refusal> {
     let effect = status
         .not_staged()
         .iter()
-        .find(|file| return file.path == order.path)
-        .map(|file| return Effect::of(file, &status));
-    if effect != Some(order.effect) {
-        return Err(Refusal::Changed);
+        .find(|changed| return changed.path == file.path)
+        .map(|changed| return Effect::of(changed, status));
+    if effect != Some(file.effect) {
+        return Err(Refusal::Changed(file.path.clone()));
     }
-    let mut index = repo.index().map_err(Refusal::Git).or_error()?;
-    match order.effect {
-        Effect::Delete => {
-            return fs::remove_file(order.worktree.as_path().join(order.path.as_path())).map_err(Refusal::Delete);
-        }
-        Effect::LastCommit | Effect::Staged => return restore(&repo, order, &mut index),
-    }
+    return Ok(());
+}
+
+/// Deletes a file, or a link without its target.
+fn delete(
+    worktree: &WorktreePath,
+    path: &RepoFilePath,
+) -> Result<(), Refusal> {
+    return fs::remove_file(worktree.as_path().join(path.as_path()))
+        .map_err(|error| return Refusal::Delete(path.clone(), error));
 }
 
 /// True after `git add --intent-to-add`: the index has the path, but not the text.
 fn has_no_text(
-    order: &Order,
+    path: &RepoFilePath,
     index: &Index,
 ) -> bool {
-    return index.get_path(order.path.as_path(), 0).is_some_and(|entry| {
+    return index.get_path(path.as_path(), 0).is_some_and(|entry| {
         return IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended)
             .contains(IndexEntryExtendedFlag::INTENT_TO_ADD);
     });
@@ -145,90 +216,98 @@ fn has_no_text(
 
 /// What the write of the file would delete, or a link that it would follow out of the worktree.
 fn in_the_way_of(
-    order: &Order,
+    worktree: &WorktreePath,
+    path: &RepoFilePath,
     index: &Index,
 ) -> Option<RepoFilePath> {
-    let is_folder = order
-        .worktree
+    let is_folder = worktree
         .as_path()
-        .join(order.path.as_path())
+        .join(path.as_path())
         .symlink_metadata()
         .is_ok_and(|data| return data.is_dir());
     if is_folder {
-        return Some(order.path.clone());
+        return Some(path.clone());
     }
-    return stage::folder_in_the_way(&order.worktree, &order.path, index);
+    return stage::folder_in_the_way(worktree, path, index);
 }
 
 /// Refuses a file that libgit2 cannot write as git does. Nothing is written yet.
 fn refuse(
     repo: &Repository,
-    order: &Order,
+    worktree: &WorktreePath,
+    path: &RepoFilePath,
     index: &Index,
 ) -> Result<(), Refusal> {
     if checkout::is_sparse(repo) {
         return Err(Refusal::Sparse);
     }
-    let has_backslash = order.path.as_path().as_os_str().as_encoded_bytes().contains(&b'\\');
+    let has_backslash = path.as_path().as_os_str().as_encoded_bytes().contains(&b'\\');
     if has_backslash {
-        return Err(Refusal::Backslash);
+        return Err(Refusal::Backslash(path.clone()));
     }
-    let driver = stage::filter_driver(repo, &order.path, &DRIVER_KEYS)
+    let driver = stage::filter_driver(repo, path, &DRIVER_KEYS)
         .map_err(Refusal::Git)
         .or_error()?;
     match driver {
         None => {}
-        Some(name) => return Err(Refusal::Filter(name)),
+        Some(name) => {
+            return Err(Refusal::Filter {
+                driver: name,
+                path: path.clone(),
+            });
+        }
     }
     let encoding = repo
         .get_attr_bytes(
-            order.path.as_path(),
+            path.as_path(),
             "working-tree-encoding",
             AttrCheckFlags::FILE_THEN_INDEX,
         )
         .map_err(Refusal::Git)
         .or_error()?;
     match AttrValue::from_bytes(encoding) {
-        AttrValue::Bytes(_) | AttrValue::String(_) => return Err(Refusal::Encoding),
+        AttrValue::Bytes(_) | AttrValue::String(_) => return Err(Refusal::Encoding(path.clone())),
         AttrValue::False | AttrValue::True | AttrValue::Unspecified => {}
     }
-    if has_no_text(order, index) {
-        return Err(Refusal::NoText);
+    if has_no_text(path, index) {
+        return Err(Refusal::NoText(path.clone()));
     }
-    match in_the_way_of(order, index) {
+    match in_the_way_of(worktree, path, index) {
         None => {}
-        Some(path) => return Err(Refusal::InTheWay(path)),
+        Some(obstacle) => return Err(Refusal::InTheWay(obstacle)),
     }
     // libgit2 does not download the missing text of a partial clone
     let entry = index
-        .get_path(order.path.as_path(), 0)
-        .ok_or(Refusal::Changed)
+        .get_path(path.as_path(), 0)
+        .ok_or_else(|| return Refusal::Changed(path.clone()))
         .or_error()?;
     return repo.find_blob(entry.id).map(|_| {}).map_err(Refusal::Git);
 }
 
-/// Writes the file of the index on the disk.
+/// Writes the files of the index on the disk, with one checkout.
 fn restore(
     repo: &Repository,
-    order: &Order,
+    worktree: &WorktreePath,
+    files: &[&File],
     index: &mut Index,
 ) -> Result<(), Refusal> {
-    refuse(repo, order, index).or_error()?;
-    // libgit2 writes through a link, in its target
-    if stage::is_on_disk(&order.worktree, &order.path) {
-        fs::remove_file(order.worktree.as_path().join(order.path.as_path()))
-            .map_err(Refusal::Delete)
-            .or_error()?;
+    // A checkout without a path writes all the files
+    if files.is_empty() {
+        return Ok(());
     }
     let mut options = CheckoutBuilder::new();
     options
         .disable_pathspec_match(true)
         .force()
-        // The index can have the lock of another command, after the write of the file
-        .update_index(false)
-        .path(order.path.as_path())
-        .map_err(Refusal::Git)
-        .or_error()?;
+        // The index can have the lock of another command, after the write of the files
+        .update_index(false);
+    for file in files {
+        // libgit2 writes through a link, in its target
+        if stage::is_on_disk(worktree, &file.path) {
+            delete(worktree, &file.path).or_error()?;
+        }
+        options.path(file.path.as_path()).map_err(Refusal::Git).or_error()?;
+    }
     return repo
         .checkout_index(Some(index), Some(&mut options))
         .map_err(Refusal::Git);
@@ -263,7 +342,10 @@ mod tests {
         add(&test, "f");
         write(&test, "f", "changed");
         let order = order(&test, "f");
-        assert_eq!(order.effect, Effect::Staged);
+        assert_eq!(
+            order.files.first().unwrap().effect,
+            Effect::Staged
+        );
         apply(&order).unwrap();
         assert_eq!(read(&test, "f"), "staged");
         assert_eq!(
@@ -320,12 +402,12 @@ mod tests {
         let old = order(&test, "f");
         add(&test, "f");
         assert!(
-            matches!(apply(&old), Err(Refusal::Changed)),
+            matches!(apply(&old), Err(Refusal::Changed(_))),
             "staged"
         );
         write(&test, "f", "changed again");
         assert!(
-            matches!(apply(&old), Err(Refusal::Changed)),
+            matches!(apply(&old), Err(Refusal::Changed(_))),
             "in two lists"
         );
         assert_eq!(read(&test, "f"), "changed again");
@@ -349,7 +431,7 @@ mod tests {
         write(&test, "f", "changed");
         let refusal = apply(&order(&test, "f")).unwrap_err();
         assert!(
-            matches!(&refusal, Refusal::Filter(name) if name == "lfs"),
+            matches!(&refusal, Refusal::Filter { driver, .. } if driver == "lfs"),
             "{refusal}"
         );
         assert_eq!(read(&test, "f"), "changed");
@@ -366,7 +448,7 @@ mod tests {
         write(&test, "f", "changed");
         assert!(matches!(
             apply(&order(&test, "f")),
-            Err(Refusal::Encoding)
+            Err(Refusal::Encoding(_))
         ));
         assert_eq!(read(&test, "f"), "changed");
     }
@@ -426,7 +508,7 @@ mod tests {
         write(&test, "a\\b", "changed");
         let refusal = apply(&order(&test, "a\\b")).unwrap_err();
         assert!(
-            matches!(refusal, Refusal::Backslash),
+            matches!(refusal, Refusal::Backslash(_)),
             "{refusal}"
         );
         assert_eq!(read(&test, "a\\b"), "changed");
@@ -438,7 +520,10 @@ mod tests {
         write(&test, "*", "star");
         write(&test, "new", "new");
         let order = order(&test, "*");
-        assert_eq!(order.effect, Effect::Delete);
+        assert_eq!(
+            order.files.first().unwrap().effect,
+            Effect::Delete
+        );
         apply(&order).unwrap();
         assert_eq!(unstaged(&test), ["new"]);
     }
@@ -455,10 +540,49 @@ mod tests {
         assert!(added.success());
         let refusal = apply(&order(&test, "new")).unwrap_err();
         assert!(
-            matches!(refusal, Refusal::NoText),
+            matches!(refusal, Refusal::NoText(_)),
             "{refusal}"
         );
         assert_eq!(read(&test, "new"), "new");
+    }
+
+    #[test]
+    fn a_refused_file_changes_none_of_the_files() {
+        let test = fixture::history();
+        write(
+            &test,
+            ".gitattributes",
+            "f filter=lfs\n",
+        );
+        let mut config = test.repo.config().unwrap();
+        config
+            .set_str(
+                "filter.lfs.smudge",
+                "git-lfs smudge -- %f",
+            )
+            .unwrap();
+        write(&test, "f", "changed");
+        write(&test, "new", "new");
+        let order = Order::all(
+            &WorktreePath::new(test.dir.path()),
+            &status(&test),
+        );
+        assert_eq!(order.files.len(), 3);
+        let refusal = apply(&order).unwrap_err();
+        assert!(
+            matches!(&refusal, Refusal::Filter { .. }),
+            "{refusal}"
+        );
+        assert_eq!(read(&test, "f"), "changed");
+        assert_eq!(
+            read(&test, "new"),
+            "new",
+            "the new file is still there"
+        );
+        assert_eq!(
+            unstaged(&test),
+            [".gitattributes", "f", "new"]
+        );
     }
 
     #[test]
@@ -482,6 +606,29 @@ mod tests {
         index.write().unwrap();
     }
 
+    #[test]
+    fn all_the_unstaged_files_are_discarded_and_the_staged_changes_stay() {
+        let test = fixture::history();
+        write(&test, "f", "staged");
+        add(&test, "f");
+        write(&test, "f", "changed");
+        write(&test, "new", "new");
+        let order = Order::all(
+            &WorktreePath::new(test.dir.path()),
+            &status(&test),
+        );
+        apply(&order).unwrap();
+        assert_eq!(read(&test, "f"), "staged");
+        assert!(!test.dir.path().join("new").exists());
+        assert_eq!(unstaged(&test), Vec::<String>::new());
+        let staged: Vec<String> = status(&test)
+            .staged
+            .iter()
+            .map(|file| return file.path.to_string())
+            .collect();
+        assert_eq!(staged, ["f"]);
+    }
+
     fn order(
         test: &TestHistory,
         name: &str,
@@ -492,7 +639,7 @@ mod tests {
             .iter()
             .find(|file| return file.path == RepoFilePath::new(name))
             .unwrap();
-        return Order::new(
+        return Order::one(
             &WorktreePath::new(test.dir.path()),
             file,
             &status,

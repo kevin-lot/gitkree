@@ -1305,7 +1305,7 @@ impl GitkreeApp {
                     result,
                 );
             }
-            Response::Discarded(project, path, end) => self.receive_discard(&project, &path, &end),
+            Response::Discarded(project, end) => self.receive_discard(&project, &end),
             Response::Failed(path, error) => self.receive_failure(path, error),
             Response::Fetched(_, Trigger::Timer, _) => {}
             Response::Fetched(project, Trigger::Click, end) => {
@@ -1499,16 +1499,15 @@ impl GitkreeApp {
         }
     }
 
-    /// A discard that is done has no text: the file leaves the list.
+    /// A discard that is done has no text: the files leave the list.
     fn receive_discard(
         &mut self,
         project: &ProjectPath,
-        path: &RepoFilePath,
         result: &Result<(), discard::Refusal>,
     ) {
         match result {
             Err(refusal) => {
-                let text = format!("{path} is not discarded: {refusal}");
+                let text = format!("The changes are not discarded: {refusal}");
                 self.report(project, Report::failed(text));
             }
             Ok(()) => {}
@@ -2909,8 +2908,11 @@ impl GitkreeApp {
         }
         match clicked {
             None => {}
-            Some((_, _, ListClick::Discard(file))) => {
-                let order = discard::Order::new(folder, &file, changes);
+            Some((_, _, ListClick::Discard(files))) => {
+                let order = match files {
+                    Files::All => discard::Order::all(folder, changes),
+                    Files::One(file) => discard::Order::one(folder, &file, changes),
+                };
                 self.open_dialog(&snap.path, Topic::Discard(order));
             }
             Some((change_set, _, ListClick::Open(file))) => {
@@ -3088,8 +3090,8 @@ enum FolderAction {
 
 /// What the user does in a list of files.
 enum ListClick {
-    /// Asks to discard the changes of a file.
-    Discard(ChangedFile),
+    /// Asks to discard the changes of files: the unstaged ones.
+    Discard(Files),
     /// Shows or hides the diff of a file.
     Open(ChangedFile),
     /// Stages or unstages files: the action of the list.
@@ -4003,17 +4005,22 @@ fn file_list(
                 line.add(egui::Label::new(text).selectable(false));
             }
         }
-        let all = list.action.filter(|_| return list.has_all).map(|action| {
-            let right = egui::Layout::right_to_left(egui::Align::Center);
-            return line
-                .with_layout(right, |end| {
-                    return end.add(button::normal(icons::stage_all(action)));
-                })
-                .inner;
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        line.with_layout(right, |end| {
+            let all = list.action.filter(|_| return list.has_all).map(|action| {
+                return end.add(button::normal(icons::stage_all(action)));
+            });
+            if all.is_some_and(|response| return response.clicked()) {
+                clicked = Some(ListClick::Stage(Files::All));
+            }
+            // On the left of "stage all": the same files, and the buttons of their rows do the same
+            let discard = list
+                .has_discard
+                .then(|| return end.add(button::normal(icons::DISCARD_ALL)));
+            if discard.is_some_and(|response| return response.clicked()) {
+                clicked = Some(ListClick::Discard(Files::All));
+            }
         });
-        if all.is_some_and(|response| return response.clicked()) {
-            clicked = Some(ListClick::Stage(Files::All));
-        }
     });
     // A file can be in the two lists of a worktree: its rows need their own id in each one
     ui.push_id((list.change_set, list.title), |block| {
@@ -4042,7 +4049,9 @@ fn file_list(
                             )));
                         }
                         if shown.discarded {
-                            clicked = Some(ListClick::Discard(file.clone()));
+                            clicked = Some(ListClick::Discard(Files::One(
+                                file.clone(),
+                            )));
                         }
                         if shown.row.clicked() {
                             clicked = Some(ListClick::Open(file.clone()));
@@ -5614,6 +5623,42 @@ mod tests {
             state,
             Some((true, true)),
             "the file can change on the disk"
+        );
+    }
+
+    #[test]
+    fn a_list_of_unstaged_files_discards_all_its_files() {
+        let project = ProjectPath::new(SHOP);
+        let mut window = window(shop_app(|snap| {
+            snap.worktrees[0].changes = WorktreeStatus {
+                staged: vec![changed_file("staged.rs")],
+                unstaged: vec![
+                    changed_file("cart.rs"),
+                    changed_file("menu.rs"),
+                ],
+            };
+        }));
+        window.state_mut().data.selected = Some(ChangeSet::Worktree(
+            project.main_worktree(),
+        ));
+        window.run_steps(2);
+        assert_eq!(
+            window.rects(icons::DISCARD_ALL).len(),
+            1,
+            "only the list of the unstaged files"
+        );
+        let button = window.center(icons::DISCARD_ALL);
+        window.click_at(button);
+        let dialog = window.state().data.dialog.as_ref();
+        assert!(matches!(
+            dialog,
+            Some(Dialog::Discard(_))
+        ));
+        assert!(window.has_text("cart.rs goes back to the last commit."));
+        assert!(window.has_text("menu.rs goes back to the last commit."));
+        assert!(
+            !window.has_text("staged.rs goes back to the last commit."),
+            "the staged changes stay"
         );
     }
 

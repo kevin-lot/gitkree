@@ -25,9 +25,6 @@ use crate::window::Enter;
 use crate::window::Layout;
 use crate::worker::Request;
 
-/// The most height of the list of the files: a longer one scrolls.
-const LIST_H: f32 = 160.0;
-
 /// A conflict that the check found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Conflict {
@@ -152,15 +149,17 @@ impl Content for ConflictDialog {
         ui.label(RichText::new(&self.conflict.commit).strong());
         ui.label(RichText::new(&self.conflict.summary).weak());
         ui.add_space(theme::SMALL);
-        egui::ScrollArea::vertical().max_height(LIST_H).show(ui, |list| {
-            for file in &self.conflict.files {
-                list.horizontal(|line| {
-                    let color = line.visuals().warn_fg_color;
-                    line.label(RichText::new(icons::CONFLICT).color(color));
-                    line.add(egui::Label::new(file.to_string()).truncate());
-                });
-            }
-        });
+        egui::ScrollArea::vertical()
+            .max_height(window::LIST_H)
+            .show(ui, |list| {
+                for file in &self.conflict.files {
+                    list.horizontal(|line| {
+                        let color = line.visuals().warn_fg_color;
+                        line.label(RichText::new(icons::CONFLICT).color(color));
+                        line.add(egui::Label::new(file.to_string()).truncate());
+                    });
+                }
+            });
         ui.add_space(theme::SMALL);
         let folder = folder_name(self.conflict.order.worktree());
         let text = format!(
