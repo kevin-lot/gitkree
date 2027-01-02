@@ -1,37 +1,46 @@
 # Index
 
-- [architecture.md](architecture.md)
-- [decision/0001-rust-egui-libgit2.md](decision/0001-rust-egui-libgit2.md)
-- [decision/0044-egui-kittest-for-the-tests-of-the-ui.md](decision/0044-egui-kittest-for-the-tests-of-the-ui.md)
-- [decision/0052-run-git-for-the-network-and-the-commit.md](decision/0052-run-git-for-the-network-and-the-commit.md)
-- [decision/0055-rebase-and-not-merge.md](decision/0055-rebase-and-not-merge.md)
-- [decision/0056-pull-push-and-delete-on-a-remote.md](decision/0056-pull-push-and-delete-on-a-remote.md)
-- [decision/0057-one-gesture-for-each-action.md](decision/0057-one-gesture-for-each-action.md)
-- [decision/0059-common-parts-of-the-ui.md](decision/0059-common-parts-of-the-ui.md)
-- [decision/0060-one-type-for-each-concept.md](decision/0060-one-type-for-each-concept.md)
-- [decision/0061-stash-the-staged-files.md](decision/0061-stash-the-staged-files.md)
-- [decision/0063-resolve-a-conflict-in-the-files.md](decision/0063-resolve-a-conflict-in-the-files.md)
-- [decision/0064-write-without-a-loss.md](decision/0064-write-without-a-loss.md)
-- [decision/0065-the-look-of-the-app.md](decision/0065-the-look-of-the-app.md)
-- [decision/0066-syntect-for-the-colors-of-the-code.md](decision/0066-syntect-for-the-colors-of-the-code.md)
-- [decision/0067-read-the-theme-of-the-system.md](decision/0067-read-the-theme-of-the-system.md)
-- [decision/0068-the-cursor-comes-from-the-action.md](decision/0068-the-cursor-comes-from-the-action.md)
-- [decision/0069-release-for-each-commit.md](decision/0069-release-for-each-commit.md)
-- [decision/0070-write-and-sign-the-commits-again.md](decision/0070-write-and-sign-the-commits-again.md)
-- [decision/0071-the-tags-are-the-ones-of-origin.md](decision/0071-the-tags-are-the-ones-of-origin.md)
-- [decision/0072-the-release-updates-the-homebrew-cask.md](decision/0072-the-release-updates-the-homebrew-cask.md)
-- [feature/branches.md](feature/branches.md)
-- [feature/commit-actions.md](feature/commit-actions.md)
-- [feature/commit-details.md](feature/commit-details.md)
-- [feature/commit.md](feature/commit.md)
-- [feature/conflicts.md](feature/conflicts.md)
-- [feature/file-diff.md](feature/file-diff.md)
-- [feature/graph.md](feature/graph.md)
-- [feature/keyboard-and-touchpad.md](feature/keyboard-and-touchpad.md)
-- [feature/remotes.md](feature/remotes.md)
-- [feature/sidebar.md](feature/sidebar.md)
-- [feature/stash.md](feature/stash.md)
-- [feature/window.md](feature/window.md)
-- [limits.md](limits.md)
-- [release.md](release.md)
-- [roadmap.md](roadmap.md)
+- [architecture/app.md](architecture/app.md): first. The language, the libraries and the crates.
+- [architecture/code-colors.md](architecture/code-colors.md): before you change the colors of the code in a
+  diff.
+- [architecture/conflicts.md](architecture/conflicts.md): before you change the start with a conflict,
+  "continue" or "abort".
+- [architecture/errors.md](architecture/errors.md): before you add an error or a refusal.
+- [architecture/gestures.md](architecture/gestures.md): before you add an action of the user, or a place to
+  click or to drag.
+- [architecture/git.md](architecture/git.md): before you run the `git` program, or add an action of libgit2.
+- [architecture/history.md](architecture/history.md): before you change the load of the commits, the lanes or
+  the colors.
+- [architecture/look.md](architecture/look.md): before you choose a color, a space or a corner.
+- [architecture/new-commits.md](architecture/new-commits.md): before you write a commit, or move a branch.
+- [architecture/packages.md](architecture/packages.md): before you change or build a package.
+- [architecture/release.md](architecture/release.md): before you change a workflow or a place that publishes a
+  release.
+- [architecture/remotes.md](architecture/remotes.md): before you change a fetch, a pull, a push, a deletion on
+  a remote or a tag.
+- [architecture/stash.md](architecture/stash.md): before you change a stash.
+- [architecture/system-theme.md](architecture/system-theme.md): before you update eframe or zbus, or change
+  the choice Auto.
+- [architecture/threads.md](architecture/threads.md): before you add a request to the worker, or a long work.
+- [architecture/ui-parts.md](architecture/ui-parts.md): before you add a button, a dialog, a field or a test
+  of the UI.
+- [architecture/writes.md](architecture/writes.md): before you add or change an action that writes in a
+  repository.
+- [feature/branches.md](feature/branches.md): the switch, the creation, the rebase, the reset and the deletion
+  of a branch, and its worktrees.
+- [feature/commit-actions.md](feature/commit-actions.md): the selection and the menu of the graph, the
+  cherry-pick, the tags and the undo.
+- [feature/commit-details.md](feature/commit-details.md): the panel of a commit, its message and its files.
+- [feature/commit.md](feature/commit.md): the files to commit, the staging, the discard, the form and the
+  refresh.
+- [feature/conflicts.md](feature/conflicts.md): the panel of a conflict and its refusals.
+- [feature/file-diff.md](feature/file-diff.md): the diff, its buttons, the history of a file and the commit of
+  each line.
+- [feature/graph.md](feature/graph.md): the lanes, the colors, the columns, the ages and the search.
+- [feature/keyboard-and-touchpad.md](feature/keyboard-and-touchpad.md): the keys and the scroll.
+- [feature/remotes.md](feature/remotes.md): the fetch, the pull, the push, the pull requests and the queue.
+- [feature/sidebar.md](feature/sidebar.md): the projects, the folders, the rows, and each drag.
+- [feature/stash.md](feature/stash.md): the list of the stashes, the actions and their refusals.
+- [feature/window.md](feature/window.md): the menu, the footer, the notifications and the options.
+- [limits.md](limits.md): before you look for a defect: what the app does not do, and why.
+- [roadmap.md](roadmap.md): before you choose the next work.
