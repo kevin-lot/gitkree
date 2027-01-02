@@ -2535,6 +2535,7 @@ impl GitkreeApp {
                     list.scroll_to_rect(title, Some(egui::Align::Min));
                 }
             }
+            drag::scroll(list, side);
             moved = project_order::show(list, &self.saved.projects, &rows, side);
             action = self
                 .hidden

@@ -10,8 +10,6 @@ use gitkree_core::paths::ProjectPath;
 
 /// The width of the line that shows the new place.
 const LINE_W: f32 = 2.0;
-/// The most points that the list scrolls in a frame, when the pointer is near its top or its bottom.
-const SCROLL_STEP: f32 = 8.0;
 
 /// The project that the user drags.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +63,6 @@ pub(crate) fn show(
         (None, _) | (_, None) => return None,
         (Some(thing), Some(pos)) => (thing.project.clone(), pos),
     };
-    scroll(ui, pos.y);
     let place = place(rows, pos.y);
     let from = projects.iter().position(|path| return *path == project);
     // Before or after itself: nothing moves
@@ -123,61 +120,9 @@ fn place(
     return rows.iter().filter(|row| return row.center() < y).count();
 }
 
-/// Scrolls a long list when the pointer is near its top or its bottom.
-fn scroll(
-    ui: &egui::Ui,
-    y: f32,
-) {
-    let list = ui.clip_rect();
-    let above = (list.top() + theme::ROW_H - y).clamp(0.0, SCROLL_STEP);
-    let below = (y - list.bottom() + theme::ROW_H).clamp(0.0, SCROLL_STEP);
-    if above > 0.0 || below > 0.0 {
-        ui.scroll_with_delta(egui::vec2(0.0, above - below));
-        ui.ctx().request_repaint();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::paint;
-
-    #[test]
-    fn a_drag_near_the_bottom_scrolls_a_long_list() {
-        let projects: Vec<ProjectPath> = (0..40_u8)
-            .map(|name| return ProjectPath::new(name.to_string()))
-            .collect();
-        let mut window = paint(
-            egui::vec2(200.0, 300.0),
-            0.0,
-            |ui, offset| {
-                egui::DragAndDrop::set_payload(
-                    ui.ctx(),
-                    Dragged {
-                        name: "0".to_owned(),
-                        project: ProjectPath::new("0"),
-                    },
-                );
-                let side = ui.max_rect();
-                let area = egui::ScrollArea::vertical().show(ui, |list| {
-                    let rows: Vec<Rangef> = projects
-                        .iter()
-                        .map(|_| {
-                            let title = egui::vec2(100.0, theme::TITLE_H);
-                            return list.allocate_space(title).1.y_range();
-                        })
-                        .collect();
-                    show(list, &projects, &rows, side);
-                });
-                *offset = area.state.clamped_offset().y;
-            },
-        );
-        window.hover_at(egui::pos2(20.0, 290.0));
-        // The scroll asks for frames until the end of the list
-        window.run_steps(40);
-        let offset = window.state().data;
-        assert!(offset > 100.0, "{offset}");
-    }
 
     #[test]
     fn move_to_puts_the_project_at_the_line() {
