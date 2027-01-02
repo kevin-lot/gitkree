@@ -27,6 +27,8 @@ pub(crate) const COPY: &str = regular::COPY;
 pub(crate) const DETACHED: &str = regular::WARNING;
 /// The end of the changes of a file that are not staged.
 pub(crate) const DISCARD: &str = regular::ARROW_U_UP_LEFT;
+/// The button of a list of files that discards the changes of all its files.
+pub(crate) const DISCARD_ALL: &str = "discard all";
 /// The change of the message of a commit.
 pub(crate) const EDIT: &str = regular::PENCIL_SIMPLE;
 pub(crate) const FETCH: &str = regular::CLOUD_ARROW_DOWN;

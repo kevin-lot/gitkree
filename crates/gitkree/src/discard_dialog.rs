@@ -3,6 +3,7 @@
 use eframe::egui;
 use eframe::egui::RichText;
 use gitkree_core::discard::Effect;
+use gitkree_core::discard::File;
 use gitkree_core::discard::Order;
 use gitkree_core::paths::ProjectPath;
 
@@ -34,7 +35,7 @@ impl DiscardDialog {
 
 impl Content for DiscardDialog {
     fn layout(&self) -> Layout {
-        let texts = texts(self.order.effect);
+        let texts = texts(&self.order.files);
         return Layout {
             id: egui::Id::unique("discard"),
             main: texts.main.to_owned(),
@@ -47,11 +48,18 @@ impl Content for DiscardDialog {
         &mut self,
         ui: &mut egui::Ui,
     ) -> Body {
-        let texts = texts(self.order.effect);
-        ui.label(format!(
-            "{} {}",
-            self.order.path, texts.result
-        ));
+        let texts = texts(&self.order.files);
+        egui::ScrollArea::vertical()
+            .max_height(window::LIST_H)
+            .show(ui, |list| {
+                for file in &self.order.files {
+                    list.label(format!(
+                        "{} {}",
+                        file.path,
+                        result(file.effect)
+                    ));
+                }
+            });
         ui.label(RichText::new(texts.warning).weak());
         let request = Request::Discard(self.project.clone(), self.order.clone());
         return Body {
@@ -68,32 +76,43 @@ impl Content for DiscardDialog {
 
 struct Texts {
     main: &'static str,
-    /// The end of the sentence that starts with the path.
-    result: &'static str,
     title: &'static str,
     warning: &'static str,
 }
 
-const fn texts(effect: Effect) -> Texts {
+/// The end of the sentence that starts with the path of the file.
+const fn result(effect: Effect) -> &'static str {
+    match effect {
+        Effect::Delete => return "is new: gitkree deletes it from the disk.",
+        Effect::LastCommit => return "goes back to the last commit.",
+        Effect::Staged => return "goes back to its staged version.",
+    }
+}
+
+/// The texts of a new file alone, of the changes of a file alone, or of all the files of the list.
+const fn texts(files: &[File]) -> Texts {
     let changes = Texts {
         main: "Discard",
-        result: "goes back to the last commit.",
         title: "Discard changes",
         warning: "There is no undo: git has no copy of these changes.",
     };
-    match effect {
-        Effect::Delete => {
+    match files {
+        [
+            File {
+                effect: Effect::Delete, ..
+            },
+        ] => {
             return Texts {
                 main: "Delete",
-                result: "is new: gitkree deletes it from the disk.",
                 title: "Delete file",
                 warning: "There is no undo: git has no copy of this file.",
             };
         }
-        Effect::LastCommit => return changes,
-        Effect::Staged => {
+        [_] => return changes,
+        _ => {
             return Texts {
-                result: "goes back to its staged version.",
+                main: "Discard all",
+                title: "Discard all",
                 ..changes
             };
         }
@@ -110,6 +129,35 @@ mod tests {
     use crate::screen::WINDOW;
     use crate::screen::show;
     use crate::window::Window;
+
+    #[test]
+    fn the_dialog_of_all_the_files_tells_what_each_one_becomes() {
+        let file = |effect, name| {
+            return File {
+                effect,
+                path: RepoFilePath::new(name),
+            };
+        };
+        let order = Order {
+            files: vec![
+                file(Effect::LastCommit, "a.txt"),
+                file(Effect::Staged, "cart.rs"),
+                file(Effect::Delete, "notes.md"),
+            ],
+            worktree: WorktreePath::new("/shop"),
+        };
+        let dialog = Window::new(DiscardDialog::new(
+            &ProjectPath::new("/shop"),
+            order,
+        ));
+        let window = show(WINDOW, dialog, |ui, shown| {
+            return shown.show(ui.ctx());
+        });
+        assert!(window.has_text("Discard all"));
+        assert!(window.has_text("a.txt goes back to the last commit."));
+        assert!(window.has_text("cart.rs goes back to its staged version."));
+        assert!(window.has_text("notes.md is new: gitkree deletes it from the disk."));
+    }
 
     #[test]
     fn the_dialog_tells_what_the_file_becomes() {
@@ -132,8 +180,10 @@ mod tests {
         ];
         for (effect, title, result) in cases {
             let order = Order {
-                effect,
-                path: RepoFilePath::new("cart.rs"),
+                files: vec![File {
+                    effect,
+                    path: RepoFilePath::new("cart.rs"),
+                }],
                 worktree: WorktreePath::new("/shop"),
             };
             let dialog = Window::new(DiscardDialog::new(

@@ -93,7 +93,6 @@ use crate::console;
 use crate::network_queues::NetworkQueues;
 use gitkree_core::paths::GitFolder;
 use gitkree_core::paths::ProjectPath;
-use gitkree_core::paths::RepoFilePath;
 use gitkree_core::paths::ScannedFolder;
 use gitkree_core::paths::WorktreePath;
 
@@ -124,7 +123,7 @@ pub(crate) enum Request {
         ChangedFile,
         View,
     ),
-    /// Discard the changes of a file of a worktree of this repository.
+    /// Discard the changes of files of a worktree of this repository.
     Discard(ProjectPath, discard::Order),
     /// Fetch the remotes of this repository.
     Fetch(ProjectPath, Trigger),
@@ -280,10 +279,9 @@ pub(crate) enum Response {
         View,
         Result<FileDiff, DiffError>,
     ),
-    /// The changes of a file of this repository are discarded, or the refusal.
+    /// The changes of files of this repository are discarded, or the refusal.
     Discarded(
         ProjectPath,
-        RepoFilePath,
         Result<(), discard::Refusal>,
     ),
     Failed(ProjectPath, LoadError),
@@ -846,16 +844,12 @@ impl State {
     fn discard(
         &mut self,
         project: ProjectPath,
-        order: discard::Order,
+        order: &discard::Order,
         commands: Vec<GitCommand>,
     ) {
-        let result = discard::apply(&order);
+        let result = discard::apply(order);
         self.finish(&project, result.is_ok(), commands);
-        self.reply(Response::Discarded(
-            project,
-            order.path,
-            result,
-        ));
+        self.reply(Response::Discarded(project, result));
     }
 
     /// Ends an operation that uses the network, and starts the next one of the project.
@@ -907,7 +901,7 @@ impl State {
                     diff,
                 ));
             }
-            Request::Discard(project, order) => self.discard(project, order, commands),
+            Request::Discard(project, order) => self.discard(project, &order, commands),
             Request::Fetch(project, trigger) => self.fetch(project, trigger),
             Request::FileHistory(project, start) => self.file_history(project, start),
             Request::Files(project, range) => self.read_files(project, range),
