@@ -1,5 +1,5 @@
 //! The drag and drop of a branch, of a commit, of `origin`, of a stash or of a worktree: what moves, what a place of
-//! the sidebar does with it, and the name that follows the pointer.
+//! the sidebar does with it, and the name that follows the pointer. The sidebar scrolls during each drag.
 
 use std::sync::Arc;
 
@@ -38,6 +38,8 @@ const GHOST_OFFSET: egui::Vec2 = egui::vec2(theme::LARGE, theme::MEDIUM);
 const GHOST_PADDING: egui::Vec2 = egui::vec2(theme::SMALL, theme::TINY);
 const PICK_COLOR: Color32 = theme::BLUE;
 const REBASE_COLOR: Color32 = Color32::from_rgb(127, 119, 221);
+/// The most points that the list scrolls in a frame, when the pointer is near its top or its bottom.
+const SCROLL_STEP: f32 = 8.0;
 const SWITCH_COLOR: Color32 = theme::GREEN;
 
 /// What the user drags.
@@ -225,6 +227,32 @@ pub(crate) fn local_name(full: &RefName) -> &str {
         );
 }
 
+/// During a drag, scrolls the list of the sidebar when the pointer is near its top or its bottom. `side` is the place of
+/// the sidebar: a drag elsewhere does not scroll it. Each drag does it, a project too.
+pub(crate) fn scroll(
+    list: &egui::Ui,
+    side: egui::Rect,
+) {
+    if !egui::DragAndDrop::has_any_payload(list.ctx()) {
+        return;
+    }
+    let y = match list
+        .ctx()
+        .pointer_interact_pos()
+        .filter(|pos| return side.contains(*pos))
+    {
+        None => return,
+        Some(pos) => pos.y,
+    };
+    let shown = list.clip_rect();
+    let above = (shown.top() + theme::ROW_H - y).clamp(0.0, SCROLL_STEP);
+    let below = (y - shown.bottom() + theme::ROW_H).clamp(0.0, SCROLL_STEP);
+    if above > 0.0 || below > 0.0 {
+        list.scroll_with_delta(egui::vec2(0.0, above - below));
+        list.ctx().request_repaint();
+    }
+}
+
 /// Starts the drag of a thing of a project.
 pub(crate) fn start<A>(
     touched: &Touched<A>,
@@ -368,6 +396,7 @@ mod tests {
     use gitkree_core::names::WorktreeName;
     use gitkree_core::paths::GitFolder;
     use gitkree_core::positions::WorktreeIndex;
+    use std::any::Any;
     use std::collections::HashMap;
 
     use gitkree_core::changes::WorktreeStatus;
@@ -380,6 +409,7 @@ mod tests {
     use crate::commit_menu::tests::item_key;
     use crate::commit_menu::tests::ref_name;
     use crate::commit_menu::tests::stash;
+    use crate::screen::paint;
 
     #[test]
     fn a_commit_goes_on_a_local_branch_that_does_not_have_it() {
@@ -422,6 +452,29 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_near_the_bottom_scrolls_the_sidebar() {
+        let branch = || {
+            return Dragged {
+                holders: Vec::new(),
+                kind: DragKind::Branch(ref_name("refs/heads/fix")),
+                project: ProjectPath::new("/wt/shop"),
+            };
+        };
+        let project = || {
+            return project_order::Dragged {
+                name: "shop".to_owned(),
+                project: ProjectPath::new("/wt/shop"),
+            };
+        };
+        assert!(scrolled(branch) > 100.0, "a branch");
+        assert!(scrolled(project) > 100.0, "a project");
+        assert!(
+            scrolled(|| return "a folder") > 100.0,
+            "a folder"
+        );
+    }
+
+    #[test]
     fn a_drag_of_a_different_project_is_ignored() {
         let snap = snapshot();
         let ctx = theme::tests::context();
@@ -441,6 +494,22 @@ mod tests {
             let found = current(&ctx, &snap).map(|dragged| return dragged.kind.clone());
             assert_eq!(found, expected, "{project}");
         }
+    }
+
+    #[test]
+    fn a_drag_out_of_the_sidebar_does_not_scroll_it() {
+        let mut window = paint(
+            egui::vec2(400.0, 300.0),
+            0.0,
+            |ui, offset| {
+                egui::DragAndDrop::set_payload(ui.ctx(), ());
+                let side = ui.max_rect().with_max_x(200.0);
+                *offset = long_list(ui, side);
+            },
+        );
+        window.hover_at(egui::pos2(300.0, 290.0));
+        window.run_steps(40);
+        assert!(window.state().data.abs() < f32::EPSILON);
     }
 
     #[test]
@@ -483,6 +552,40 @@ mod tests {
         assert_eq!(folder("refs/remotes/origin/new"), None);
     }
 
+    /// A list of 40 rows in a scroll area, which scrolls during a drag. Gives its scroll.
+    fn long_list(
+        ui: &mut egui::Ui,
+        side: egui::Rect,
+    ) -> f32 {
+        let area = egui::ScrollArea::vertical().show(ui, |list| {
+            for _ in 0..40_u8 {
+                list.allocate_space(egui::vec2(100.0, theme::ROW_H));
+            }
+            scroll(list, side);
+        });
+        return area.state.clamped_offset().y;
+    }
+
+    /// The scroll of a long list after a drag of this thing near its bottom.
+    fn scrolled<P>(payload: impl Fn() -> P + 'static) -> f32
+    where
+        P: Any + Send + Sync,
+    {
+        let mut window = paint(
+            egui::vec2(200.0, 300.0),
+            0.0,
+            move |ui, offset| {
+                egui::DragAndDrop::set_payload(ui.ctx(), payload());
+                let side = ui.max_rect();
+                *offset = long_list(ui, side);
+            },
+        );
+        window.hover_at(egui::pos2(20.0, 290.0));
+        // The scroll asks for frames until the end of the list
+        window.run_steps(40);
+        return window.state().data;
+    }
+
     fn snapshot() -> RepoSnapshot {
         let item = |key: &str, worktree: Option<usize>| {
             return Item {
@@ -523,5 +626,20 @@ mod tests {
                 versus_main: None,
             }],
         };
+    }
+
+    #[test]
+    fn without_a_drag_the_pointer_does_not_scroll_the_sidebar() {
+        let mut window = paint(
+            egui::vec2(200.0, 300.0),
+            0.0,
+            |ui, offset| {
+                let side = ui.max_rect();
+                *offset = long_list(ui, side);
+            },
+        );
+        window.hover_at(egui::pos2(20.0, 290.0));
+        window.run_steps(40);
+        assert!(window.state().data.abs() < f32::EPSILON);
     }
 }

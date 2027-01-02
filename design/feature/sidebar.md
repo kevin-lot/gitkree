@@ -120,6 +120,8 @@ The screen tells the result before the drop:
 - Each place that accepts the drop shows the name of the action, from the start of the drag.
 - Buttons show under the branches. For a commit, they show over the graph, in the place of its titles.
 - A button that is off is gray. With the pointer on it, the reason is under the name that follows the pointer.
+- During each drag, the pointer near the top or the bottom of the sidebar scrolls it: the places out of the view come
+  into it. A drag of a project does it too.
 
 | Drag | Drop on | Result |
 |---|---|---|

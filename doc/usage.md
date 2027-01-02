@@ -43,7 +43,8 @@ bar.
 ## Drag
 
 Each place that accepts the drop shows what it does. A gray button gives the reason under the pointer. Esc stops the
-drag. In the sidebar, a grip under the pointer shows what you can drag.
+drag. In the sidebar, a grip under the pointer shows what you can drag. Near the top or the bottom of the sidebar, the
+drag scrolls it.
 
 | Drag | Drop on | Result |
 |---|---|---|
