@@ -92,7 +92,7 @@ test_new_version() {
   cask=$(printf '%s\n' 'cask "gitkree" do' '  version "1.3.0"' "  sha256 \"$CHECKSUM\"" \
     '  name "Gitkree"' end)
   expect "new version" "$cask" "$(remote_cask new)"
-  expect "message" "feat: update gitkree to 1.3.0" "$(git -C "$work_path/new.git" log -1 --format=%s main)"
+  expect "message" "feat: update gitkree to 1.3.0" "$(git -C "$work_path/new.git" log --format=%s --max-count=1 main)"
   # A job that runs again makes no second commit.
   publish new v1.3.0 "sha256:$CHECKSUM" >/dev/null
   expect "same version: number of commits" 2 "$(git -C "$work_path/new.git" rev-list --count main)"
